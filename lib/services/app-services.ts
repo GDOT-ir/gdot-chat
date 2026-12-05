@@ -36,6 +36,7 @@ import { createNativeVaultFileAccess, wipeMediaPlaybackTemp } from "@/lib/media/
 import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
 import * as GdotEncryptedMedia from "gdot-encrypted-media";
 import { authStore } from "@/lib/session/auth-store";
+import { SecureStorePendingRevokeStore } from "@/lib/session/pending-revoke-store";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { SyncService } from "@/lib/session/sync-service";
 import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
@@ -223,6 +224,7 @@ syncService.setMediaTransfer(mediaTransfer);
 
 export const appServices = {
   authStore,
+  pendingRevokes: new SecureStorePendingRevokeStore(),
   appLockStore,
   kekManager,
   db: sqlCipherDatabase,

@@ -26,6 +26,7 @@ public class AuthService : IAuthService
     private readonly IRefreshSuccessorProtector _successorProtector;
     private readonly JwtOptions _jwtOptions;
     private readonly IDeviceLinkRateLimiter _deviceLinkRateLimiter;
+    private readonly IDeviceConnectionTerminator _connections;
 
     public AuthService(
         DbContext db,
@@ -35,7 +36,8 @@ public class AuthService : IAuthService
         IPasswordHasher passwordHasher,
         IRefreshSuccessorProtector successorProtector,
         IOptions<JwtOptions> jwtOptions,
-        IDeviceLinkRateLimiter deviceLinkRateLimiter)
+        IDeviceLinkRateLimiter deviceLinkRateLimiter,
+        IDeviceConnectionTerminator connections)
     {
         _db = db;
         _userService = userService;
@@ -45,6 +47,7 @@ public class AuthService : IAuthService
         _successorProtector = successorProtector;
         _jwtOptions = jwtOptions.Value;
         _deviceLinkRateLimiter = deviceLinkRateLimiter;
+        _connections = connections;
     }
 
     public async Task<AuthResultDto> RegisterAsync(RegisterRequest request, CancellationToken ct = default)
@@ -208,6 +211,38 @@ public class AuthService : IAuthService
         var (user, device) = await _deviceService.RedeemLinkTokenAsync(request, ct);
         var (result, _) = await IssueTokensAsync(user, device, ct);
         return result;
+    }
+
+    public async Task LogoutDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow;
+        await using (var tx = await _db.Database.BeginTransactionAsync(ct))
+        {
+            var device = await _db.Set<Device>()
+                .AsTracking()
+                .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct);
+            if (device is not null)
+            {
+                // Whole family: every token row of this device, active or rotated (and any grace successor).
+                await _db.Database.ExecuteSqlInterpolatedAsync($"""
+                    UPDATE refresh_tokens
+                    SET "RevokedAt" = COALESCE("RevokedAt", {now}), "SuccessorCiphertext" = NULL
+                    WHERE "DeviceId" = {deviceId}
+                    """, ct);
+                device.IsActive = false;
+                device.LastSeenAt = now;
+                await _db.SaveChangesAsync(ct);
+                // Nobody can ever read these: the phone wiped the keys.
+                await _db.Set<MessageEnvelope>()
+                    .Where(e => e.RecipientDeviceId == deviceId)
+                    .ExecuteDeleteAsync(ct);
+            }
+
+            await tx.CommitAsync(ct);
+        }
+
+        // After commit: a reconnect now fails token validation (device inactive).
+        _connections.DisconnectDevice(deviceId);
     }
 
     private async Task RevokeAllActiveForDeviceAsync(Guid deviceId, DateTimeOffset now, CancellationToken ct)

@@ -1,11 +1,12 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { SecuritySummaryCard } from "@/components/security-summary-card";
 import { SettingsSection } from "@/components/settings-section";
+import { SignOutConfirmModal } from "@/components/sign-out-confirm-modal";
 import { StorageSummaryCard } from "@/components/storage-summary-card";
 import { ThemedText } from "@/components/themed-text";
 import { ThemesCard } from "@/components/profile-themes-card";
@@ -54,19 +55,31 @@ export default function SettingsScreen() {
     setToggle(id, enabled);
   };
 
-  const handleLogoutPress = () => {
-    Alert.alert("Log out", "You are about to log out. Are you sure?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Logout",
-        style: "destructive",
-        onPress: () => {
-          void signOut().catch(() => {
-            Alert.alert("Log out", "Could not sign out. Try again.");
-          });
-        },
-      },
-    ]);
+  const [confirmVisible, setConfirmVisible] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleLogoutPress = () => setConfirmVisible(true);
+
+  const handleConfirmLogout = () => {
+    setSigningOut(true);
+    void signOut()
+      .then((result) => {
+        if (result.failures.length > 0) {
+          Alert.alert(
+            "Logged out",
+            "You are logged out, but some local data could not be removed: " +
+              result.failures.map((f) => f.step).join(", ") +
+              ". It is encrypted and its key was deleted.",
+          );
+        }
+      })
+      .catch(() => {
+        Alert.alert("Log out", "Could not sign out. Try again.");
+      })
+      .finally(() => {
+        setSigningOut(false);
+        setConfirmVisible(false);
+      });
   };
 
   return (
@@ -162,6 +175,12 @@ export default function SettingsScreen() {
           </ThemedText>
         </ScalePressable>
       </ScrollView>
+      <SignOutConfirmModal
+        visible={confirmVisible}
+        busy={signingOut}
+        onCancel={() => setConfirmVisible(false)}
+        onConfirm={handleConfirmLogout}
+      />
     </SafeAreaView>
   );
 }

@@ -142,6 +142,13 @@ export class GroupSenderKeyService {
     this.deps = { ...this.deps, localUserId: userId, localDeviceId: deviceId };
   }
 
+  /** SEC-04 account switch: forget identity and per-peer throttles held in memory. */
+  resetLocalState(): void {
+    this.lastReplyAt.clear();
+    this.lastRefreshAt.clear();
+    this.deps = { ...this.deps, localUserId: "", localDeviceId: "" };
+  }
+
   /** Local user id once identity is set (null before login / start). */
   getLocalUserId(): string | null {
     return this.deps.localUserId && this.deps.localDeviceId ? this.deps.localUserId : null;

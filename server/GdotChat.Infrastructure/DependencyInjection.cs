@@ -1,3 +1,4 @@
+using GdotChat.Infrastructure.Hubs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
 using GdotChat.Application.Security;
@@ -63,6 +64,8 @@ public static class DependencyInjection
         services.AddSingleton<IPreKeyBundleRateLimiter, PreKeyBundleRateLimiter>();
         services.AddSingleton<IDeviceLinkRateLimiter, DeviceLinkRateLimiter>();
         services.AddSingleton<ISessionResetRateLimiter, SessionResetRateLimiter>();
+        services.AddSingleton<DeviceConnectionRegistry>();
+        services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<DeviceConnectionRegistry>());
 
         services.AddHostedService<EnvelopePurgeWorker>();
         services.AddHostedService<AttachmentPurgeWorker>();

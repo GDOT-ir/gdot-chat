@@ -60,7 +60,13 @@ export class ApiClient {
 
   private httpTail: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly authStore: AuthStore) {}
+  /**
+   * @param baseUrl defaults to EXPO_PUBLIC_API_URL; tests point a client at a specific API instance.
+   */
+  constructor(
+    private readonly authStore: AuthStore,
+    private readonly baseUrl: string = API_BASE_URL,
+  ) {}
 
   /** Cancel in-flight pullPending fetch and wait for it to release the HTTP slot. */
 
@@ -163,7 +169,7 @@ export class ApiClient {
     if (!path.startsWith("/auth/")) {
       await this.ensureAccessTokenFresh();
     }
-    const url = `${API_BASE_URL}${path}`;
+    const url = `${this.baseUrl}${path}`;
     const token = await this.authStore.getAccessToken();
     const headers: Record<string, string> = {
       Accept: "application/octet-stream",
@@ -282,7 +288,7 @@ export class ApiClient {
 
     try {
 
-      const res = await httpFetch(`${API_BASE_URL}/auth/refresh`, {
+      const res = await httpFetch(`${this.baseUrl}/auth/refresh`, {
         method: "POST",
         headers: {
           Accept: "application/json",
@@ -361,7 +367,7 @@ export class ApiClient {
 
     }
 
-    const url = `${API_BASE_URL}${path}`;
+    const url = `${this.baseUrl}${path}`;
 
     // #endregion
 
@@ -433,7 +439,7 @@ export class ApiClient {
 
       throw new Error(
 
-        `Cannot reach API at ${API_BASE_URL} (${detail}). ` +
+        `Cannot reach API at ${this.baseUrl} (${detail}). ` +
 
           "Check EXPO_PUBLIC_API_URL matches your PC LAN IP and Windows Firewall allows port 5066.",
 

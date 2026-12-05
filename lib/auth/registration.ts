@@ -169,6 +169,14 @@ export async function loginUser(params: {
   await clearLegacyAsyncStorage();
 
   const local = await params.identityStore.getLocalIdentity();
+  // SEC-04 account switch: never sign a different account into another account's local data.
+  // (Logout now erases everything; this only triggers on data left by an older app version.)
+  if (local && local.username && local.username !== username) {
+    throw new Error(
+      "This phone still holds another account's data. Log out of that account first — " +
+        "logging out erases it from this phone.",
+    );
+  }
 
   let auth: AuthResult;
   try {

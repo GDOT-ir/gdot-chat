@@ -81,6 +81,30 @@ export class MediaPlaybackVault {
   }
 
   /**
+   * SEC-04 destructive logout: forget every native session/key, delete every plaintext temp and
+   * every durable media file (Documents/gdot-media: .genc ciphertext and any legacy plain files).
+   * Returns the number of durable files deleted. Best-effort per file; throws if any survive.
+   */
+  async wipeAll(): Promise<number> {
+    await this.clearOnLock();
+    let deleted = 0;
+    for (const uri of await this.files.listDurableFiles()) {
+      try {
+        await this.files.deleteFile(uri);
+        deleted++;
+      } catch {
+        /* checked below */
+      }
+    }
+    const left = await this.files.listDurableFiles();
+    const tmpLeft = await this.files.listTmpFiles();
+    if (left.length > 0 || tmpLeft.length > 0) {
+      throw new Error(`media wipe incomplete: ${left.length + tmpLeft.length} file(s) remain`);
+    }
+    return deleted;
+  }
+
+  /**
    * @deprecated Temp-file playback removed. Prefer registerForPlayback.
    * Kept as a no-op-returning-undefined so call sites compile during migration.
    */

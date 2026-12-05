@@ -37,15 +37,42 @@ Startup **fails fast** if:
 
 - `ConnectionStrings:Default` is missing or has an empty `Password` (except Testing)
 - `Minio:AccessKey` / `Minio:SecretKey` are missing (except Testing, which uses in-memory attachment storage)
-- `Jwt:SigningKey` is missing or shorter than 32 characters (except Testing, and Development with the ephemeral flag)
+- `Jwt:SigningKey` is set but shorter than 32 characters (any environment)
+- `Jwt:SigningKey` is missing outside Development/Testing (Staging, Production)
+- `Jwt:SigningKey` is missing in Development while any bind address is not loopback (`0.0.0.0`, a LAN IP, `*`)
+- `Cors:AllowedOrigins` contains `*` outside Development
 
-**Local Development JWT shortcut:** `appsettings.Development.json` may set `Jwt:UseEphemeralDevelopmentSigningKey` to `true`. That enables a fixed in-process ephemeral key defined only in code — never use that flag in staging/production.
+**JWT signing key (SEC-02).** There is no hard-coded key in the repo. Order of precedence:
+
+1. `Jwt:SigningKey` from env `Jwt__SigningKey` / user-secrets / config (≥ 32 chars) — used in every environment.
+2. Development only, and only when every bind address is loopback (`localhost`, `127.0.0.1`, `::1`): a random
+   64-byte key generated on first run and kept per machine in `<LocalApplicationData>/gdot-chat/dev-jwt-signing-key`
+   (macOS: `~/Library/Application Support/gdot-chat/`, Linux: `~/.local/share/gdot-chat/`, Windows:
+   `%LOCALAPPDATA%\gdot-chat\`), file mode 0600, outside the repo. Override the path with
+   `Jwt:DevelopmentKeyFile`. Delete the file to rotate (all sessions end).
+3. Testing: random in-process key.
+4. Otherwise the API refuses to start.
+
+The default `GdotChat.Api` launch profile binds `0.0.0.0` (LAN), so it needs an explicit key:
+`dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 64)" --project GdotChat.Api`.
+The startup log line `JWT signing key source: …` says which source was used (never the key).
+
+### Staging profile (tunnel / phone over the internet)
+
+`dotnet run --project GdotChat.Api --launch-profile GdotChat.Api.Staging`
+
+- `ASPNETCORE_ENVIRONMENT=Staging`, binds `http://127.0.0.1:5066` only — point the tunnel at that address.
+- Loads this machine's user-secrets (`Gdot__LoadUserSecrets=true`); a real `Jwt:SigningKey` is required.
+- Swagger is off. CORS is off unless `Cors:AllowedOrigins` lists origins (the native app does not need CORS).
+- Applies EF migrations on start (`Database:MigrateOnStartup`, `appsettings.Staging.json`).
 
 SignalR WebSocket clients still send the JWT as `?access_token=` (browser/RN limitation). The server accepts that query value **only** on `/hubs/*`, moves it into `HttpContext.Items`, and strips it from the query string before request logging so the token is not written to access logs. Prefer `accessTokenFactory` on the client (already used) so LongPolling/SSE can use the Authorization header when the transport allows it.
 
 ## Rate limits
 
 Configurable under `RateLimits` in config / env (`RateLimits__AuthRefreshPermitLimit`, etc.). Integration tests set high limits by default; dedicated rate-limit tests override them.
+
+The limiter runs after authentication (BUG-02): per-device policies (`messages-send`, `groups-*`, `session-reset`, `attachments-*`) are partitioned by user id + `device_id`, `users-search` by user id, and the anonymous auth endpoints (`register`, `login`, `refresh`, `device-link`) by client IP.
 
 ## Quick start
 
@@ -61,7 +88,7 @@ dotnet run --project GdotChat.Api
 - REST base: `https://localhost:5067/v1`
 - SignalR hub: `https://localhost:5067/hubs/messages`
 
-The API binds to `0.0.0.0` so it is reachable on your LAN IP (e.g. `http://192.168.x.x:5066/swagger`). Restart the server after changing `launchSettings.json`.
+The default (Development) profile binds to `0.0.0.0` so it is reachable on your LAN IP (e.g. `http://192.168.x.x:5066/swagger`); that requires a configured `Jwt:SigningKey` (see above). Do not expose this profile through a public tunnel — use the Staging profile. Restart the server after changing `launchSettings.json`.
 
 PostgreSQL is exposed on **port 5433** (avoids conflict with a local Postgres on 5432).
 

@@ -1,3 +1,4 @@
+using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
@@ -60,4 +61,16 @@ public class AuthController : ControllerBase
         [FromBody] RedeemDeviceLinkRequest request,
         CancellationToken ct) =>
         Ok(await _authService.RedeemDeviceLinkAsync(request, ct));
+
+    /// <summary>
+    /// Destructive logout of the calling device (SEC-04): revokes its refresh-token family,
+    /// deactivates the device and closes its SignalR connections. Idempotent.
+    /// </summary>
+    [Authorize]
+    [HttpPost("logout")]
+    public async Task<IActionResult> LogoutAsync(CancellationToken ct)
+    {
+        await _authService.LogoutDeviceAsync(User.GetUserId(), User.GetDeviceId(), ct);
+        return NoContent();
+    }
 }

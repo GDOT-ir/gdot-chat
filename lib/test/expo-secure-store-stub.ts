@@ -82,3 +82,8 @@ export function __clearCallLog(): void {
   getCalls.length = 0;
   setCalls.length = 0;
 }
+
+/** Keys currently stored (tests assert a wipe left nothing behind). */
+export function __keys(): string[] {
+  return [...store.keys()];
+}

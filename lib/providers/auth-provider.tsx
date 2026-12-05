@@ -7,35 +7,80 @@ import React, {
   useState,
 } from "react";
 
+import { clearPendingAppPinAuth } from "@/lib/auth/pending-app-pin-auth";
+import { clearLegacyAsyncStorage } from "@/lib/db/clear-legacy-storage";
+import { wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
+import type { AppServices } from "@/lib/services/app-services";
 import { useAppServices } from "@/lib/services/app-services-context";
+import {
+  destructiveSignOut,
+  type DestructiveSignOutResult,
+} from "@/lib/session/destructive-sign-out";
+import { flushPendingRevokes } from "@/lib/session/pending-revoke-store";
+import { resetAllStores } from "@/stores/reset-all-stores";
 
 type AuthContextValue = {
   isLoading: boolean;
   isLoggedIn: boolean;
   refresh: () => Promise<void>;
-  signOut: () => Promise<void>;
+  /**
+   * SEC-04 destructive logout: revokes this device on the server (or queues it when offline) and
+   * deletes everything local — DB, KEK, media, tokens, stores. Callers must confirm with the user first.
+   */
+  signOut: () => Promise<DestructiveSignOutResult>;
 };
+
+/** Wire the destructive logout to the real app services. */
+export function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
+  return destructiveSignOut({
+    authApi: services.authApi,
+    authStore: services.authStore,
+    pendingRevokes: services.pendingRevokes,
+    stopSync: () => services.syncService.stop(),
+    db: services.db,
+    kekManager: services.kekManager,
+    wipeMedia: async () => {
+      await services.mediaVault.wipeAll();
+      await wipeMediaPlaybackTemp();
+    },
+    resetStores: async () => {
+      await resetAllStores();
+      await clearLegacyAsyncStorage();
+    },
+    resetMemory: () => {
+      services.groupSenderKeyService.resetLocalState();
+      services.kekManager.clearCachedPassphrase();
+      clearPendingAppPinAuth();
+    },
+    lockApp: () => services.appLockStore.lock(),
+  });
+}
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const { authStore, db, appLockStore, syncService } = useAppServices();
+  const services = useAppServices();
+  const { authStore, pendingRevokes } = services;
   const [isLoading, setIsLoading] = useState(true);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
   const router = useRouter();
   const segments = useSegments();
 
   const refresh = useCallback(async () => {
-    setIsLoggedIn(await authStore.isLoggedIn());
-  }, [authStore]);
+    const loggedIn = await authStore.isLoggedIn();
+    setIsLoggedIn(loggedIn);
+    // Replay any logout that could not reach the server earlier (best-effort, background;
+    // runs on app start and after every login, independent of the current session).
+    void flushPendingRevokes(pendingRevokes).catch(() => undefined);
+  }, [authStore, pendingRevokes]);
 
   const signOut = useCallback(async () => {
-    await syncService.stop();
-    await db.close();
-    await authStore.clear();
-    appLockStore.lock();
-    setIsLoggedIn(false);
-  }, [authStore, db, appLockStore, syncService]);
+    try {
+      return await signOutApp(services);
+    } finally {
+      setIsLoggedIn(false);
+    }
+  }, [services]);
 
   useEffect(() => {
     void refresh().finally(() => setIsLoading(false));

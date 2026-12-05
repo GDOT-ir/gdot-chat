@@ -18,6 +18,12 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
 
     private string? _connectionString;
 
+    /// <summary>Connection string of the shared test database (for hosts built with other environments).</summary>
+    public string ConnectionString =>
+        _connectionString
+        ?? Environment.GetEnvironmentVariable("GDOT_INTEGRATION_PG")
+        ?? "Host=127.0.0.1;Port=5432;Database=gdotchat_test;Username=gdot;Password=gdot_test";
+
     public async Task InitializeAsync()
     {
         var external = Environment.GetEnvironmentVariable("GDOT_INTEGRATION_PG");

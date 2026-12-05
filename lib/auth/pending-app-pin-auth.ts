@@ -30,3 +30,8 @@ export function takePendingAppPinAuth(): PendingAppPinAuth | null {
 export function peekPendingAppPinAuth(): PendingAppPinAuth | null {
   return pending;
 }
+
+/** Drop any half-finished login/register handoff (holds a password in memory). */
+export function clearPendingAppPinAuth(): void {
+  pending = null;
+}

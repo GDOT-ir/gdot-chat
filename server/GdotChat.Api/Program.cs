@@ -1,7 +1,10 @@
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Middleware;
+using GdotChat.Api.Security;
+using GdotChat.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using GdotChat.Application.Options;
 using GdotChat.Infrastructure;
@@ -14,6 +17,18 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// SEC-02: the Staging (tunnel) launch profile reuses this machine's user-secrets when it asks to
+// (Gdot__LoadUserSecrets=true). ASP.NET only loads user-secrets in Development by default.
+if (builder.Environment.IsStaging()
+    && bool.TryParse(builder.Configuration["Gdot:LoadUserSecrets"], out var loadUserSecrets)
+    && loadUserSecrets)
+{
+    builder.Configuration.AddUserSecrets(typeof(Program).Assembly, optional: true);
+    // Keep env vars and command line above user-secrets (same precedence as Development).
+    builder.Configuration.AddEnvironmentVariables();
+    builder.Configuration.AddCommandLine(args);
+}
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<RelayOptions>(builder.Configuration.GetSection(RelayOptions.SectionName));
@@ -60,15 +75,17 @@ builder.Services.AddSwaggerGen(c =>
 
 var jwt = builder.Configuration.GetSection(JwtOptions.SectionName).Get<JwtOptions>()
     ?? new JwtOptions();
-var signingKeyMaterial = ResolveJwtSigningKey(builder.Environment, jwt);
+// SEC-02: no hard-coded key. See JwtSigningKeyResolver for the rules per environment.
+var signingKeyResolution = JwtSigningKeyResolver.Resolve(
+    builder.Environment,
+    jwt.SigningKey,
+    BindAddresses.FromConfiguration(builder.Configuration),
+    builder.Configuration["Jwt:DevelopmentKeyFile"]);
+var signingKeyMaterial = signingKeyResolution.Key;
 var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKeyMaterial));
-// Keep options.SigningKey in sync for JwtTokenService (reads IOptions<JwtOptions>).
+// Keep options.SigningKey in sync for JwtTokenService / RefreshSuccessorProtector (IOptions<JwtOptions>).
 jwt.SigningKey = signingKeyMaterial;
-builder.Services.PostConfigure<JwtOptions>(opts =>
-{
-    if (string.IsNullOrWhiteSpace(opts.SigningKey))
-        opts.SigningKey = signingKeyMaterial;
-});
+builder.Services.PostConfigure<JwtOptions>(opts => opts.SigningKey = signingKeyMaterial);
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -110,6 +127,29 @@ builder.Services
                     context.Token = accessToken;
                 return Task.CompletedTask;
             },
+            // SEC-04: a logged-out (deactivated) device's still-unexpired access tokens stop working
+            // immediately — REST and SignalR (re)connects alike.
+            OnTokenValidated = async context =>
+            {
+                var principal = context.Principal;
+                var deviceClaim = principal?.FindFirstValue("device_id");
+                var userClaim = principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? principal?.FindFirstValue("sub");
+                if (!Guid.TryParse(deviceClaim, out var deviceId) || !Guid.TryParse(userClaim, out var userId))
+                {
+                    context.Fail("Access token has no user/device.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<DbContext>();
+                var active = await db.Set<Device>()
+                    .AsNoTracking()
+                    .AnyAsync(
+                        d => d.Id == deviceId && d.UserId == userId && d.IsActive,
+                        context.HttpContext.RequestAborted);
+                if (!active)
+                    context.Fail("Device is logged out.");
+            },
         };
     });
 
@@ -117,10 +157,20 @@ builder.Services.AddSingleton<IAuthorizationHandler, ScopeAuthorizationHandler>(
 builder.Services.AddAuthorization(options => options.AddScopePolicies());
 builder.Services.AddSignalR();
 
+// SEC-02: any-origin CORS only in Development. Everywhere else only Cors:AllowedOrigins (none = no CORS).
+var corsAllowedOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])
+    .Select(o => o.Trim().TrimEnd('/'))
+    .Where(o => o.Length > 0)
+    .ToArray();
+if (!builder.Environment.IsDevelopment() && corsAllowedOrigins.Contains("*"))
+    throw new InvalidOperationException(
+        "Cors:AllowedOrigins must list explicit origins outside Development (\"*\" is not allowed).");
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("DevCors", policy =>
         policy.AllowAnyHeader().AllowAnyMethod().AllowAnyOrigin());
+    options.AddPolicy("ConfiguredCors", policy =>
+        policy.WithOrigins(corsAllowedOrigins).AllowAnyHeader().AllowAnyMethod());
 });
 
 var rateLimitOptions = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>()
@@ -132,7 +182,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("auth-register", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            IpPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.AuthRegisterPermitLimit,
@@ -142,7 +192,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("auth-login", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            IpPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.AuthLoginPermitLimit,
@@ -152,7 +202,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("auth-refresh", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            IpPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.AuthRefreshPermitLimit,
@@ -162,7 +212,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("messages-send", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value ?? "anon",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.MessagesSendPermitLimit,
@@ -172,7 +222,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("users-search", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("sub")?.Value ?? "anon",
+            UserPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.UsersSearchPermitLimit,
@@ -182,9 +232,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("groups-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value
-                ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                ?? "anonymous",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.GroupsCreatePermitLimit,
@@ -193,9 +241,7 @@ builder.Services.AddRateLimiter(options =>
             }));
     options.AddPolicy("groups-mutate", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value
-                ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                ?? "anonymous",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.GroupsMutatePermitLimit,
@@ -204,9 +250,7 @@ builder.Services.AddRateLimiter(options =>
             }));
     options.AddPolicy("groups-send", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value
-                ?? httpContext.Connection.RemoteIpAddress?.ToString()
-                ?? "anonymous",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.GroupsSendPermitLimit,
@@ -217,7 +261,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("session-reset", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value ?? "anon",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = rateLimitOptions.SessionResetPermitLimit,
@@ -227,7 +271,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("attachments-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value ?? "anon",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = attachmentOptions.CreatePermitLimit,
@@ -237,7 +281,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("attachments-chunk-upload", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value ?? "anon",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = attachmentOptions.ChunkPermitLimit,
@@ -247,7 +291,7 @@ builder.Services.AddRateLimiter(options =>
 
     options.AddPolicy("attachments-chunk-download", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            httpContext.User.FindFirst("device_id")?.Value ?? "anon",
+            DevicePartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = attachmentOptions.ChunkPermitLimit,
@@ -258,13 +302,20 @@ builder.Services.AddRateLimiter(options =>
 
 var app = builder.Build();
 
+app.Logger.LogInformation(
+    "JWT signing key source: {Source}{Location}",
+    signingKeyResolution.Source,
+    signingKeyResolution.KeyFilePath is null ? "" : $" ({signingKeyResolution.KeyFilePath})");
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
+var migrateOnStartup = app.Configuration.GetValue<bool?>("Database:MigrateOnStartup")
+    ?? (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"));
+if (migrateOnStartup)
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -276,45 +327,36 @@ app.UseMiddleware<ExceptionHandlingMiddleware>();
 // LAN phones use http://<ip>:5066; redirecting to HTTPS breaks fetch (untrusted dev cert).
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
     app.UseHttpsRedirection();
+app.UseRouting();
 if (app.Environment.IsDevelopment())
     app.UseCors("DevCors");
-app.UseRateLimiter();
+else if (corsAllowedOrigins.Length > 0)
+    app.UseCors("ConfiguredCors");
 app.UseAuthentication();
+// BUG-02: after routing (endpoint policies) and authentication (partitions read the user/device).
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapControllers();
-app.MapHub<MessageRelayHub>("/hubs/messages");
+// SEC-04: close the hub connection when its access token expires (no silent long-lived sockets).
+app.MapHub<MessageRelayHub>("/hubs/messages", o => o.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 
 
-static string ResolveJwtSigningKey(IHostEnvironment env, JwtOptions jwt)
-{
-    const int minLength = 32;
-    // Fixed local-only key used when Development + UseEphemeralDevelopmentSigningKey.
-    // Not a production secret; never commit real keys into appsettings.
-    const string ephemeralDevelopmentSigningKey =
-        "dev-only-ephemeral-signing-key-do-not-use-in-prod!";
+// BUG-02 partitions. Authenticated callers get their own bucket; anonymous callers fall back to IP.
+static string IpPartition(HttpContext ctx) =>
+    "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown");
 
-    var key = jwt.SigningKey?.Trim() ?? "";
-    if (key.Length >= minLength)
-        return key;
+static string? UserIdOf(HttpContext ctx) =>
+    ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ctx.User.FindFirstValue("sub");
 
-    if (env.IsEnvironment("Testing"))
-    {
-        if (key.Length > 0 && key.Length < minLength)
-            throw new InvalidOperationException(
-                "Jwt:SigningKey is set but shorter than 32 characters (Testing).");
-        return "testing-signing-key-min-32-characters-long!!";
-    }
+static string UserPartition(HttpContext ctx) =>
+    UserIdOf(ctx) is { Length: > 0 } userId ? "user:" + userId : IpPartition(ctx);
 
-    if (env.IsDevelopment() && jwt.UseEphemeralDevelopmentSigningKey)
-        return ephemeralDevelopmentSigningKey;
-
-    throw new InvalidOperationException(
-        "Jwt:SigningKey is missing or shorter than 32 characters. "
-        + "Set env Jwt__SigningKey (or user-secrets), or for local Development only set "
-        + "Jwt:UseEphemeralDevelopmentSigningKey=true. See server/README.md.");
-}
+static string DevicePartition(HttpContext ctx) =>
+    UserIdOf(ctx) is { Length: > 0 } userId && ctx.User.FindFirstValue("device_id") is { Length: > 0 } deviceId
+        ? $"user:{userId}:device:{deviceId}"
+        : IpPartition(ctx);
 
 public partial class Program;

@@ -3,7 +3,8 @@
  * API, real libsignal 1:1 sessions, real Sender Keys v2, real GroupSyncService,
  * GroupSenderKeyService, InboundEnvelopeProcessor and SyncService — only the
  * persistence layer is in-memory and SignalR is replaced by explicit pulls.
- * Every stack registers its own fresh user/device, so tests are isolated.
+ * Every stack registers its own fresh user/device, so tests are isolated — or, with
+ * `existing`, runs on a phone that an app sign-in flow (loginUser/registerUser) prepared.
  */
 import { ApiClient } from "@/lib/api/api-client";
 import type { AuthResult, RegisterDevicePayload } from "@/lib/api/api-types";
@@ -19,15 +20,7 @@ import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { PreKeyManager } from "@/lib/crypto/pre-key-manager";
 import { SignalService } from "@/lib/crypto/signal-service";
-import {
-  MemoryEnvelopeAttemptStore,
-} from "@/lib/db/envelope-attempt-store";
-import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
-import { MemoryGroupReceiptStore } from "@/lib/db/group-receipt-store";
-import { MemoryGroupStore } from "@/lib/db/group-store";
-import { MemoryOutboxStore } from "@/lib/db/outbox-store";
-import { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
-import { AuthStore } from "@/lib/session/auth-store";
+import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import {
   GroupSenderKeyService,
   type ControlIngestOutcome,
@@ -36,40 +29,7 @@ import {
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 import { SyncService } from "@/lib/session/sync-service";
-import {
-  MemoryConversationStore,
-  MemoryCryptoKeyStore,
-  MemoryIdentityStore,
-  MemoryMessageStore,
-  MemoryReactionStore,
-  MemorySessionStore,
-} from "@/lib/test/memory-stores";
-
-/** Per-stack token storage (the app's AuthStore uses a process-global SecureStore). */
-class MemoryAuthStore extends AuthStore {
-  private auth: AuthResult | null = null;
-  override async getAccessToken() {
-    return this.auth?.accessToken ?? null;
-  }
-  override async getRefreshToken() {
-    return this.auth?.refreshToken ?? null;
-  }
-  override async getAccessTokenExpiresAt() {
-    return this.auth?.accessTokenExpiresAt ?? null;
-  }
-  override async getDeviceId() {
-    return this.auth?.deviceId ?? null;
-  }
-  override async getUserId() {
-    return this.auth?.userId ?? null;
-  }
-  override async setTokens(auth: AuthResult) {
-    this.auth = { ...auth };
-  }
-  override async clear() {
-    this.auth = null;
-  }
-}
+import { createPhoneStores, type PhoneStores } from "@/lib/test/memory-phone";
 
 /** SignalR is not used: tests pull explicitly. All setters are no-ops. */
 function signalrStub() {
@@ -89,19 +49,36 @@ function signalrStub() {
 
 export type ClientStack = Awaited<ReturnType<typeof createClientStack>>;
 
+export const E2E_PASSWORD = "password-123";
+
 let counter = 0;
-function uniqueUsername(label: string) {
+export function uniqueUsername(label: string) {
   counter += 1;
   return `e2e${label.replace(/[^a-z0-9]/gi, "").toLowerCase().slice(0, 8)}${Date.now().toString(36)}${counter}${Math.random().toString(36).slice(2, 6)}`.slice(0, 30);
 }
 
+export type ExistingSession = {
+  /** The phone's local stores (identity + keys already saved by the sign-in flow). */
+  stores: PhoneStores;
+  authStore: MemoryAuthStore;
+  auth: AuthResult;
+  username: string;
+};
+
 export async function createClientStack(
   label: string,
-  opts?: { linkFrom?: ClientStack },
+  opts?: {
+    linkFrom?: ClientStack;
+    /** API base URL (default: the shared server-e2e API). */
+    baseUrl?: string;
+    /** Build the stack on top of an already signed-in phone instead of registering. */
+    existing?: ExistingSession;
+  },
 ) {
   await ensureSignalInitialized();
-  const authStore = new MemoryAuthStore();
-  const apiClient = new ApiClient(authStore);
+  const stores = opts?.existing?.stores ?? createPhoneStores();
+  const authStore = opts?.existing?.authStore ?? new MemoryAuthStore();
+  const apiClient = new ApiClient(authStore, opts?.baseUrl);
   const authApi = new AuthApi(apiClient);
   const devicesApi = new DevicesApi(apiClient);
   const messagesApi = new MessagesApi(apiClient);
@@ -110,56 +87,55 @@ export async function createClientStack(
   const attachmentsApi = new AttachmentsApi(apiClient);
   const sessionResetApi = new SessionResetApi(apiClient);
 
-  const identityStore = new MemoryIdentityStore();
-  const cryptoKeyStore = new MemoryCryptoKeyStore();
-  const sessionStore = new MemorySessionStore();
+  const { identityStore, cryptoKeyStore, sessionStore } = stores;
   const engine = new LibSignalAdapter(identityStore, cryptoKeyStore, sessionStore);
-
-  const idPair = await engine.generateIdentityKeyPair();
-  const registrationId = await engine.generateRegistrationId();
-  const spk = await engine.generateSignedPreKey(idPair, 1);
-  const otks = await engine.generatePreKeys(1, 30);
-  const device: RegisterDevicePayload = {
-    deviceName: `${label}-device`,
-    registrationId,
-    identityKeyPublicBase64: bytesToBase64(idPair.publicKey),
-    signedPreKey: {
-      keyId: spk.keyId,
-      publicKeyBase64: bytesToBase64(spk.publicKey),
-      signatureBase64: bytesToBase64(spk.signature),
-    },
-    oneTimePreKeys: otks.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
-  };
 
   let auth: AuthResult;
   let username: string;
-  if (opts?.linkFrom) {
-    const link = await opts.linkFrom.devicesApi.createLinkToken();
-    auth = await authApi.redeemDeviceLink({ token: link.token, device });
-    username = opts.linkFrom.username;
+  if (opts?.existing) {
+    auth = opts.existing.auth;
+    username = opts.existing.username;
   } else {
-    username = uniqueUsername(label);
-    auth = await authApi.register({ username, password: "password-123", device });
+    const idPair = await engine.generateIdentityKeyPair();
+    const registrationId = await engine.generateRegistrationId();
+    const spk = await engine.generateSignedPreKey(idPair, 1);
+    const otks = await engine.generatePreKeys(1, 30);
+    const device: RegisterDevicePayload = {
+      deviceName: `${label}-device`,
+      registrationId,
+      identityKeyPublicBase64: bytesToBase64(idPair.publicKey),
+      signedPreKey: {
+        keyId: spk.keyId,
+        publicKeyBase64: bytesToBase64(spk.publicKey),
+        signatureBase64: bytesToBase64(spk.signature),
+      },
+      oneTimePreKeys: otks.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
+    };
+
+    if (opts?.linkFrom) {
+      const link = await opts.linkFrom.devicesApi.createLinkToken();
+      auth = await authApi.redeemDeviceLink({ token: link.token, device });
+      username = opts.linkFrom.username;
+    } else {
+      username = uniqueUsername(label);
+      auth = await authApi.register({ username, password: E2E_PASSWORD, device });
+    }
+    await authStore.setTokens(auth);
+    await cryptoKeyStore.saveIdentityPrivateKey(idPair.privateKey);
+    await cryptoKeyStore.saveSignedPreKey(spk);
+    await cryptoKeyStore.saveOneTimePreKeys(otks);
+    await identityStore.saveLocalIdentity({
+      userId: auth.userId,
+      deviceId: auth.deviceId,
+      username,
+      registrationId,
+      identityKeyPublic: idPair.publicKey,
+    });
   }
-  await authStore.setTokens(auth);
-  await cryptoKeyStore.saveIdentityPrivateKey(idPair.privateKey);
-  await cryptoKeyStore.saveSignedPreKey(spk);
-  await cryptoKeyStore.saveOneTimePreKeys(otks);
-  await identityStore.saveLocalIdentity({
-    userId: auth.userId,
-    deviceId: auth.deviceId,
-    username,
-    registrationId,
-    identityKeyPublic: idPair.publicKey,
-  });
 
   const preKeyManager = new PreKeyManager(engine, cryptoKeyStore, identityStore, devicesApi);
   const signalService = new SignalService(engine, identityStore, devicesApi, preKeyManager, sessionStore);
-  const groupStore = new MemoryGroupStore();
-  const senderKeyStore = new MemorySenderKeyStore();
-  const messageStore = new MemoryMessageStore();
-  const conversationStore = new MemoryConversationStore();
-  const quarantineStore = new MemoryEnvelopeQuarantineStore();
+  const { groupStore, senderKeyStore, messageStore, conversationStore, quarantineStore } = stores;
   const controlLog: { ctx: ControlPlaintextContext; outcome: ControlIngestOutcome }[] = [];
 
   const groupSenderKeyService = new GroupSenderKeyService({
@@ -206,14 +182,14 @@ export async function createClientStack(
     conversationStore,
     identityStore,
     authStore,
-    new MemoryReactionStore(),
+    stores.reactionStore,
     null,
     {
       quarantineStore,
-      attemptStore: new MemoryEnvelopeAttemptStore(),
+      attemptStore: stores.attemptStore,
       sessionResetApi,
       sessionStore,
-      outboxStore: new MemoryOutboxStore(),
+      outboxStore: stores.outboxStore,
       deviceDirectory: {
         listPeerDevices: async (userId) => usersApi.listDevices(userId),
         listOwnDevices: async () => devicesApi.listMyDevices(),
@@ -234,7 +210,7 @@ export async function createClientStack(
       groupSenderKeyService,
       groupSyncService,
       groupStore,
-      groupReceiptStore: new MemoryGroupReceiptStore(),
+      groupReceiptStore: stores.groupReceiptStore,
     },
   );
   // What SyncService.start() does for identity (start() itself is not used: no timers/SignalR).
@@ -246,7 +222,9 @@ export async function createClientStack(
     userId: auth.userId,
     deviceId: auth.deviceId,
     authStore,
+    authApi,
     apiClient,
+    stores,
     devicesApi,
     messagesApi,
     usersApi,

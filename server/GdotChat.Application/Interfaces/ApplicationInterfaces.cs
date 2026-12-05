@@ -13,6 +13,12 @@ public interface IAuthService
     Task<AuthResultDto> LoginNewDeviceAsync(LoginNewDeviceRequest request, CancellationToken ct = default);
     /// <summary>Preferred multi-device path: redeem short-lived token from an existing device.</summary>
     Task<AuthResultDto> RedeemDeviceLinkAsync(RedeemDeviceLinkRequest request, CancellationToken ct = default);
+    /// <summary>
+    /// Destructive logout of one device (SEC-04): revokes its whole refresh-token family,
+    /// deactivates the device (its keys are wiped on the phone, so it can never decrypt again),
+    /// drops its undelivered envelopes and closes its realtime connections.
+    /// </summary>
+    Task LogoutDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
 }
 
 public interface IUserService

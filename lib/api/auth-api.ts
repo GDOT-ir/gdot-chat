@@ -28,6 +28,14 @@ export class AuthApi {
     return this.client.post<AuthResult>("/auth/login", body);
   }
 
+  /**
+   * SEC-04: revoke this device server-side (refresh-token family, device, live SignalR connections).
+   * Idempotent from the user's point of view; 401 means the session was already dead.
+   */
+  logout(): Promise<void> {
+    return this.client.post<void>("/auth/logout");
+  }
+
   refresh(refreshToken: string): Promise<AuthResult> {
     return this.client.post<AuthResult>("/auth/refresh", { refreshToken });
   }

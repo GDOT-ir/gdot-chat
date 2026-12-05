@@ -1,34 +1,17 @@
 /**
- * vitest globalSetup for *.server-e2e.test.ts: boots a throwaway Postgres
- * (docker, random port) and the real GdotChat API (`dotnet run`, Testing env,
- * random JWT key, in-memory attachment storage). Nothing touches the dev DB.
+ * vitest globalSetup for *.server-e2e.test.ts: boots a throwaway Postgres (docker, random port)
+ * and the real GdotChat API (built dll, Testing env, random JWT key, in-memory attachment
+ * storage). Nothing touches the dev DB. Tests that need their own API instance (other
+ * environment / tight limits) spawn one with api-process.ts against the same Postgres.
  */
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import net from "node:net";
-import path from "node:path";
 import type { TestProject } from "vitest/node";
 
-const ROOT = path.resolve(__dirname, "../../..");
-const API_DIR = path.join(ROOT, "server/GdotChat.Api");
-const API_PROJECT = path.join(API_DIR, "GdotChat.Api.csproj");
-const API_DLL = path.join(API_DIR, "bin/Debug/net8.0/GdotChat.Api.dll");
+import { API_PROJECT, sleep, startApi, type ApiInstance } from "./api-process";
 
-let api: ChildProcess | null = null;
+let api: ApiInstance | null = null;
 let containerId: string | null = null;
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once("error", reject);
-    srv.listen(0, "127.0.0.1", () => {
-      const port = (srv.address() as net.AddressInfo).port;
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(what: string, fn: () => Promise<boolean> | boolean, timeoutMs: number) {
   const until = Date.now() + timeoutMs;
@@ -47,6 +30,7 @@ export default async function setup(project: TestProject) {
   const external = process.env.GDOT_SERVER_E2E_API_URL;
   if (external) {
     project.provide("apiUrl", external.replace(/\/$/, ""));
+    project.provide("pgConnectionString", process.env.GDOT_SERVER_E2E_PG ?? "");
     return async () => undefined;
   }
   // Clean up even if the run is interrupted.
@@ -85,65 +69,25 @@ export default async function setup(project: TestProject) {
     stdio: ["ignore", "ignore", "inherit"],
   });
 
-  const apiPort = await freePort();
-  const big = String(2_147_483_647);
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ASPNETCORE_ENVIRONMENT: "Testing",
-    DOTNET_ENVIRONMENT: "Testing",
-    ASPNETCORE_URLS: `http://127.0.0.1:${apiPort}`,
-    ConnectionStrings__Default: `Host=127.0.0.1;Port=${pgPort};Database=gdot_server_e2e;Username=gdot;Password=${pgPassword}`,
-    Jwt__SigningKey: randomBytes(32).toString("hex"),
-    RateLimits__AuthRegisterPermitLimit: big,
-    RateLimits__AuthLoginPermitLimit: big,
-    RateLimits__AuthRefreshPermitLimit: big,
-    RateLimits__MessagesSendPermitLimit: big,
-    RateLimits__UsersSearchPermitLimit: big,
-    RateLimits__GroupsCreatePermitLimit: big,
-    RateLimits__GroupsMutatePermitLimit: big,
-    RateLimits__GroupsSendPermitLimit: big,
-    RateLimits__PreKeyFetchCallerPermitLimit: big,
-    RateLimits__PreKeyFetchTargetPermitLimit: big,
-    RateLimits__SessionResetPermitLimit: big,
-    Attachments__CreatePermitLimit: big,
-    Attachments__ChunkPermitLimit: big,
-  };
-  // Run the built dll directly (not `dotnet run`) so killing it really stops the API.
-  api = spawn("dotnet", [API_DLL], {
-    cwd: API_DIR,
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let apiLog = "";
-  api.stdout?.on("data", (d) => (apiLog = (apiLog + d).slice(-20_000)));
-  api.stderr?.on("data", (d) => (apiLog = (apiLog + d).slice(-20_000)));
-
-  const apiUrl = `http://127.0.0.1:${apiPort}/v1`;
+  const connectionString = `Host=127.0.0.1;Port=${pgPort};Database=gdot_server_e2e;Username=gdot;Password=${pgPassword}`;
   try {
-    await waitFor(
-      "API",
-      async () => {
-        if (api?.exitCode != null) throw new Error("exited");
-        const res = await fetch(`${apiUrl}/groups`);
-        return res.status === 401;
-      },
-      120_000,
-    );
+    api = await startApi({
+      environment: "Testing",
+      connectionString,
+      env: { Jwt__SigningKey: randomBytes(32).toString("hex") },
+    });
   } catch (e) {
-    console.error("[server-e2e] API failed to start. Tail of log:\n" + apiLog);
+    console.error("[server-e2e] API failed to start.", e);
     await teardown();
     throw e;
   }
-  project.provide("apiUrl", apiUrl);
+  project.provide("apiUrl", api.apiUrl);
+  project.provide("pgConnectionString", connectionString);
   return teardown;
 }
 
 async function teardown() {
-  if (api && api.exitCode == null) {
-    api.kill("SIGTERM");
-    await sleep(500);
-    if (api.exitCode == null) api.kill("SIGKILL");
-  }
+  await api?.stop();
   api = null;
   if (containerId) {
     try {
@@ -158,5 +102,7 @@ async function teardown() {
 declare module "vitest" {
   export interface ProvidedContext {
     apiUrl: string;
+    /** Throwaway Postgres used by the shared API; tests may start more API instances on it. */
+    pgConnectionString: string;
   }
 }

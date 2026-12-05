@@ -5,16 +5,17 @@ public class JwtOptions
     public const string SectionName = "Jwt";
 
     /// <summary>
-    /// HMAC signing key. Must come from env / user-secrets / Testing config — not committed.
-    /// Minimum 32 characters outside Development-with-ephemeral-dev-key.
+    /// HMAC signing key (≥32 chars). From env Jwt__SigningKey / user-secrets — never committed.
+    /// When unset: Development on localhost uses a generated per-machine key file, Testing a random
+    /// in-process key, everything else refuses to start (see GdotChat.Api.Security.JwtSigningKeyResolver).
     /// </summary>
     public string SigningKey { get; set; } = "";
 
     /// <summary>
-    /// Development only: when true, Program.cs uses a fixed in-process ephemeral key
-    /// if SigningKey is unset. Never enable outside Development.
+    /// Development only: where the generated per-machine key lives. Default
+    /// &lt;LocalApplicationData&gt;/gdot-chat/dev-jwt-signing-key (outside the repo).
     /// </summary>
-    public bool UseEphemeralDevelopmentSigningKey { get; set; }
+    public string? DevelopmentKeyFile { get; set; }
 
     public string Issuer { get; set; } = "gdot-chat";
     public string Audience { get; set; } = "gdot-chat-mobile";

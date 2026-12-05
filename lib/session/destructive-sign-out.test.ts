@@ -1,0 +1,349 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import * as SecureStore from "expo-secure-store";
+import {
+  __resetBiometricStub,
+  __setBiometricStub,
+  SecurityLevel,
+} from "expo-local-authentication";
+
+import type { AuthApi } from "@/lib/api/auth-api";
+import { loginUser } from "@/lib/auth/registration";
+import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { KekManager } from "@/lib/db/kek-manager";
+import { createNativeVaultFileAccess } from "@/lib/media/chunk-file.web";
+import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
+import { AuthStore } from "@/lib/session/auth-store";
+import {
+  DESTRUCTIVE_SIGN_OUT_STEPS,
+  destructiveSignOut,
+  type DestructiveSignOutDeps,
+} from "@/lib/session/destructive-sign-out";
+import {
+  MemoryPendingRevokeStore,
+  PENDING_REVOKE_KEY,
+  SecureStorePendingRevokeStore,
+} from "@/lib/session/pending-revoke-store";
+import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { resetZustandStores, type ResettableStore } from "@/lib/session/reset-zustand-stores";
+import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
+
+/** Stand-ins for the app's zustand stores (the real list is covered by the jest UI suite). */
+const persisted = new Map<string, string>();
+const usePrefs = create<{ toggles: Record<string, boolean> }>()(
+  persist(() => ({ toggles: {} as Record<string, boolean> }), {
+    name: "test_prefs_v1",
+    storage: createJSONStorage(() => ({
+      getItem: (k: string) => persisted.get(k) ?? null,
+      setItem: (k: string, v: string) => void persisted.set(k, v),
+      removeItem: (k: string) => void persisted.delete(k),
+    })),
+  }),
+);
+const useChats = create<{ chats: string[] }>()(() => ({ chats: [] }));
+const ALL_STORES = { usePrefs, useChats } as unknown as Record<string, ResettableStore>;
+const resetAllStores = () => resetZustandStores(Object.values(ALL_STORES));
+
+type StubbedSecureStore = typeof SecureStore & {
+  __resetSecureStoreStub(): void;
+  __keys(): string[];
+  __setCanUseBiometricAuthentication(v: boolean): void;
+};
+const stub = SecureStore as StubbedSecureStore;
+
+const id = () => crypto.randomUUID();
+
+function authResult(userId = id(), deviceId = id()) {
+  return {
+    accessToken: `a.${id()}`,
+    refreshToken: `r.${id()}`,
+    accessTokenExpiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    userId,
+    deviceId,
+  };
+}
+
+/** Fake deps that record the order of every step. */
+function recordingDeps(overrides: Partial<DestructiveSignOutDeps> = {}) {
+  const calls: string[] = [];
+  const pendingRevokes = new MemoryPendingRevokeStore();
+  const refresh = `r.${id()}`;
+  const deps: DestructiveSignOutDeps = {
+    authApi: { logout: async () => void calls.push("logout") },
+    authStore: {
+      getRefreshToken: async () => refresh,
+      clear: async () => void calls.push("clear-secure-store"),
+    },
+    pendingRevokes,
+    stopSync: async () => void calls.push("stop-sync"),
+    db: { deleteDatabase: async () => void calls.push("delete-database") },
+    kekManager: { wipeKek: async () => void calls.push("wipe-kek") },
+    wipeMedia: async () => void calls.push("wipe-media"),
+    resetStores: async () => void calls.push("reset-stores"),
+    resetMemory: () => void calls.push("reset-memory"),
+    lockApp: () => void calls.push("lock"),
+    ...overrides,
+  };
+  return { deps, calls, pendingRevokes, refresh };
+}
+
+describe("destructiveSignOut — orchestration", () => {
+  it("online: revokes on the server first, then wipes everything in order", async () => {
+    const { deps, calls, pendingRevokes } = recordingDeps();
+    const result = await destructiveSignOut(deps);
+    expect(result).toEqual({ server: "revoked", failures: [] });
+    expect(calls).toEqual(["logout", ...DESTRUCTIVE_SIGN_OUT_STEPS]);
+    expect(await pendingRevokes.list()).toEqual([]);
+  });
+
+  it("offline: queues the refresh token for a later revoke and still wipes everything", async () => {
+    const { deps, calls, pendingRevokes, refresh } = recordingDeps({
+      authApi: { logout: async () => Promise.reject(new TypeError("Network request failed")) },
+    });
+    const result = await destructiveSignOut(deps);
+    expect(result.server).toBe("queued");
+    expect(result.failures).toEqual([]);
+    expect(await pendingRevokes.list()).toEqual([refresh]);
+    expect(calls).toEqual([...DESTRUCTIVE_SIGN_OUT_STEPS]);
+  });
+
+  it("a hanging server does not block the wipe (timeout → queued)", async () => {
+    const { deps, calls, pendingRevokes, refresh } = recordingDeps({
+      authApi: { logout: () => new Promise<void>(() => undefined) },
+      logoutTimeoutMs: 20,
+    });
+    const result = await destructiveSignOut(deps);
+    expect(result.server).toBe("queued");
+    expect(await pendingRevokes.list()).toEqual([refresh]);
+    expect(calls).toEqual([...DESTRUCTIVE_SIGN_OUT_STEPS]);
+  });
+
+  it("no session (no / offline refresh token): skips the server, still wipes", async () => {
+    for (const token of [null, "offline.abc"]) {
+      let logoutCalled = false;
+      const { deps, calls } = recordingDeps({
+        authApi: { logout: async () => void (logoutCalled = true) },
+        authStore: { getRefreshToken: async () => token, clear: async () => undefined },
+      });
+      const result = await destructiveSignOut(deps);
+      expect(result.server).toBe("no-session");
+      expect(logoutCalled).toBe(false);
+      expect(calls).toContain("delete-database");
+    }
+  });
+
+  it("a failing step is reported and never stops the remaining steps", async () => {
+    const { deps, calls } = recordingDeps({
+      db: { deleteDatabase: async () => Promise.reject(new Error("database is locked")) },
+      wipeMedia: async () => Promise.reject(new Error("EBUSY")),
+    });
+    const result = await destructiveSignOut(deps);
+    expect(result.failures).toEqual([
+      { step: "delete-database", error: "database is locked" },
+      { step: "wipe-media", error: "EBUSY" },
+    ]);
+    for (const s of ["wipe-kek", "clear-secure-store", "reset-stores", "reset-memory", "lock"]) {
+      expect(calls).toContain(s);
+    }
+  });
+});
+
+describe("destructiveSignOut — nothing remains on the phone", () => {
+  beforeEach(() => {
+    stub.__resetSecureStoreStub();
+    __resetBiometricStub();
+    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
+    stub.__setCanUseBiometricAuthentication(false);
+  });
+
+  /** A phone with account A signed in: KEK, DB with data, media files, tokens, store state. */
+  async function phoneWithAccountA() {
+    const pin = `pin-${id().slice(0, 8)}!!`;
+    const kek = new KekManager();
+    await kek.createKekWithPin(pin);
+    const phone = createMemoryPhone();
+    await phone.db.open(await kek.getPassphraseForDb({ pin }));
+
+    const a = authResult();
+    const authStore = new AuthStore();
+    await authStore.setTokens(a);
+    await phone.stores.identityStore.saveLocalIdentity({
+      userId: a.userId,
+      deviceId: a.deviceId,
+      username: "alice",
+      registrationId: 11,
+      identityKeyPublic: new Uint8Array(32).fill(1),
+    });
+    await phone.stores.cryptoKeyStore.saveIdentityPrivateKey(new Uint8Array(32).fill(2));
+    await phone.stores.messageStore.insert({
+      id: id(),
+      conversationId: "conv-a",
+      direction: "incoming",
+      plaintext: "secret from A's chat",
+      createdAt: Date.now(),
+    } as never);
+    await phone.stores.conversationStore.upsert({ id: "conv-a" } as never);
+
+    const native = { cleared: 0 };
+    const files = createNativeVaultFileAccess();
+    const vault = new MediaPlaybackVault({
+      files,
+      native: {
+        registerSession: () => undefined,
+        unregisterSession: () => undefined,
+        clearAll: () => void native.cleared++,
+      },
+    });
+    await files.writeFileBytes(files.durableUri("att-1"), new Uint8Array([1, 2, 3]));
+    await files.writeFileBytes(files.durableUri("att-2", "jpg"), new Uint8Array([4]));
+    await files.writeFileBytes(files.tmpUri("att-1", "mp4"), new Uint8Array([5]));
+
+    usePrefs.setState({ toggles: { notifications: false } });
+    useChats.setState({ chats: ["conv-a"] });
+    expect(persisted.get("test_prefs_v1")).toContain("notifications");
+
+    return { pin, kek, phone, authStore, a, vault, files, native };
+  }
+
+  function depsFor(p: Awaited<ReturnType<typeof phoneWithAccountA>>, logout: () => Promise<void>) {
+    return {
+      authApi: { logout },
+      authStore: p.authStore,
+      pendingRevokes: new SecureStorePendingRevokeStore(),
+      stopSync: async () => undefined,
+      db: p.phone.db,
+      kekManager: p.kek,
+      wipeMedia: () => p.vault.wipeAll(),
+      resetStores: resetAllStores,
+      resetMemory: () => p.kek.clearCachedPassphrase(),
+    } satisfies DestructiveSignOutDeps;
+  }
+
+  async function expectWiped(p: Awaited<ReturnType<typeof phoneWithAccountA>>) {
+    // DB file gone and every store empty.
+    expect(p.phone.db.fileExists).toBe(false);
+    expect(p.phone.db.isOpen()).toBe(false);
+    expect(p.phone.db.isEmpty()).toBe(true);
+    expect(await p.phone.stores.identityStore.getLocalIdentity()).toBeNull();
+    // KEK gone.
+    expect(await p.kek.hasKek()).toBe(false);
+    expect(await p.kek.getLockMode()).toBe("none");
+    expect(p.kek.hasCachedPassphrase()).toBe(false);
+    // Media gone (durable .genc + plain + tmp) and native keys cleared.
+    expect(await p.files.listDurableFiles()).toEqual([]);
+    expect(await p.files.listTmpFiles()).toEqual([]);
+    expect(p.native.cleared).toBeGreaterThan(0);
+    // Tokens + identity gone.
+    expect(await p.authStore.getAccessToken()).toBeNull();
+    expect(await p.authStore.getRefreshToken()).toBeNull();
+    expect(await p.authStore.getUserId()).toBeNull();
+    expect(await p.authStore.getDeviceId()).toBeNull();
+    // Every zustand store back to its initial state, persisted copies deleted.
+    expect(persisted.size).toBe(0);
+    for (const store of Object.values(ALL_STORES)) {
+      expect((store as unknown as { getState(): unknown }).getState()).toEqual(
+        (store as unknown as { getInitialState(): unknown }).getInitialState(),
+      );
+    }
+  }
+
+  it("online logout leaves no SecureStore key at all", async () => {
+    const p = await phoneWithAccountA();
+    const result = await destructiveSignOut(depsFor(p, async () => undefined));
+    expect(result).toEqual({ server: "revoked", failures: [] });
+    await expectWiped(p);
+    expect(stub.__keys()).toEqual([]);
+  });
+
+  it("offline logout leaves only the queued revoke token", async () => {
+    const p = await phoneWithAccountA();
+    const result = await destructiveSignOut(depsFor(p, async () => Promise.reject(new Error("offline"))));
+    expect(result.server).toBe("queued");
+    expect(result.failures).toEqual([]);
+    await expectWiped(p);
+    expect(stub.__keys()).toEqual([PENDING_REVOKE_KEY]);
+    expect(await new SecureStorePendingRevokeStore().list()).toEqual([p.a.refreshToken]);
+  });
+
+  it("the next account on the same phone starts completely clean", async () => {
+    const p = await phoneWithAccountA();
+    await destructiveSignOut(depsFor(p, async () => undefined));
+
+    const b = authResult();
+    let existingDeviceLogin = false;
+    const authApi = {
+      login: async () => {
+        existingDeviceLogin = true;
+        throw new Error("must not reuse A's device");
+      },
+      loginNewDevice: async () => b,
+    } as unknown as AuthApi;
+    const newPin = `pin-${id().slice(0, 8)}!!`;
+
+    await loginUser({
+      username: "bob",
+      password: "password-123",
+      authApi,
+      crypto: fakeCrypto(),
+      authStore: p.authStore,
+      kekManager: p.kek,
+      db: p.phone.db,
+      identityStore: p.phone.stores.identityStore,
+      cryptoKeyStore: p.phone.stores.cryptoKeyStore,
+      appPin: newPin,
+    });
+
+    expect(existingDeviceLogin).toBe(false);
+    expect(p.phone.db.isOpen()).toBe(true);
+    const local = await p.phone.stores.identityStore.getLocalIdentity();
+    expect(local).toMatchObject({ userId: b.userId, deviceId: b.deviceId, username: "bob" });
+    expect(await p.authStore.getUserId()).toBe(b.userId);
+    expect(p.phone.stores.messageStore.messages.size).toBe(0);
+    expect(p.phone.stores.conversationStore.conversations.size).toBe(0);
+    expect(await p.files.listDurableFiles()).toEqual([]);
+  });
+
+  it("without the wipe, B cannot be signed into A's leftover data (account-switch guard)", async () => {
+    const p = await phoneWithAccountA();
+    const authApi = {
+      login: async () => authResult(),
+      loginNewDevice: async () => authResult(),
+    } as unknown as AuthApi;
+    await expect(
+      loginUser({
+        username: "bob",
+        password: "password-123",
+        authApi,
+        crypto: fakeCrypto(),
+        authStore: p.authStore,
+        kekManager: p.kek,
+        db: p.phone.db,
+        identityStore: p.phone.stores.identityStore,
+        cryptoKeyStore: p.phone.stores.cryptoKeyStore,
+        appPin: p.pin,
+      }),
+    ).rejects.toThrow(/another account/);
+    expect((await p.phone.stores.identityStore.getLocalIdentity())?.username).toBe("alice");
+  });
+});
+
+function fakeCrypto(): LibSignalAdapter {
+  const key = (n: number) => new Uint8Array(32).fill(n);
+  return {
+    generateIdentityKeyPair: async () => ({ publicKey: key(7), privateKey: key(8) }),
+    generateRegistrationId: async () => 99,
+    generateSignedPreKey: async () => ({
+      keyId: 1,
+      publicKey: key(3),
+      privateKey: key(4),
+      signature: new Uint8Array(64).fill(5),
+    }),
+    generatePreKeys: async (start: number, count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        keyId: start + i,
+        publicKey: key(6),
+        privateKey: key(6),
+      })),
+  } as unknown as LibSignalAdapter;
+}
