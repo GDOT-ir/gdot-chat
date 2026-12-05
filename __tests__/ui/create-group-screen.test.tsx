@@ -25,6 +25,8 @@ describe("CreateGroupScreen", () => {
     const search = jest.fn(async () => [{ id: userId, username }]);
     const upsertGroup = jest.fn(async () => undefined);
     const upsertMember = jest.fn(async () => undefined);
+    const syncGroup = jest.fn(async () => ({ groupId, status: "synced" }));
+    const sendGroupControl = jest.fn(async () => undefined);
 
     const services = mockAppServices({
       usersApi: { search } as never,
@@ -40,7 +42,9 @@ describe("CreateGroupScreen", () => {
       groupSenderKeyService: {
         setLocalIdentity: jest.fn(),
         rotateOwnSenderKey: jest.fn(async () => undefined),
+        sendGroupControl,
       } as never,
+      groupSyncService: { syncGroup } as never,
     });
 
     const user = userEvent.setup();
@@ -65,7 +69,11 @@ describe("CreateGroupScreen", () => {
     await waitFor(() => {
       expect(create).toHaveBeenCalled();
     });
-    expect(upsertGroup).toHaveBeenCalled();
+    // Membership comes from the server via GroupSyncService (BUG-01),
+    // not from the screen hand-seeding local rows.
+    expect(syncGroup).toHaveBeenCalledWith(groupId, expect.objectContaining({ id: groupId }));
+    expect(upsertGroup).not.toHaveBeenCalled();
+    expect(upsertMember).not.toHaveBeenCalled();
     expect(expoRouter.router.replace).toHaveBeenCalledWith(
       expect.objectContaining({
         pathname: "/GroupRoom",

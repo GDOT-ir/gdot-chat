@@ -15,14 +15,14 @@ describe("sender-keys E2E rotation", () => {
     const user = crypto.randomUUID();
     const device = crypto.randomUUID();
 
-    const key1 = createSendingSenderKeyState();
+    const key1 = await createSendingSenderKeyState();
     const recv1 = stateFromDistribution(toDistribution(groupId, user, device, key1));
     const { wire: w1 } = await encryptSenderKey(key1, textToBytes("before"));
     expect(bytesToText((await decryptSenderKey(recv1, w1)).plaintext)).toBe(
       "before",
     );
 
-    const key2 = createSendingSenderKeyState(); // rotation
+    const key2 = await createSendingSenderKeyState(); // rotation
     const recv2 = stateFromDistribution(toDistribution(groupId, user, device, key2));
     const { wire: w2 } = await encryptSenderKey(key2, textToBytes("after"));
     expect(bytesToText((await decryptSenderKey(recv2, w2)).plaintext)).toBe(

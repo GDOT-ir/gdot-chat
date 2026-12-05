@@ -8,6 +8,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["lib/**/*.test.ts", "components/**/*.test.ts", "hooks/**/*.test.ts"],
+    // Needs docker + dotnet; run via `npm run test:server-e2e`.
+    exclude: ["**/node_modules/**", "**/*.server-e2e.test.ts"],
     setupFiles: ["lib/test/setup.ts"],
   },
   resolve: {

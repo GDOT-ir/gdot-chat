@@ -1,7 +1,7 @@
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import type { SessionResetApi } from "@/lib/api/session-reset-api";
-import { base64ToBytes } from "@/lib/crypto/encoding";
+import { base64ToBytes, bytesToText, textToBytes } from "@/lib/crypto/encoding";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import type { IConversationStore } from "@/lib/db/conversation-store";
@@ -25,6 +25,7 @@ import {
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { useMediaStore } from "@/stores/media-store";
+import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-service";
 
 import {
   classifyDecryptError,
@@ -97,8 +98,15 @@ export type InboundProcessorDeps = {
     senderDeviceId: string;
     ciphertextBase64: string;
   }) => Promise<{ text: string } | "missing_key" | "failed">;
-  /** Ingest sender_key_distribution plaintext from a 1:1 Signal session. */
-  ingestSenderKeyDistribution?: (plaintext: string) => Promise<boolean>;
+  /**
+   * Ingest sender-key control plaintext (distribution / request).
+   * `ctx` is the AUTHENTICATED sender (Signal session address or server-attested
+   * group envelope sender) and the channel it arrived on. SEC-01 / SEC-06.
+   */
+  ingestSenderKeyDistribution?: (
+    plaintext: string,
+    ctx: ControlPlaintextContext,
+  ) => Promise<boolean>;
   groupStore?: IGroupStore | null;
   groupReceiptStore?: IGroupReceiptStore | null;
   applyGroupControl?: (args: {
@@ -111,6 +119,14 @@ export type InboundProcessorDeps = {
   }) => Promise<void>;
   localUserId?: () => string | null | Promise<string | null>;
 };
+
+/**
+ * Quarantine `messageType` for a message-request row whose `ciphertext` column
+ * already holds the UTF-8 plaintext (the Signal session advanced when we
+ * decrypted it to look for group control traffic, so it can't be re-decrypted).
+ * The row lives in SQLCipher like every other quarantined payload.
+ */
+export const PREDECRYPTED_QUARANTINE_MESSAGE_TYPE = 0;
 
 export class InboundEnvelopeProcessor {
   private readonly clock: Clock;
@@ -243,6 +259,12 @@ export class InboundEnvelopeProcessor {
       env.senderUserId || undefined,
     );
     if (!conversation) {
+      if (await this.isGroupPeer(env.senderUserId)) {
+        // BUG-01: group members (and our own linked devices) exchange sender-key
+        // control traffic and group receipts 1:1 without being contacts.
+        await this.processGroupPeerDirectEnvelope(env);
+        return;
+      }
       await this.quarantineMessageRequest(env);
       await this.deps.messagesApi.ack(env.id);
       return;
@@ -406,6 +428,30 @@ export class InboundEnvelopeProcessor {
     row: QuarantinedEnvelope,
     conversation: Conversation,
   ): Promise<void> {
+    if (
+      row.messageType === PREDECRYPTED_QUARANTINE_MESSAGE_TYPE &&
+      row.ciphertext.length > 0
+    ) {
+      await this.dispatchPlaintext(
+        {
+          id: row.serverEnvelopeId,
+          senderDeviceId: row.senderDeviceId,
+          senderUserId: row.senderUserId ?? conversation.peerUserId,
+          messageType: 2,
+          ciphertextBase64: "",
+          createdAt: new Date(row.createdAt).toISOString(),
+        },
+        conversation,
+        bytesToText(row.ciphertext),
+        { skipAck: true },
+      );
+      await this.deps.quarantineStore.updateStatus(
+        row.id,
+        "processed",
+        this.clock(),
+      );
+      return;
+    }
     if (row.ciphertext.length === 0) {
       await this.deps.quarantineStore.updateStatus(
         row.id,
@@ -481,14 +527,152 @@ export class InboundEnvelopeProcessor {
     }
   }
 
+  /** True if the sender shares an active local group with us (or is us). */
+  private async isGroupPeer(senderUserId: string | undefined): Promise<boolean> {
+    if (
+      !senderUserId ||
+      !this.deps.groupStore ||
+      !this.deps.ingestSenderKeyDistribution ||
+      typeof this.deps.groupStore.listActiveGroupIdsForMember !== "function"
+    ) {
+      return false;
+    }
+    const theirs = await this.deps.groupStore.listActiveGroupIdsForMember(senderUserId);
+    if (theirs.length === 0) return false;
+    const localId = (await this.deps.localUserId?.()) ?? null;
+    if (!localId) return false;
+    if (localId === senderUserId) return true;
+    const mine = new Set(
+      await this.deps.groupStore.listActiveGroupIdsForMember(localId),
+    );
+    return theirs.some((g) => mine.has(g));
+  }
+
+  /**
+   * 1:1 envelope from a group co-member with no conversation: decrypt, consume
+   * sender-key control and group receipts; anything else becomes a normal
+   * message request (stored pre-decrypted, never auto-accepted).
+   */
+  private async processGroupPeerDirectEnvelope(env: MessageEnvelopeDto): Promise<void> {
+    const conversation: Conversation = {
+      id: `group-peer:${env.senderUserId}`,
+      peerUserId: env.senderUserId,
+      peerUsername: env.senderUserId.slice(0, 8),
+      peerDeviceId: env.senderDeviceId,
+      lastMessagePreview: "",
+      lastMessageAt: 0,
+      unreadCount: 0,
+    };
+    let ciphertext: Uint8Array;
+    try {
+      ciphertext = base64ToBytes(env.ciphertextBase64);
+    } catch {
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    if (env.messageType !== 2 && env.messageType !== 3) {
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    let plaintext: string;
+    try {
+      plaintext = await this.deps.signalService.decryptIncoming(
+        env.senderUserId,
+        env.senderDeviceId,
+        env.messageType,
+        ciphertext,
+      );
+    } catch (e) {
+      if (isQuietDbCancel(e)) return;
+      const trust = await this.deps.signalService.getIdentityTrust(env.senderUserId);
+      const kind = classifyDecryptError(e, { keyChanged: trust.keyChanged });
+      const errorName = e instanceof Error ? e.name : "Error";
+      if (kind === "transient") {
+        const attempt = await this.deps.attemptStore.recordAttempt(
+          env.id,
+          kind,
+          errorName,
+          this.clock(),
+        );
+        if (!this.deps.attemptStore.isExhausted(attempt, this.clock())) return;
+      }
+      this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName });
+      if (shouldRequestSessionReset(e)) {
+        await this.maybeSendSessionReset(env.senderDeviceId, this.clock());
+      }
+      await this.deps.attemptStore.clear(env.id);
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    await this.deps.attemptStore.clear(env.id);
+
+    const ctx: ControlPlaintextContext = {
+      senderUserId: env.senderUserId,
+      senderDeviceId: env.senderDeviceId,
+      channel: "direct",
+    };
+    if (await this.deps.ingestSenderKeyDistribution!(plaintext, ctx)) {
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    const parsed = parseSignalPlaintext(plaintext);
+    if (parsed.kind === "receipt" && parsed.payload.groupId) {
+      const members = await this.deps.groupStore?.listMembers(parsed.payload.groupId, true);
+      if (members?.some((m) => m.userId === env.senderUserId)) {
+        await this.applyIncomingReceipt(
+          conversation,
+          parsed.payload,
+          env.senderUserId,
+          env.senderDeviceId,
+        );
+      }
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    // Ordinary 1:1 content from a non-contact → message request (consent still required).
+    const now = this.clock();
+    let username: string | undefined;
+    if (this.deps.resolveUsername) {
+      username = (await this.deps.resolveUsername(env.senderUserId)) ?? undefined;
+    }
+    await this.deps.quarantineStore.upsertPending({
+      serverEnvelopeId: env.id,
+      senderDeviceId: env.senderDeviceId,
+      senderUserId: env.senderUserId,
+      senderUsername: username,
+      kind: "message_request",
+      messageType: PREDECRYPTED_QUARANTINE_MESSAGE_TYPE,
+      ciphertext: textToBytes(plaintext),
+      errorClass: "message_request",
+      errorName: "unknown_sender",
+      createdAt: now,
+      expiresAt: now + MESSAGE_REQUEST_TTL_MS,
+    });
+    this.deps.logFailure?.({
+      envelopeId: env.id,
+      errorClass: "message_request",
+      errorName: "unknown_sender",
+    });
+    await this.deps.messagesApi.ack(env.id);
+  }
+
   private async dispatchPlaintext(
     env: MessageEnvelopeDto,
     conversation: Conversation,
     plaintext: string,
-    opts?: { skipAck?: boolean },
+    opts?: { skipAck?: boolean; channel?: ControlPlaintextContext["channel"] },
   ): Promise<void> {
     if (this.deps.ingestSenderKeyDistribution) {
-      const ingested = await this.deps.ingestSenderKeyDistribution(plaintext);
+      const channel = opts?.channel ?? "direct";
+      // Authenticated sender: the Signal session address we decrypted with
+      // (direct), or the server-attested envelope sender (group fan-out).
+      const ctx: ControlPlaintextContext = {
+        senderUserId:
+          channel === "direct" ? conversation.peerUserId : env.senderUserId,
+        senderDeviceId: env.senderDeviceId,
+        channel,
+      };
+      const ingested = await this.deps.ingestSenderKeyDistribution(plaintext, ctx);
       if (ingested) {
         if (!opts?.skipAck) {
           await this.deps.messagesApi.ack(env.id);
@@ -797,7 +981,7 @@ export class InboundEnvelopeProcessor {
       lastMessageAt: this.clock(),
       unreadCount: 0,
     };
-    await this.dispatchPlaintext(env, conversation, result.text);
+    await this.dispatchPlaintext(env, conversation, result.text, { channel: "group" });
   }
 
   private async findConversationForSender(

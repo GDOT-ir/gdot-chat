@@ -1,16 +1,19 @@
 import type { GroupsApi } from "@/lib/api/groups-api";
 import {
+  advanceChainKey,
+  bytesEqual,
   createSendingSenderKeyState,
   decryptSenderKey,
   encryptSenderKey,
-  parseDistribution,
-  parseSenderKeyCiphertext,
+  parseDistributionMessage,
+  parseSenderKeyCiphertextMessage,
   serializeDistribution,
   serializeSenderKeyCiphertext,
   stateFromDistribution,
   toDistribution,
   SenderKeyError,
   SENDER_KEY_MESSAGE_TYPE,
+  type SenderKeyDistribution,
   type SenderKeyState,
 } from "@/lib/crypto/sender-keys";
 import {
@@ -20,7 +23,7 @@ import {
   textToBytes,
 } from "@/lib/crypto/encoding";
 import type { IGroupStore } from "@/lib/db/group-store";
-import type { ISenderKeyStore } from "@/lib/db/sender-key-store";
+import type { ISenderKeyStore, StoredSenderKey } from "@/lib/db/sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { LocalMessage } from "@/lib/db/types";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -47,6 +50,51 @@ export type ListMemberDevicesFn = (
   userId: string,
 ) => Promise<{ deviceId: string }[]>;
 
+/**
+ * Who authenticated a control plaintext, and over which channel.
+ * `direct` = pairwise Signal session (the only channel allowed to carry
+ * sender-key distributions / requests); `group` = Sender Keys fan-out.
+ */
+export type ControlChannel = "direct" | "group";
+
+export type ControlPlaintextContext = {
+  senderUserId: string;
+  senderDeviceId: string;
+  channel: ControlChannel;
+};
+
+export type ControlIngestOutcome =
+  | { consumed: false }
+  | {
+      consumed: true;
+      kind: "distribution";
+      accepted: boolean;
+      reason?: SenderKeyRejectReason;
+    }
+  | {
+      consumed: true;
+      kind: "request";
+      replied: boolean;
+      reason?: SenderKeyRejectReason;
+    };
+
+export type SenderKeyRejectReason =
+  | "no_context"
+  | "unsupported_version"
+  | "wrong_channel"
+  | "sender_mismatch"
+  | "sender_not_member"
+  | "self_not_member"
+  | "own_key"
+  | "conflicting_key"
+  | "rate_limited";
+
+export type SecurityEventLogFn = (event: {
+  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext";
+  groupId?: string;
+  reason: string;
+}) => void;
+
 export type GroupSenderKeyServiceDeps = {
   store: ISenderKeyStore;
   groupStore: IGroupStore;
@@ -58,7 +106,21 @@ export type GroupSenderKeyServiceDeps = {
   clock?: Clock;
   messageStore?: IMessageStore;
   resolveUsername?: (userId: string) => Promise<string | null>;
+  /**
+   * Re-sync one group's membership from the server (GroupSyncService).
+   * Used when a control message names a sender we don't (yet) know as a member,
+   * e.g. a distribution that arrives before our own sync ran.
+   */
+  refreshMembership?: (groupId: string) => Promise<void>;
+  logSecurityEvent?: SecurityEventLogFn;
 };
+
+/** Min gap between replies to the same (group, requester device). SEC-06. */
+export const SK_REQUEST_REPLY_MIN_INTERVAL_MS = 30_000;
+/** Min gap between on-demand membership refreshes for one group. */
+export const MEMBERSHIP_REFRESH_MIN_INTERVAL_MS = 30_000;
+/** Max chain steps we will walk to prove two distributions are the same key. */
+const MAX_DISTRIBUTION_CHAIN_GAP = 2000;
 
 /**
  * Owns sender-key create/rotate/distribute + group encrypt/decrypt.
@@ -67,6 +129,8 @@ export type GroupSenderKeyServiceDeps = {
 export class GroupSenderKeyService {
   private readonly clock: Clock;
   private deps: GroupSenderKeyServiceDeps;
+  private readonly lastReplyAt = new Map<string, number>();
+  private readonly lastRefreshAt = new Map<string, number>();
 
   constructor(deps: GroupSenderKeyServiceDeps) {
     this.deps = deps;
@@ -78,21 +142,41 @@ export class GroupSenderKeyService {
     this.deps = { ...this.deps, localUserId: userId, localDeviceId: deviceId };
   }
 
+  /** Local user id once identity is set (null before login / start). */
+  getLocalUserId(): string | null {
+    return this.deps.localUserId && this.deps.localDeviceId ? this.deps.localUserId : null;
+  }
+
+  /** Late-bind the membership refresher (GroupSyncService depends on this service). */
+  setMembershipRefresher(fn: ((groupId: string) => Promise<void>) | null): void {
+    this.deps = { ...this.deps, refreshMembership: fn ?? undefined };
+  }
+
   async ensureOwnSendingKey(groupId: string): Promise<SenderKeyState> {
     const existing = await this.deps.store.getOwn(
       groupId,
       this.deps.localUserId,
       this.deps.localDeviceId,
     );
-    if (existing) {
+    if (existing && existing.signingPrivateKey) {
       return {
         keyId: existing.keyId,
         iteration: existing.iteration,
         chainKey: existing.chainKey,
-        macKey: existing.macKey,
+        signingPublicKey: existing.signingPublicKey,
+        signingPrivateKey: existing.signingPrivateKey,
       };
     }
     return this.rotateOwnSenderKey(groupId);
+  }
+
+  async hasOwnSendingKey(groupId: string): Promise<boolean> {
+    const existing = await this.deps.store.getOwn(
+      groupId,
+      this.deps.localUserId,
+      this.deps.localDeviceId,
+    );
+    return !!existing?.signingPrivateKey;
   }
 
   /** Rotate own key (on member remove/leave) and redistribute to current members. */
@@ -102,8 +186,13 @@ export class GroupSenderKeyService {
       this.deps.localUserId,
       this.deps.localDeviceId,
     );
-    const state = createSendingSenderKeyState();
-    const now = this.clock();
+    const state = await createSendingSenderKeyState();
+    await this.persistOwn(groupId, state);
+    await this.distributeOwnKey(groupId, state);
+    return state;
+  }
+
+  private async persistOwn(groupId: string, state: SenderKeyState): Promise<void> {
     await this.deps.store.upsert({
       groupId,
       senderUserId: this.deps.localUserId,
@@ -111,18 +200,22 @@ export class GroupSenderKeyService {
       keyId: state.keyId,
       iteration: state.iteration,
       chainKey: state.chainKey,
-      macKey: state.macKey,
+      signingPublicKey: state.signingPublicKey,
+      signingPrivateKey: state.signingPrivateKey,
       isOwn: true,
-      updatedAt: now,
+      updatedAt: this.clock(),
     });
-    await this.distributeOwnKey(groupId, state);
-    return state;
   }
 
   async distributeOwnKey(
     groupId: string,
     state?: SenderKeyState,
   ): Promise<void> {
+    if (!state && !(await this.hasOwnSendingKey(groupId))) {
+      // Creating the key already distributes it — don't send every member a duplicate.
+      await this.rotateOwnSenderKey(groupId);
+      return;
+    }
     const own = state ?? (await this.ensureOwnSendingKey(groupId));
     const dist = serializeDistribution(
       toDistribution(
@@ -148,6 +241,14 @@ export class GroupSenderKeyService {
           plaintext: dist,
         });
       }
+    }
+  }
+
+  /** Share current own key with every device of one (newly added) member. */
+  async shareOwnKeyWithUser(groupId: string, userId: string): Promise<void> {
+    const devices = await this.deps.listMemberDevices(userId);
+    for (const d of devices) {
+      await this.shareOwnKeyWithDevice(groupId, userId, d.deviceId);
     }
   }
 
@@ -197,29 +298,145 @@ export class GroupSenderKeyService {
   }
 
   /**
-   * Handle control plaintext from a 1:1 Signal session.
-   * Returns true if consumed (SKD or SK request).
+   * Handle a decrypted control plaintext (SKD or SK request).
+   * Returns true if consumed — consumed messages are never shown as chat text,
+   * even when rejected.
    */
-  async ingestControlPlaintext(plaintext: string): Promise<boolean> {
-    if (await this.ingestDistribution(plaintext)) return true;
-    const req = parseSenderKeyRequest(plaintext);
-    if (!req) return false;
-    // Only respond if we are still an active member.
-    const members = await this.deps.groupStore.listMembers(req.groupId, true);
-    if (!members.some((m) => m.userId === this.deps.localUserId)) {
-      return true; // consumed but ignored
+  async ingestControlPlaintext(
+    plaintext: string,
+    ctx?: ControlPlaintextContext,
+  ): Promise<boolean> {
+    return (await this.ingestControlPlaintextDetailed(plaintext, ctx)).consumed;
+  }
+
+  async ingestControlPlaintextDetailed(
+    plaintext: string,
+    ctx?: ControlPlaintextContext,
+  ): Promise<ControlIngestOutcome> {
+    const parsedDist = parseDistributionMessage(plaintext);
+    if (parsedDist) {
+      const outcome = await this.ingestDistributionParsed(parsedDist, ctx);
+      if (!outcome.accepted) {
+        this.deps.logSecurityEvent?.({
+          kind: "sender_key_distribution",
+          groupId:
+            parsedDist.kind === "v2" ? parsedDist.distribution.groupId : undefined,
+          reason: outcome.reason ?? "rejected",
+        });
+      }
+      return { consumed: true, kind: "distribution", ...outcome };
     }
+    const req = parseSenderKeyRequest(plaintext);
+    if (!req) return { consumed: false };
+    const outcome = await this.handleSenderKeyRequest(req, ctx);
+    if (!outcome.replied && outcome.reason) {
+      this.deps.logSecurityEvent?.({
+        kind: "sender_key_request",
+        groupId: req.groupId,
+        reason: outcome.reason,
+      });
+    }
+    return { consumed: true, kind: "request", ...outcome };
+  }
+
+  /**
+   * SEC-06: reply only to the authenticated 1:1 sender, only if it is the
+   * requester named in the payload, and only if it is an active member.
+   */
+  private async handleSenderKeyRequest(
+    req: { groupId: string; requesterUserId: string; requesterDeviceId: string },
+    ctx?: ControlPlaintextContext,
+  ): Promise<{ replied: boolean; reason?: SenderKeyRejectReason }> {
+    if (!ctx) return { replied: false, reason: "no_context" };
+    if (ctx.channel !== "direct") return { replied: false, reason: "wrong_channel" };
+    if (
+      req.requesterUserId !== ctx.senderUserId ||
+      req.requesterDeviceId !== ctx.senderDeviceId
+    ) {
+      return { replied: false, reason: "sender_mismatch" };
+    }
+    if (
+      req.requesterUserId === this.deps.localUserId &&
+      req.requesterDeviceId === this.deps.localDeviceId
+    ) {
+      return { replied: false, reason: "own_key" };
+    }
+    if (!(await this.isActiveMember(req.groupId, this.deps.localUserId, true))) {
+      return { replied: false, reason: "self_not_member" };
+    }
+    if (!(await this.isActiveMember(req.groupId, req.requesterUserId, true))) {
+      return { replied: false, reason: "sender_not_member" };
+    }
+    const rlKey = `${req.groupId}|${req.requesterUserId}|${req.requesterDeviceId}`;
+    const now = this.clock();
+    const last = this.lastReplyAt.get(rlKey);
+    if (last !== undefined && now - last < SK_REQUEST_REPLY_MIN_INTERVAL_MS) {
+      return { replied: false, reason: "rate_limited" };
+    }
+    this.lastReplyAt.set(rlKey, now);
     await this.shareOwnKeyWithDevice(
       req.groupId,
       req.requesterUserId,
       req.requesterDeviceId,
     );
+    return { replied: true };
+  }
+
+  /** @deprecated use ingestControlPlaintext with an authenticated context. */
+  async ingestDistribution(
+    plaintext: string,
+    ctx?: ControlPlaintextContext,
+  ): Promise<boolean> {
+    const parsed = parseDistributionMessage(plaintext);
+    if (!parsed) return false;
+    await this.ingestDistributionParsed(parsed, ctx);
     return true;
   }
 
-  async ingestDistribution(plaintext: string): Promise<boolean> {
-    const d = parseDistribution(plaintext);
-    if (!d) return false;
+  /**
+   * SEC-01: accept an SKD only over a 1:1 Signal session, only from the device
+   * that owns the key, only from an active member, and never let it replace
+   * different key material already stored for (sender, keyId).
+   */
+  private async ingestDistributionParsed(
+    parsed: NonNullable<ReturnType<typeof parseDistributionMessage>>,
+    ctx?: ControlPlaintextContext,
+  ): Promise<{ accepted: boolean; reason?: SenderKeyRejectReason }> {
+    if (parsed.kind !== "v2") return { accepted: false, reason: "unsupported_version" };
+    const d = parsed.distribution;
+    if (!ctx) return { accepted: false, reason: "no_context" };
+    if (ctx.channel !== "direct") return { accepted: false, reason: "wrong_channel" };
+    if (
+      d.senderUserId !== ctx.senderUserId ||
+      d.senderDeviceId !== ctx.senderDeviceId
+    ) {
+      return { accepted: false, reason: "sender_mismatch" };
+    }
+    if (
+      d.senderUserId === this.deps.localUserId &&
+      d.senderDeviceId === this.deps.localDeviceId
+    ) {
+      return { accepted: false, reason: "own_key" };
+    }
+    if (!(await this.isActiveMember(d.groupId, d.senderUserId, true))) {
+      return { accepted: false, reason: "sender_not_member" };
+    }
+    if (!(await this.isActiveMember(d.groupId, this.deps.localUserId, false))) {
+      return { accepted: false, reason: "self_not_member" };
+    }
+
+    const existing = await this.deps.store.get(
+      d.groupId,
+      d.senderUserId,
+      d.senderDeviceId,
+      d.keyId,
+    );
+    if (existing) {
+      return this.isSameKey(existing, d)
+        ? { accepted: true } // re-share of a key we already hold: keep ours
+        : { accepted: false, reason: "conflicting_key" };
+    }
+
     const state = stateFromDistribution(d);
     await this.deps.store.upsert({
       groupId: d.groupId,
@@ -228,11 +445,48 @@ export class GroupSenderKeyService {
       keyId: state.keyId,
       iteration: state.iteration,
       chainKey: state.chainKey,
-      macKey: state.macKey,
+      signingPublicKey: state.signingPublicKey,
+      signingPrivateKey: null,
       isOwn: false,
       updatedAt: this.clock(),
     });
-    return true;
+    return { accepted: true };
+  }
+
+  /** Same signing key and the chains are the same ratchet at different points. */
+  private isSameKey(existing: StoredSenderKey, d: SenderKeyDistribution): boolean {
+    if (!bytesEqual(existing.signingPublicKey, d.signingPublicKey)) return false;
+    const gap = d.iteration - existing.iteration;
+    if (Math.abs(gap) > MAX_DISTRIBUTION_CHAIN_GAP) return false;
+    if (gap >= 0) {
+      return bytesEqual(advanceChainKey(existing.chainKey, gap), d.chainKey);
+    }
+    return bytesEqual(advanceChainKey(d.chainKey, -gap), existing.chainKey);
+  }
+
+  private async isActiveMember(
+    groupId: string,
+    userId: string,
+    allowRefresh: boolean,
+  ): Promise<boolean> {
+    const check = async () =>
+      (await this.deps.groupStore.listMembers(groupId, true)).some(
+        (m) => m.userId === userId,
+      );
+    if (await check()) return true;
+    if (!allowRefresh || !this.deps.refreshMembership) return false;
+    const now = this.clock();
+    const last = this.lastRefreshAt.get(groupId);
+    if (last !== undefined && now - last < MEMBERSHIP_REFRESH_MIN_INTERVAL_MS) {
+      return false;
+    }
+    this.lastRefreshAt.set(groupId, now);
+    try {
+      await this.deps.refreshMembership(groupId);
+    } catch {
+      return false;
+    }
+    return check();
   }
 
   /**
@@ -247,17 +501,7 @@ export class GroupSenderKeyService {
       state,
       textToBytes(plaintext),
     );
-    await this.deps.store.upsert({
-      groupId,
-      senderUserId: this.deps.localUserId,
-      senderDeviceId: this.deps.localDeviceId,
-      keyId: nextState.keyId,
-      iteration: nextState.iteration,
-      chainKey: nextState.chainKey,
-      macKey: nextState.macKey,
-      isOwn: true,
-      updatedAt: this.clock(),
-    });
+    await this.persistOwn(groupId, nextState);
     const wireJson = serializeSenderKeyCiphertext(wire);
     const result = await this.deps.groupsApi.send(groupId, {
       messageType: SENDER_KEY_MESSAGE_TYPE,
@@ -294,7 +538,8 @@ export class GroupSenderKeyService {
 
   /**
    * Decrypt group envelope ciphertext (base64 of UTF-8 JSON wire).
-   * `missing_key` → buffer and request distribution.
+   * `missing_key` → leave on server and request distribution.
+   * `failed` → permanent (legacy v1, unsigned, bad signature, corrupt).
    */
   async tryDecryptGroupCiphertext(args: {
     groupId: string;
@@ -308,8 +553,17 @@ export class GroupSenderKeyService {
     } catch {
       return "failed";
     }
-    const wire = parseSenderKeyCiphertext(wireJson);
-    if (!wire) return "failed";
+    const parsed = parseSenderKeyCiphertextMessage(wireJson);
+    if (!parsed) return "failed";
+    if (parsed.kind !== "v2") {
+      this.deps.logSecurityEvent?.({
+        kind: "group_ciphertext",
+        groupId: args.groupId,
+        reason: "unsupported_version",
+      });
+      return "failed";
+    }
+    const wire = parsed.wire;
 
     const stored = await this.deps.store.get(
       args.groupId,
@@ -333,7 +587,8 @@ export class GroupSenderKeyService {
           keyId: stored.keyId,
           iteration: stored.iteration,
           chainKey: stored.chainKey,
-          macKey: stored.macKey,
+          signingPublicKey: stored.signingPublicKey,
+          signingPrivateKey: null,
         },
         wire,
       );
@@ -353,13 +608,21 @@ export class GroupSenderKeyService {
         ).catch(() => undefined);
         return "missing_key";
       }
+      if (e instanceof SenderKeyError && e.code === "BAD_SIGNATURE") {
+        this.deps.logSecurityEvent?.({
+          kind: "group_ciphertext",
+          groupId: args.groupId,
+          reason: "bad_signature",
+        });
+      }
       return "failed";
     }
   }
 
   /**
-   * Handle SignalR GroupMembershipChanged.
-   * Remaining members rotate; system message inserted; new members request catch-up.
+   * Legacy SignalR GroupMembershipChanged handling (used only when the
+   * server-truth GroupSyncService cannot reach the API).
+   * Remaining members rotate; new members get our key; we request catch-up if added.
    */
   async handleMembershipChanged(payload: {
     groupId: string;
@@ -409,10 +672,7 @@ export class GroupSenderKeyService {
       if (stillIn) {
         // Share our current key with the new member's devices.
         if (subject && subject !== this.deps.localUserId) {
-          const devices = await this.deps.listMemberDevices(subject);
-          for (const d of devices) {
-            await this.shareOwnKeyWithDevice(groupId, subject, d.deviceId);
-          }
+          await this.shareOwnKeyWithUser(groupId, subject);
         }
         // If we were the one added (or new linked device joining), request keys.
         if (subject === this.deps.localUserId) {
@@ -426,17 +686,19 @@ export class GroupSenderKeyService {
 
   /** New linked device: ensure own key exists and request others' keys. */
   async catchUpForLinkedDevice(groupId: string): Promise<void> {
-    await this.ensureOwnSendingKey(groupId);
     await this.distributeOwnKey(groupId);
     await this.requestCatchUp(groupId);
   }
 
-  private async requestCatchUp(groupId: string): Promise<void> {
+  /** Ask every other active member device for its current sender key. */
+  async requestCatchUp(groupId: string): Promise<void> {
     const members = await this.deps.groupStore.listMembers(groupId, true);
     for (const m of members) {
-      if (m.userId === this.deps.localUserId) continue;
       const devices = await this.deps.listMemberDevices(m.userId);
       for (const d of devices) {
+        if (m.userId === this.deps.localUserId && d.deviceId === this.deps.localDeviceId) {
+          continue;
+        }
         await this.requestSenderKeyFrom(groupId, m.userId, d.deviceId);
       }
     }

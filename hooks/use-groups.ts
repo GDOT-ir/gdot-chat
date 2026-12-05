@@ -22,7 +22,7 @@ function mergeGroupsById(
 }
 
 export function useGroups() {
-  const { groupsApi } = useAppServices();
+  const { groupsApi, groupSyncService } = useAppServices();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -41,6 +41,8 @@ export function useGroups() {
         limit: DEFAULT_GROUP_LIST_PAGE_SIZE,
       });
       setGroups(page.items);
+      // BUG-01: copy server membership into SQLCipher for every listed group.
+      void groupSyncService?.syncFromSummaries(page.items).catch(() => undefined);
       nextCursorRef.current = page.nextCursor;
       setHasMore(page.nextCursor != null);
     } catch (e) {
@@ -48,7 +50,7 @@ export function useGroups() {
     } finally {
       setLoading(false);
     }
-  }, [groupsApi]);
+  }, [groupsApi, groupSyncService]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !nextCursorRef.current) return;
@@ -60,6 +62,7 @@ export function useGroups() {
         after: nextCursorRef.current,
       });
       setGroups((prev) => mergeGroupsById(prev, page.items));
+      void groupSyncService?.syncFromSummaries(page.items).catch(() => undefined);
       nextCursorRef.current = page.nextCursor;
       setHasMore(page.nextCursor != null);
     } catch (e) {
@@ -68,7 +71,7 @@ export function useGroups() {
       loadingMoreRef.current = false;
       setLoadingMore(false);
     }
-  }, [groupsApi]);
+  }, [groupsApi, groupSyncService]);
 
   /** Merge a live SignalR / create update into the in-memory list. */
   const upsertGroup = useCallback((group: GroupSummary) => {

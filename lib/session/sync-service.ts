@@ -45,7 +45,11 @@ import { isOfflineToken, type AuthStore } from "@/lib/session/auth-store";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
-import type { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
+import type {
+  ControlPlaintextContext,
+  GroupSenderKeyService,
+} from "@/lib/session/group-sender-key-service";
+import type { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { systemClock, type Clock } from "@/lib/session/inbound/constants";
@@ -95,8 +99,13 @@ export type SyncServiceInboundDeps = {
     senderDeviceId: string;
     ciphertextBase64: string;
   }) => Promise<{ text: string } | "missing_key" | "failed">;
-  ingestSenderKeyDistribution?: (plaintext: string) => Promise<boolean>;
+  ingestSenderKeyDistribution?: (
+    plaintext: string,
+    ctx: ControlPlaintextContext,
+  ) => Promise<boolean>;
   groupSenderKeyService?: GroupSenderKeyService | null;
+  /** Server-truth group membership sync (BUG-01). */
+  groupSyncService?: GroupSyncService | null;
   groupStore?: IGroupStore | null;
   groupReceiptStore?: IGroupReceiptStore | null;
 };
@@ -132,6 +141,7 @@ export class SyncService {
     | SyncServiceInboundDeps["attachmentExists"]
     | null;
   private groupSenderKeyService: GroupSenderKeyService | null;
+  private groupSyncService: GroupSyncService | null;
   private readonly groupStore: IGroupStore | null;
   private readonly groupReceiptStore: IGroupReceiptStore | null;
 
@@ -157,6 +167,7 @@ export class SyncService {
     this.reuploadMediaBlob = inboundDeps.reuploadMediaBlob ?? null;
     this.attachmentExists = inboundDeps.attachmentExists ?? null;
     this.groupSenderKeyService = inboundDeps.groupSenderKeyService ?? null;
+    this.groupSyncService = inboundDeps.groupSyncService ?? null;
     this.groupStore = inboundDeps.groupStore ?? null;
     this.groupReceiptStore = inboundDeps.groupReceiptStore ?? null;
     this.clock = inboundDeps.clock ?? systemClock;
@@ -260,11 +271,11 @@ export class SyncService {
           : this.groupSenderKeyService
             ? this.groupSenderKeyService.tryDecryptGroupCiphertext(args)
             : Promise.resolve("failed" as const),
-      ingestSenderKeyDistribution: (plaintext) =>
+      ingestSenderKeyDistribution: (plaintext, ctx) =>
         inboundDeps.ingestSenderKeyDistribution
-          ? inboundDeps.ingestSenderKeyDistribution(plaintext)
+          ? inboundDeps.ingestSenderKeyDistribution(plaintext, ctx)
           : this.groupSenderKeyService
-            ? this.groupSenderKeyService.ingestControlPlaintext(plaintext)
+            ? this.groupSenderKeyService.ingestControlPlaintext(plaintext, ctx)
             : Promise.resolve(false),
       groupStore: this.groupStore,
       groupReceiptStore: this.groupReceiptStore,
@@ -305,6 +316,44 @@ export class SyncService {
 
   setGroupSenderKeyService(svc: GroupSenderKeyService | null): void {
     this.groupSenderKeyService = svc;
+  }
+
+  setGroupSyncService(svc: GroupSyncService | null): void {
+    this.groupSyncService = svc;
+  }
+
+  /**
+   * SignalR GroupMembershipChanged → server-truth membership sync (handles
+   * "created", which the legacy handler ignored). Falls back to the legacy
+   * event-driven handler only when the API is unreachable.
+   */
+  async handleGroupMembershipChanged(payload: {
+    groupId: string;
+    change: string;
+    actorUserId: string;
+    subjectUserId?: string | null;
+    at?: string | number;
+  }): Promise<void> {
+    if (this.groupSyncService) {
+      try {
+        await this.groupSyncService.handleMembershipEvent(payload);
+        return;
+      } catch (e) {
+        if (isQuietDbCancel(e)) throw e;
+        if (__DEV__) {
+          console.warn(
+            "[SyncService] group sync failed; using event fallback",
+            e instanceof Error ? e.message : e,
+          );
+        }
+      }
+    }
+    await this.groupSenderKeyService?.handleMembershipChanged(payload);
+  }
+
+  /** Server-truth sync of every group (start-up, group list load). */
+  async syncGroups(): Promise<void> {
+    await this.groupSyncService?.syncAll();
   }
 
   setErrorHandler(handler: SyncErrorHandler | null): void {
@@ -372,8 +421,7 @@ export class SyncService {
       });
     });
     this.signalr.setGroupMembershipChangedHandler((payload) => {
-      void this.groupSenderKeyService
-        ?.handleMembershipChanged(payload)
+      void this.handleGroupMembershipChanged(payload)
         .catch((e) => {
           if (isQuietDbCancel(e)) return;
           if (__DEV__) {
@@ -391,12 +439,31 @@ export class SyncService {
       const local = await this.identityStore.getLocalIdentity();
       if (local && this.groupSenderKeyService) {
         this.groupSenderKeyService.setLocalIdentity(local.userId, local.deviceId);
+        // BUG-01: pull server membership first so invited members have local rows.
+        const joined = new Set<string>();
+        if (this.groupSyncService) {
+          try {
+            for (const r of await this.groupSyncService.syncAll()) {
+              if (r.joined) joined.add(r.groupId); // already distributed + requested
+            }
+          } catch (e) {
+            if (__DEV__ && !isQuietDbCancel(e)) {
+              console.warn(
+                "[SyncService] start group sync failed",
+                e instanceof Error ? e.message : e,
+              );
+            }
+          }
+        }
         const groups = (await this.groupStore?.listGroups()) ?? [];
         for (const g of groups) {
+          if (joined.has(g.id)) continue;
+          const active = (await this.groupStore?.listMembers(g.id, true)) ?? [];
+          if (!active.some((m) => m.userId === local.userId)) continue;
           await this.groupSenderKeyService.catchUpForLinkedDevice(g.id).catch(() => undefined);
         }
       }
-    })();
+    })().catch(() => undefined);
     this.signalr.setEnvelopeHandler(() => {
       this.schedulePullPending();
     });

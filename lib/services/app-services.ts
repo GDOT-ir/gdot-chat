@@ -39,6 +39,7 @@ import { authStore } from "@/lib/session/auth-store";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { SyncService } from "@/lib/session/sync-service";
 import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
+import { GroupSyncService } from "@/lib/session/group-sync-service";
 
 const signalr = new SignalRClient(authStore);
 const apiClient = new ApiClient(authStore);
@@ -133,6 +134,18 @@ const groupSenderKeyService = new GroupSenderKeyService({
   },
 });
 
+const groupSyncService = new GroupSyncService({
+  groupsApi,
+  groupStore,
+  senderKeys: groupSenderKeyService,
+  // Null until SyncService.start() sets the identity → sync is a no-op before that.
+  localUserId: () => groupSenderKeyService.getLocalUserId(),
+});
+// SEC-01/06: unknown senders trigger one throttled server-truth membership refresh.
+groupSenderKeyService.setMembershipRefresher(async (groupId) => {
+  await groupSyncService.syncGroup(groupId);
+});
+
 const syncService = new SyncService(
   messagesApi,
   signalr,
@@ -179,6 +192,7 @@ const syncService = new SyncService(
       }
     },
     groupSenderKeyService,
+    groupSyncService,
     groupStore,
     groupReceiptStore,
   },
@@ -243,6 +257,7 @@ export const appServices = {
   signalService,
   syncService,
   groupSenderKeyService,
+  groupSyncService,
 };
 
 export type AppServices = typeof appServices;

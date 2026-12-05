@@ -14,6 +14,7 @@ public class AppDbContext : DbContext
     public DbSet<MessageEnvelope> MessageEnvelopes => Set<MessageEnvelope>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
+    public DbSet<AttachmentDownload> AttachmentDownloads => Set<AttachmentDownload>();
     public DbSet<DeviceLinkToken> DeviceLinkTokens => Set<DeviceLinkToken>();
     public DbSet<ChatGroup> ChatGroups => Set<ChatGroup>();
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();

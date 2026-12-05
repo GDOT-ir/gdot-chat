@@ -29,12 +29,17 @@ type Row = {
   key_id: number;
   iteration: number;
   chain_key: Uint8Array;
+  /** Legacy v1 column (shared HMAC key). Always written empty for v2 keys. */
   mac_key: Uint8Array;
+  signing_public_key: Uint8Array | null;
+  signing_private_key: Uint8Array | null;
   is_own: number;
   updated_at: number;
 };
 
-function map(row: Row): StoredSenderKey {
+function map(row: Row): StoredSenderKey | null {
+  // v1 rows (no signing key) are never usable; migration 014 deletes them.
+  if (!row.signing_public_key || row.signing_public_key.length === 0) return null;
   return {
     groupId: row.group_id,
     senderUserId: row.sender_user_id,
@@ -42,7 +47,11 @@ function map(row: Row): StoredSenderKey {
     keyId: row.key_id,
     iteration: row.iteration,
     chainKey: row.chain_key,
-    macKey: row.mac_key,
+    signingPublicKey: row.signing_public_key,
+    signingPrivateKey:
+      row.signing_private_key && row.signing_private_key.length > 0
+        ? row.signing_private_key
+        : null,
     isOwn: row.is_own === 1,
     updatedAt: row.updated_at,
   };
@@ -55,12 +64,15 @@ export class SenderKeyStore implements ISenderKeyStore {
     await this.db.run(
       `INSERT INTO sender_key_states (
          group_id, sender_user_id, sender_device_id, key_id, iteration,
-         chain_key, mac_key, is_own, updated_at
-       ) VALUES (?,?,?,?,?,?,?,?,?)
+         chain_key, mac_key, signing_public_key, signing_private_key,
+         is_own, updated_at
+       ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
        ON CONFLICT(group_id, sender_user_id, sender_device_id, key_id) DO UPDATE SET
          iteration=excluded.iteration,
          chain_key=excluded.chain_key,
          mac_key=excluded.mac_key,
+         signing_public_key=excluded.signing_public_key,
+         signing_private_key=excluded.signing_private_key,
          is_own=excluded.is_own,
          updated_at=excluded.updated_at`,
       [
@@ -70,7 +82,9 @@ export class SenderKeyStore implements ISenderKeyStore {
         row.keyId,
         row.iteration,
         row.chainKey,
-        row.macKey,
+        new Uint8Array(0),
+        row.signingPublicKey,
+        row.isOwn ? row.signingPrivateKey ?? null : null,
         row.isOwn ? 1 : 0,
         row.updatedAt,
       ],
@@ -94,6 +108,7 @@ export class SenderKeyStore implements ISenderKeyStore {
     const row = await this.db.getFirst<Row>(
       `SELECT * FROM sender_key_states
        WHERE group_id=? AND sender_user_id=? AND sender_device_id=?
+         AND signing_public_key IS NOT NULL
        ORDER BY updated_at DESC LIMIT 1`,
       [groupId, senderUserId, senderDeviceId],
     );
@@ -108,6 +123,7 @@ export class SenderKeyStore implements ISenderKeyStore {
     const row = await this.db.getFirst<Row>(
       `SELECT * FROM sender_key_states
        WHERE group_id=? AND sender_user_id=? AND sender_device_id=? AND is_own=1
+         AND signing_private_key IS NOT NULL
        ORDER BY updated_at DESC LIMIT 1`,
       [groupId, senderUserId, senderDeviceId],
     );
@@ -119,7 +135,7 @@ export class SenderKeyStore implements ISenderKeyStore {
       `SELECT * FROM sender_key_states WHERE group_id=?`,
       [groupId],
     );
-    return rows.map(map);
+    return rows.map(map).filter((r): r is StoredSenderKey => r !== null);
   }
 
   async deleteOwn(
@@ -150,7 +166,13 @@ export class MemorySenderKeyStore implements ISenderKeyStore {
   async upsert(row: StoredSenderKey): Promise<void> {
     this.rows.set(
       this.key(row.groupId, row.senderUserId, row.senderDeviceId, row.keyId),
-      { ...row, chainKey: new Uint8Array(row.chainKey), macKey: new Uint8Array(row.macKey) },
+      {
+        ...row,
+        chainKey: new Uint8Array(row.chainKey),
+        signingPublicKey: new Uint8Array(row.signingPublicKey),
+        signingPrivateKey:
+          row.isOwn && row.signingPrivateKey ? new Uint8Array(row.signingPrivateKey) : null,
+      },
     );
   }
 

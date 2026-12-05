@@ -74,6 +74,32 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("attachments", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.AttachmentDownload", b =>
+                {
+                    b.Property<Guid>("AttachmentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("AttachmentId", "DeviceId");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("AttachmentId", "CompletedAt");
+
+                    b.ToTable("attachment_downloads", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.ChatGroup", b =>
                 {
                     b.Property<Guid>("Id")
@@ -401,6 +427,25 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Navigation("RecipientDevice");
 
                     b.Navigation("SenderDevice");
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.AttachmentDownload", b =>
+                {
+                    b.HasOne("GdotChat.Domain.Entities.Attachment", "Attachment")
+                        .WithMany()
+                        .HasForeignKey("AttachmentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("GdotChat.Domain.Entities.Device", "Device")
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Attachment");
+
+                    b.Navigation("Device");
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.ChatGroup", b =>

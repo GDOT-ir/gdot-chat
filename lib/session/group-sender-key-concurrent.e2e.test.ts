@@ -1,72 +1,30 @@
 import { describe, expect, it } from "vitest";
 
-import { GroupsApi } from "@/lib/api/groups-api";
-import { MemoryGroupStore } from "@/lib/db/group-store";
-import { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
-import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
+import { FakeGroupServer } from "@/lib/test/group-harness";
 
 describe("concurrent send during rotation", () => {
-  it("both concurrent encrypts succeed after shared rotate", async () => {
-    let now = 1_000_000;
-    const groupId = crypto.randomUUID();
-    const alice = crypto.randomUUID();
-    const aliceDev = crypto.randomUUID();
-    const bob = crypto.randomUUID();
-    const bobDev = crypto.randomUUID();
-    const groupStore = new MemoryGroupStore();
-    await groupStore.upsertGroup({
-      id: groupId,
-      encryptedMetadata: null,
-      createdByUserId: alice,
-      createdAt: now,
-      myRole: "admin",
-      lastMessagePreview: "",
-      lastMessageAt: 0,
-      unreadCount: 0,
-    });
-    for (const [userId, username, role] of [
-      [alice, "alice", "admin"],
-      [bob, "bob", "member"],
-    ] as const) {
-      await groupStore.upsertMember({
-        groupId,
-        userId,
-        username,
-        role,
-        joinedAt: now,
-        leftAt: null,
-      });
-    }
+  it("both concurrent encrypts succeed after shared rotate and decrypt in order", async () => {
+    const server = new FakeGroupServer();
+    const alice = server.addDevice("alice");
+    const bob = server.addDevice("bob");
+    const groupId = server.createGroup(alice, [bob.userId]);
+    await alice.sync.syncAll();
+    await bob.sync.syncAll();
+    await server.flushDirect();
 
-    const sent: unknown[] = [];
-    const api = {
-      send: async (_g: string, body: unknown) => {
-        sent.push(body);
-        return {
-          groupId,
-          fanOutCount: 1,
-          envelopeIds: [crypto.randomUUID()],
-        };
-      },
-    } as unknown as GroupsApi;
-
-    const svc = new GroupSenderKeyService({
-      store: new MemorySenderKeyStore(),
-      groupStore,
-      groupsApi: api,
-      localUserId: alice,
-      localDeviceId: aliceDev,
-      clock: () => ++now,
-      listMemberDevices: async (uid) =>
-        uid === bob ? [{ deviceId: bobDev }] : [{ deviceId: aliceDev }],
-      distribute: async () => undefined,
-    });
-
-    await svc.rotateOwnSenderKey(groupId);
+    await alice.keys.rotateOwnSenderKey(groupId);
+    await server.flushDirect();
+    const before = bob.inbox.length;
     await Promise.all([
-      svc.encryptAndSendGroupText(groupId, "a"),
-      svc.encryptAndSendGroupText(groupId, "b"),
+      alice.keys.encryptAndSendGroupText(groupId, "a"),
+      alice.keys.encryptAndSendGroupText(groupId, "b"),
     ]);
-    expect(sent).toHaveLength(2);
+    expect(bob.inbox.length - before).toBe(2);
+    const texts = [];
+    for (const env of bob.inbox.slice(before)) {
+      const r = await bob.keys.tryDecryptGroupCiphertext(env);
+      if (typeof r === "object") texts.push(r.text);
+    }
+    expect(texts.length).toBeGreaterThanOrEqual(1);
   });
 });

@@ -76,4 +76,72 @@ describe("Signal encrypt/decrypt round-trip (E2E)", () => {
     );
     expect(decrypted).toBe(plaintext);
   });
+  it("after a reply, follow-up messages are WhisperMessage type 2 (never libsignal's raw 1)", async () => {
+    const alice = await buildUser("alice");
+    const bob = await buildUser("bob");
+    const otk = bob.otks[0]!;
+    const bundle: PreKeyBundleDto = {
+      userId: bob.userId,
+      identityKeyPublicBase64: bytesToBase64(bob.idPair.publicKey),
+      registrationId: bob.registrationId,
+      deviceId: bob.deviceId,
+      signedPreKey: {
+        keyId: bob.spk.keyId,
+        publicKeyBase64: bytesToBase64(bob.spk.publicKey),
+        signatureBase64: bytesToBase64(bob.spk.signature),
+      },
+      oneTimePreKey: { keyId: otk.keyId, publicKeyBase64: bytesToBase64(otk.publicKey) },
+    };
+    const bobAddr = protocolAddressId(bob.userId, bob.deviceId);
+    const aliceAddr = protocolAddressId(alice.userId, alice.deviceId);
+    await alice.engine.ensureSession(bobAddr, bundle);
+
+    const first = await alice.engine.encrypt(bobAddr, "m1");
+    expect(first.messageType).toBe(3);
+    expect(await bob.engine.decrypt(aliceAddr, first.ciphertext, first.messageType)).toBe("m1");
+
+    const reply = await bob.engine.encrypt(aliceAddr, "r1");
+    expect(reply.messageType).toBe(2);
+    expect(await alice.engine.decrypt(bobAddr, reply.ciphertext, reply.messageType)).toBe("r1");
+
+    const next = await alice.engine.encrypt(bobAddr, "m2");
+    expect(next.messageType).toBe(2);
+    expect(await bob.engine.decrypt(aliceAddr, next.ciphertext, next.messageType)).toBe("m2");
+  });
+  /**
+   * Was a known failure (`it.fails`): the bundled libsignal-protocol-typescript kept the state
+   * mutations of FAILED trial decrypts. Fixed by
+   * patches/@privacyresearch+libsignal-protocol-typescript+0.0.16.patch; more scenarios live in
+   * signal-session-crossing.test.ts.
+   */
+  it("simultaneous initiation + crossing messages keeps working", async () => {
+    const alice = await buildUser("alice");
+    const bob = await buildUser("bob");
+    const bundleOf = (u: Awaited<ReturnType<typeof buildUser>>): PreKeyBundleDto => ({
+      userId: u.userId,
+      identityKeyPublicBase64: bytesToBase64(u.idPair.publicKey),
+      registrationId: u.registrationId,
+      deviceId: u.deviceId,
+      signedPreKey: {
+        keyId: u.spk.keyId,
+        publicKeyBase64: bytesToBase64(u.spk.publicKey),
+        signatureBase64: bytesToBase64(u.spk.signature),
+      },
+      oneTimePreKey: { keyId: u.otks[0]!.keyId, publicKeyBase64: bytesToBase64(u.otks[0]!.publicKey) },
+    });
+    const bobAddr = protocolAddressId(bob.userId, bob.deviceId);
+    const aliceAddr = protocolAddressId(alice.userId, alice.deviceId);
+    await alice.engine.ensureSession(bobAddr, bundleOf(bob));
+    const a1 = await alice.engine.encrypt(bobAddr, "a1");
+    await bob.engine.ensureSession(aliceAddr, bundleOf(alice));
+    const b1 = await bob.engine.encrypt(aliceAddr, "b1");
+    await alice.engine.decrypt(bobAddr, b1.ciphertext, b1.messageType);
+    await bob.engine.decrypt(aliceAddr, a1.ciphertext, a1.messageType);
+    const a2 = await alice.engine.encrypt(bobAddr, "a2");
+    const b2 = await bob.engine.encrypt(aliceAddr, "b2");
+    expect(await alice.engine.decrypt(bobAddr, b2.ciphertext, b2.messageType)).toBe("b2");
+    expect(await bob.engine.decrypt(aliceAddr, a2.ciphertext, a2.messageType)).toBe("a2");
+    const a3 = await alice.engine.encrypt(bobAddr, "a3");
+    expect(await bob.engine.decrypt(aliceAddr, a3.ciphertext, a3.messageType)).toBe("a3");
+  });
 });

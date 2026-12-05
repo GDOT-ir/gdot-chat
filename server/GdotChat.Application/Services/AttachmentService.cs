@@ -41,6 +41,7 @@ public class AttachmentService : IAttachmentService
 
         Guid recipientDeviceId;
         Guid? groupId = request.GroupId;
+        List<(Guid DeviceId, Guid UserId)>? groupRecipients = null;
 
         if (groupId is Guid gid)
         {
@@ -54,6 +55,17 @@ public class AttachmentService : IAttachmentService
                 throw new ForbiddenDeviceException();
             // Sentinel recipient = sender device (FK); access gated by GroupId membership.
             recipientDeviceId = senderDeviceId;
+            // BUG-03 option B: snapshot the same recipient set GroupService.SendAsync fans
+            // out to (active devices of active members, minus the sending device).
+            groupRecipients = (await _db.Set<Device>()
+                    .Where(d => d.IsActive
+                                && d.Id != senderDeviceId
+                                && _db.Set<GroupMember>().Any(m =>
+                                    m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
+                    .Select(d => new { d.Id, d.UserId })
+                    .ToListAsync(ct))
+                .Select(d => (d.Id, d.UserId))
+                .ToList();
         }
         else
         {
@@ -92,6 +104,19 @@ public class AttachmentService : IAttachmentService
             ExpiresAt = now.AddDays(_options.TtlDays),
         };
         _db.Set<Attachment>().Add(attachment);
+        if (groupRecipients is not null)
+        {
+            foreach (var (deviceId, userId) in groupRecipients)
+            {
+                _db.Set<AttachmentDownload>().Add(new AttachmentDownload
+                {
+                    AttachmentId = attachment.Id,
+                    DeviceId = deviceId,
+                    UserId = userId,
+                    CreatedAt = now,
+                });
+            }
+        }
         await _db.SaveChangesAsync(ct);
 
         return new CreateAttachmentResponse(
@@ -210,7 +235,58 @@ public class AttachmentService : IAttachmentService
             return;
         await AssertCanDownloadAsync(attachment, recipientDeviceId, ct);
 
-        await DeleteStorageAndRowAsync(attachment, ct);
+        if (attachment.GroupId is null)
+        {
+            // 1:1 unchanged: the single recipient finished → delete now.
+            await DeleteStorageAndRowAsync(attachment, ct);
+            return;
+        }
+
+        await GroupDownloadCompleteAsync(attachment, recipientDeviceId, ct);
+    }
+
+    /// <summary>
+    /// BUG-03 option B: mark this device done; delete the blob only when no tracked
+    /// recipient device that is still eligible (device active, owner still an active
+    /// member) is outstanding. Serialised per attachment with a row lock so two
+    /// concurrent last-completions can't both miss each other.
+    /// </summary>
+    private async Task GroupDownloadCompleteAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
+    {
+        var gid = attachment.GroupId!.Value;
+        bool shouldDelete;
+        await using (var tx = await _db.Database.BeginTransactionAsync(ct))
+        {
+            await _db.Database.ExecuteSqlInterpolatedAsync(
+                $"""SELECT 1 FROM attachments WHERE "Id" = {attachment.Id} FOR UPDATE""", ct);
+
+            var row = await _db.Set<AttachmentDownload>()
+                .FirstOrDefaultAsync(d => d.AttachmentId == attachment.Id && d.DeviceId == deviceId, ct);
+            if (row is null)
+            {
+                // Device joined after send: allowed to download, but not tracked and
+                // must not trigger deletion for others.
+                await tx.CommitAsync(ct);
+                return;
+            }
+            if (row.CompletedAt is null)
+            {
+                row.CompletedAt = DateTimeOffset.UtcNow;
+                await _db.SaveChangesAsync(ct);
+            }
+
+            var outstanding = await _db.Set<AttachmentDownload>()
+                .Where(d => d.AttachmentId == attachment.Id && d.CompletedAt == null)
+                .Where(d => _db.Set<Device>().Any(dev => dev.Id == d.DeviceId && dev.IsActive))
+                .Where(d => _db.Set<GroupMember>().Any(m =>
+                    m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
+                .AnyAsync(ct);
+            shouldDelete = !outstanding;
+            await tx.CommitAsync(ct);
+        }
+
+        if (shouldDelete)
+            await DeleteStorageAndRowAsync(attachment, ct);
     }
 
     public async Task DeleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default)

@@ -11,7 +11,7 @@ import { useColors } from "@/stores/theme-store";
 
 export default function GroupInfoScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { syncService, groupsApi } = useAppServices();
+  const { syncService, groupsApi, groupSyncService } = useAppServices();
   const colors = useColors();
   const router = useRouter();
   const [members, setMembers] = useState<GroupMember[]>([]);
@@ -65,6 +65,8 @@ export default function GroupInfoScreen() {
                         // best-effort authenticated notice before membership cut
                       }
                       await groupsApi.removeMember(id!, item.userId);
+                      // Server-truth sync marks them left locally and rotates our key.
+                      void groupSyncService?.syncGroup(id!).catch(() => undefined);
                       await refresh();
                     } catch (e) {
                       setError(e instanceof Error ? e.message : String(e));
@@ -90,6 +92,7 @@ export default function GroupInfoScreen() {
                 // best-effort
               }
               await groupsApi.leave(id!);
+              void groupSyncService?.syncGroup(id!).catch(() => undefined);
               router.replace("/(tabs)/chats");
             })();
           }}

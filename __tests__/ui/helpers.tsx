@@ -39,6 +39,11 @@ export function mockAppServices(
     groupsApi: { listMine: jest.fn(async () => ({ items: [], nextCursor: null })) },
     groupStore: { upsertGroup: jest.fn(), upsertMember: jest.fn(), getGroup: jest.fn(async () => null), touchPreview: jest.fn(), listMembers: jest.fn(async () => []) },
     groupSenderKeyService: { setLocalIdentity: jest.fn(), rotateOwnSenderKey: jest.fn() },
+    groupSyncService: {
+      syncAll: jest.fn(async () => undefined),
+      syncGroup: jest.fn(async () => undefined),
+      syncFromSummaries: jest.fn(async () => undefined),
+    },
     conversationStore: {
       listAll: jest.fn(async () => []),
     },

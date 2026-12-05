@@ -4,19 +4,43 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { getRandomBytes } from "expo-crypto";
 
 import { bytesToBase64, base64ToBytes } from "@/lib/crypto/encoding";
+import { getSignalCurve } from "@/lib/crypto/init-signal";
 
 /** Wire message type for group SenderKey ciphertext (server fan-out). */
 export const SENDER_KEY_MESSAGE_TYPE = 4;
 
+/**
+ * Sender Keys wire/protocol version.
+ *
+ * v1 (legacy, REJECTED): chain key + symmetric HMAC key shared with every member,
+ *   so any member could forge messages "from" any other member (SEC-05).
+ * v2 (current): chain key + per-sender-key Curve25519 signing key pair. Only the
+ *   public signing key is distributed; each ciphertext carries an XEdDSA signature
+ *   over `0x02 ‖ u32be(keyId) ‖ u32be(iteration) ‖ nonce ‖ ciphertext`.
+ *
+ * Migration policy: SQLCipher migration 014 deletes every v1 sender-key state;
+ * own keys are re-created as v2 on next send / start-up catch-up and redistributed,
+ * peers' keys are re-requested. v1 distributions and v1 ciphertexts are consumed and
+ * dropped (never stored, never decrypted). There is no mixed-mode window.
+ */
+export const SENDER_KEY_PROTOCOL_VERSION = 2 as const;
+
 const CHAIN_INFO = new TextEncoder().encode("gdot-sender-chain-v1");
 const MSG_INFO = new TextEncoder().encode("gdot-sender-msg-v1");
+const SIGNATURE_DOMAIN_BYTE = 0x02;
+
+/** libsignal DJB-encoded Curve25519 public key: 0x05 ‖ 32 bytes. */
+export const SIGNING_PUBLIC_KEY_LENGTH = 33;
+const SIGNATURE_LENGTH = 64;
 
 export type SenderKeyState = {
   keyId: number;
   iteration: number;
   chainKey: Uint8Array;
-  /** HMAC key distributed with the chain; authenticates ciphertext. */
-  macKey: Uint8Array;
+  /** Public XEdDSA verification key (33-byte DJB form). Distributed to members. */
+  signingPublicKey: Uint8Array;
+  /** Private signing key — present ONLY for our own sending keys. Never distributed. */
+  signingPrivateKey: Uint8Array | null;
 };
 
 export type SenderKeyDistribution = {
@@ -26,11 +50,11 @@ export type SenderKeyDistribution = {
   keyId: number;
   iteration: number;
   chainKey: Uint8Array;
-  macKey: Uint8Array;
+  signingPublicKey: Uint8Array;
 };
 
 export type SenderKeyDistributionWire = {
-  v: 1;
+  v: typeof SENDER_KEY_PROTOCOL_VERSION;
   t: "sender_key_distribution";
   groupId: string;
   senderUserId: string;
@@ -38,17 +62,22 @@ export type SenderKeyDistributionWire = {
   keyId: number;
   iteration: number;
   chainKeyB64: string;
-  macKeyB64: string;
+  signingPublicKeyB64: string;
 };
 
 export type SenderKeyCiphertextWire = {
-  v: 1;
+  v: typeof SENDER_KEY_PROTOCOL_VERSION;
   keyId: number;
   iteration: number;
   ciphertextB64: string;
-  macB64: string;
   nonceB64: string;
+  signatureB64: string;
 };
+
+export type ParsedDistribution =
+  | { kind: "v2"; distribution: SenderKeyDistribution }
+  /** Recognizable SKD of an older/unknown version — consume and drop. */
+  | { kind: "unsupported"; version: unknown };
 
 function hkdfLike(seed: Uint8Array, info: Uint8Array, len: number): Uint8Array {
   const prk = hmac(sha256, new Uint8Array(32), seed);
@@ -65,6 +94,13 @@ function ratchetChainKey(chainKey: Uint8Array): {
   return { nextChain, messageKey };
 }
 
+/** Advance a chain key `steps` times (used to check distribution consistency). */
+export function advanceChainKey(chainKey: Uint8Array, steps: number): Uint8Array {
+  let ck = new Uint8Array(chainKey);
+  for (let i = 0; i < steps; i++) ck = new Uint8Array(ratchetChainKey(ck).nextChain);
+  return ck;
+}
+
 function randomKeyId(): number {
   const b = getRandomBytes(4);
   return (
@@ -72,12 +108,35 @@ function randomKeyId(): number {
   );
 }
 
-export function createSendingSenderKeyState(keyId?: number): SenderKeyState {
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  ) as ArrayBuffer;
+}
+
+function isValidSigningPublicKey(key: Uint8Array): boolean {
+  return key.length === SIGNING_PUBLIC_KEY_LENGTH && key[0] === 0x05;
+}
+
+export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let x = 0;
+  for (let i = 0; i < a.length; i++) x |= a[i]! ^ b[i]!;
+  return x === 0;
+}
+
+export async function createSendingSenderKeyState(
+  keyId?: number,
+): Promise<SenderKeyState> {
+  const curve = await getSignalCurve();
+  const pair = curve.generateKeyPair();
   return {
     keyId: keyId ?? randomKeyId(),
     iteration: 0,
     chainKey: getRandomBytes(32),
-    macKey: getRandomBytes(32),
+    signingPublicKey: new Uint8Array(pair.pubKey),
+    signingPrivateKey: new Uint8Array(pair.privKey),
   };
 }
 
@@ -94,13 +153,14 @@ export function toDistribution(
     keyId: state.keyId,
     iteration: state.iteration,
     chainKey: new Uint8Array(state.chainKey),
-    macKey: new Uint8Array(state.macKey),
+    // Public half only — the private signing key never leaves this device.
+    signingPublicKey: new Uint8Array(state.signingPublicKey),
   };
 }
 
 export function serializeDistribution(d: SenderKeyDistribution): string {
   const wire: SenderKeyDistributionWire = {
-    v: 1,
+    v: SENDER_KEY_PROTOCOL_VERSION,
     t: "sender_key_distribution",
     groupId: d.groupId,
     senderUserId: d.senderUserId,
@@ -108,38 +168,69 @@ export function serializeDistribution(d: SenderKeyDistribution): string {
     keyId: d.keyId,
     iteration: d.iteration,
     chainKeyB64: bytesToBase64(d.chainKey),
-    macKeyB64: bytesToBase64(d.macKey),
+    signingPublicKeyB64: bytesToBase64(d.signingPublicKey),
   };
   return JSON.stringify(wire);
 }
 
-export function parseDistribution(plaintext: string): SenderKeyDistribution | null {
+/**
+ * Classify a 1:1 control plaintext as a sender-key distribution.
+ * Returns null when it is not an SKD at all (so callers can try other kinds).
+ */
+export function parseDistributionMessage(plaintext: string): ParsedDistribution | null {
+  let j: Partial<SenderKeyDistributionWire> & { v?: unknown; t?: unknown };
   try {
-    const j = JSON.parse(plaintext) as Partial<SenderKeyDistributionWire>;
-    if (j.v !== 1 || j.t !== "sender_key_distribution") return null;
-    if (
-      typeof j.groupId !== "string" ||
-      typeof j.senderUserId !== "string" ||
-      typeof j.senderDeviceId !== "string" ||
-      typeof j.keyId !== "number" ||
-      typeof j.iteration !== "number" ||
-      typeof j.chainKeyB64 !== "string" ||
-      typeof j.macKeyB64 !== "string"
-    ) {
-      return null;
-    }
-    return {
+    j = JSON.parse(plaintext) as typeof j;
+  } catch {
+    return null;
+  }
+  if (!j || typeof j !== "object" || j.t !== "sender_key_distribution") return null;
+  if (j.v !== SENDER_KEY_PROTOCOL_VERSION) {
+    return { kind: "unsupported", version: j.v };
+  }
+  if (
+    typeof j.groupId !== "string" ||
+    typeof j.senderUserId !== "string" ||
+    typeof j.senderDeviceId !== "string" ||
+    typeof j.keyId !== "number" ||
+    typeof j.iteration !== "number" ||
+    !Number.isInteger(j.keyId) ||
+    !Number.isInteger(j.iteration) ||
+    j.iteration < 0 ||
+    typeof j.chainKeyB64 !== "string" ||
+    typeof j.signingPublicKeyB64 !== "string"
+  ) {
+    return { kind: "unsupported", version: j.v };
+  }
+  let chainKey: Uint8Array;
+  let signingPublicKey: Uint8Array;
+  try {
+    chainKey = base64ToBytes(j.chainKeyB64);
+    signingPublicKey = base64ToBytes(j.signingPublicKeyB64);
+  } catch {
+    return { kind: "unsupported", version: j.v };
+  }
+  if (chainKey.length !== 32 || !isValidSigningPublicKey(signingPublicKey)) {
+    return { kind: "unsupported", version: j.v };
+  }
+  return {
+    kind: "v2",
+    distribution: {
       groupId: j.groupId,
       senderUserId: j.senderUserId,
       senderDeviceId: j.senderDeviceId,
       keyId: j.keyId,
       iteration: j.iteration,
-      chainKey: base64ToBytes(j.chainKeyB64),
-      macKey: base64ToBytes(j.macKeyB64),
-    };
-  } catch {
-    return null;
-  }
+      chainKey,
+      signingPublicKey,
+    },
+  };
+}
+
+/** v2 distribution or null (legacy/invalid/not an SKD). */
+export function parseDistribution(plaintext: string): SenderKeyDistribution | null {
+  const parsed = parseDistributionMessage(plaintext);
+  return parsed?.kind === "v2" ? parsed.distribution : null;
 }
 
 export function stateFromDistribution(d: SenderKeyDistribution): SenderKeyState {
@@ -147,20 +238,23 @@ export function stateFromDistribution(d: SenderKeyDistribution): SenderKeyState 
     keyId: d.keyId,
     iteration: d.iteration,
     chainKey: new Uint8Array(d.chainKey),
-    macKey: new Uint8Array(d.macKey),
+    signingPublicKey: new Uint8Array(d.signingPublicKey),
+    signingPrivateKey: null,
   };
 }
 
-function macPayload(
+/** Bytes covered by the per-message signature (exported for adversarial tests). */
+export function senderKeySignaturePayload(
   keyId: number,
   iteration: number,
   nonce: Uint8Array,
   ciphertext: Uint8Array,
 ): Uint8Array {
-  const header = new Uint8Array(8);
+  const header = new Uint8Array(9);
   const view = new DataView(header.buffer);
-  view.setUint32(0, keyId >>> 0, false);
-  view.setUint32(4, iteration >>> 0, false);
+  header[0] = SIGNATURE_DOMAIN_BYTE;
+  view.setUint32(1, keyId >>> 0, false);
+  view.setUint32(5, iteration >>> 0, false);
   const out = new Uint8Array(header.length + nonce.length + ciphertext.length);
   out.set(header, 0);
   out.set(nonce, header.length);
@@ -168,36 +262,61 @@ function macPayload(
   return out;
 }
 
-function computeMac(macKey: Uint8Array, payload: Uint8Array): Uint8Array {
-  return hmac(sha256, macKey, payload);
+async function signPayload(privateKey: Uint8Array, payload: Uint8Array): Promise<Uint8Array> {
+  const curve = await getSignalCurve();
+  return new Uint8Array(
+    curve.calculateSignature(toArrayBuffer(privateKey), toArrayBuffer(payload)),
+  );
 }
 
-function macEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let x = 0;
-  for (let i = 0; i < a.length; i++) x |= a[i]! ^ b[i]!;
-  return x === 0;
+/** True only for a valid XEdDSA signature. */
+export async function verifySenderKeySignature(
+  publicKey: Uint8Array,
+  payload: Uint8Array,
+  signature: Uint8Array,
+): Promise<boolean> {
+  if (!isValidSigningPublicKey(publicKey) || signature.length !== SIGNATURE_LENGTH) {
+    return false;
+  }
+  const curve = await getSignalCurve();
+  try {
+    // NOTE: libsignal-protocol-typescript's verifySignature returns TRUE when the
+    // signature is INVALID (it mirrors curve25519 "verify failed" semantics).
+    const invalid = curve.verifySignature(
+      toArrayBuffer(publicKey),
+      toArrayBuffer(payload),
+      toArrayBuffer(signature),
+    );
+    return invalid === false;
+  } catch {
+    return false;
+  }
 }
 
 export async function encryptSenderKey(
   state: SenderKeyState,
   plaintext: Uint8Array,
 ): Promise<{ wire: SenderKeyCiphertextWire; nextState: SenderKeyState }> {
+  if (!state.signingPrivateKey) {
+    throw new SenderKeyError("INTERNAL", "Cannot send with a receive-only sender key");
+  }
   const { nextChain, messageKey } = ratchetChainKey(state.chainKey);
   const nonce = getRandomBytes(12);
   const aes = gcm(new Uint8Array(messageKey), new Uint8Array(nonce));
   const ciphertext = aes.encrypt(new Uint8Array(plaintext));
   const iteration = state.iteration;
-  const payload = macPayload(state.keyId, iteration, nonce, ciphertext);
-  const mac = computeMac(state.macKey, payload);
+  const signature = await signPayload(
+    state.signingPrivateKey,
+    senderKeySignaturePayload(state.keyId, iteration, nonce, ciphertext),
+  );
   return {
     wire: {
-      v: 1,
+      v: SENDER_KEY_PROTOCOL_VERSION,
       keyId: state.keyId,
       iteration,
       ciphertextB64: bytesToBase64(ciphertext),
-      macB64: bytesToBase64(mac),
       nonceB64: bytesToBase64(nonce),
+      signatureB64: bytesToBase64(signature),
     },
     nextState: {
       ...state,
@@ -211,23 +330,40 @@ export function serializeSenderKeyCiphertext(wire: SenderKeyCiphertextWire): str
   return JSON.stringify(wire);
 }
 
-export function parseSenderKeyCiphertext(raw: string): SenderKeyCiphertextWire | null {
+export type ParsedSenderKeyCiphertext =
+  | { kind: "v2"; wire: SenderKeyCiphertextWire }
+  | { kind: "unsupported"; version: unknown };
+
+export function parseSenderKeyCiphertextMessage(
+  raw: string,
+): ParsedSenderKeyCiphertext | null {
+  let j: Partial<SenderKeyCiphertextWire> & { v?: unknown };
   try {
-    const j = JSON.parse(raw) as Partial<SenderKeyCiphertextWire>;
-    if (
-      j.v !== 1 ||
-      typeof j.keyId !== "number" ||
-      typeof j.iteration !== "number" ||
-      typeof j.ciphertextB64 !== "string" ||
-      typeof j.macB64 !== "string" ||
-      typeof j.nonceB64 !== "string"
-    ) {
-      return null;
-    }
-    return j as SenderKeyCiphertextWire;
+    j = JSON.parse(raw) as typeof j;
   } catch {
     return null;
   }
+  if (!j || typeof j !== "object") return null;
+  if (j.v !== SENDER_KEY_PROTOCOL_VERSION) return { kind: "unsupported", version: j.v };
+  if (
+    typeof j.keyId !== "number" ||
+    typeof j.iteration !== "number" ||
+    !Number.isInteger(j.iteration) ||
+    j.iteration < 0 ||
+    typeof j.ciphertextB64 !== "string" ||
+    typeof j.nonceB64 !== "string" ||
+    typeof j.signatureB64 !== "string"
+  ) {
+    // Unsigned / malformed v2 — never decrypt.
+    return { kind: "unsupported", version: j.v };
+  }
+  return { kind: "v2", wire: j as SenderKeyCiphertextWire };
+}
+
+/** v2 signed ciphertext or null (legacy v1 MAC-only / unsigned / malformed). */
+export function parseSenderKeyCiphertext(raw: string): SenderKeyCiphertextWire | null {
+  const parsed = parseSenderKeyCiphertextMessage(raw);
+  return parsed?.kind === "v2" ? parsed.wire : null;
 }
 
 export async function decryptSenderKey(
@@ -235,9 +371,34 @@ export async function decryptSenderKey(
   wire: SenderKeyCiphertextWire,
   opts?: { maxSkip?: number },
 ): Promise<{ plaintext: Uint8Array; nextState: SenderKeyState }> {
+  if (wire.v !== SENDER_KEY_PROTOCOL_VERSION) {
+    throw new SenderKeyError("UNSUPPORTED_VERSION", "Unsupported sender key version");
+  }
   if (wire.keyId !== state.keyId) {
     throw new SenderKeyError("UNKNOWN_KEY_ID", "Sender key id mismatch");
   }
+
+  let nonce: Uint8Array;
+  let ciphertext: Uint8Array;
+  let signature: Uint8Array;
+  try {
+    nonce = base64ToBytes(wire.nonceB64);
+    ciphertext = base64ToBytes(wire.ciphertextB64);
+    signature = base64ToBytes(wire.signatureB64);
+  } catch {
+    throw new SenderKeyError("BAD_SIGNATURE", "Sender key message is malformed");
+  }
+  // Authenticate the sender BEFORE touching the chain: holders of the chain key
+  // (every member) can derive message keys, but only the owner can sign.
+  const ok = await verifySenderKeySignature(
+    state.signingPublicKey,
+    senderKeySignaturePayload(wire.keyId, wire.iteration, nonce, ciphertext),
+    signature,
+  );
+  if (!ok) {
+    throw new SenderKeyError("BAD_SIGNATURE", "Sender key signature invalid");
+  }
+
   const maxSkip = opts?.maxSkip ?? 2000;
   if (wire.iteration < state.iteration) {
     throw new SenderKeyError("DUPLICATE", "Sender key iteration already used");
@@ -259,14 +420,6 @@ export async function decryptSenderKey(
     throw new SenderKeyError("INTERNAL", "Failed to derive message key");
   }
 
-  const nonce = base64ToBytes(wire.nonceB64);
-  const ciphertext = base64ToBytes(wire.ciphertextB64);
-  const mac = base64ToBytes(wire.macB64);
-  const payload = macPayload(wire.keyId, wire.iteration, nonce, ciphertext);
-  if (!macEqual(computeMac(state.macKey, payload), mac)) {
-    throw new SenderKeyError("BAD_SIGNATURE", "Sender key MAC invalid");
-  }
-
   try {
     const aes = gcm(new Uint8Array(messageKey), new Uint8Array(nonce));
     const plaintext = aes.decrypt(ciphertext);
@@ -283,6 +436,19 @@ export async function decryptSenderKey(
   }
 }
 
+/**
+ * Test/adversary helper: derive the AES message key for `iteration` from a
+ * receiving state. Exists so tests can prove that a member who holds the chain
+ * key still cannot produce an accepted ciphertext without the signing key.
+ */
+export function deriveMessageKeyForTests(
+  state: Pick<SenderKeyState, "chainKey" | "iteration">,
+  iteration: number,
+): Uint8Array {
+  const ck = advanceChainKey(state.chainKey, iteration - state.iteration);
+  return new Uint8Array(ratchetChainKey(ck).messageKey);
+}
+
 export class SenderKeyError extends Error {
   constructor(
     public readonly code:
@@ -292,6 +458,7 @@ export class SenderKeyError extends Error {
       | "BAD_SIGNATURE"
       | "DECRYPT_FAILED"
       | "MISSING_KEY"
+      | "UNSUPPORTED_VERSION"
       | "INTERNAL",
     message: string,
   ) {

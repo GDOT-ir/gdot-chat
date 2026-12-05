@@ -166,9 +166,11 @@ export class SignalEngine {
         : typeof rawBody === "string"
           ? binaryStringToBytes(rawBody)
           : new Uint8Array(0);
+    // libsignal-protocol-typescript reports WhisperMessage as type 1 once the
+    // session is acknowledged; our wire/server use 2 (Whisper) / 3 (PreKeyWhisper).
     return {
       ciphertext: body,
-      messageType: result.type as 2 | 3,
+      messageType: result.type === 3 ? 3 : 2,
     };
   }
 

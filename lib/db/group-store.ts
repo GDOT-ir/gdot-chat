@@ -27,6 +27,8 @@ export interface IGroupStore {
   upsertMember(member: LocalGroupMember): Promise<void>;
   listMembers(groupId: string, activeOnly?: boolean): Promise<LocalGroupMember[]>;
   markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void>;
+  /** Group ids where `userId` is an active (not left) local member. */
+  listActiveGroupIdsForMember(userId: string): Promise<string[]>;
   touchPreview(groupId: string, preview: string, at: number): Promise<void>;
 }
 
@@ -165,6 +167,14 @@ export class GroupStore implements IGroupStore {
     );
   }
 
+  async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
+    const rows = await this.db.getAll<{ group_id: string }>(
+      `SELECT group_id FROM local_group_members WHERE user_id=? AND left_at IS NULL`,
+      [userId],
+    );
+    return rows.map((r) => r.group_id);
+  }
+
   async touchPreview(groupId: string, preview: string, at: number): Promise<void> {
     const g = await this.getGroup(groupId);
     if (!g) return;
@@ -206,6 +216,12 @@ export class MemoryGroupStore implements IGroupStore {
   async markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void> {
     const m = this.members.get(this.mk(groupId, userId));
     if (m) this.members.set(this.mk(groupId, userId), { ...m, leftAt });
+  }
+
+  async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
+    return [...this.members.values()]
+      .filter((m) => m.userId === userId && m.leftAt == null)
+      .map((m) => m.groupId);
   }
 
   async touchPreview(groupId: string, preview: string, at: number): Promise<void> {

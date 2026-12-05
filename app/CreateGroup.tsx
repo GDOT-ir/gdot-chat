@@ -28,7 +28,8 @@ export default function CreateGroupScreen() {
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const colors = useColors();
-  const { usersApi, groupsApi, groupStore, groupSenderKeyService, identityStore } = useAppServices();
+  const { usersApi, groupsApi, groupSenderKeyService, groupSyncService, identityStore } =
+    useAppServices();
 
   const canSubmit = groupName.trim().length > 0 && selected.length > 0 && !busy;
 
@@ -68,38 +69,15 @@ export default function CreateGroupScreen() {
         memberUserIds: selected.map((s) => s.userId),
         encryptedMetadataBase64: meta,
       });
-      await groupStore.upsertGroup({
-        id: group.id,
-        encryptedMetadata: group.encryptedMetadataBase64,
-        createdByUserId: group.createdByUserId,
-        createdAt: Date.parse(group.createdAt) || Date.now(),
-        myRole: group.myRole,
-        lastMessagePreview: "",
-        lastMessageAt: Date.parse(group.lastActivityAt || group.createdAt) || Date.now(),
-        unreadCount: 0,
-      });
-      for (const s of selected) {
-        await groupStore.upsertMember({
-          groupId: group.id,
-          userId: s.userId,
-          username: s.username,
-          role: "member",
-          joinedAt: Date.now(),
-          leftAt: null,
-        });
-      }
       const local = await identityStore.getLocalIdentity();
       if (local) {
         groupSenderKeyService.setLocalIdentity(local.userId, local.deviceId);
-        await groupStore.upsertMember({
-          groupId: group.id,
-          userId: local.userId,
-          username: local.username ?? "me",
-          role: "admin",
-          joinedAt: Date.now(),
-          leftAt: null,
-        });
-        await groupSenderKeyService.rotateOwnSenderKey(group.id);
+      }
+      // BUG-01: local membership comes from the server, via the same sync every
+      // member's device runs (start-up, list load, SignalR "created"). The sync
+      // creates + distributes our v2 sender key to every member device.
+      await groupSyncService.syncGroup(group.id, group);
+      if (local) {
         for (const s of selected) {
           try {
             await groupSenderKeyService.sendGroupControl(group.id, "added", {

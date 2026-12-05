@@ -11,6 +11,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "vitest run",
+    "test:server-e2e": "vitest run --config vitest.server-e2e.config.ts",
     "postinstall": "patch-package",
     "test:ui": "jest --config jest.config.cjs"
   },

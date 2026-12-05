@@ -1,0 +1,50 @@
+diff --git a/node_modules/@privacyresearch/libsignal-protocol-typescript/lib/session-cipher.js b/node_modules/@privacyresearch/libsignal-protocol-typescript/lib/session-cipher.js
+index e0fce9d..186ddf3 100644
+--- a/node_modules/@privacyresearch/libsignal-protocol-typescript/lib/session-cipher.js
++++ b/node_modules/@privacyresearch/libsignal-protocol-typescript/lib/session-cipher.js
+@@ -40,6 +40,26 @@ const session_record_1 = require("./session-record");
+ const session_lock_1 = require("./session-lock");
+ const session_builder_1 = require("./session-builder");
+ const helpers_1 = require("./helpers");
++// PATCH(gdot-chat): structural deep copy of a session (ArrayBuffers, typed arrays, plain objects).
++function cloneSessionState(value) {
++    if (value === null || typeof value !== 'object') {
++        return value;
++    }
++    if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') {
++        return value.slice(0);
++    }
++    if (ArrayBuffer.isView(value)) {
++        return value.slice();
++    }
++    if (Array.isArray(value)) {
++        return value.map(cloneSessionState);
++    }
++    const out = {};
++    for (const key of Object.keys(value)) {
++        out[key] = cloneSessionState(value[key]);
++    }
++    return out;
++}
+ class SessionCipher {
+     constructor(storage, remoteAddress) {
+         this.encryptJob = (buffer) => __awaiter(this, void 0, void 0, function* () {
+@@ -255,9 +275,16 @@ class SessionCipher {
+             if (!session) {
+                 return Promise.reject(errors[0]);
+             }
++            // PATCH(gdot-chat): doDecryptWhisperMessage steps the ratchet, advances
++            // chains and deletes message keys BEFORE the MAC is verified. Trial-decrypting
++            // on the live object let a FAILED attempt corrupt that session, and the
++            // corrupted state was then persisted together with the session that finally
++            // succeeded (crossed / simultaneously-initiated sessions -> permanent "Bad MAC").
++            // Each trial now runs on a private copy; only the winning copy is returned.
++            const trial = cloneSessionState(session);
+             try {
+-                const plaintext = yield this.doDecryptWhisperMessage(buffer, session);
+-                return { plaintext: plaintext, session: session };
++                const plaintext = yield this.doDecryptWhisperMessage(buffer, trial);
++                return { plaintext: plaintext, session: trial };
+             }
+             catch (e) {
+                 if (e.name === 'MessageCounterError') {
