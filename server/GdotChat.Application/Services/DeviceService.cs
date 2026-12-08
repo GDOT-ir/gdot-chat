@@ -14,6 +14,7 @@ namespace GdotChat.Application.Services;
 
 public class DeviceService : IDeviceService
 {
+    private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     private readonly DbContext _db;
     private readonly IMessageNotifier _notifier;
     private readonly RelayOptions _relayOptions;
@@ -21,61 +22,13 @@ public class DeviceService : IDeviceService
     public DeviceService(
         DbContext db,
         IMessageNotifier notifier,
-        IOptions<RelayOptions> relayOptions)
+        IOptions<RelayOptions> relayOptions,
+        GdotChat.Application.Identity.IdentityClock? identityClock = null)
     {
+        _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _notifier = notifier;
         _relayOptions = relayOptions.Value;
-    }
-
-    public async Task<Device> RegisterDeviceWithPreKeysAsync(
-        Guid userId,
-        RegisterDeviceRequest request,
-        CancellationToken ct = default)
-    {
-        var now = DateTimeOffset.UtcNow;
-        var device = new Device
-        {
-            Id = Guid.NewGuid(),
-            UserId = userId,
-            Name = request.DeviceName,
-            RegistrationId = request.RegistrationId,
-            IdentityKeyPublic = DtoMapper.FromBase64(request.IdentityKeyPublicBase64),
-            CreatedAt = now,
-            LastSeenAt = now,
-            IsActive = true,
-        };
-        _db.Set<Device>().Add(device);
-
-        var spkPublic = DtoMapper.FromBase64(request.SignedPreKey.PublicKeyBase64);
-        var spkSignature = DtoMapper.FromBase64(request.SignedPreKey.SignatureBase64);
-        SignedPreKeySignature.EnsureValid(device.IdentityKeyPublic, spkPublic, spkSignature);
-
-        var spk = new SignedPreKey
-        {
-            Id = Guid.NewGuid(),
-            DeviceId = device.Id,
-            KeyId = request.SignedPreKey.KeyId,
-            PublicKey = spkPublic,
-            Signature = spkSignature,
-            CreatedAt = now,
-        };
-        _db.Set<SignedPreKey>().Add(spk);
-
-        foreach (var otk in request.OneTimePreKeys)
-        {
-            _db.Set<OneTimePreKey>().Add(new OneTimePreKey
-            {
-                Id = Guid.NewGuid(),
-                DeviceId = device.Id,
-                KeyId = otk.KeyId,
-                PublicKey = DtoMapper.FromBase64(otk.PublicKeyBase64),
-                IsConsumed = false,
-            });
-        }
-
-        await _db.SaveChangesAsync(ct);
-        return device;
     }
 
     public async Task UploadPreKeysAsync(
@@ -151,8 +104,10 @@ public class DeviceService : IDeviceService
         Guid deviceId,
         CancellationToken ct = default)
     {
+        // Decision 2026-12-06 (1): a pending device's bundle is not served until it is activated.
         var device = await _db.Set<Device>()
-            .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId && d.IsActive, ct)
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct)
             ?? throw new DeviceNotFoundException();
 
         var spk = await _db.Set<SignedPreKey>()
@@ -199,8 +154,10 @@ public class DeviceService : IDeviceService
         Guid userId,
         CancellationToken ct = default)
     {
+        // Only devices that may receive messages (pending devices are hidden until activated).
         var devices = await _db.Set<Device>()
-            .Where(d => d.UserId == userId && d.IsActive)
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            .Where(d => d.UserId == userId)
             .OrderByDescending(d => d.LastSeenAt)
             .ToListAsync(ct);
 
@@ -209,57 +166,4 @@ public class DeviceService : IDeviceService
 
     public Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default) =>
         _db.Set<OneTimePreKey>().CountAsync(k => k.DeviceId == deviceId && !k.IsConsumed, ct);
-
-    public async Task<CreateDeviceLinkTokenResponse> CreateLinkTokenAsync(
-        Guid callerUserId,
-        Guid callerDeviceId,
-        CancellationToken ct = default)
-    {
-        _ = await _db.Set<Device>()
-            .FirstOrDefaultAsync(d => d.Id == callerDeviceId && d.UserId == callerUserId && d.IsActive, ct)
-            ?? throw new ForbiddenDeviceException();
-
-        var plaintext = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(plaintext)));
-        var now = DateTimeOffset.UtcNow;
-        var expires = now.AddMinutes(10);
-
-        _db.Set<DeviceLinkToken>().Add(new DeviceLinkToken
-        {
-            Id = Guid.NewGuid(),
-            UserId = callerUserId,
-            CreatedByDeviceId = callerDeviceId,
-            TokenHash = hash,
-            CreatedAt = now,
-            ExpiresAt = expires,
-        });
-        await _db.SaveChangesAsync(ct);
-        return new CreateDeviceLinkTokenResponse(plaintext, expires);
-    }
-
-    public async Task<(User User, Device Device)> RedeemLinkTokenAsync(
-        RedeemDeviceLinkRequest request,
-        CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(request.Token))
-            throw new DeviceLinkTokenInvalidException();
-
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Token.Trim())));
-        var now = DateTimeOffset.UtcNow;
-
-        var token = await _db.Set<DeviceLinkToken>()
-            .FirstOrDefaultAsync(t => t.TokenHash == hash, ct)
-            ?? throw new DeviceLinkTokenInvalidException();
-
-        if (token.ConsumedAt is not null || token.ExpiresAt <= now)
-            throw new DeviceLinkTokenInvalidException();
-
-        token.ConsumedAt = now;
-        await _db.SaveChangesAsync(ct);
-
-        var device = await RegisterDeviceWithPreKeysAsync(token.UserId, request.Device, ct);
-        var user = await _db.Set<User>().FirstAsync(u => u.Id == token.UserId, ct);
-        return (user, device);
-    }
 }

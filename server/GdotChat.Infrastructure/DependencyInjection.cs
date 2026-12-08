@@ -53,16 +53,22 @@ public static class DependencyInjection
         services.AddScoped<IGroupService, GroupService>();
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();
+        // Phase 1 identity (IKtSigner is registered by the API host).
+        services.AddScoped<GdotChat.Application.Identity.IDeviceListService, GdotChat.Application.Identity.DeviceListService>();
+        services.AddScoped<GdotChat.Application.Transparency.IKtService, GdotChat.Application.Transparency.KtService>();
+        services.AddScoped<GdotChat.Application.Transparency.IKtLog>(sp => sp.GetRequiredService<GdotChat.Application.Transparency.IKtService>());
+        services.AddSingleton<GdotChat.Application.Transparency.KtForkHook>();
+        services.AddSingleton<GdotChat.Application.Identity.IdentityClock>();
+        services.AddScoped<GdotChat.Application.Identity.ILinkSessionService, GdotChat.Application.Identity.LinkSessionService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IRefreshSuccessorProtector, RefreshSuccessorProtector>();
-        services.AddScoped<IPasswordHasher, PasswordHasher>();
         // Singleton: only depends on IHubContext; must be safe for EnvelopeNotifyWorker.
         services.AddSingleton<IMessageNotifier, SignalRMessageNotifier>();
         services.AddSingleton<EnvelopeNotifyMetrics>();
         services.AddSingleton<ChannelEnvelopeNotifyQueue>();
         services.AddSingleton<IEnvelopeNotifyQueue>(sp => sp.GetRequiredService<ChannelEnvelopeNotifyQueue>());
         services.AddSingleton<IPreKeyBundleRateLimiter, PreKeyBundleRateLimiter>();
-        services.AddSingleton<IDeviceLinkRateLimiter, DeviceLinkRateLimiter>();
+        services.AddSingleton<ILoginChallengeRateLimiter>(_ => new LoginChallengeRateLimiter());
         services.AddSingleton<ISessionResetRateLimiter, SessionResetRateLimiter>();
         services.AddSingleton<DeviceConnectionRegistry>();
         services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<DeviceConnectionRegistry>());

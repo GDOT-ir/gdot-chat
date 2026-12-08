@@ -94,7 +94,7 @@ export default function AddContactScreen() {
       const conversation = await startChatWithUser({
         peerUserId: user.id,
         peerUsername: user.username,
-        usersApi: services.usersApi,
+        peerDirectory: services.peerDirectory,
         conversationStore: services.conversationStore,
         identityStore: services.identityStore,
         signalService: services.signalService,

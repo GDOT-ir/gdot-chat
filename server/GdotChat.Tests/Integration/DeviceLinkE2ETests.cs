@@ -4,8 +4,7 @@ using GdotChat.Application.DTOs;
 namespace GdotChat.Tests.Integration;
 
 /// <summary>
-/// E2E: existing device approves a new device via link token; password fallback;
-/// envelopes are addressed per device.
+/// E2E: a second device added with a MIK-signed list gets its own, separately addressed envelopes.
 /// </summary>
 [Collection("Integration")]
 public sealed class DeviceLinkE2ETests
@@ -24,14 +23,7 @@ public sealed class DeviceLinkE2ETests
     {
         var bobName = TestData.UniqueUsername();
         var bob1 = await _client.RegisterAsync(TestData.CreateRegisterRequest(bobName, oneTimePreKeyCount: 10));
-        var (bob2Req, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 10);
-        using var anon = _factory.CreateClient();
-        var bob2Resp = await anon.PostAsJsonAsync(
-            "/v1/auth/login-new-device",
-            new LoginNewDeviceRequest(bobName, "password-123", bob2Req.Device));
-        bob2Resp.EnsureSuccessStatusCode();
-        var bob2 = await bob2Resp.Content.ReadFromJsonAsync<AuthResultDto>();
-        Assert.NotNull(bob2);
+        var bob2 = await TestFlows.LinkSecondDeviceAsync(_factory, bob1);
 
         var alice = await _client.RegisterAsync(TestData.CreateRegisterRequest(oneTimePreKeyCount: 5));
         using var aliceClient = _factory.CreateClient();

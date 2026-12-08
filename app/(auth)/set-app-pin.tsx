@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
+  Switch,
   TextInput,
   View,
 } from "react-native";
@@ -12,13 +13,14 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { AppAuthError } from "@/lib/auth/app-auth-error";
+import { recoverWithServices, registerWithServices, registrationErrorMessage, signInWithServices } from "@/lib/auth/account-flows";
 import {
   peekPendingAppPinAuth,
   setPendingAppPinAuth,
   takePendingAppPinAuth,
 } from "@/lib/auth/pending-app-pin-auth";
-import { loginUser, registerUser } from "@/lib/auth/registration";
-import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { clearPendingRegistration } from "@/lib/auth/pending-registration";
+import { zeroize } from "@/lib/identity/bytes";
 import {
   APP_PIN_MIN_LENGTH,
   validateAppPin,
@@ -42,11 +44,18 @@ export default function SetAppPinScreen() {
   const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
   const services = useAppServices();
   const pending = peekPendingAppPinAuth();
-  const [isCreate, setIsCreate] = useState(pending?.kind === "register");
+  const [isCreate, setIsCreate] = useState(pending?.kind === "register" || pending?.kind === "recover");
 
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
+  /** Strong biometric usable → offer the optional fingerprint shortcut (on by default). */
+  const [canBiometric, setCanBiometric] = useState(false);
+  const [useBiometric, setUseBiometric] = useState(true);
+
+  useEffect(() => {
+    void services.kekManager.canUseBiometric().then(setCanBiometric, () => setCanBiometric(false));
+  }, [services.kekManager]);
 
   useEffect(() => {
     const current = peekPendingAppPinAuth();
@@ -54,11 +63,7 @@ export default function SetAppPinScreen() {
       router.replace("/(auth)/login" as Href);
       return;
     }
-    if (current.kind === "register") {
-      setIsCreate(true);
-      return;
-    }
-    // Login with no KEK yet = set a new app PIN (reinstall / new device).
+    // No KEK yet = choose a new app PIN; otherwise unlock with the existing one (app lock kept).
     void services.kekManager.hasKek().then((has) => setIsCreate(!has));
   }, [router, services.kekManager]);
 
@@ -72,6 +77,14 @@ export default function SetAppPinScreen() {
     try {
       validateAppPin(pin);
     } catch (e) {
+      const status = (e as { status?: unknown })?.status;
+      if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
+        // Username problem: back to the username (the recovery code stays the same).
+        zeroize(pendingAuth.recoveryEntropy);
+        Alert.alert("Registration failed", registrationErrorMessage(e));
+        router.replace("/(auth)/register" as Href);
+        return;
+      }
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
         "Invalid PIN",
@@ -91,47 +104,50 @@ export default function SetAppPinScreen() {
     beginSuppressBackgroundLock();
     try {
       if (pendingAuth.kind === "register") {
-        await registerUser({
+        await registerWithServices(services, {
           username: pendingAuth.username,
-          password: pendingAuth.password,
           deviceName: pendingAuth.deviceName,
-          authApi: services.authApi,
-          crypto: services.crypto as LibSignalAdapter,
-          authStore: services.authStore,
-          kekManager: services.kekManager,
-          db: services.db,
-          identityStore: services.identityStore,
-          cryptoKeyStore: services.cryptoKeyStore,
+          recoveryEntropy: pendingAuth.recoveryEntropy,
           appPin: pin,
+          enableBiometric: isCreate && canBiometric && useBiometric,
         });
+        clearPendingRegistration();
+        zeroize(pendingAuth.recoveryEntropy);
+      } else if (pendingAuth.kind === "recover") {
+        await recoverWithServices(services, {
+          recoveryEntropy: pendingAuth.recoveryEntropy,
+          passphrase: pendingAuth.passphrase,
+          deviceName: pendingAuth.deviceName,
+          appPin: pin,
+          enableBiometric: isCreate && canBiometric && useBiometric,
+        });
+        zeroize(pendingAuth.recoveryEntropy);
       } else {
-        await loginUser({
-          username: pendingAuth.username,
-          password: pendingAuth.password,
-          deviceName: "Mobile",
-          authApi: services.authApi,
-          crypto: services.crypto as LibSignalAdapter,
-          authStore: services.authStore,
-          kekManager: services.kekManager,
-          db: services.db,
-          identityStore: services.identityStore,
-          cryptoKeyStore: services.cryptoKeyStore,
-          appPin: pin,
-        });
+        await signInWithServices(services, pin);
       }
       await refresh();
       // DB already open + KEK cached — mark unlocked so /lock skips a second PIN.
       await unlock();
       router.replace("/lock" as Href);
     } catch (e) {
+      const status = (e as { status?: unknown })?.status;
+      if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
+        // Username problem: back to the username (the recovery code stays the same).
+        zeroize(pendingAuth.recoveryEntropy);
+        Alert.alert("Registration failed", registrationErrorMessage(e));
+        router.replace("/(auth)/register" as Href);
+        return;
+      }
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
-        pendingAuth.kind === "register" ? "Registration failed" : "Login failed",
+        pendingAuth.kind === "register" ? "Registration failed" : pendingAuth.kind === "recover" ? "Recovery failed" : "Sign-in failed",
         e instanceof AppAuthError
           ? e.message
-          : e instanceof Error
-            ? e.message
-            : "Unknown error",
+          : pendingAuth.kind === "register"
+            ? registrationErrorMessage(e)
+            : e instanceof Error
+              ? e.message
+              : "Unknown error",
       );
     } finally {
       endSuppressBackgroundLock();
@@ -146,7 +162,7 @@ export default function SetAppPinScreen() {
       </ThemedText>
       <ThemedText style={styles.sub}>
         {isCreate
-          ? `No Strong fingerprint on this device. Choose an app PIN (at least ${APP_PIN_MIN_LENGTH} characters; letters and symbols allowed) to protect your encrypted database.`
+          ? `Choose an app PIN (at least ${APP_PIN_MIN_LENGTH} characters; letters and symbols allowed). It protects your encrypted database and always unlocks the app — fingerprint is only an optional shortcut on top.`
           : "Enter the app PIN that protects your encrypted database on this device."}
       </ThemedText>
       <TextInput
@@ -170,6 +186,18 @@ export default function SetAppPinScreen() {
           value={confirm}
           onChangeText={setConfirm}
         />
+      ) : null}
+      {isCreate && canBiometric ? (
+        <View style={styles.switchRow}>
+          <ThemedText style={styles.switchLabel}>Also unlock with fingerprint</ThemedText>
+          <Switch
+            testID="enable-biometric-switch"
+            accessibilityLabel="Also unlock with fingerprint"
+            value={useBiometric}
+            onValueChange={setUseBiometric}
+            disabled={loading}
+          />
+        </View>
       ) : null}
       <ScalePressable
         style={styles.button}
@@ -209,6 +237,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 8,
   },
+  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4 },
+  switchLabel: { flex: 1, marginRight: 12 },
   busyRow: {
     flexDirection: "row",
     alignItems: "center",

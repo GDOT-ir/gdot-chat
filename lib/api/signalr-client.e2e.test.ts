@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SignalRClient } from "@/lib/api/signalr-client";
+import type { AuthStore } from "@/lib/session/auth-store";
+
 const start = vi.fn(async () => undefined);
 const stop = vi.fn(async () => undefined);
 let connectionState = 0;
@@ -47,9 +50,6 @@ vi.mock("@microsoft/signalr", () => {
 vi.mock("@/lib/config", () => ({
   SIGNALR_HUB_URL: "http://api.test/hubs/messages",
 }));
-
-import { SignalRClient } from "@/lib/api/signalr-client";
-import type { AuthStore } from "@/lib/session/auth-store";
 
 describe("SignalRClient E2E reconnect pause", () => {
   beforeEach(() => {

@@ -13,6 +13,7 @@ import {
   sessionStoreKey,
 } from "./signal-address";
 import type { SendPayload } from "./types";
+import { UnverifiedDeviceError, UnverifiedSenderError } from "@/lib/identity/peer-directory";
 
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false;
@@ -35,7 +36,26 @@ export class IdentityKeyChangedError extends Error {
   }
 }
 
+/**
+ * Step 9 device gate (PeerDirectory): only ACTIVE devices of a verified, MIK-pinned device list
+ * receive ciphertext, and their Signal identity key must be the one that list binds to them.
+ */
+export type DeviceGate = {
+  requireSendable(userId: string, deviceId: string): Promise<Uint8Array>;
+  verifySender(
+    userId: string,
+    deviceId: string,
+  ): Promise<{ ok: true; identityKey: Uint8Array } | { ok: false; reason: "unknown_device" | "unavailable" }>;
+};
+
 export class SignalService {
+  private gate: DeviceGate | null = null;
+
+  /** Turn on verified-device-list enforcement (app + harness; unit tests may leave it off). */
+  setDeviceGate(gate: DeviceGate | null): void {
+    this.gate = gate;
+  }
+
   constructor(
     private readonly crypto: ICryptoEngine,
     private readonly identityStore: IIdentityStore,
@@ -45,6 +65,10 @@ export class SignalService {
   ) {}
 
   async ensureSession(peerUserId: string, peerDeviceId: string): Promise<void> {
+    if (this.gate) {
+      await this.ensureVerifiedSession(peerUserId, peerDeviceId, this.gate);
+      return;
+    }
     const trust = await this.getIdentityTrust(peerUserId, peerDeviceId);
     if (trust.keyChanged) {
       throw new IdentityKeyChangedError(peerUserId);
@@ -68,9 +92,11 @@ export class SignalService {
     peerDeviceId: string,
     plaintext: string,
   ): Promise<SendPayload> {
-    const trust = await this.getIdentityTrust(peerUserId, peerDeviceId);
-    if (trust.keyChanged) {
-      throw new IdentityKeyChangedError(peerUserId);
+    if (!this.gate) {
+      const trust = await this.getIdentityTrust(peerUserId, peerDeviceId);
+      if (trust.keyChanged) {
+        throw new IdentityKeyChangedError(peerUserId);
+      }
     }
     await this.ensureSession(peerUserId, peerDeviceId);
     const addr = protocolAddressId(peerUserId, peerDeviceId);
@@ -93,7 +119,68 @@ export class SignalService {
     ciphertext: Uint8Array,
   ): Promise<string> {
     const addr = protocolAddressId(senderUserId, senderDeviceId);
-    return this.crypto.decrypt(addr, ciphertext, messageType);
+    if (!this.gate) return this.crypto.decrypt(addr, ciphertext, messageType);
+    const v = await this.gate.verifySender(senderUserId, senderDeviceId);
+    if (!v.ok) {
+      throw new UnverifiedSenderError(senderUserId, senderDeviceId, v.reason === "unavailable", v.reason);
+    }
+    await this.alignVerifiedIdentity(senderUserId, senderDeviceId, v.identityKey, { dropSession: false });
+    let plaintext: string | null = null;
+    let failure: unknown = null;
+    try {
+      plaintext = await this.crypto.decrypt(addr, ciphertext, messageType);
+    } catch (e) {
+      failure = e;
+    }
+    // A PreKey message carries the sender's identity key; it must be the verified one.
+    const after = await this.identityStore.getRemoteIdentity(addr);
+    if (after && !bytesEqual(after.identityKeyPublic, v.identityKey)) {
+      await this.alignVerifiedIdentity(senderUserId, senderDeviceId, v.identityKey, { dropSession: true });
+      throw new UnverifiedSenderError(senderUserId, senderDeviceId, false, "identity_key_mismatch");
+    }
+    if (failure !== null) throw failure;
+    return plaintext as string;
+  }
+
+  /** Stored identity for the device := the key the verified list binds to it (never "changed"). */
+  private async alignVerifiedIdentity(
+    peerUserId: string,
+    peerDeviceId: string,
+    verifiedKey: Uint8Array,
+    opts: { dropSession: boolean },
+  ): Promise<void> {
+    const storeKey = protocolAddressId(peerUserId, peerDeviceId);
+    const existing = await this.identityStore.getRemoteIdentity(storeKey);
+    if (existing && bytesEqual(existing.identityKeyPublic, verifiedKey)) {
+      if (existing.keyChanged) await this.identityStore.setKeyChanged(storeKey, false);
+      return;
+    }
+    if (existing || opts.dropSession) {
+      await this.sessionStore.delete(sessionStoreKey(peerUserId, peerDeviceId));
+      await this.sessionStore.delete(storeKey);
+    }
+    await this.identityStore.saveRemoteIdentity({
+      peerUserId: storeKey,
+      peerDeviceId,
+      identityKeyPublic: verifiedKey,
+      safetyNumber: "",
+      verified: existing?.verified ?? false,
+      keyChanged: false,
+      lastSeenKeyFingerprint: bytesToBase64(verifiedKey),
+    });
+  }
+
+  private async ensureVerifiedSession(peerUserId: string, peerDeviceId: string, gate: DeviceGate): Promise<void> {
+    const verifiedKey = await gate.requireSendable(peerUserId, peerDeviceId);
+    await this.alignVerifiedIdentity(peerUserId, peerDeviceId, verifiedKey, { dropSession: false });
+    const addr = protocolAddressId(peerUserId, peerDeviceId);
+    if (await this.crypto.hasSession(addr)) return;
+    const bundle = await this.fetchBundleWithReplenish(peerUserId, peerDeviceId);
+    if (!bytesEqual(base64ToBytes(bundle.identityKeyPublicBase64), verifiedKey)) {
+      // The server handed out a key the contact's signed list does not contain (ghost / MITM).
+      throw new UnverifiedDeviceError(peerUserId, peerDeviceId, "identity_key_mismatch");
+    }
+    await this.crypto.ensureSession(addr, bundle);
   }
 
   async getSafetyNumber(

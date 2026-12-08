@@ -2,7 +2,13 @@ import type { PreKey, SignedPreKey, SessionRecord } from "@/lib/crypto/types";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
-import type { LocalIdentity, RemoteIdentity } from "@/lib/db/types";
+import type { LocalIdentity, RemoteIdentity , Conversation, LocalAttachment, LocalMessage, MessageStatus } from "@/lib/db/types";
+
+import type { IAttachmentStore } from "@/lib/db/attachment-store";
+import type { IConversationStore } from "@/lib/db/conversation-store";
+import type { IMessageStore } from "@/lib/db/message-store";
+import type { IReactionStore, ReactionApplyOp } from "@/lib/db/reaction-store";
+import type { Reaction } from "@/components/reactions/types";
 
 export class MemoryIdentityStore implements IIdentityStore {
   local: LocalIdentity | null = null;
@@ -52,6 +58,11 @@ export class MemorySessionStore implements ISessionStore {
 
   async delete(peerDeviceId: string): Promise<void> {
     this.map.delete(peerDeviceId);
+  }
+
+  /** Raw rows as stored (identity-key rotation over memory stores). */
+  async listAllRaw(): Promise<SessionRecord[]> {
+    return [...this.map.values()].map((v) => ({ peerDeviceId: v.peerDeviceId, serialized: new Uint8Array(v.serialized) }));
   }
 }
 
@@ -136,13 +147,6 @@ export class MemoryCryptoKeyStore implements ICryptoKeyStore {
     return max + 1;
   }
 }
-
-import type { IAttachmentStore } from "@/lib/db/attachment-store";
-import type { IConversationStore } from "@/lib/db/conversation-store";
-import type { IMessageStore } from "@/lib/db/message-store";
-import type { IReactionStore, ReactionApplyOp } from "@/lib/db/reaction-store";
-import type { Conversation, LocalAttachment, LocalMessage, MessageStatus } from "@/lib/db/types";
-import type { Reaction } from "@/components/reactions/types";
 
 export class MemoryMessageStore implements IMessageStore {
   messages = new Map<string, LocalMessage>();

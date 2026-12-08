@@ -39,7 +39,6 @@ describe("delivery receipt retry E2E", () => {
     const pending = new MemoryPendingReceiptStore();
     let failSend = true;
     const sent: string[] = [];
-    const conversation = (await conversationStore.getById(conversationId))!;
 
     const receiptRetry = new ReceiptRetryService({
       store: pending,

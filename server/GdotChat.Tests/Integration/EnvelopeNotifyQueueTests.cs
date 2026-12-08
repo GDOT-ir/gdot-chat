@@ -140,7 +140,6 @@ public sealed class EnvelopeNotifyQueueTests
     {
         Id = Guid.NewGuid(),
         Username = name + Guid.NewGuid().ToString("N")[..6],
-        PasswordHash = "x",
         CreatedAt = DateTimeOffset.UtcNow,
     };
 
@@ -151,7 +150,6 @@ public sealed class EnvelopeNotifyQueueTests
         Name = "test",
         RegistrationId = Random.Shared.Next(1, int.MaxValue),
         IdentityKeyPublic = new byte[32],
-        IsActive = true,
         CreatedAt = DateTimeOffset.UtcNow,
         LastSeenAt = DateTimeOffset.UtcNow,
     };

@@ -4,10 +4,12 @@ export function isPublicRoute(path: string): boolean {
     path === "/" ||
     path === "/lock" ||
     path === "/login" ||
-    path === "/verify-otp" ||
     path.endsWith("/login") ||
     path.endsWith("/register") ||
-    path.endsWith("/set-app-pin")
+    path.endsWith("/set-app-pin") ||
+    path.endsWith("/recovery-code") ||
+    path.endsWith("/finish-registration") ||
+    path.endsWith("/enter-recovery-code")
   ) {
     return true;
   }

@@ -1,4 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+/**
+ * registration.ts (Phase 1 step 7): app lock (ensureKek — unchanged), MIK registration, "sign in
+ * on this phone" and the ApiClient re-login hook. Every test builds its own phone (memory stores,
+ * simulated hardware, real libsignal keys), its own fake identity server and a fresh recovery code.
+ */
+import { beforeEach, describe, expect, it } from "vitest";
 
 import * as SecureStore from "expo-secure-store";
 import {
@@ -7,91 +12,80 @@ import {
   SecurityLevel,
 } from "expo-local-authentication";
 
+import { ApiError } from "@/lib/api/api-client";
+import { AppAuthError } from "@/lib/auth/app-auth-error";
+import {
+  AccountFlowError,
+  createChallengeReauthenticator,
+  ensureKek,
+  registerUser,
+  signInOnThisPhone,
+} from "@/lib/auth/registration";
+import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
+import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { KekManager } from "@/lib/db/kek-manager";
+import { revealUskSeed } from "@/lib/identity/account-setup";
+import { bytesEqual } from "@/lib/identity/bytes";
+import { decodeSignedDeviceList } from "@/lib/identity/codec";
+import { deriveDeviceListState, openDeviceName } from "@/lib/identity/device-list";
+import { DSK_ALIAS, HardwareKeys } from "@/lib/identity/hardware-keys";
+import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
+import { deriveMik } from "@/lib/identity/mik";
+import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
+import { base64ToBytes } from "@/lib/crypto/encoding";
+import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
+import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
+import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
+import { createMemoryPhone } from "@/lib/test/memory-phone";
+
 function setSecureStoreBiometric(value: boolean) {
   (
     SecureStore as { __setCanUseBiometricAuthentication?: (v: boolean) => void }
   ).__setCanUseBiometricAuthentication?.(value);
 }
 
-import { AppAuthError } from "@/lib/auth/app-auth-error";
-import { ensureKek, loginUser, registerUser } from "@/lib/auth/registration";
-import { KekManager } from "@/lib/db/kek-manager";
-import type { IDatabase } from "@/lib/db/database-types";
-import {
-  MemoryCryptoKeyStore,
-  MemoryIdentityStore,
-} from "@/lib/test/memory-stores";
-import { AuthStore } from "@/lib/session/auth-store";
-import type { AuthApi } from "@/lib/api/auth-api";
-import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+const ORIGIN = "gdot-chat";
+const pinFor = () => `pin-${crypto.randomUUID().slice(0, 8)}!!`;
+const usernameFor = (l: string) => `${l}_${crypto.randomUUID().slice(0, 8)}`;
 
-function fakeDb(): IDatabase & {
-  openedWith?: string;
-  openCount: number;
-  deleteCount: number;
-} {
-  let open = false;
-  const db: IDatabase & {
-    openedWith?: string;
-    openCount: number;
-    deleteCount: number;
-  } = {
-    openCount: 0,
-    deleteCount: 0,
-    openedWith: undefined,
-    async open(passphrase: string) {
-      this.openCount += 1;
-      this.openedWith = passphrase;
-      open = true;
-    },
-    async close() {
-      open = false;
-    },
-    async deleteDatabase() {
-      this.deleteCount += 1;
-      open = false;
-    },
-    isOpen: () => open,
-    async run() {
-      return { changes: 0, lastInsertRowId: 0 };
-    },
-    async getFirst() {
-      return null;
-    },
-    async getAll() {
-      return [];
-    },
-    async withTransaction<T>(fn: () => Promise<T>) {
-      return fn();
-    },
+function noBiometrics() {
+  setSecureStoreBiometric(false);
+  __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
+}
+function strongBiometrics() {
+  setSecureStoreBiometric(true);
+  __setBiometricStub({ hasHardware: true, enrolled: true, level: SecurityLevel.BIOMETRIC_STRONG });
+}
+
+/** One phone: memory DB + stores, simulated secure hardware, real libsignal, real KEK manager. */
+function newPhone(server: FakeIdentityServer) {
+  const phone = createMemoryPhone();
+  const hardwareKeys = new HardwareKeys({
+    native: new MemoryNativeKeyBackend("SE"),
+    software: new SoftwareKeyBackend(new MemorySecretStorage()),
+  });
+  const cryptoKeyStore = new HardwareWrappedCryptoKeyStore(phone.stores.cryptoKeyStore, new IdentityKeyProtector(hardwareKeys));
+  const authStore = new MemoryAuthStore();
+  const kekManager = new KekManager();
+  const deps = {
+    authApi: server.authApi,
+    accountsApi: server.accountsApi,
+    crypto: new LibSignalAdapter(phone.stores.identityStore, cryptoKeyStore, phone.stores.sessionStore),
+    hardwareKeys,
+    authStore,
+    kekManager,
+    db: phone.db,
+    identityStore: phone.stores.identityStore,
+    cryptoKeyStore,
+    ownIdentityStore: phone.stores.ownIdentityStore,
+    deviceListStore: phone.stores.deviceListStore,
+    loginOrigin: ORIGIN,
   };
-  return db;
+  return { phone, hardwareKeys, cryptoKeyStore, authStore, kekManager, deps };
 }
 
-function fakeCrypto(): LibSignalAdapter {
-  const key = (n: number) => new Uint8Array(32).fill(n);
-  return {
-    generateIdentityKeyPair: async () => ({
-      publicKey: key(1),
-      privateKey: key(2),
-    }),
-    generateRegistrationId: async () => 42,
-    generateSignedPreKey: async () => ({
-      keyId: 1,
-      publicKey: key(3),
-      privateKey: key(4),
-      signature: key(5),
-    }),
-    generatePreKeys: async (start: number, count: number) =>
-      Array.from({ length: count }, (_, i) => ({
-        keyId: start + i,
-        publicKey: key(6 + i),
-        privateKey: key(7 + i),
-      })),
-  } as unknown as LibSignalAdapter;
-}
-
-describe("ensureKek + registerUser", () => {
+describe("ensureKek (app lock; PIN required since round 5)", () => {
   beforeEach(() => {
     (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
     __resetBiometricStub();
@@ -142,7 +136,7 @@ describe("ensureKek + registerUser", () => {
     expect(await kek.getLockMode()).toBe("pin");
   });
 
-  it("ensureKek uses biometric path when strong biometric is enrolled", async () => {
+  it("ensureKek requires a PIN even when a strong biometric is enrolled (round 5)", async () => {
     setSecureStoreBiometric(true);
     __setBiometricStub({
       hasHardware: true,
@@ -150,131 +144,54 @@ describe("ensureKek + registerUser", () => {
       level: SecurityLevel.BIOMETRIC_STRONG,
     });
     const kek = new KekManager();
-    await ensureKek(kek);
-    expect(await kek.getLockMode()).toBe("biometric");
+    await expect(ensureKek(kek)).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(await kek.hasKek()).toBe(false);
+    await ensureKek(kek, pinFor());
+    expect(await kek.getLockMode()).toBe("pin");
   });
 
-  it("ensureKek maps failed biometric creation NOT_ENROLLED to PIN_REQUIRED", async () => {
-    setSecureStoreBiometric(true);
-    __setBiometricStub({
-      hasHardware: true,
-      enrolled: true,
-      level: SecurityLevel.BIOMETRIC_STRONG,
-    });
-    const kekManager = {
-      hasKek: async () => false,
-      getLockMode: async () => "none" as const,
-      createKekAfterBiometric: async () => {
-        throw new AppAuthError("NOT_ENROLLED");
-      },
-      createKekWithPin: async () => {
-        throw new Error("should not create PIN in this assertion");
-      },
-      getPassphraseForDb: async () => "",
-      clearCachedPassphrase: () => undefined,
-      hasCachedPassphrase: () => false,
-      wipeKek: async () => undefined,
-    };
-    await expect(ensureKek(kekManager)).rejects.toMatchObject({
-      code: "PIN_REQUIRED",
-    });
+  it("ensureKek with the fingerprint option: PIN KEK plus the fingerprint shortcut", async () => {
+    strongBiometrics();
+    const kek = new KekManager();
+    const pin = pinFor();
+    await ensureKek(kek, pin, { biometric: true });
+    expect(await kek.getLockMode()).toBe("pin_biometric");
+    const hex = await kek.getPassphraseForDb();
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb({ pin })).toBe(hex);
   });
 
-  it("ensureKek falls back to PIN after biometric NOT_ENROLLED when pin provided", async () => {
-    setSecureStoreBiometric(true);
-    __setBiometricStub({
-      hasHardware: true,
-      enrolled: true,
-      level: SecurityLevel.BIOMETRIC_STRONG,
-      authError: "not_enrolled",
-    });
-    // After failed biometric auth, enrolled level still looks strong in this stub,
-    // so use a wrapper that fails biometric then allows PIN via real manager once
-    // capability is forced off.
+  it("ensureKek: a failing fingerprint keeps the PIN-only KEK (never fingerprint-only)", async () => {
+    strongBiometrics();
     const inner = new KekManager();
-    let biometricAttempts = 0;
+    const calls: { pin: string; biometric?: boolean }[] = [];
     const kekManager = {
-      hasKek: () => inner.hasKek(),
-      getLockMode: () => inner.getLockMode(),
-      createKekAfterBiometric: async () => {
-        biometricAttempts += 1;
-        throw new AppAuthError("NOT_ENROLLED");
+      ...Object.fromEntries(
+        (["hasKek", "getLockMode", "getPassphraseForDb", "setRequiredPin", "enableBiometric", "disableBiometric", "canUseBiometric", "clearCachedPassphrase", "hasCachedPassphrase", "wipeKek"] as const).map(
+          (k) => [k, (...a: unknown[]) => (inner[k] as (...x: unknown[]) => unknown).apply(inner, a)],
+        ),
+      ),
+      createKek: async (pin: string, opts?: { biometric?: boolean }) => {
+        calls.push({ pin, biometric: opts?.biometric });
+        // The biometric write fails on this phone → PIN only.
+        return inner.createKek(pin);
       },
-      createKekWithPin: async (pin: string) => {
-        // Simulate re-check seeing no strong enrollment after the failure.
-        setSecureStoreBiometric(false);
-        __setBiometricStub({
-          hasHardware: true,
-          enrolled: false,
-          level: SecurityLevel.NONE,
-        });
-        await inner.createKekWithPin(pin);
-      },
-      getPassphraseForDb: (opts?: { pin?: string }) =>
-        inner.getPassphraseForDb(opts),
-      clearCachedPassphrase: () => inner.clearCachedPassphrase(),
-      hasCachedPassphrase: () => inner.hasCachedPassphrase(),
-      wipeKek: () => inner.wipeKek(),
-    };
-    const pin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
-    await ensureKek(kekManager, pin);
-    expect(biometricAttempts).toBe(1);
+    } as unknown as KekManager;
+    const pin = pinFor();
+    await ensureKek(kekManager, pin, { biometric: true });
+    expect(calls).toEqual([{ pin, biometric: true }]);
     expect(await inner.getLockMode()).toBe("pin");
   });
 
-  it("registerUser creates local identity keys and stores auth tokens", async () => {
-    __setBiometricStub({ enrolled: false });
-    const pin = `reg-${crypto.randomUUID().slice(0, 8)}ab`;
+  it("ensureKek is a no-op when a KEK already exists", async () => {
+    noBiometrics();
     const kek = new KekManager();
-    const identityStore = new MemoryIdentityStore();
-    const cryptoKeyStore = new MemoryCryptoKeyStore();
-    const authStore = new AuthStore();
-    const db = fakeDb();
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const username = `u_${crypto.randomUUID().slice(0, 8)}`;
-
-    const authApi = {
-      register: async () => ({
-        accessToken: `a.${crypto.randomUUID()}`,
-        refreshToken: `r.${crypto.randomUUID()}`,
-        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-        userId,
-        deviceId,
-      }),
-    } as unknown as AuthApi;
-
-    await registerUser({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      deviceName: "vitest",
-      authApi,
-      crypto: fakeCrypto(),
-      authStore,
-      kekManager: kek,
-      db,
-      identityStore,
-      cryptoKeyStore,
-      appPin: pin,
-    });
-
-    const local = await identityStore.getLocalIdentity();
-    expect(local?.userId).toBe(userId);
-    expect(local?.deviceId).toBe(deviceId);
-    expect(local?.username).toBe(username.toLowerCase());
-    expect(await cryptoKeyStore.getIdentityPrivateKey()).not.toBeNull();
-    expect(await cryptoKeyStore.getSignedPreKey(1)).not.toBeNull();
-    expect(await authStore.getAccessToken()).toMatch(/^a\./);
-    expect(db.openCount).toBe(1);
-    expect(db.isOpen()).toBe(true);
-  });
-});
-
-
-describe("loginUser + getPassphraseForDb", () => {
-  beforeEach(() => {
-    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
-    __resetBiometricStub();
+    const pin = pinFor();
+    await ensureKek(kek, pin);
+    const hex = await kek.getPassphraseForDb();
+    await ensureKek(kek, pinFor());
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb({ pin })).toBe(hex);
   });
 
   it("getPassphraseForDb throws KEK_MISSING when lock mode is none", async () => {
@@ -285,239 +202,278 @@ describe("loginUser + getPassphraseForDb", () => {
       code: "KEK_MISSING",
     });
   });
+});
 
-  it("loginUser with no KEK and no biometrics throws PIN_REQUIRED", async () => {
-    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
-    setSecureStoreBiometric(false);
-    const kek = new KekManager();
+describe("registerUser (MIK + DSK + signed device list + challenge login, no password)", () => {
+  beforeEach(async () => {
+    await ensureSignalInitialized();
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    __resetBiometricStub();
+  });
+
+  it("app-PIN phone: creates the account, stores the identity hierarchy, logs in by challenge", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const entropy = generateRecoveryEntropy();
+    const username = usernameFor("Reg");
+    const auth = await registerUser({ ...p.deps, username, recoveryEntropy: entropy, deviceName: "Pixel", appPin: pinFor() });
+
+    // App lock: a PIN KEK; DB open and left open for /lock.
+    expect(await p.kekManager.getLockMode()).toBe("pin");
+    expect(p.phone.db.isOpen()).toBe(true);
+    // Server account: v1 MIK-signed with exactly this phone, MIK = the one behind the recovery code.
+    const chain = server.chain(auth.userId);
+    expect(chain).toHaveLength(1);
+    const mik = await deriveMik(entropy);
+    expect(bytesEqual(chain[0]!.list.mikPublic, mik.publicKey)).toBe(true);
+    mik.destroy();
+    // No password anywhere in what was sent.
+    expect(JSON.stringify(server.log)).not.toMatch(/password/i);
+    // Local: identity + keys + own identity + verified device list v1.
+    const local = await p.phone.stores.identityStore.getLocalIdentity();
+    expect(local).toMatchObject({ userId: auth.userId, deviceId: auth.deviceId, username: username.toLowerCase() });
+    const own = (await p.phone.stores.ownIdentityStore.get())!;
+    expect(own).toMatchObject({ userId: auth.userId, deviceId: auth.deviceId, dskAlias: DSK_ALIAS, hwLevel: "SE" });
+    expect(bytesEqual(own.dskPublic, (await p.hardwareKeys.signingPublicKey(DSK_ALIAS))!)).toBe(true);
+    const stored = await p.phone.stores.deviceListStore.chain(auth.userId);
+    const state = deriveDeviceListState(stored.map((s) => s.signed), { now: Date.now, pinnedMik: own.mikPublic });
+    expect(state.ok && state.active.map((d) => d.deviceId)).toEqual([auth.deviceId]);
+    // USK private key is hardware-wrapped; only this phone's hardware opens it (and the device name).
+    const usk = await revealUskSeed(p.hardwareKeys, own);
+    expect(openDeviceName(usk, auth.deviceId, stored[0]!.signed.list.devices[0]!.encName)).toBe("Pixel");
+    const other = newPhone(server);
+    await expect(revealUskSeed(other.hardwareKeys, own)).rejects.toThrow();
+    // Identity private key is stored wrapped (not the raw 32 bytes).
+    const raw = await p.phone.stores.cryptoKeyStore.getIdentityPrivateKey();
+    expect(raw!.length).toBeGreaterThan(32);
+    // Tokens from the challenge login.
+    expect(await p.authStore.getAccessToken()).toBe(auth.accessToken);
+    expect(await p.authStore.getDeviceId()).toBe(auth.deviceId);
+  });
+
+  it("strong-biometric phone: the PIN is still required; fingerprint is added on top when asked", async () => {
+    strongBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
     await expect(
-      loginUser({
-        username: `u_${crypto.randomUUID().slice(0, 8)}`,
-        password: `pw-${crypto.randomUUID()}`,
-        authApi: { login: async () => { throw new Error("should not login"); } } as unknown as AuthApi,
-        crypto: fakeCrypto(),
-        authStore: new AuthStore(),
-        kekManager: kek,
-        db: fakeDb(),
-        identityStore: new MemoryIdentityStore(),
-        cryptoKeyStore: new MemoryCryptoKeyStore(),
-      }),
+      registerUser({ ...p.deps, username: usernameFor("bio"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "iPhone" }),
     ).rejects.toMatchObject({ code: "PIN_REQUIRED" });
-    expect(await kek.hasKek()).toBe(false);
-  });
-
-  it("loginUser with no KEK + PIN creates pin KEK and loginNewDevice", async () => {
-    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
-    setSecureStoreBiometric(false);
-    const pin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
-    const kek = new KekManager();
-    const identityStore = new MemoryIdentityStore();
-    const cryptoKeyStore = new MemoryCryptoKeyStore();
-    const authStore = new AuthStore();
-    const db = fakeDb();
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const username = `u_${crypto.randomUUID().slice(0, 8)}`;
-    let loginCalled = false;
-    let newDeviceCalled = false;
-
-    const authApi = {
-      login: async () => {
-        loginCalled = true;
-        throw new Error("existing-device login should not run");
-      },
-      loginNewDevice: async () => {
-        newDeviceCalled = true;
-        return {
-          accessToken: `a.${crypto.randomUUID()}`,
-          refreshToken: `r.${crypto.randomUUID()}`,
-          accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-          userId,
-          deviceId,
-        };
-      },
-    } as unknown as AuthApi;
-
-    await loginUser({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      authApi,
-      crypto: fakeCrypto(),
-      authStore,
-      kekManager: kek,
-      db,
-      identityStore,
-      cryptoKeyStore,
+    expect(server.log).toEqual([]);
+    const pin = pinFor();
+    const auth = await registerUser({
+      ...p.deps,
+      username: usernameFor("bio"),
+      recoveryEntropy: generateRecoveryEntropy(),
+      deviceName: "iPhone",
       appPin: pin,
+      enableBiometric: true,
     });
-
-    expect(loginCalled).toBe(false);
-    expect(newDeviceCalled).toBe(true);
-    expect(await kek.hasKek()).toBe(true);
-    expect(await kek.getLockMode()).toBe("pin");
-    expect(db.deleteCount).toBe(1);
-    expect(db.openCount).toBe(1);
-    expect(db.isOpen()).toBe(true);
-    const local = await identityStore.getLocalIdentity();
-    expect(local?.userId).toBe(userId);
-    expect(local?.deviceId).toBe(deviceId);
-    expect(await cryptoKeyStore.getIdentityPrivateKey()).not.toBeNull();
-    expect(await authStore.getAccessToken()).toMatch(/^a\./);
+    expect(await p.kekManager.getLockMode()).toBe("pin_biometric");
+    expect(server.chain(auth.userId)).toHaveLength(1);
+    // Either factor opens the same DB key.
+    const hex = await p.kekManager.getPassphraseForDb();
+    p.kekManager.clearCachedPassphrase();
+    expect(await p.kekManager.getPassphraseForDb({ pin })).toBe(hex);
   });
 
-  it("loginUser with existing pin KEK + correct PIN unlocks and uses login", async () => {
-    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
-    setSecureStoreBiometric(false);
-    const pin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
-    const kek = new KekManager();
-    await kek.createKekWithPin(pin);
-
-    const identityStore = new MemoryIdentityStore();
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const username = `u_${crypto.randomUUID().slice(0, 8)}`;
-    await identityStore.saveLocalIdentity({
-      userId,
-      deviceId,
-      username,
-      registrationId: 7,
-      identityKeyPublic: new Uint8Array(32).fill(9),
-    });
-
-    let loginCalled = false;
-    let newDeviceCalled = false;
-    const authApi = {
-      login: async (body: { deviceId: string }) => {
-        loginCalled = true;
-        expect(body.deviceId).toBe(deviceId);
-        return {
-          accessToken: `a.${crypto.randomUUID()}`,
-          refreshToken: `r.${crypto.randomUUID()}`,
-          accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-          userId,
-          deviceId,
-        };
-      },
-      loginNewDevice: async () => {
-        newDeviceCalled = true;
-        throw new Error("should not create new device");
-      },
-    } as unknown as AuthApi;
-
-    const db = fakeDb();
-    await loginUser({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      authApi,
-      crypto: fakeCrypto(),
-      authStore: new AuthStore(),
-      kekManager: kek,
-      db,
-      identityStore,
-      cryptoKeyStore: new MemoryCryptoKeyStore(),
-      appPin: pin,
-    });
-
-    expect(loginCalled).toBe(true);
-    expect(newDeviceCalled).toBe(false);
-    expect(db.deleteCount).toBe(0);
-    expect(await kek.getPassphraseForDb({ pin })).toHaveLength(64);
+  it("no biometric and no PIN: PIN_REQUIRED before anything reaches the server or the hardware", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    await expect(
+      registerUser({ ...p.deps, username: usernameFor("nopin"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "x" }),
+    ).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(server.log).toEqual([]);
+    expect(await p.hardwareKeys.ownerOf(DSK_ALIAS)).toBeNull();
   });
 
-  it("loginUser with strong biometric enrolled creates biometric KEK", async () => {
-    setSecureStoreBiometric(true);
-    __setBiometricStub({
-      hasHardware: true,
-      enrolled: true,
-      level: SecurityLevel.BIOMETRIC_STRONG,
-    });
-    const kek = new KekManager();
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const username = `u_${crypto.randomUUID().slice(0, 8)}`;
-    const authApi = {
-      login: async () => {
-        throw new Error("should use loginNewDevice");
-      },
-      loginNewDevice: async () => ({
-        accessToken: `a.${crypto.randomUUID()}`,
-        refreshToken: `r.${crypto.randomUUID()}`,
-        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-        userId,
-        deviceId,
-      }),
-    } as unknown as AuthApi;
+  it("username taken: nothing saved locally; another username works with the SAME recovery code", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const first = newPhone(server);
+    const taken = usernameFor("taken");
+    await registerUser({ ...first.deps, username: taken, recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pinFor() });
+    // The other phone has its own (empty) secure storage.
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    noBiometrics();
 
-    await loginUser({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      authApi,
-      crypto: fakeCrypto(),
-      authStore: new AuthStore(),
-      kekManager: kek,
-      db: fakeDb(),
-      identityStore: new MemoryIdentityStore(),
-      cryptoKeyStore: new MemoryCryptoKeyStore(),
-    });
+    const p = newPhone(server);
+    const pin = pinFor();
+    const entropy = generateRecoveryEntropy();
+    const err = await registerUser({ ...p.deps, username: taken.toUpperCase(), recoveryEntropy: entropy, deviceName: "b", appPin: pin }).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(409);
+    expect(await p.phone.stores.identityStore.getLocalIdentity()).toBeNull();
+    expect(await p.phone.stores.ownIdentityStore.get()).toBeNull();
+    const staleDsk = await p.hardwareKeys.signingPublicKey(DSK_ALIAS);
 
-    expect(await kek.getLockMode()).toBe("biometric");
+    // Retry (same KEK / PIN, same recovery code): works; the stale DSK was replaced.
+    const auth = await registerUser({ ...p.deps, username: usernameFor("free"), recoveryEntropy: entropy, deviceName: "b", appPin: pin });
+    const mik = await deriveMik(entropy);
+    expect(bytesEqual(server.chain(auth.userId)[0]!.list.mikPublic, mik.publicKey)).toBe(true);
+    mik.destroy();
+    expect(bytesEqual((await p.hardwareKeys.signingPublicKey(DSK_ALIAS))!, staleDsk!)).toBe(false);
   });
 
-  it("loginUser biometric path leaves DB open and does not require a second unwrap", async () => {
-    setSecureStoreBiometric(true);
-    __setBiometricStub({
-      hasHardware: true,
-      enrolled: true,
-      level: SecurityLevel.BIOMETRIC_STRONG,
-    });
-    const kek = new KekManager();
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const username = `u_${crypto.randomUUID().slice(0, 8)}`;
-    const authApi = {
-      login: async () => {
-        throw new Error("should use loginNewDevice");
-      },
-      loginNewDevice: async () => ({
-        accessToken: `a.${crypto.randomUUID()}`,
-        refreshToken: `r.${crypto.randomUUID()}`,
-        accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-        userId,
-        deviceId,
-      }),
-    } as unknown as AuthApi;
+  it("refuses to register over an account that is already on this phone", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const pin = pinFor();
+    await registerUser({ ...p.deps, username: usernameFor("one"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pin });
+    const before = server.log.length;
+    await expect(
+      registerUser({ ...p.deps, username: usernameFor("two"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pin }),
+    ).rejects.toMatchObject({ code: "PHONE_HAS_ACCOUNT" });
+    expect(server.log.length).toBe(before);
+  });
 
-    const db = fakeDb();
-    await loginUser({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      authApi,
-      crypto: fakeCrypto(),
-      authStore: new AuthStore(),
-      kekManager: kek,
-      db,
-      identityStore: new MemoryIdentityStore(),
-      cryptoKeyStore: new MemoryCryptoKeyStore(),
-    });
+  it("a recovery passphrase changes the MIK (25th word)", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const entropy = generateRecoveryEntropy();
+    const auth = await registerUser({ ...p.deps, username: usernameFor("pp"), recoveryEntropy: entropy, passphrase: "correct horse", deviceName: "a", appPin: pinFor() });
+    const withPp = await deriveMik(entropy, "correct horse");
+    const without = await deriveMik(entropy);
+    const mikPub = server.chain(auth.userId)[0]!.list.mikPublic;
+    expect(bytesEqual(mikPub, withPp.publicKey)).toBe(true);
+    expect(bytesEqual(mikPub, without.publicKey)).toBe(false);
+    withPp.destroy();
+    without.destroy();
+  });
+});
 
-    expect(db.isOpen()).toBe(true);
-    (SecureStore as { __clearCallLog?: () => void }).__clearCallLog?.();
-    const beforeAuth = (
-      await import("expo-local-authentication")
-    ).__getAuthenticateCallCount();
-    // Cached from create/unwrap during login — no SecureStore auth read.
-    const pass = await kek.getPassphraseForDb();
-    expect(pass).toHaveLength(64);
-    const gets =
-      (SecureStore as { __getGetCalls?: () => { key: string; options?: { requireAuthentication?: boolean } }[] })
-        .__getGetCalls?.() ?? [];
-    expect(
-      gets.filter(
-        (c) => c.key === "gdot.db.kek" && c.options?.requireAuthentication === true,
-      ),
-    ).toHaveLength(0);
-    expect(
-      (await import("expo-local-authentication")).__getAuthenticateCallCount(),
-    ).toBe(beforeAuth);
+describe("signInOnThisPhone (existing app lock → challenge login)", () => {
+  beforeEach(async () => {
+    await ensureSignalInitialized();
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    __resetBiometricStub();
+  });
+
+  async function registeredPhone(pin?: string) {
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const auth = await registerUser({ ...p.deps, username: usernameFor("si"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pin });
+    // Session gone (expired / cleared); the app restarts (DB closed, KEK cache dropped).
+    await p.authStore.clear();
+    await p.phone.db.close();
+    p.kekManager.clearCachedPassphrase();
+    p.cryptoKeyStore.forgetCachedIdentityKey();
+    return { server, p, auth };
+  }
+
+  it("app-PIN lock: PIN_REQUIRED without the PIN, wrong PIN fails, right PIN signs in", async () => {
+    noBiometrics();
+    const pin = pinFor();
+    const { p, auth } = await registeredPhone(pin);
+    await expect(signInOnThisPhone(p.deps)).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    await expect(signInOnThisPhone({ ...p.deps, appPin: `${pin}x` })).rejects.toBeInstanceOf(AppAuthError);
+    expect(await p.authStore.getAccessToken()).toBeNull();
+    const again = await signInOnThisPhone({ ...p.deps, appPin: pin });
+    expect(again.deviceId).toBe(auth.deviceId);
+    expect(again.userId).toBe(auth.userId);
+    expect(await p.authStore.getAccessToken()).toBe(again.accessToken);
+    // The app lock is untouched (same PIN KEK).
+    expect(await p.kekManager.getLockMode()).toBe("pin");
+  });
+
+  it("PIN + fingerprint lock: signs in with the fingerprint (no PIN) or with the PIN", async () => {
+    strongBiometrics();
+    const pin = pinFor();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const auth = await registerUser({ ...p.deps, username: usernameFor("si"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pin, enableBiometric: true });
+    await p.authStore.clear();
+    await p.phone.db.close();
+    p.kekManager.clearCachedPassphrase();
+    p.cryptoKeyStore.forgetCachedIdentityKey();
+    const again = await signInOnThisPhone(p.deps);
+    expect(again.deviceId).toBe(auth.deviceId);
+    // Restart again: the PIN alone also works with the fingerprint enabled.
+    await p.authStore.clear();
+    await p.phone.db.close();
+    p.kekManager.clearCachedPassphrase();
+    p.cryptoKeyStore.forgetCachedIdentityKey();
+    const viaPin = await signInOnThisPhone({ ...p.deps, appPin: pin });
+    expect(viaPin.deviceId).toBe(auth.deviceId);
+  });
+
+  it("no account on this phone: NO_LOCAL_ACCOUNT (no KEK is created)", async () => {
+    noBiometrics();
+    const p = newPhone(new FakeIdentityServer());
+    await expect(signInOnThisPhone({ ...p.deps, appPin: pinFor() })).rejects.toMatchObject({ code: "NO_LOCAL_ACCOUNT" });
+    expect(await p.kekManager.hasKek()).toBe(false);
+  });
+
+  it("a device the account removed gets DEVICE_NOT_ACCEPTED", async () => {
+    noBiometrics();
+    const pin = pinFor();
+    const { server, p, auth } = await registeredPhone(pin);
+    server.forgetDevice(auth.deviceId);
+    const err = await signInOnThisPhone({ ...p.deps, appPin: pin }).catch((e) => e);
+    expect(err).toBeInstanceOf(AccountFlowError);
+    expect((err as AccountFlowError).code).toBe("DEVICE_NOT_ACCEPTED");
+  });
+
+  it("a stolen identity key without this phone's hardware DSK cannot sign in", async () => {
+    noBiometrics();
+    const pin = pinFor();
+    const { server, p } = await registeredPhone(pin);
+    // Same DB contents, different secure hardware (a cloned phone image).
+    const clone = newPhone(server);
+    await expect(signInOnThisPhone({ ...p.deps, hardwareKeys: clone.hardwareKeys, appPin: pin })).rejects.toThrow();
+  });
+});
+
+describe("createChallengeReauthenticator (ApiClient re-login hook)", () => {
+  beforeEach(async () => {
+    await ensureSignalInitialized();
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    __resetBiometricStub();
+  });
+
+  it("re-logs in only while the app is unlocked and the DB is open", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const auth = await registerUser({ ...p.deps, username: usernameFor("re"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pinFor() });
+    let unlocked = true;
+    const reauth = createChallengeReauthenticator({ ...p.deps, isUnlocked: () => unlocked });
+    const fresh = await reauth(server.authApi);
+    expect(fresh?.deviceId).toBe(auth.deviceId);
+    expect(fresh?.refreshToken).not.toBe(auth.refreshToken);
+    unlocked = false;
+    expect(await reauth(server.authApi)).toBeNull();
+    unlocked = true;
+    await p.phone.db.close();
+    expect(await reauth(server.authApi)).toBeNull();
+  });
+
+  it("returns null on a phone without an account", async () => {
+    const p = newPhone(new FakeIdentityServer());
+    await p.phone.db.open("x");
+    const reauth = createChallengeReauthenticator(p.deps);
+    expect(await reauth(new FakeIdentityServer().authApi)).toBeNull();
+  });
+});
+
+// The wire list the server stored decodes to the same bytes the phone keeps.
+describe("device list wire format", () => {
+  beforeEach(async () => {
+    await ensureSignalInitialized();
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    __resetBiometricStub();
+  });
+  it("server copy == local copy", async () => {
+    noBiometrics();
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const auth = await registerUser({ ...p.deps, username: usernameFor("w"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "a", appPin: pinFor() });
+    const [dto] = await server.accountsApi.getDeviceLists(auth.userId);
+    const fromServer = decodeSignedDeviceList(base64ToBytes(dto!.signedDeviceListBase64));
+    const local = (await p.phone.stores.deviceListStore.latest(auth.userId))!;
+    expect(bytesEqual(fromServer.body, local.signed.body)).toBe(true);
   });
 });

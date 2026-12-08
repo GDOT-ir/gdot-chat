@@ -19,6 +19,7 @@ public class MessagesController : ControllerBase
         _messageRelayService = messageRelayService;
 
     [EnableRateLimiting("messages-send")]
+    [RequireActiveDevice]
     [HttpPost]
     public async Task<ActionResult<SendMessageResponse>> SendAsync(
         [FromBody] SendMessageRequest request,

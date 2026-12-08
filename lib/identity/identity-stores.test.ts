@@ -1,0 +1,172 @@
+/**
+ * Migration 015 + the identity stores against a real SQLite engine (system sqlite3 CLI), and
+ * parity with the in-memory twins the harness uses. Each test owns a fresh temp database and
+ * builds its own account / device list fixtures.
+ */
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+
+import { randomBytes } from "@noble/hashes/utils";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { MIGRATIONS_TABLE } from "@/lib/db/constants";
+import { MigrationRunner } from "@/lib/db/migration-runner";
+import { DeviceListStore, MemoryDeviceListStore, type IDeviceListStore } from "@/lib/identity/device-list-store";
+import { genesisDeviceList, mikAddDevice, mikRevokeDevice, sealDeviceName, type DeviceKeys } from "@/lib/identity/device-list";
+import { listHash } from "@/lib/identity/hash";
+import { deriveMik } from "@/lib/identity/mik";
+import { MemoryOwnIdentityStore, OwnIdentityStore, type IOwnIdentityStore, type OwnIdentity } from "@/lib/identity/own-identity-store";
+import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import { p256PublicFromPrivate } from "@/lib/identity/signatures";
+import { certifyUsk, generateUsk } from "@/lib/identity/usk";
+import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
+
+const hasSqlite = (() => {
+  try {
+    execFileSync("sqlite3", ["-version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+const open: SqliteCliDatabase[] = [];
+async function migratedDb() {
+  const db = new SqliteCliDatabase();
+  open.push(db);
+  await db.open();
+  await new MigrationRunner().runMigrations(db);
+  return db;
+}
+afterEach(async () => {
+  for (const db of open.splice(0)) await db.deleteDatabase();
+});
+
+function device(): DeviceKeys {
+  return {
+    deviceId: randomUUID(),
+    identityKey: new Uint8Array([0x05, ...randomBytes(32)]),
+    dskPublic: p256PublicFromPrivate(randomBytes(32)),
+    hwLevel: "SE",
+  };
+}
+
+async function chain3() {
+  const mik = await deriveMik(generateRecoveryEntropy());
+  const usk = generateUsk();
+  const accountId = randomUUID();
+  const account = { accountId, mikPublic: mik.publicKey, uskPublic: usk.publicKey, uskCertSig: certifyUsk(mik, accountId, usk.publicKey) };
+  const a = device();
+  const b = device();
+  const t = Date.now();
+  const v1 = genesisDeviceList({ mik, account, device: a, encName: sealDeviceName(usk.seed, a.deviceId, "A"), issuedAt: t }).signed;
+  const v2 = mikAddDevice({ mik, prev: v1, device: b, encName: sealDeviceName(usk.seed, b.deviceId, "B"), issuedAt: t + 1 }).signed;
+  const v3 = mikRevokeDevice({ mik, prev: v2, deviceId: b.deviceId, issuedAt: t + 2 }).signed;
+  return { v1, v2, v3, accountId };
+}
+
+function identity(): OwnIdentity {
+  return {
+    userId: randomUUID(),
+    deviceId: randomUUID(),
+    accountId: randomUUID(),
+    mikPublic: randomBytes(32),
+    uskPublic: randomBytes(32),
+    uskPrivateWrapped: randomBytes(60),
+    dskAlias: `gdot.dsk.${randomUUID().slice(0, 4)}`,
+    dskPublic: p256PublicFromPrivate(randomBytes(32)),
+    hwLevel: "STRONGBOX",
+    createdAt: Date.now(),
+  };
+}
+
+describe.skipIf(!hasSqlite)("migration 015 on real SQLite", () => {
+  it("creates the identity tables and index, records the latest version, and re-running is a no-op", async () => {
+    const db = await migratedDb();
+    const tables = (await db.getAll<{ name: string }>(`SELECT name FROM sqlite_master WHERE type IN ('table','index') ORDER BY name`)).map((r) => r.name);
+    for (const t of ["own_identity", "device_lists", "kt_heads", "contact_trust", "identity_alerts", "idx_identity_alerts_user"]) {
+      expect(tables).toContain(t);
+    }
+    const before = await db.getAll<{ version: number }>(`SELECT version FROM ${MIGRATIONS_TABLE} ORDER BY version`);
+    expect(before.map((r) => r.version).at(-1)).toBe(16);
+    await new MigrationRunner().runMigrations(db);
+    expect((await db.getFirst<{ n: number }>(`SELECT COUNT(*) AS n FROM ${MIGRATIONS_TABLE}`))!.n).toBe(16);
+  });
+
+  it("upgrades a version-14 database without touching existing rows", async () => {
+    const db = new SqliteCliDatabase();
+    open.push(db);
+    // Build v14 by running everything, then dropping 015 objects and the 015/016 markers.
+    await new MigrationRunner().runMigrations(db);
+    for (const t of ["own_identity", "device_lists", "kt_heads", "contact_trust", "identity_alerts"]) await db.run(`DROP TABLE ${t}`);
+    await db.run(`DELETE FROM ${MIGRATIONS_TABLE} WHERE version >= 15`);
+    const marker = randomUUID();
+    await db.run(`CREATE TABLE IF NOT EXISTS upgrade_probe (v TEXT)`);
+    await db.run(`INSERT INTO upgrade_probe (v) VALUES (?)`, [marker]);
+    await new MigrationRunner().runMigrations(db);
+    expect(await db.getFirst<{ v: string }>(`SELECT v FROM upgrade_probe`)).toEqual({ v: marker });
+    expect(await new OwnIdentityStore(db).get()).toBeNull();
+  });
+});
+
+type Stores = { own: IOwnIdentityStore; lists: IDeviceListStore };
+const backends: [string, () => Promise<Stores>][] = [
+  ["memory", async () => ({ own: new MemoryOwnIdentityStore(), lists: new MemoryDeviceListStore() })],
+];
+if (hasSqlite) {
+  backends.push([
+    "sqlite",
+    async () => {
+      const db = await migratedDb();
+      return { own: new OwnIdentityStore(db), lists: new DeviceListStore(db) };
+    },
+  ]);
+}
+
+describe.each(backends)("identity stores (%s)", (_name, make) => {
+  it("own identity: save / get round-trips every field; save replaces; clear empties", async () => {
+    const { own } = await make();
+    expect(await own.get()).toBeNull();
+    const first = identity();
+    await own.save(first);
+    expect(await own.get()).toEqual(first);
+    const second = identity();
+    await own.save(second);
+    expect(await own.get()).toEqual(second);
+    await own.clear();
+    expect(await own.get()).toBeNull();
+  });
+
+  it("device lists: exact bytes, signer and sigs survive; latest / chain order; per-user clear", async () => {
+    const { lists } = await make();
+    const { v1, v2, v3 } = await chain3();
+    const other = await chain3();
+    const user = randomUUID();
+    const otherUser = randomUUID();
+    await lists.save(user, v3, 3);
+    await lists.save(user, v1, 1);
+    await lists.save(user, v2, 2);
+    await lists.save(otherUser, other.v1, 9);
+
+    const c = await lists.chain(user);
+    expect(c.map((s) => s.signed.list.version)).toEqual([1, 2, 3]);
+    expect(c.map((s) => s.verifiedAt)).toEqual([1, 2, 3]);
+    for (const [stored, orig] of c.map((s, i) => [s, [v1, v2, v3][i]!] as const)) {
+      expect(stored.signed.body).toEqual(orig.body);
+      expect(stored.signed.signer).toEqual(orig.signer);
+      expect(stored.signed.sigs).toEqual(orig.sigs);
+      expect(stored.listHash).toEqual(listHash(orig.body));
+      expect(stored.signed.list.accountId).toBe(orig.list.accountId);
+    }
+    expect((await lists.latest(user))!.signed.list.version).toBe(3);
+
+    // Re-saving a version replaces it (e.g. re-verified later).
+    await lists.save(user, v2, 22);
+    expect((await lists.chain(user)).map((s) => s.verifiedAt)).toEqual([1, 22, 3]);
+
+    await lists.clear(user);
+    expect(await lists.chain(user)).toEqual([]);
+    expect(await lists.latest(user)).toBeNull();
+    expect((await lists.latest(otherUser))!.signed.list.accountId).toBe(other.accountId);
+  });
+});

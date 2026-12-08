@@ -17,6 +17,36 @@ export type GroupMembershipChangedHandler = (payload: {
   at?: string;
 }) => void;
 
+/** Step 8 identity pushes (payload fields camelCase or PascalCase). */
+export type IdentityEvent =
+  | { kind: "DeviceListChanged"; userId: string; version: number }
+  | { kind: "PendingDeviceAdded"; userId: string; deviceId: string; activatesAt: number; version: number }
+  | { kind: "CosignRequested"; linkId: string; firstDeviceId: string };
+export type IdentityEventHandler = (event: IdentityEvent) => void;
+
+/** Normalise a raw SignalR identity payload (exported for tests). */
+export function parseIdentityEvent(kind: IdentityEvent["kind"], raw: Record<string, unknown> | null | undefined): IdentityEvent | null {
+  if (!raw || typeof raw !== "object") return null;
+  const pick = (k: string) => raw[k] ?? raw[k.charAt(0).toUpperCase() + k.slice(1)];
+  const str = (k: string) => (typeof pick(k) === "string" ? (pick(k) as string) : null);
+  const num = (k: string) => (typeof pick(k) === "number" ? (pick(k) as number) : null);
+  if (kind === "DeviceListChanged") {
+    const userId = str("userId");
+    const version = num("version");
+    return userId && version !== null ? { kind, userId, version } : null;
+  }
+  if (kind === "PendingDeviceAdded") {
+    const userId = str("userId");
+    const deviceId = str("deviceId");
+    const activatesAt = num("activatesAt");
+    const version = num("version");
+    return userId && deviceId && activatesAt !== null && version !== null ? { kind, userId, deviceId, activatesAt, version } : null;
+  }
+  const linkId = str("linkId");
+  const firstDeviceId = str("firstDeviceId");
+  return linkId && firstDeviceId ? { kind, linkId, firstDeviceId } : null;
+}
+
 /** Backoff for withAutomaticReconnect (ms). Final null stops retrying until manual connect. */
 const RECONNECT_DELAYS_MS = [0, 2_000, 5_000, 10_000, 30_000];
 
@@ -27,6 +57,7 @@ export class SignalRClient {
   private onPreKeysLow: PreKeysLowHandler | null = null;
   private onSessionReset: SessionResetHandler | null = null;
   private onGroupMembershipChanged: GroupMembershipChangedHandler | null = null;
+  private onIdentityEvent: IdentityEventHandler | null = null;
   private connectInFlight: Promise<void> | null = null;
   /** When false, ignore automatic reconnect / don't auto-start (background / stop). */
   private desireConnected = false;
@@ -53,6 +84,10 @@ export class SignalRClient {
     handler: GroupMembershipChangedHandler | null,
   ): void {
     this.onGroupMembershipChanged = handler;
+  }
+
+  setIdentityEventHandler(handler: IdentityEventHandler | null): void {
+    this.onIdentityEvent = handler;
   }
 
   isConnected(): boolean {
@@ -173,6 +208,13 @@ export class SignalRClient {
         });
       },
     );
+
+    for (const kind of ["DeviceListChanged", "PendingDeviceAdded", "CosignRequested"] as const) {
+      this.connection.on(kind, (payload: Record<string, unknown>) => {
+        const ev = parseIdentityEvent(kind, payload);
+        if (ev) this.onIdentityEvent?.(ev);
+      });
+    }
 
     this.connection.onreconnecting(() => {
       this.emitConnection(false);

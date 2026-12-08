@@ -43,7 +43,9 @@ import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
+import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
+import { useUnseenIdentityAlerts } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
@@ -56,6 +58,7 @@ import {
   MAX_MESSAGE_TEXT_CHARS,
   MESSAGE_TOO_LONG_ERROR,
 } from "@/lib/protocol/message-limits";
+import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import {
   useInputStore,
@@ -77,7 +80,7 @@ export default function GroupRoomScreen() {
   const groupId = id || "";
   const title = name || "Group";
 
-  const { syncService, groupStore, mediaTransfer } = useAppServices();
+  const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys } = useAppServices();
   const router = useRouter();
   const colors = useColors();
 
@@ -117,6 +120,41 @@ export default function GroupRoomScreen() {
     conversationId: groupId || undefined,
     groupId: groupId || undefined,
   });
+
+  // Step 9: members' identity alerts (device changes, changed identity → not sent group messages).
+  const [memberList, setMemberList] = useState<{ userId: string; username: string }[]>([]);
+  useEffect(() => {
+    if (!groupId) return;
+    let cancelled = false;
+    void (async () => {
+      const list = ((await groupStore.listMembers(groupId, true).catch(() => [])) ?? []).filter((m) => m.userId !== currentUserId);
+      if (!cancelled) setMemberList(list.map((m) => ({ userId: m.userId, username: m.username })));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [groupId, groupStore, currentUserId]);
+  const memberAlerts = useUnseenIdentityAlerts(memberList.map((m) => m.userId));
+  const memberBanner = useMemo(() => {
+    const withAlerts = memberList.filter((m) => memberAlerts[m.userId]?.length);
+    if (withAlerts.length === 0) return null;
+    // Changed identities first: they are the ones not getting messages.
+    withAlerts.sort(
+      (a, b) =>
+        Number(memberAlerts[b.userId]!.some((x) => x.kind === "contact_mik_changed")) -
+        Number(memberAlerts[a.userId]!.some((x) => x.kind === "contact_mik_changed")),
+    );
+    const first = withAlerts[0]!;
+    const alerts = memberAlerts[first.userId]!;
+    const text = identityBannerText(first.username || "A member", alerts, alerts.some((x) => x.kind === "contact_mik_changed"), "group");
+    if (!text) return null;
+    const more = withAlerts.length - 1;
+    return {
+      userId: first.userId,
+      others: withAlerts.map((m) => m.userId),
+      text: more > 0 ? { ...text, body: `${text.body} (${more} more ${more === 1 ? "member" : "members"} also changed.)` } : text,
+    };
+  }, [memberAlerts, memberList]);
 
   const activePlaybackId = useMessagesStore((s) => s.activePlaybackId);
   const setActivePlayback = useMessagesStore((s) => s.setActivePlayback);
@@ -591,6 +629,7 @@ export default function GroupRoomScreen() {
           void onComposerPressOut();
         },
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- groupId re-creates the gesture when the group changes
     [
       clearHoldTimer,
       discardVideoRecording,
@@ -701,6 +740,21 @@ export default function GroupRoomScreen() {
                   ref={video.videoRef}
                   active={videoSessionActive}
                   elapsedMs={recordElapsedMs}
+                />
+              ) : null}
+
+              {memberBanner ? (
+                <IdentityAlertBanner
+                  testID="group-identity-alert-banner"
+                  text={memberBanner.text}
+                  onReview={() =>
+                    router.push({ pathname: "/safety-number", params: { peerUserId: memberBanner.userId } })
+                  }
+                  onDismiss={() => {
+                    void (async () => {
+                      for (const uid of memberBanner.others) await contactTrust.acknowledge(uid).catch(() => undefined);
+                    })();
+                  }}
                 />
               ) : null}
 
@@ -831,6 +885,7 @@ export default function GroupRoomScreen() {
                 }}
               />
 
+              <SendBlockedBanner source={hardwareKeys} />
               <View
                 style={[
                   styles.composerShell,

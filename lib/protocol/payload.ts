@@ -17,12 +17,25 @@ export type SignalPayloadType =
 export type MediaKind = "voice" | "video";
 export type ReactionOp = "add" | "remove";
 
+/**
+ * Key-transparency gossip (Phase 1 step 5): the sender's last trusted signed tree head.
+ * Optional and ignored by older clients. s = treeSize, r = root, t = issuedAt (ms), g = signature
+ * (base64url). See lib/identity/kt-verifier.ts.
+ */
+export interface KtGossipHead {
+  s: number;
+  r: string;
+  t: number;
+  g: string;
+}
+
 export interface TextPayload {
   v: 1;
   t: "text";
   text: string;
   /** Stable sender client id for dedupe + delivery receipts. */
   clientMessageId?: string;
+  kt?: KtGossipHead;
 }
 
 export interface MediaPayload {
@@ -44,6 +57,7 @@ export interface MediaPayload {
   noncePrefix: string;
   /** Stable sender client id for dedupe after session-reset resend. */
   clientMessageId?: string;
+  kt?: KtGossipHead;
 }
 
 export interface ReactionPayload {
@@ -96,10 +110,25 @@ export type ParsedSignalPlaintext =
 export function serializeTextPayload(
   text: string,
   clientMessageId?: string,
+  kt?: KtGossipHead,
 ): string {
   const payload: TextPayload = { v: 1, t: "text", text };
   if (clientMessageId) payload.clientMessageId = clientMessageId;
+  if (kt) payload.kt = kt;
   return JSON.stringify(payload);
+}
+
+const MAX_KT_FIELD = 128;
+
+/** Strict shape check; a malformed `kt` field is dropped (never breaks the message). */
+export function parseKtGossip(raw: unknown): KtGossipHead | undefined {
+  if (!isRecord(raw)) return undefined;
+  const { s, r, t, g } = raw;
+  if (typeof s !== "number" || !Number.isSafeInteger(s) || s < 0) return undefined;
+  if (typeof t !== "number" || !Number.isSafeInteger(t) || t < 0) return undefined;
+  if (typeof r !== "string" || r.length === 0 || r.length > MAX_KT_FIELD) return undefined;
+  if (typeof g !== "string" || g.length === 0 || g.length > MAX_KT_FIELD) return undefined;
+  return { s, r, t, g };
 }
 
 export function serializeReceiptPayload(
@@ -168,6 +197,8 @@ export function parseSignalPlaintext(plaintext: string): ParsedSignalPlaintext {
     if (typeof raw.clientMessageId === "string" && raw.clientMessageId.length > 0) {
       textPayload.clientMessageId = raw.clientMessageId;
     }
+    const kt = parseKtGossip(raw.kt);
+    if (kt) textPayload.kt = kt;
     return { kind: "text", payload: textPayload };
   }
   if (raw.t === "media") {
@@ -235,6 +266,8 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   if (typeof raw.clientMessageId === "string" && raw.clientMessageId.length > 0) {
     payload.clientMessageId = raw.clientMessageId;
   }
+  const kt = parseKtGossip(raw.kt);
+  if (kt) payload.kt = kt;
   return payload;
 }
 

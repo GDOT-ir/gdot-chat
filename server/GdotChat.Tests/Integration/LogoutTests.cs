@@ -64,7 +64,7 @@ public sealed class LogoutTests
             Assert.Null(t.SuccessorCiphertext);
         });
         var device = await db.Set<Device>().AsNoTracking().FirstAsync(d => d.Id == current.DeviceId);
-        Assert.False(device.IsActive);
+        Assert.Equal(GdotChat.Domain.Enums.DeviceState.LoggedOut, device.State);
     }
 
     [Fact]
@@ -84,10 +84,8 @@ public sealed class LogoutTests
 
         // Contacts no longer see (or encrypt to) the logged-out device.
         using var peerClient = TestFlows.ClientFor(_factory, peer);
-        var devices = await peerClient.GetFromJsonAsync<List<DeviceSummaryDto>>($"/v1/users/{phone.UserId}/devices");
-        Assert.NotNull(devices);
-        Assert.DoesNotContain(devices, d => d.DeviceId == phone.DeviceId);
-        Assert.Contains(devices, d => d.DeviceId == tablet.DeviceId);
+        Assert.Equal(HttpStatusCode.NotFound, (await peerClient.GetAsync($"/v1/users/{phone.UserId}/devices/{phone.DeviceId}/prekey-bundle")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await peerClient.GetAsync($"/v1/users/{tablet.UserId}/devices/{tablet.DeviceId}/prekey-bundle")).StatusCode);
         var toDead = await TestFlows.SendOpaqueAsync(peerClient, phone);
         Assert.False(toDead.IsSuccessStatusCode);
         Assert.True((await TestFlows.SendOpaqueAsync(peerClient, tablet)).IsSuccessStatusCode);
@@ -120,17 +118,14 @@ public sealed class LogoutTests
         using (var c = TestFlows.ClientFor(_factory, first))
             Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsync("/v1/auth/logout", null)).StatusCode);
 
-        // The old device id cannot be used for password login any more…
-        var oldLogin = await anon.PostAsJsonAsync("/v1/auth/login", new LoginRequest(username, "password-123", first.DeviceId));
+        // The old device can never log in again (challenge login refuses a logged-out device)…
+        var (acct, oldPhone) = HttpClientExtensions.KitFor(first.DeviceId);
+        var ch = await GdotChat.Tests.Identity.ChallengeKit.ChallengeAsync(anon, first.DeviceId);
+        var oldLogin = await GdotChat.Tests.Identity.ChallengeKit.VerifyAsync(anon, GdotChat.Tests.Identity.ChallengeKit.Signed(ch, first.DeviceId, oldPhone, oldPhone));
         Assert.Equal(HttpStatusCode.Unauthorized, oldLogin.StatusCode);
 
-        // …a fresh install signs in as a new device.
-        var (fresh, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 5);
-        var again = await anon.PostAsJsonAsync(
-            "/v1/auth/login-new-device",
-            new LoginNewDeviceRequest(username, "password-123", fresh.Device));
-        again.EnsureSuccessStatusCode();
-        var second = (await again.Content.ReadFromJsonAsync<AuthResultDto>())!;
+        // …a fresh install of the same account joins as a new device (MIK-signed add after recovery-code entry).
+        var second = await TestFlows.LinkSecondDeviceAsync(_factory, first);
         Assert.Equal(first.UserId, second.UserId);
         Assert.NotEqual(first.DeviceId, second.DeviceId);
     }

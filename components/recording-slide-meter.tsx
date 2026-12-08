@@ -1,4 +1,4 @@
-import { useThemeStore, useColors } from "@/stores/theme-store";
+import { useColors } from "@/stores/theme-store";
 import React, { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {

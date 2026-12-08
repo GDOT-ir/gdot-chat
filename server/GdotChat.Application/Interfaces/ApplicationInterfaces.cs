@@ -6,24 +6,21 @@ namespace GdotChat.Application.Interfaces;
 
 public interface IAuthService
 {
-    Task<AuthResultDto> RegisterAsync(RegisterRequest request, CancellationToken ct = default);
-    Task<AuthResultDto> LoginAsync(LoginRequest request, CancellationToken ct = default);
     Task<AuthResultDto> RefreshAsync(string refreshToken, CancellationToken ct = default);
-    /// <summary>Password fallback: authenticate and register a brand-new device (rate limited).</summary>
-    Task<AuthResultDto> LoginNewDeviceAsync(LoginNewDeviceRequest request, CancellationToken ct = default);
-    /// <summary>Preferred multi-device path: redeem short-lived token from an existing device.</summary>
-    Task<AuthResultDto> RedeemDeviceLinkAsync(RedeemDeviceLinkRequest request, CancellationToken ct = default);
     /// <summary>
     /// Destructive logout of one device (SEC-04): revokes its whole refresh-token family,
     /// deactivates the device (its keys are wiped on the phone, so it can never decrypt again),
     /// drops its undelivered envelopes and closes its realtime connections.
     /// </summary>
     Task LogoutDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
+    /// <summary>Phase 1 step 6: issue a single-use login challenge for a device (any deviceId; no existence leak).</summary>
+    Task<LoginChallengeDto> CreateChallengeAsync(Guid deviceId, CancellationToken ct = default);
+    /// <summary>Phase 1 step 6: tokens for an XEdDSA (identity key) + P-256 (DSK) signed challenge.</summary>
+    Task<AuthResultDto> VerifyChallengeAsync(VerifyChallengeRequest request, CancellationToken ct = default);
 }
 
 public interface IUserService
 {
-    Task<User> CreateUserAsync(string username, string passwordHash, CancellationToken ct = default);
     Task<User?> FindByUsernameAsync(string username, CancellationToken ct = default);
     Task<User> GetByIdAsync(Guid userId, CancellationToken ct = default);
     Task<IReadOnlyList<UserSummaryDto>> SearchByUsernameAsync(string query, int limit, CancellationToken ct = default);
@@ -31,14 +28,10 @@ public interface IUserService
 
 public interface IDeviceService
 {
-    Task<Device> RegisterDeviceWithPreKeysAsync(Guid userId, RegisterDeviceRequest request, CancellationToken ct = default);
     Task UploadPreKeysAsync(Guid callerDeviceId, Guid deviceId, UploadPreKeysRequest request, CancellationToken ct = default);
     Task<PreKeyBundleDto> GetPreKeyBundleAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
     Task<IReadOnlyList<DeviceSummaryDto>> ListDevicesForUserAsync(Guid userId, CancellationToken ct = default);
     Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default);
-    Task<CreateDeviceLinkTokenResponse> CreateLinkTokenAsync(Guid callerUserId, Guid callerDeviceId, CancellationToken ct = default);
-    /// <summary>Consumes a link token and registers the new device. Caller issues JWTs.</summary>
-    Task<(User User, Device Device)> RedeemLinkTokenAsync(RedeemDeviceLinkRequest request, CancellationToken ct = default);
 }
 
 public interface IMessageRelayService
@@ -56,12 +49,6 @@ public interface IJwtTokenService
     string HashRefreshToken(string plaintext);
     ClaimsPrincipal ValidateAccessToken(string token);
     DateTimeOffset GetAccessTokenExpiry();
-}
-
-public interface IPasswordHasher
-{
-    string Hash(string password);
-    bool Verify(string password, string hash);
 }
 
 public interface IAttachmentService
@@ -152,4 +139,22 @@ public interface IMessageNotifier
         IReadOnlyList<Guid> recipientDeviceIds,
         GroupMembershipChangedPayload payload,
         CancellationToken ct = default);
+
+    /// <summary>Step 8: a signed device list changed (own devices + users sharing a group).</summary>
+    Task NotifyDeviceListChangedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        DeviceListChangedPayload payload,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Step 8: a device was added PENDING (own devices only, so they can veto).</summary>
+    Task NotifyPendingDeviceAddedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        PendingDeviceAddedPayload payload,
+        CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Step 8: another own device asks to co-approve an instant link (two devices).</summary>
+    Task NotifyCosignRequestedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        CosignRequestedPayload payload,
+        CancellationToken ct = default) => Task.CompletedTask;
 }

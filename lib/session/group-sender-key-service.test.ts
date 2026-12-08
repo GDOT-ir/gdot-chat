@@ -133,6 +133,41 @@ describe("GroupSenderKeyService", () => {
     expect(bob.inbox.length).toBe(before + 1);
   });
 
+  it("step 9: a blocked member gets nothing and a refused device is skipped; the rest still get the key", async () => {
+    const { server, devs, groupId } = await syncedGroup(["alice", "bob", "carol"]);
+    const [alice, bob, carol] = devs as [HarnessDevice, HarnessDevice, HarnessDevice];
+    const ghost = crypto.randomUUID();
+    const got: string[] = [];
+    const { GroupSenderKeyService } = await import("@/lib/session/group-sender-key-service");
+    let failNetwork = false;
+    const svc = new GroupSenderKeyService({
+      store: alice.keyStore,
+      groupStore: alice.groupStore,
+      groupsApi: server.apiFor(alice),
+      localUserId: alice.userId,
+      localDeviceId: alice.deviceId,
+      clock: server.clock,
+      listMemberDevices: async (userId) => {
+        if (userId === bob.userId) throw Object.assign(new Error("identity changed"), { name: "UnverifiedDeviceError" });
+        if (userId === carol.userId) return [{ deviceId: carol.deviceId }, { deviceId: ghost }];
+        return [{ deviceId: alice.deviceId }];
+      },
+      distribute: async ({ recipientDeviceId }) => {
+        if (failNetwork) throw new Error("network request failed");
+        if (recipientDeviceId === ghost) throw Object.assign(new Error("not verified"), { name: "UnverifiedDeviceError" });
+        got.push(recipientDeviceId);
+      },
+    });
+    await svc.distributeOwnKey(groupId);
+    expect(got).toEqual([carol.deviceId]);
+    await svc.shareOwnKeyWithUser(groupId, carol.userId);
+    expect(got).toEqual([carol.deviceId, carol.deviceId]);
+    await svc.shareOwnKeyWithUser(groupId, bob.userId);
+    expect(got).toHaveLength(2);
+    failNetwork = true;
+    await expect(svc.distributeOwnKey(groupId)).rejects.toThrow(/network/);
+  });
+
   it("first join sends each other device exactly one distribution and one request", async () => {
     const server = new FakeGroupServer();
     const alice = server.addDevice("alice");

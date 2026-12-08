@@ -24,7 +24,7 @@ type NativeFsFile = {
 type NativeFsDirectory = {
   exists: boolean;
   create(): void;
-  list?: () => Array<{ uri: string; delete?: () => void } | string>;
+  list?: () => ({ uri: string; delete?: () => void } | string)[];
 };
 
 class ExpoRandomAccessFile implements RandomAccessFile {

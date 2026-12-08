@@ -18,6 +18,7 @@ jest.mock("@/lib/providers/auth-provider", () => ({
 jest.mock("@/components/security-summary-card", () => ({ SecuritySummaryCard: () => null }));
 jest.mock("@/components/storage-summary-card", () => ({ StorageSummaryCard: () => null }));
 jest.mock("@/components/profile-themes-card", () => ({ ThemesCard: () => null }));
+jest.mock("@/components/identity/app-lock-card", () => ({ AppLockCard: () => null }));
 
 describe("SEC-04 sign-out confirmation", () => {
   beforeEach(() => {

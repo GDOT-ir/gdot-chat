@@ -12,6 +12,10 @@ import { MemoryGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { MemoryGroupStore } from "@/lib/db/group-store";
 import { MemoryOutboxStore } from "@/lib/db/outbox-store";
 import { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
+import { MemoryDeviceListStore } from "@/lib/identity/device-list-store";
+import { MemoryOwnIdentityStore } from "@/lib/identity/own-identity-store";
+import { MemoryContactTrustStore } from "@/lib/identity/contact-trust-store";
+import { MemoryIdentityAlertPersistence } from "@/lib/identity/identity-alerts";
 import {
   MemoryAttachmentStore,
   MemoryConversationStore,
@@ -37,6 +41,10 @@ export function createPhoneStores() {
     quarantineStore: new MemoryEnvelopeQuarantineStore(),
     attemptStore: new MemoryEnvelopeAttemptStore(),
     outboxStore: new MemoryOutboxStore(),
+    ownIdentityStore: new MemoryOwnIdentityStore(),
+    deviceListStore: new MemoryDeviceListStore(),
+    contactTrustStore: new MemoryContactTrustStore(),
+    identityAlertRows: new MemoryIdentityAlertPersistence(),
   };
 }
 

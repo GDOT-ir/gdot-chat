@@ -1,27 +1,3 @@
-export interface RegisterDevicePayload {
-  deviceName: string;
-  registrationId: number;
-  identityKeyPublicBase64: string;
-  signedPreKey: {
-    keyId: number;
-    publicKeyBase64: string;
-    signatureBase64: string;
-  };
-  oneTimePreKeys: { keyId: number; publicKeyBase64: string }[];
-}
-
-export interface RegisterRequest {
-  username: string;
-  password: string;
-  device: RegisterDevicePayload;
-}
-
-export interface LoginRequest {
-  username: string;
-  password: string;
-  deviceId: string;
-}
-
 export interface AuthResult {
   accessToken: string;
   refreshToken: string;

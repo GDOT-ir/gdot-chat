@@ -95,14 +95,10 @@ describe("Multi-device fan-out", () => {
         outboxStore: new MemoryOutboxStore(),
         clock,
         deviceDirectory: {
-          listPeerDevices: async () => [
-            { deviceId: bobDeviceA },
-            { deviceId: bobDeviceB },
-          ],
-          listOwnDevices: async () => [
-            { deviceId: aliceDevice },
-            { deviceId: aliceOther },
-          ],
+          sendableDevices: async (userId: string) =>
+            userId === aliceUser
+              ? [{ deviceId: aliceDevice }, { deviceId: aliceOther }]
+              : [{ deviceId: bobDeviceA }, { deviceId: bobDeviceB }],
         },
       },
     );
@@ -193,8 +189,8 @@ describe("Multi-device fan-out E2E", () => {
         outboxStore: outbox,
         clock: () => now,
         deviceDirectory: {
-          listPeerDevices: async () => [{ deviceId: bobD1 }, { deviceId: bobD2 }],
-          listOwnDevices: async () => [{ deviceId: aliceDevice }],
+          sendableDevices: async (userId: string) =>
+            userId === aliceUser ? [{ deviceId: aliceDevice }] : [{ deviceId: bobD1 }, { deviceId: bobD2 }],
         },
       },
     );

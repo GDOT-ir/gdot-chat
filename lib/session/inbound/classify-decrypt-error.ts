@@ -13,11 +13,16 @@ export function classifyDecryptError(
   error: unknown,
   opts: ClassifyDecryptErrorOptions = {},
 ): DecryptFailureKind {
+  const name = error instanceof Error ? error.name : "";
+  // Step 9: the sender device is not in the verified device list (or could not be checked yet).
+  if (name === "UnverifiedSenderError") {
+    return (error as { transient?: boolean }).transient ? "transient" : "permanent";
+  }
+
   if (opts.keyChanged) {
     return "needs_user";
   }
 
-  const name = error instanceof Error ? error.name : "";
   const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
 
   if (

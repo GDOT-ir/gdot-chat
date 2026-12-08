@@ -37,6 +37,21 @@ builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioO
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupOptions.SectionName));
 
+// Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
+// Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.
+var testHooksEnabled = builder.Environment.IsEnvironment("Testing")
+    && Environment.GetEnvironmentVariable("GDOT_TEST_HOOKS") == "1";
+builder.Services.Configure<IdentityOptions>(opts =>
+{
+    builder.Configuration.GetSection(IdentityOptions.SectionName).Bind(opts);
+    opts.TestHooksEnabled = testHooksEnabled;
+});
+var ktKey = KtSigningKeyResolver.Resolve(
+    builder.Environment,
+    builder.Configuration[$"{KtOptions.SectionName}:SigningKey"],
+    builder.Configuration[$"{KtOptions.SectionName}:DevelopmentKeyFile"]);
+builder.Services.AddSingleton<GdotChat.Application.Transparency.IKtSigner>(new GdotChat.Application.Transparency.Ed25519KtSigner(ktKey.Seed));
+
 var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.SectionName).Get<AttachmentOptions>()
     ?? new AttachmentOptions();
 builder.WebHost.ConfigureKestrel(kestrel =>
@@ -51,7 +66,7 @@ builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
-    c.SwaggerDoc("v1", new OpenApiInfo { Title = "Gdot Chat API", Version = "0.1.0" });
+    c.SwaggerDoc("v1", new OpenApiInfo { Title = "Gdot Chat API", Version = "0.2.0" });
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
     {
         In = ParameterLocation.Header,
@@ -142,13 +157,24 @@ builder.Services
                 }
 
                 var db = context.HttpContext.RequestServices.GetRequiredService<DbContext>();
-                var active = await db.Set<Device>()
+                var device = await db.Set<Device>()
                     .AsNoTracking()
-                    .AnyAsync(
-                        d => d.Id == deviceId && d.UserId == userId && d.IsActive,
-                        context.HttpContext.RequestAborted);
-                if (!active)
+                    .Where(d => d.Id == deviceId && d.UserId == userId && (d.State == GdotChat.Domain.Enums.DeviceState.Active || d.State == GdotChat.Domain.Enums.DeviceState.Pending))
+                    .Select(d => new { d.State, d.ActivatesAt })
+                    .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+                if (device is null)
+                {
                     context.Fail("Device is logged out.");
+                    return;
+                }
+                // Decision 2026-12-06 (1): mark not-yet-activated pending devices ([RequireActiveDevice]).
+                if (device.State == GdotChat.Domain.Enums.DeviceState.Pending
+                    && !(device.ActivatesAt is { } at
+                         && at <= context.HttpContext.RequestServices.GetRequiredService<GdotChat.Application.Identity.IdentityClock>().UtcNow)
+                    && context.Principal?.Identity is ClaimsIdentity identity)
+                {
+                    identity.AddClaim(new Claim(RequireActiveDeviceAttribute.PendingClaim, "1"));
+                }
             },
         };
     });
@@ -197,6 +223,36 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = rateLimitOptions.AuthLoginPermitLimit,
                 Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AuthLoginWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("link-create", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.LinkCreatePermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.LinkCreateWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("link-poll", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.LinkPollPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.LinkPollWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("username-check", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.UsernameCheckPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.UsernameCheckWindowSeconds)),
                 QueueLimit = 0,
             }));
 
@@ -307,6 +363,17 @@ app.Logger.LogInformation(
     signingKeyResolution.Source,
     signingKeyResolution.KeyFilePath is null ? "" : $" ({signingKeyResolution.KeyFilePath})");
 
+if (ktKey.Seed is not null)
+{
+    app.Logger.LogInformation(
+        "Multi-device identity ON. KT signing key source: {Source}{Location}. KT public key (pin in lib/config.ts): {PublicKey}",
+        ktKey.Source,
+        ktKey.KeyFilePath is null ? "" : $" ({ktKey.KeyFilePath})",
+        Convert.ToBase64String(app.Services.GetRequiredService<GdotChat.Application.Transparency.IKtSigner>().PublicKey));
+}
+if (testHooksEnabled)
+    app.Logger.LogWarning("GDOT_TEST_HOOKS=1: test-only endpoints under /v1/test-hooks are enabled.");
+
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -332,6 +399,8 @@ if (app.Environment.IsDevelopment())
     app.UseCors("DevCors");
 else if (corsAllowedOrigins.Length > 0)
     app.UseCors("ConfiguredCors");
+// After CORS so a 426 still carries the CORS headers a web client needs to read it.
+app.UseMiddleware<ClientVersionGateMiddleware>();
 app.UseAuthentication();
 // BUG-02: after routing (endpoint policies) and authentication (partitions read the user/device).
 app.UseRateLimiter();

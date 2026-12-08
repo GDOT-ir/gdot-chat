@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/api/http-fetch", () => ({ httpFetch: vi.fn() }));
-vi.mock("@/lib/config", () => ({ API_BASE_URL: "http://default.test/v1" }));
-
 import * as SecureStore from "expo-secure-store";
 
 import { httpFetch } from "@/lib/api/http-fetch";
@@ -14,6 +11,9 @@ import {
   SecureStorePendingRevokeStore,
   type RevokeOutcome,
 } from "@/lib/session/pending-revoke-store";
+
+vi.mock("@/lib/api/http-fetch", () => ({ httpFetch: vi.fn() }));
+vi.mock("@/lib/config", () => ({ API_BASE_URL: "http://default.test/v1" }));
 
 const fetchMock = vi.mocked(httpFetch);
 const stub = SecureStore as typeof SecureStore & { __resetSecureStoreStub(): void };

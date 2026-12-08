@@ -1,30 +1,21 @@
-import { type Href, Link, useRouter } from "expo-router";
-import React, { useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  StyleSheet,
-  TextInput,
-} from "react-native";
+/**
+ * Sign-in chooser (Phase 1 step 7). There is no password any more:
+ *  - "Sign in on this phone": the account is already on this phone (session expired / app
+ *    reinstalled data still here) → app lock (biometric or app PIN) → challenge login.
+ *  - "Link to an existing device": this phone shows a QR, your other phone scans it (step 8).
+ *  - "Recover with recovery code": 24 words or Shamir shares (+ passphrase) → app PIN → this
+ *    phone replaces every old device of the account (step 10).
+ *  - "Create account".
+ */
+import { type Href, useRouter } from "expo-router";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import {
-  AppAuthError,
-  type AppAuthErrorCode,
-} from "@/lib/auth/app-auth-error";
+import { needsAppPin, signInWithServices } from "@/lib/auth/account-flows";
 import { setPendingAppPinAuth } from "@/lib/auth/pending-app-pin-auth";
-import { loginUser } from "@/lib/auth/registration";
-import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
-
-function authErrorCode(error: unknown): AppAuthErrorCode | null {
-  if (error instanceof AppAuthError) return error.code;
-  if (error && typeof error === "object" && "code" in error) {
-    return String((error as { code: unknown }).code) as AppAuthErrorCode;
-  }
-  return null;
-}
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -34,54 +25,32 @@ export default function LoginScreen() {
   const { refresh } = useAuth();
   const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
   const services = useAppServices();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
+  const [hasLocalAccount, setHasLocalAccount] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const onLogin = async () => {
-    if (!username.trim() || !password) {
-      Alert.alert("Error", "Enter username and password");
-      return;
-    }
+  useEffect(() => {
+    // A KEK means this phone holds an (encrypted) account database from before.
+    void services.kekManager
+      .hasKek()
+      .then(setHasLocalAccount)
+      .catch(() => setHasLocalAccount(false));
+  }, [services.kekManager]);
+
+  const onSignInHere = async () => {
     setLoading(true);
     beginSuppressBackgroundLock();
     try {
-      await loginUser({
-        username,
-        password,
-        deviceName: "Mobile",
-        authApi: services.authApi,
-        crypto: services.crypto as LibSignalAdapter,
-        authStore: services.authStore,
-        kekManager: services.kekManager,
-        db: services.db,
-        identityStore: services.identityStore,
-        cryptoKeyStore: services.cryptoKeyStore,
-      });
+      await signInWithServices(services);
       await refresh();
-      // Mark session unlocked so /lock does not prompt again.
       await unlock();
       router.replace("/lock" as Href);
     } catch (e) {
-      const code = authErrorCode(e);
-      if (
-        code === "PIN_REQUIRED" ||
-        code === "KEK_MISSING" ||
-        code === "NOT_ENROLLED" ||
-        code === "STRONG_BIOMETRIC_REQUIRED"
-      ) {
-        setPendingAppPinAuth({
-          kind: "login",
-          username,
-          password,
-        });
+      if (needsAppPin(e)) {
+        setPendingAppPinAuth({ kind: "signin" });
         router.push("/(auth)/set-app-pin" as Href);
         return;
       }
-      Alert.alert(
-        "Login failed",
-        e instanceof Error ? e.message : "Unknown error",
-      );
+      Alert.alert("Sign-in failed", e instanceof Error ? e.message : "Unknown error");
     } finally {
       endSuppressBackgroundLock();
       setLoading(false);
@@ -91,48 +60,42 @@ export default function LoginScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        Gdot Chat
+        Welcome
       </ThemedText>
-      <TextInput
-        style={styles.input}
-        placeholder="Username"
-        autoCapitalize="none"
-        value={username}
-        onChangeText={setUsername}
-      />
-      <TextInput
-        style={styles.input}
-        placeholder="Password"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      <ScalePressable style={styles.button} onPress={() => void onLogin()}>
-        {loading ? (
-          <ActivityIndicator color="#fff" />
-        ) : (
-          <ThemedText style={styles.buttonText}>Sign in</ThemedText>
-        )}
-      </ScalePressable>
-      <Link href={"/(auth)/register" as Href} asChild>
-        <ScalePressable style={styles.link}>
-          <ThemedText type="link">Create account</ThemedText>
+      <ThemedText style={styles.sub}>
+        Your account lives on your phones — no password. Choose how to continue.
+      </ThemedText>
+      {hasLocalAccount === null ? <ActivityIndicator /> : null}
+      {hasLocalAccount ? (
+        <ScalePressable style={styles.button} disabled={loading} onPress={() => void onSignInHere()}>
+          {loading ? (
+            <View style={styles.busyRow} accessibilityLabel="Signing in…">
+              <ActivityIndicator color="#fff" />
+              <ThemedText style={styles.buttonText}>Signing in…</ThemedText>
+            </View>
+          ) : (
+            <ThemedText style={styles.buttonText}>Sign in on this phone</ThemedText>
+          )}
         </ScalePressable>
-      </Link>
+      ) : null}
+      <ScalePressable style={styles.secondary} onPress={() => router.push("/(auth)/link-device" as Href)}>
+        <ThemedText style={styles.secondaryText}>Link to an existing device</ThemedText>
+      </ScalePressable>
+      <ScalePressable style={styles.secondary} testID="login-recover"
+        onPress={() => router.push("/(auth)/enter-recovery-code?mode=recover" as Href)}>
+        <ThemedText style={styles.secondaryText}>Recover with recovery code</ThemedText>
+      </ScalePressable>
+      <ScalePressable style={styles.link} onPress={() => router.push("/(auth)/register" as Href)}>
+        <ThemedText type="link">Create account</ThemedText>
+      </ScalePressable>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
-  title: { marginBottom: 16 },
-  input: {
-    borderWidth: 1,
-    borderColor: "#94a3b8",
-    borderRadius: 10,
-    padding: 12,
-    fontSize: 16,
-  },
+  title: { marginBottom: 8 },
+  sub: { opacity: 0.75, marginBottom: 8 },
   button: {
     backgroundColor: "#3B82F6",
     padding: 14,
@@ -140,6 +103,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginTop: 8,
   },
+  busyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   buttonText: { color: "#fff", fontWeight: "600" },
+  secondary: {
+    borderWidth: 1,
+    borderColor: "#3B82F6",
+    padding: 14,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  secondaryText: { color: "#3B82F6", fontWeight: "600" },
   link: { marginTop: 16, alignItems: "center" },
 });

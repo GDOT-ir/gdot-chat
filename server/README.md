@@ -106,6 +106,21 @@ MinIO is bound to **127.0.0.1:9000** (S3 API) and **127.0.0.1:9001** (console). 
 
 Do not expose MinIO ports on `0.0.0.0`.
 
+## Phase 1 identity settings
+
+| Key | Notes |
+|-----|-------|
+| `Kt:SigningKey` | base64 32-byte Ed25519 seed, env `Kt__SigningKey` or user-secrets. Required outside Development/Testing. The public key is logged at startup; build the app with it as `EXPO_PUBLIC_KT_PUBLIC_KEY` (release builds refuse to start without it). |
+| `Client:MinVersion` | default `0.2.0`. Requests without `X-Gdot-Client` or below this get 426. Raise it to force an app update. |
+
+Passwords and `/auth/register`, `/auth/login` are removed; accounts are MIK accounts only.
+
+**Dev database reset:** migration `DropPasswordAuth` deletes every account that has no MIK (all
+pre-Phase-1 password accounts) with their devices, messages and groups. After pulling, run
+`dotnet ef database update --project GdotChat.Infrastructure --startup-project GdotChat.Api` (Development migrates on startup by
+default; `Database:MigrateOnStartup` overrides), then uninstall the app or clear its data on each test phone and
+register again.
+
 ## Client configuration
 
 Set the Expo env var (see root `.env.example`) to reach the API from a device or emulator:

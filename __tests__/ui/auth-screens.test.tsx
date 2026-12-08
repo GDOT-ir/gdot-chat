@@ -1,14 +1,32 @@
+/**
+ * Auth screens (Phase 1 step 7): no password anywhere.
+ *  - Register: username → 24-word recovery code → finish (app lock: biometric or app PIN → account).
+ *  - Login: chooser ("Sign in on this phone" when an account is here; Link / Recover = coming next).
+ *  - Set app PIN: still creates / unlocks the KEK (the app lock is unchanged).
+ * registration.ts is mocked (covered by vitest unit + E2E suites); routing and hand-offs are real.
+ */
 import React from "react";
-import { screen, userEvent, waitFor } from "@testing-library/react-native";
+import { Alert } from "react-native";
+import { fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
 
+import FinishRegistrationScreen from "@/app/(auth)/finish-registration";
 import LoginScreen from "@/app/(auth)/login";
+import RecoveryCodeScreen from "@/app/(auth)/recovery-code";
 import RegisterScreen from "@/app/(auth)/register";
 import SetAppPinScreen from "@/app/(auth)/set-app-pin";
+import { AppAuthError } from "@/lib/auth/app-auth-error";
 import {
+  peekPendingAppPinAuth,
   setPendingAppPinAuth,
   takePendingAppPinAuth,
 } from "@/lib/auth/pending-app-pin-auth";
-import { AppAuthError } from "@/lib/auth/app-auth-error";
+import {
+  clearPendingRegistration,
+  peekPendingRegistration,
+  setPendingRegistration,
+} from "@/lib/auth/pending-registration";
+import { clearPendingRecoverySetup, peekPendingRecoverySetup } from "@/lib/identity/pending-recovery-code";
+import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 jest.mock("@/lib/providers/auth-provider", () => ({
@@ -19,289 +37,420 @@ jest.mock("@/lib/providers/auth-provider", () => ({
     signOut: jest.fn(async () => undefined),
   }),
 }));
+jest.mock("@/lib/identity/app-hardware-keys", () => ({ setScreenCaptureBlocked: jest.fn() }));
 
-const mockLoginUser = jest.fn();
 const mockRegisterUser = jest.fn();
-
+const mockSignIn = jest.fn();
 jest.mock("@/lib/auth/registration", () => ({
-  loginUser: (...args: unknown[]) => mockLoginUser(...args),
   registerUser: (...args: unknown[]) => mockRegisterUser(...args),
+  signInOnThisPhone: (...args: unknown[]) => mockSignIn(...args),
 }));
 
 const expoRouter = jest.requireMock("expo-router") as {
   useRouter: () => { replace: jest.Mock; push: jest.Mock };
 };
 
-describe("Login / Register / SetAppPin screens", () => {
-  beforeEach(() => {
-    mockLoginUser.mockReset();
-    mockRegisterUser.mockReset();
-    takePendingAppPinAuth();
+class FakeApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const authResult = () => ({
+  accessToken: `a.${randomId("a")}`,
+  refreshToken: `r.${randomId("r")}`,
+  accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+  userId: randomId("u"),
+  deviceId: randomId("d"),
+});
+
+function servicesWithKek(hasKek: boolean, mode: "pin" | "pin_biometric" | "biometric_only" = "pin") {
+  const services = mockAppServices();
+  (services.kekManager.hasKek as jest.Mock).mockResolvedValue(hasKek);
+  (services.kekManager.getLockMode as jest.Mock).mockResolvedValue(hasKek ? mode : "none");
+  return services;
+}
+
+let alertSpy: jest.SpyInstance;
+
+beforeEach(() => {
+  mockRegisterUser.mockReset();
+  mockSignIn.mockReset();
+  takePendingAppPinAuth();
+  clearPendingRegistration();
+  clearPendingRecoverySetup();
+  alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+});
+
+afterEach(() => alertSpy.mockRestore());
+
+describe("Login chooser", () => {
+  it("an account on this phone: 'Sign in on this phone' unlocks it and routes to /lock", async () => {
+    mockSignIn.mockResolvedValue(authResult());
+    const services = servicesWithKek(true, "pin_biometric");
+    const user = userEvent.setup();
+    renderWithServices(<LoginScreen />, services);
+    await user.press(await screen.findByText("Sign in on this phone"));
+    await waitFor(() => {
+      expect(mockSignIn).toHaveBeenCalledWith(expect.objectContaining({ kekManager: services.kekManager, appPin: undefined }));
+      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
+    });
+    expect(screen.queryByPlaceholderText(/password/i)).toBeNull();
   });
 
-  it("logs in with username/password and routes to lock", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa1`;
-    mockLoginUser.mockResolvedValue(undefined);
+  it("PIN-locked phone: hands off to the app-PIN screen (kind signin)", async () => {
+    mockSignIn.mockRejectedValue(new AppAuthError("PIN_REQUIRED"));
+    const user = userEvent.setup();
+    renderWithServices(<LoginScreen />, servicesWithKek(true));
+    await user.press(await screen.findByText("Sign in on this phone"));
+    await waitFor(() => expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/set-app-pin"));
+    expect(peekPendingAppPinAuth()).toEqual({ kind: "signin" });
+  });
+
+  it("a removed device sees the server's refusal", async () => {
+    const err = Object.assign(new Error("Your account no longer accepts this phone"), { code: "DEVICE_NOT_ACCEPTED" });
+    mockSignIn.mockRejectedValue(err);
+    const user = userEvent.setup();
+    renderWithServices(<LoginScreen />, servicesWithKek(true));
+    await user.press(await screen.findByText("Sign in on this phone"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Sign-in failed", err.message));
+    expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/lock");
+  });
+
+  it("no account here: no sign-in button; link opens the link screen; recover opens the recovery-code entry; create account opens register", async () => {
+    const user = userEvent.setup();
+    renderWithServices(<LoginScreen />, servicesWithKek(false));
+    await screen.findByText("Link to an existing device");
+    expect(screen.queryByText("Sign in on this phone")).toBeNull();
+    await user.press(screen.getByText("Link to an existing device"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/link-device");
+    await user.press(screen.getByText("Recover with recovery code"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/enter-recovery-code?mode=recover");
+    await user.press(screen.getByText("Create account"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/register");
+    expect(mockSignIn).not.toHaveBeenCalled();
+  });
+});
+
+describe("Register (username → recovery code → finish)", () => {
+  it("asks only for a username, then shows a fresh recovery code", async () => {
+    const username = `user_${randomId("u")}`.slice(0, 30);
+    const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, mockAppServices());
+    expect(screen.queryByPlaceholderText(/password/i)).toBeNull();
+    await user.type(screen.getByPlaceholderText("Username"), username);
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/recovery-code"));
+    const reg = peekPendingRegistration()!;
+    // Device name defaults to the phone model (expo-device).
+    expect(reg.deviceName).toBe("Test Phone 9");
+    const setup = peekPendingRecoverySetup()!;
+    expect(reg.username).toBe(username);
+    expect(reg.codeConfirmed).toBe(false);
+    expect(setup.next).toBe("/(auth)/finish-registration");
+    // The screen gets its own copy (it zeroises it); registration keeps the original.
+    expect(setup.entropy).toEqual(reg.recoveryEntropy);
+    expect(setup.entropy).not.toBe(reg.recoveryEntropy);
+    expect(mockRegisterUser).not.toHaveBeenCalled();
+  });
+
+  it("rejects an empty username without navigating", async () => {
+    const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, mockAppServices());
+    await user.press(screen.getByText("Continue"));
+    expect(alertSpy).toHaveBeenCalledWith("Choose a username", expect.any(String));
+    expect(expoRouter.useRouter().push).not.toHaveBeenCalled();
+  });
+
+  it("after the code was confirmed, a new username keeps the same recovery code", async () => {
+    const entropy = generateRecoveryEntropy();
+    setPendingRegistration({ username: "taken", deviceName: "Mobile", recoveryEntropy: entropy, codeConfirmed: true });
+    const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, mockAppServices());
+    await user.clear(screen.getByPlaceholderText("Username"));
+    await user.type(screen.getByPlaceholderText("Username"), "free_name");
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/finish-registration"));
+    expect(peekPendingRegistration()).toMatchObject({ username: "free_name", recoveryEntropy: entropy });
+    expect(peekPendingRecoverySetup()).toBeNull();
+  });
+
+  it("full flow: the words shown are the ones the account is created from (and are wiped after)", async () => {
+    let seen: Uint8Array | null = null;
+    mockRegisterUser.mockImplementation(async (p: { recoveryEntropy: Uint8Array }) => {
+      seen = p.recoveryEntropy.slice();
+      return authResult();
+    });
+    const user = userEvent.setup();
+    const services = mockAppServices();
+    const reg = renderWithServices(<RegisterScreen />, services);
+    await user.type(screen.getByPlaceholderText("Username"), "flow_user");
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(peekPendingRecoverySetup()).not.toBeNull());
+    reg.unmount();
+
+    const shown = entropyToWords(peekPendingRecoverySetup()!.entropy);
+    const code = renderWithServices(<RecoveryCodeScreen />, services);
+    await user.press(screen.getByText("I wrote it down"));
+    for (let i = 1; i <= 24; i++) {
+      const field = screen.queryByPlaceholderText(`Word #${i}`);
+      if (field) await user.type(field, shown[i - 1]!);
+    }
+    await user.press(screen.getByText("Confirm"));
+    expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/finish-registration");
+    code.unmount();
+
+    renderWithServices(<FinishRegistrationScreen />, services);
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    const args = mockRegisterUser.mock.calls[0][0];
+    expect(args.username).toBe("flow_user");
+    expect(entropyToWords(seen!)).toEqual(shown);
+    expect((args.recoveryEntropy as Uint8Array).every((b) => b === 0)).toBe(true);
+    expect(args.appPin).toBeUndefined();
+    expect(args).not.toHaveProperty("password");
+    expect(peekPendingRegistration()).toBeNull();
+  });
+});
+
+describe("Register: username pre-check before the 24 words (round 5)", () => {
+  it("a taken username is refused BEFORE any recovery code is generated", async () => {
+    const services = mockAppServices();
+    const name = `taken_${randomId("t")}`.slice(0, 28);
+    (services.accountsApi.usernameAvailable as jest.Mock).mockResolvedValue({ username: name, available: false, reason: "taken" });
+    const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, services);
+    await user.type(screen.getByPlaceholderText("Username"), name);
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Username taken", expect.stringContaining(name)));
+    expect(services.accountsApi.usernameAvailable).toHaveBeenCalledWith(name);
+    expect(peekPendingRecoverySetup()).toBeNull();
+    expect(peekPendingRegistration()).toBeNull();
+    expect(expoRouter.useRouter().push).not.toHaveBeenCalled();
+  });
+
+  it("rate limited / offline: explains and stays on the username", async () => {
+    const services = mockAppServices();
+    (services.accountsApi.usernameAvailable as jest.Mock).mockRejectedValue(Object.assign(new Error("slow down"), { status: 429 }));
+    const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, services);
+    await user.type(screen.getByPlaceholderText("Username"), `rl_${randomId("r")}`.slice(0, 20));
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not check the username", expect.stringMatching(/Too many tries/)));
+    expect(peekPendingRecoverySetup()).toBeNull();
+  });
+
+  it("a free username continues to the recovery code", async () => {
     const services = mockAppServices();
     const user = userEvent.setup();
+    renderWithServices(<RegisterScreen />, services);
+    await user.type(screen.getByPlaceholderText("Username"), `ok_${randomId("o")}`.slice(0, 20));
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/recovery-code"));
+  });
+});
 
-    renderWithServices(<LoginScreen />, services);
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password"), password);
-    await user.press(screen.getByText("Sign in"));
+describe("Finish registration", () => {
+  function pending() {
+    const entropy = generateRecoveryEntropy();
+    setPendingRegistration({ username: `u_${randomId("u")}`.slice(0, 20), deviceName: "Mobile", recoveryEntropy: entropy, codeConfirmed: false });
+    return { entropy: entropy.slice() };
+  }
 
-    await waitFor(() => {
-      expect(mockLoginUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username, password }),
-      );
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+  it("no strong biometric: hands the registration (with the code) to the app-PIN screen", async () => {
+    const { entropy } = pending();
+    mockRegisterUser.mockRejectedValue(new AppAuthError("NOT_ENROLLED"));
+    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/set-app-pin"));
+    const handoff = peekPendingAppPinAuth();
+    expect(handoff?.kind).toBe("register");
+    expect(handoff?.kind === "register" && handoff.recoveryEntropy).toEqual(entropy);
+    expect(peekPendingRegistration()?.codeConfirmed).toBe(true);
   });
 
-  it("routes login to set-app-pin when PIN_REQUIRED", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa1`;
-    mockLoginUser.mockRejectedValue(
-      new AppAuthError("PIN_REQUIRED", "need pin"),
-    );
+  it("username taken: explains, keeps the code, and offers another username", async () => {
+    const { entropy } = pending();
+    mockRegisterUser.mockRejectedValue(new FakeApiError("Username already taken", 409));
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, mockAppServices());
-
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password"), password);
-    await user.press(screen.getByText("Sign in"));
-
-    await waitFor(() => {
-      expect(expoRouter.useRouter().push).toHaveBeenCalledWith(
-        "/(auth)/set-app-pin",
-      );
-    });
+    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await screen.findByText(/That username is taken/);
+    await user.press(screen.getByText("Choose another username"));
+    expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/register");
+    expect(peekPendingRegistration()).toMatchObject({ recoveryEntropy: entropy, codeConfirmed: true });
   });
 
-  it("registers a new account", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa12`;
-    mockRegisterUser.mockResolvedValue(undefined);
+  it("a network error can be retried", async () => {
+    pending();
+    mockRegisterUser.mockRejectedValueOnce(new Error("Cannot reach API")).mockResolvedValueOnce(authResult());
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
-
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password (min 8)"), password);
-    await user.press(screen.getByText("Register"));
-
-    await waitFor(() => {
-      expect(mockRegisterUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username, password, deviceName: "Mobile" }),
-      );
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await screen.findByText(/Cannot reach API/);
+    await user.press(screen.getByText("Try again"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    expect(mockRegisterUser).toHaveBeenCalledTimes(2);
   });
 
-
-
-  it("routes register to set-app-pin when NOT_ENROLLED", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa12`;
-    mockRegisterUser.mockRejectedValue(
-      new AppAuthError("NOT_ENROLLED", "no biometrics"),
-    );
-    const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
-
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password (min 8)"), password);
-    await user.press(screen.getByText("Register"));
-
-    await waitFor(() => {
-      expect(expoRouter.useRouter().push).toHaveBeenCalledWith(
-        "/(auth)/set-app-pin",
-      );
-    });
+  it("without a registration in progress, goes back to register", async () => {
+    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/register"));
+    expect(mockRegisterUser).not.toHaveBeenCalled();
   });
+});
 
-  it("routes register to set-app-pin when PIN_REQUIRED", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa12`;
-    mockRegisterUser.mockRejectedValue(
-      new AppAuthError("PIN_REQUIRED", "need pin"),
-    );
-    const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
-
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password (min 8)"), password);
-    await user.press(screen.getByText("Register"));
-
-    await waitFor(() => {
-      expect(expoRouter.useRouter().push).toHaveBeenCalledWith(
-        "/(auth)/set-app-pin",
-      );
-    });
-  });
-
-  it("completes registration after setting an app PIN", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa12`;
+describe("Set app PIN (required for everyone; fingerprint optional)", () => {
+  async function registerVia(services: ReturnType<typeof servicesWithKek>, toggleOff = false) {
     const pin = `pin_${randomId("x")}`;
-    setPendingAppPinAuth({
-      kind: "register",
-      username,
-      password,
-      deviceName: "Mobile",
-    });
-    mockRegisterUser.mockResolvedValue(undefined);
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, mockAppServices());
-
+    renderWithServices(<SetAppPinScreen />, services);
+    await screen.findByText("Set app PIN");
+    if (toggleOff) {
+      const sw = await screen.findByTestId("enable-biometric-switch");
+      fireEvent(sw, "valueChange", false);
+    }
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
     await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(mockRegisterUser).toHaveBeenCalledTimes(1));
+    return { pin, args: mockRegisterUser.mock.calls[0][0] };
+  }
 
-    await waitFor(() => {
-      expect(mockRegisterUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username, password, appPin: pin }),
-      );
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+  it("strong biometric available: the fingerprint switch is shown and ON by default; the PIN is still required", async () => {
+    setPendingAppPinAuth({ kind: "register", username: randomId("bio"), deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
+    mockRegisterUser.mockResolvedValue(authResult());
+    const services = servicesWithKek(false);
+    (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
+    const { pin, args } = await registerVia(services);
+    expect(screen.queryByText(/Also unlock with fingerprint/i)).toBeTruthy();
+    expect(args).toMatchObject({ appPin: pin, enableBiometric: true });
   });
 
-  it("shows Securing your PIN progress state while registration runs", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa12`;
-    const pin = `pin_${randomId("x")}`;
-    setPendingAppPinAuth({
-      kind: "register",
-      username,
-      password,
-      deviceName: "Mobile",
-    });
+  it("the user can turn the fingerprint shortcut off (PIN only)", async () => {
+    setPendingAppPinAuth({ kind: "register", username: randomId("off"), deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
+    mockRegisterUser.mockResolvedValue(authResult());
+    const services = servicesWithKek(false);
+    (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
+    const { pin, args } = await registerVia(services, true);
+    expect(args).toMatchObject({ appPin: pin, enableBiometric: false });
+  });
 
+  it("no strong biometric: no switch, PIN only", async () => {
+    setPendingAppPinAuth({ kind: "register", username: randomId("nob"), deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
+    mockRegisterUser.mockResolvedValue(authResult());
+    const services = servicesWithKek(false);
+    (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(false);
+    const { args } = await registerVia(services);
+    expect(screen.queryByTestId("enable-biometric-switch")).toBeNull();
+    expect(args).toMatchObject({ enableBiometric: false });
+  });
+
+  it("registration: choose a PIN → account created with that PIN; the code copy is wiped", async () => {
+    const entropy = generateRecoveryEntropy();
+    const copy = entropy.slice();
+    setPendingRegistration({ username: "pin_user", deviceName: "Mobile", recoveryEntropy: entropy.slice(), codeConfirmed: true });
+    setPendingAppPinAuth({ kind: "register", username: "pin_user", deviceName: "Mobile", recoveryEntropy: copy });
+    mockRegisterUser.mockResolvedValue(authResult());
+    const pin = `pin_${randomId("x")}`;
+    const user = userEvent.setup();
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await screen.findByText("Set app PIN");
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
+    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    const args = mockRegisterUser.mock.calls[0][0];
+    expect(args).toMatchObject({ username: "pin_user", appPin: pin });
+    expect(args).not.toHaveProperty("password");
+    expect(copy.every((b) => b === 0)).toBe(true);
+    expect(peekPendingRegistration()).toBeNull();
+  });
+
+  it("shows the 'Securing your PIN' progress state while registration runs", async () => {
+    setPendingAppPinAuth({ kind: "register", username: "slow", deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
     mockRegisterUser.mockImplementation(async () => {
       await gate;
+      return authResult();
     });
-
+    const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, mockAppServices());
-
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await screen.findByText("Set app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
     await user.press(screen.getByText("Continue"));
-
-    await waitFor(() => {
-      expect(screen.getByLabelText(/Securing your PIN/i)).toBeTruthy();
-      expect(screen.getByText(/Securing your PIN/i)).toBeTruthy();
-    });
-
+    await waitFor(() => expect(screen.getByLabelText(/Securing your PIN/i)).toBeTruthy());
     release();
-
-    await waitFor(() => {
-      expect(mockRegisterUser).toHaveBeenCalled();
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
   });
 
-  it("routes login to set-app-pin when KEK_MISSING", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa1`;
-    mockLoginUser.mockRejectedValue(
-      new AppAuthError("KEK_MISSING", "missing kek"),
-    );
+  it("mismatched PINs never reach registration", async () => {
+    setPendingAppPinAuth({ kind: "register", username: "mm", deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, mockAppServices());
-
-    await user.type(screen.getByPlaceholderText("Username"), username);
-    await user.type(screen.getByPlaceholderText("Password"), password);
-    await user.press(screen.getByText("Sign in"));
-
-    await waitFor(() => {
-      expect(expoRouter.useRouter().push).toHaveBeenCalledWith(
-        "/(auth)/set-app-pin",
-      );
-    });
-  });
-
-  it("completes login after setting an app PIN on a device with no KEK", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa1`;
-    const pin = `pin_${randomId("x")}`;
-    setPendingAppPinAuth({
-      kind: "login",
-      username,
-      password,
-    });
-    mockLoginUser.mockResolvedValue(undefined);
-    const services = mockAppServices({
-      kekManager: {
-        hasKek: jest.fn(async () => false),
-        getLockMode: jest.fn(async () => "none" as const),
-        getPassphraseForDb: jest.fn(async () => "pass"),
-        clearCachedPassphrase: jest.fn(),
-        hasCachedPassphrase: jest.fn(() => false),
-        createKekAfterBiometric: jest.fn(async () => undefined),
-        createKekWithPin: jest.fn(async () => undefined),
-        wipeKek: jest.fn(async () => undefined),
-      } as never,
-    });
-    const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, services);
-
-    await waitFor(() => {
-      expect(screen.getByText("Set app PIN")).toBeTruthy();
-    });
-    await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
-    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await screen.findByText("Set app PIN");
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/i), `pin_${randomId("a")}`);
+    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), `pin_${randomId("b")}`);
     await user.press(screen.getByText("Continue"));
-
-    await waitFor(() => {
-      expect(mockLoginUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username, password, appPin: pin }),
-      );
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+    expect(alertSpy).toHaveBeenCalledWith("PIN mismatch", expect.any(String));
+    expect(mockRegisterUser).not.toHaveBeenCalled();
+    expect(peekPendingAppPinAuth()?.kind).toBe("register");
   });
 
-  it("unlocks login with existing app PIN when KEK already exists", async () => {
-    const username = `user_${randomId("u")}`;
-    const password = `pw_${randomId("p")}!Aa1`;
+  it("username taken after the PIN: back to the username, the code is kept", async () => {
+    const entropy = generateRecoveryEntropy();
+    setPendingRegistration({ username: "dup", deviceName: "Mobile", recoveryEntropy: entropy, codeConfirmed: true });
+    setPendingAppPinAuth({ kind: "register", username: "dup", deviceName: "Mobile", recoveryEntropy: entropy.slice() });
+    mockRegisterUser.mockRejectedValue(new FakeApiError("Username already taken", 409));
     const pin = `pin_${randomId("x")}`;
-    setPendingAppPinAuth({
-      kind: "login",
-      username,
-      password,
-    });
-    mockLoginUser.mockResolvedValue(undefined);
-    const services = mockAppServices({
-      kekManager: {
-        hasKek: jest.fn(async () => true),
-        getLockMode: jest.fn(async () => "pin" as const),
-        getPassphraseForDb: jest.fn(async () => "pass"),
-        clearCachedPassphrase: jest.fn(),
-        hasCachedPassphrase: jest.fn(() => false),
-        createKekAfterBiometric: jest.fn(async () => undefined),
-        createKekWithPin: jest.fn(async () => undefined),
-        wipeKek: jest.fn(async () => undefined),
-      } as never,
-    });
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, services);
-
-    await waitFor(() => {
-      expect(screen.getByText("Enter app PIN")).toBeTruthy();
-    });
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await screen.findByText("Enter app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.press(screen.getByText("Unlock"));
-
-    await waitFor(() => {
-      expect(mockLoginUser).toHaveBeenCalledWith(
-        expect.objectContaining({ username, password, appPin: pin }),
-      );
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
-    });
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/register"));
+    expect(peekPendingRegistration()?.recoveryEntropy).toBe(entropy);
   });
 
+  it("sign in on this phone: enter the existing app PIN → signed in", async () => {
+    setPendingAppPinAuth({ kind: "signin" });
+    mockSignIn.mockResolvedValue(authResult());
+    const pin = `pin_${randomId("x")}`;
+    const user = userEvent.setup();
+    const services = servicesWithKek(true);
+    renderWithServices(<SetAppPinScreen />, services);
+    await screen.findByText("Enter app PIN");
+    expect(screen.queryByPlaceholderText(/Confirm app PIN/i)).toBeNull();
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
+    await user.press(screen.getByText("Unlock"));
+    await waitFor(() => {
+      expect(mockSignIn).toHaveBeenCalledWith(expect.objectContaining({ appPin: pin, kekManager: services.kekManager }));
+      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock");
+    });
+    expect(services.kekManager.createKek).not.toHaveBeenCalled();
+  });
+
+  it("a wrong PIN keeps the hand-off so the user can retry", async () => {
+    setPendingAppPinAuth({ kind: "signin" });
+    mockSignIn.mockRejectedValueOnce(new AppAuthError("PIN_INVALID")).mockResolvedValueOnce(authResult());
+    const user = userEvent.setup();
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await screen.findByText("Enter app PIN");
+    const field = screen.getByPlaceholderText(/App PIN \(min/i);
+    await user.type(field, `pin_${randomId("x")}`);
+    await user.press(screen.getByText("Unlock"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Sign-in failed", expect.any(String)));
+    expect(peekPendingAppPinAuth()).toEqual({ kind: "signin" });
+    await user.press(screen.getByText("Unlock"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+  });
+
+  it("without a pending hand-off, goes back to login", async () => {
+    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login"));
+  });
 });

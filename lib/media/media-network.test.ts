@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
-  decryptChunk,
   generateMediaKey,
   generateNoncePrefix,
 } from "@/lib/crypto/media-aead";
@@ -159,7 +158,6 @@ describe("MediaTransferService network path", () => {
     const relay = new Map<number, Uint8Array>();
     for (let i = 0; i < chunkCount; i++) {
       const start = i * chunkSize;
-      const slice = plain.subarray(start, Math.min(plain.length, start + chunkSize));
       const { encryptChunk, plainChunkLength } = await import(
         "@/lib/crypto/media-aead"
       );

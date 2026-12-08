@@ -174,7 +174,7 @@ describe("B5 media at-rest vault", () => {
     const chunkCount = 2;
 
     const files = new MemoryVaultFileAccess();
-    const sessions: Array<Record<string, unknown>> = [];
+    const sessions: Record<string, unknown>[] = [];
     const native = {
       registerSession: (params: Record<string, unknown>) => {
         sessions.push(params);
@@ -353,11 +353,7 @@ describe("B2 group media goes through outbox", () => {
   it("finishOutgoingSignal upserts outbox for groupId", async () => {
     const plain = new Uint8Array(16).fill(7);
     const attachmentId = crypto.randomUUID();
-    const messageId = crypto.randomUUID();
-    const clientId = crypto.randomUUID();
     const groupId = crypto.randomUUID();
-    const key = generateMediaKey();
-    const noncePrefix = generateNoncePrefix();
 
     const outbox = new MemoryOutboxStore();
     const wireChunks = new Map<number, Uint8Array>();

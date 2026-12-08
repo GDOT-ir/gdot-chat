@@ -19,6 +19,7 @@ public class SessionResetsController : ControllerBase
         _sessionResets = sessionResets;
 
     [EnableRateLimiting("session-reset")]
+    [RequireActiveDevice]
     [HttpPost]
     public async Task<IActionResult> RequestAsync(
         [FromBody] SessionResetRequest request,

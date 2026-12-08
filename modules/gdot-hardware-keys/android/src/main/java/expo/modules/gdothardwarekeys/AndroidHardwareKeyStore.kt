@@ -1,0 +1,199 @@
+package expo.modules.gdothardwarekeys
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+
+class HardwareKeyException(val code: String, message: String) : Exception(message)
+
+/**
+ * Android Keystore keys for the gdot identity hierarchy. Private material never leaves the
+ * Keystore (non-exportable by construction).
+ *
+ *  - Signing (DSK): EC P-256, SHA256withECDSA, StrongBox when the device has one, otherwise the
+ *    TEE; `setUnlockedDeviceRequired` (API 28+) so a locked phone cannot sign.
+ *  - Wrap: AES-256-GCM, Keystore-generated random IV, aad bound.
+ *    blob = 0x02 || iv(12) || ciphertext || tag(16).
+ *
+ * Generation tries the strongest combination first and falls back (StrongBox → TEE, and without
+ * unlocked-device-required on devices whose Keystore rejects it). The reported level comes from
+ * KeyInfo (API 31+: exact; older: secure hardware → TEE, or STRONGBOX when StrongBox was granted).
+ */
+class AndroidHardwareKeyStore(private val context: Context) {
+  private val ks: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
+  private val prefs = context.getSharedPreferences("gdot.hardware-keys", Context.MODE_PRIVATE)
+
+  companion object {
+    const val PROVIDER = "AndroidKeyStore"
+    const val WRAP_BLOB_VERSION: Byte = 0x02
+  }
+
+  private fun hasStrongBox(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+      context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+
+  fun bestAvailableLevel(): String = if (hasStrongBox()) "STRONGBOX" else "TEE"
+
+  private data class Attempt(val strongBox: Boolean, val unlockedRequired: Boolean)
+
+  private fun attempts(): List<Attempt> {
+    val sb = if (hasStrongBox()) listOf(true, false) else listOf(false)
+    val ul = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) listOf(true, false) else listOf(false)
+    return sb.flatMap { s -> ul.map { u -> Attempt(s, u) } }
+  }
+
+  private fun requireAbsent(alias: String) {
+    if (ks.containsAlias(alias)) throw HardwareKeyException("KeyExists", "key $alias already exists")
+  }
+
+  private fun <T> generateWithFallback(alias: String, kind: String, gen: (Attempt) -> T): T {
+    var last: Exception? = null
+    for (a in attempts()) {
+      try {
+        val r = gen(a)
+        prefs.edit().putString("$alias.kind", kind).putBoolean("$alias.strongbox", a.strongBox).apply()
+        return r
+      } catch (e: Exception) {
+        // StrongBoxUnavailableException, ProviderException, InvalidAlgorithmParameterException…
+        last = e
+        try { if (ks.containsAlias(alias)) ks.deleteEntry(alias) } catch (_: Exception) {}
+      }
+    }
+    throw HardwareKeyException("KeyGenFailed", last?.message ?: "key generation failed")
+  }
+
+  private fun KeyGenParameterSpec.Builder.apply(a: Attempt): KeyGenParameterSpec.Builder {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      if (a.strongBox) setIsStrongBoxBacked(true)
+      if (a.unlockedRequired) setUnlockedDeviceRequired(true)
+    }
+    return this
+  }
+
+  fun generateSigningKey(alias: String): Pair<ByteArray, String> {
+    requireAbsent(alias)
+    val pub = generateWithFallback(alias, "sign") { a ->
+      val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+        .setDigests(KeyProperties.DIGEST_SHA256)
+        .apply(a)
+        .build()
+      val g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
+      g.initialize(spec)
+      val p = g.generateKeyPair().public as ECPublicKey
+      EcEncoding.uncompressed(p.w.affineX, p.w.affineY)
+    }
+    return pub to (securityLevel(alias) ?: "SOFTWARE")
+  }
+
+  fun signingPublicKey(alias: String): ByteArray? {
+    if (prefs.getString("$alias.kind", null) != "sign") return null
+    val cert = ks.getCertificate(alias) ?: return null
+    val p = cert.publicKey as ECPublicKey
+    return EcEncoding.uncompressed(p.w.affineX, p.w.affineY)
+  }
+
+  fun sign(alias: String, data: ByteArray): ByteArray {
+    val key = ks.getKey(alias, null) as? PrivateKey
+      ?: throw HardwareKeyException("KeyNotFound", "no signing key $alias")
+    val s = Signature.getInstance("SHA256withECDSA")
+    s.initSign(key)
+    s.update(data)
+    return EcEncoding.derToRaw(s.sign(), 32)
+  }
+
+  fun generateWrapKey(alias: String): String {
+    requireAbsent(alias)
+    generateWithFallback(alias, "wrap") { a ->
+      val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256)
+        .setRandomizedEncryptionRequired(true)
+        .apply(a)
+        .build()
+      val g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+      g.init(spec)
+      g.generateKey()
+    }
+    return securityLevel(alias) ?: "SOFTWARE"
+  }
+
+  private fun secret(alias: String): SecretKey =
+    ks.getKey(alias, null) as? SecretKey ?: throw HardwareKeyException("KeyNotFound", "no wrap key $alias")
+
+  fun wrap(alias: String, plaintext: ByteArray, aad: ByteArray): ByteArray {
+    val c = Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(Cipher.ENCRYPT_MODE, secret(alias))
+    c.updateAAD(aad)
+    val ct = c.doFinal(plaintext)
+    val iv = c.iv
+    if (iv.size != 12) throw HardwareKeyException("WrapFailed", "unexpected IV length ${iv.size}")
+    return byteArrayOf(WRAP_BLOB_VERSION) + iv + ct
+  }
+
+  fun unwrap(alias: String, blob: ByteArray, aad: ByteArray): ByteArray {
+    if (blob.size <= 1 + 12 + 16 || blob[0] != WRAP_BLOB_VERSION) {
+      throw HardwareKeyException("InvalidBlob", "bad wrapped blob")
+    }
+    val c = Cipher.getInstance("AES/GCM/NoPadding")
+    c.init(Cipher.DECRYPT_MODE, secret(alias), GCMParameterSpec(128, blob, 1, 12))
+    c.updateAAD(aad)
+    return try {
+      c.doFinal(blob, 13, blob.size - 13)
+    } catch (e: KeyPermanentlyInvalidatedException) {
+      throw HardwareKeyException("KeyInvalidated", "key $alias was permanently invalidated (screen lock changed)")
+    } catch (e: Exception) {
+      throw HardwareKeyException("UnwrapFailed", "authentication failed")
+    }
+  }
+
+  fun hasKey(alias: String): Boolean = ks.containsAlias(alias)
+
+  fun securityLevel(alias: String): String? {
+    if (!ks.containsAlias(alias)) return null
+    val key = ks.getKey(alias, null) ?: return null
+    val info: KeyInfo = when (key) {
+      is PrivateKey -> KeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java)
+      is SecretKey -> SecretKeyFactory.getInstance(key.algorithm, PROVIDER).getKeySpec(key, KeyInfo::class.java) as KeyInfo
+      else -> return "SOFTWARE"
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      return when (info.securityLevel) {
+        KeyProperties.SECURITY_LEVEL_STRONGBOX -> "STRONGBOX"
+        KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "TEE"
+        KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> "TEE"
+        else -> "SOFTWARE"
+      }
+    }
+    @Suppress("DEPRECATION")
+    val secure = info.isInsideSecureHardware
+    return when {
+      secure && prefs.getBoolean("$alias.strongbox", false) -> "STRONGBOX"
+      secure -> "TEE"
+      else -> "SOFTWARE"
+    }
+  }
+
+  fun deleteKey(alias: String) {
+    if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+    prefs.edit().remove("$alias.kind").remove("$alias.strongbox").apply()
+  }
+}

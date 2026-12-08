@@ -26,6 +26,7 @@ export default defineConfig({
         "lib/test/quick-crypto-stub.ts",
       ),
       "expo-crypto": path.resolve(__dirname, "lib/test/expo-crypto-stub.ts"),
+      "gdot-hardware-keys": path.resolve(__dirname, "lib/test/gdot-hardware-keys-module-stub.ts"),
       "expo-constants": path.resolve(__dirname, "lib/test/expo-constants-stub.ts"),
       "expo-secure-store": path.resolve(__dirname, "lib/test/expo-secure-store-stub.ts"),
       "expo-local-authentication": path.resolve(

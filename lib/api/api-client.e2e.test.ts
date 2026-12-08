@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { httpFetch } from "@/lib/api/http-fetch";
+import { ApiClient } from "@/lib/api/api-client";
+import { AuthApi } from "@/lib/api/auth-api";
+import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
+
 vi.mock("@/lib/api/http-fetch", () => ({
   httpFetch: vi.fn(),
 }));
@@ -8,84 +13,44 @@ vi.mock("@/lib/config", () => ({
   API_BASE_URL: "http://api.test/v1",
 }));
 
-import { httpFetch } from "@/lib/api/http-fetch";
-import { ApiClient } from "@/lib/api/api-client";
-import { AuthApi } from "@/lib/api/auth-api";
-import type { AuthStore } from "@/lib/session/auth-store";
-
 const httpFetchMock = vi.mocked(httpFetch);
 
-describe("ApiClient + AuthApi E2E", () => {
+function json(status: number, value: unknown) {
+  return { status, statusText: String(status), text: async () => JSON.stringify(value), bytes: async () => new Uint8Array() };
+}
+
+describe("ApiClient + AuthApi E2E (challenge login, no password endpoints)", () => {
   beforeEach(() => httpFetchMock.mockReset());
 
-  it("register round-trip stores tokens via AuthStore", async () => {
-    const tokens: {
-      accessToken?: string;
-      refreshToken?: string;
-      userId?: string;
-      deviceId?: string;
-    } = {};
-    const store = {
-      getAccessToken: async () => tokens.accessToken ?? null,
-      getRefreshToken: async () => tokens.refreshToken ?? null,
-      getAccessTokenExpiresAt: async () =>
-        new Date(Date.now() + 60_000).toISOString(),
-      setTokens: async (auth: {
-        accessToken: string;
-        refreshToken: string;
-        userId: string;
-        deviceId: string;
-      }) => {
-        tokens.accessToken = auth.accessToken;
-        tokens.refreshToken = auth.refreshToken;
-        tokens.userId = auth.userId;
-        tokens.deviceId = auth.deviceId;
-      },
-      clearSessionExpired: async () => {
-        tokens.accessToken = undefined;
-      },
-    } as unknown as AuthStore;
-
-    const userId = crypto.randomUUID();
-    const deviceId = crypto.randomUUID();
-    const access = `a.${crypto.randomUUID()}`;
-    const refresh = `r.${crypto.randomUUID()}`;
-    httpFetchMock.mockResolvedValueOnce({
-      status: 201,
-      statusText: "Created",
-      text: async () =>
-        JSON.stringify({
-          accessToken: access,
-          refreshToken: refresh,
-          accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
-          userId,
-          deviceId,
-        }),
-      bytes: async () => new Uint8Array(),
-    });
-
+  it("challenge + verify round-trip; /auth/* calls never trigger a refresh", async () => {
+    const store = new MemoryAuthStore();
     const api = new AuthApi(new ApiClient(store));
-    const username = `user_${crypto.randomUUID().slice(0, 8)}`;
-    const result = await api.register({
-      username,
-      password: `pw-${crypto.randomUUID()}`,
-      device: {
-        deviceName: "test",
-        registrationId: 1,
-        identityKeyPublicBase64: "AA==",
-        signedPreKey: {
-          keyId: 1,
-          publicKeyBase64: "AQ==",
-          signatureBase64: "Ag==",
-        },
-        oneTimePreKeys: [{ keyId: 1, publicKeyBase64: "Aw==" }],
-      },
-    });
+    const deviceId = crypto.randomUUID();
+    const challenge = { challengeId: crypto.randomUUID(), nonceBase64: "AA==", issuedAtMs: Date.now(), expiresAtMs: Date.now() + 1, origin: "gdot-chat" };
+    httpFetchMock.mockResolvedValueOnce(json(200, challenge));
+    expect(await api.createChallenge(deviceId)).toEqual(challenge);
+    const tokens = {
+      accessToken: `a.${crypto.randomUUID()}`,
+      refreshToken: `r.${crypto.randomUUID()}`,
+      accessTokenExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      userId: crypto.randomUUID(),
+      deviceId,
+    };
+    httpFetchMock.mockResolvedValueOnce(json(200, tokens));
+    const result = await api.verifyChallenge({ challengeId: challenge.challengeId, deviceId, nonceBase64: "AA==", identitySignatureBase64: "AQ==", dskSignatureBase64: "Ag==" });
+    expect(result).toEqual(tokens);
+    expect(httpFetchMock.mock.calls.map(([u, i]) => `${i.method} ${u}`)).toEqual([
+      "POST http://api.test/v1/auth/challenge",
+      "POST http://api.test/v1/auth/verify",
+    ]);
+    // A 401 from /auth/verify is a plain error (no refresh / re-login loop).
+    httpFetchMock.mockResolvedValueOnce(json(401, "Unauthorized"));
+    await expect(api.verifyChallenge({ challengeId: "x", deviceId, nonceBase64: "AA==", identitySignatureBase64: "", dskSignatureBase64: "" })).rejects.toMatchObject({ status: 401 });
+    expect(httpFetchMock).toHaveBeenCalledTimes(3);
+  });
 
-    expect(result.userId).toBe(userId);
-    expect(result.deviceId).toBe(deviceId);
-    // AuthApi.register does not set tokens itself — caller does; ensure HTTP path works.
-    expect(httpFetchMock.mock.calls[0]![0]).toContain("/auth/register");
-    expect(httpFetchMock.mock.calls[0]![1].method).toBe("POST");
+  it("the AuthApi has no password calls left", () => {
+    const api = new AuthApi(new ApiClient(new MemoryAuthStore())) as unknown as Record<string, unknown>;
+    for (const gone of ["register", "login", "loginNewDevice", "redeemDeviceLink"]) expect(api[gone]).toBeUndefined();
   });
 });

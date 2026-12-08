@@ -19,6 +19,9 @@ beforeAll(async () => {
     connectionString: inject("pgConnectionString"),
     env: {
       Jwt__SigningKey: randomBytes(32).toString("hex"),
+      // Accounts are MIK accounts (Phase 1 step 7): the identity flag + a KT key are required.
+      Identity__MultiDeviceEnabled: "true",
+      Kt__SigningKey: randomBytes(32).toString("base64"),
       RateLimits__MessagesSendPermitLimit: "3",
       RateLimits__UsersSearchPermitLimit: "2",
     },

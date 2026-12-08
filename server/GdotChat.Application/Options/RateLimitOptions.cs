@@ -25,4 +25,15 @@ public class RateLimitOptions
     /// <summary>Max session-reset signals from one device to one peer device per window.</summary>
     public int SessionResetPermitLimit { get; set; } = 5;
     public int SessionResetWindowSeconds { get; set; } = 3600;
+
+    /// <summary>Step 8: new link sessions per IP (anonymous; each holds a full prekey bundle).</summary>
+    public int LinkCreatePermitLimit { get; set; } = 10;
+    public int LinkCreateWindowSeconds { get; set; } = 3600;
+    /// <summary>Step 8: result polls per IP (the new device polls every ~2 s for up to 5 min).</summary>
+    public int LinkPollPermitLimit { get; set; } = 120;
+    public int LinkPollWindowSeconds { get; set; } = 60;
+
+    /// <summary>Anonymous username pre-check (registration), per IP.</summary>
+    public int UsernameCheckPermitLimit { get; set; } = 30;
+    public int UsernameCheckWindowSeconds { get; set; } = 60;
 }

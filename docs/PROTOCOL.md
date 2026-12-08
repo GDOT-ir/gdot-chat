@@ -24,7 +24,57 @@ EXPO_PUBLIC_API_URL=http://10.0.2.2:5066/v1
 
 ## REST (v1)
 
-- `POST /auth/register`, `/login`, `/refresh`
+Every request carries `X-Gdot-Client: <app version>` (`lib/config.ts` `CLIENT_VERSION`, kept equal to
+`package.json` / `app.json` by a test). A missing or older version than `Client:MinVersion`
+(default `0.2.0`) gets **426 Upgrade Required** `{ error, minVersion }`; the app shows "Update required".
+
+### Identity (Phase 1, no passwords)
+
+- `GET /accounts/username-available?username=` → `{ username, available, reason: null|"taken"|"invalid" }`
+- `POST /accounts` — genesis signed device list (MIK-signed) + first device bundle → account
+- `GET /accounts/recovery?mik=<base64 MIK public key>` — anonymous, rate-limited: the account and
+  its current signed list for a recovery code (404 when none)
+- `POST /accounts/{userId}/device-lists` — next signed list version; the signatures are the
+  authentication. `addedDevices` must hold exactly one bundle per **added or re-keyed** device
+  (`BUNDLES_MISMATCH` otherwise). A removed device's tokens, mailbox and prekeys are torn down.
+- `GET /accounts/{userId}/device-lists?fromVersion=` — the verified chain (contacts re-verify it)
+- `POST /auth/challenge`, `POST /auth/verify` — login = DSK signature over a server nonce;
+  `POST /auth/refresh`, `POST /auth/logout`. `/auth/register` and `/auth/login` (passwords) are gone.
+- `/link-sessions/*` — QR device linking (pending 48 h add, recovery-code instant add, co-sign)
+- `/kt/*` — key-transparency log; the app pins `EXPO_PUBLIC_KT_PUBLIC_KEY` (required in release builds)
+
+Signer rules (client `lib/identity/transition.ts` = server `DeviceListValidator.cs`):
+
+| Change | Who may sign |
+|--------|--------------|
+| Add a device instantly, revoke an ACTIVE device, recovery (replace all devices), USK rotation, re-certify devices endorsed by a removed device, re-key a device's Signal identity key | MIK (24-word recovery code) |
+| Add a PENDING device (active after 48 h), endorse, veto a PENDING device | any ACTIVE device's DSK |
+| Remove itself (logout) | that device's own DSK |
+
+Usernames: trim + lower-case, then `^[a-z][a-z0-9_]{2,31}$` (client `lib/auth/username.ts` =
+server `UsernameRules.cs`).
+
+### Step 10 recovery and revocation
+
+- **Recover on a new phone:** recovery code → MIK → `GET /accounts/recovery` → one MIK-signed list
+  that removes every old device and adds this phone (USK rotated). Old phones get 401 and wipe
+  themselves once they see a verified list without them.
+- **Remove a device with the recovery code:** PENDING → veto, ACTIVE → revoke; devices it endorsed
+  are re-certified in the same list. The USK is not replaced (Phase 2).
+- **Logout** signs the device's own removal (DSK) when it is not the only device; the only device
+  does a server-only logout.
+- **Contacts** see `contact_device_removed`; their own group sender keys rotate for every group
+  shared with that account.
+- **Identity-key rotation** (Devices → Rotate key): new Signal identity key + prekeys, MIK-signed
+  re-key, sessions dropped and restarted, own group sender keys rotated. Contacts get the critical
+  "device key rotated by owner" alert and **sending to that account is blocked until they accept**
+  the new safety number (`identity_changed`).
+- **Software-key fallback:** if a phone with secure hardware ends up with keys in software storage,
+  sending (1:1, group, media, reactions) is blocked and the composer shows why.
+
+### Messaging
+
+- `GET /users/search?q=`, `/users/{userId}`, `/users/{userId}/devices`
 - `GET /users/search?q=`, `/users/{userId}`, `/users/{userId}/devices`
 - `GET /users/{userId}/devices/{deviceId}/prekey-bundle` (428 when OTK exhausted)
 - `PUT /devices/{deviceId}/prekeys`

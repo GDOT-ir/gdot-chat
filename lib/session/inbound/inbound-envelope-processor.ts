@@ -1,3 +1,4 @@
+import type { KtGossip } from "@/lib/identity/kt-verifier";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import type { SessionResetApi } from "@/lib/api/session-reset-api";
@@ -107,8 +108,18 @@ export type InboundProcessorDeps = {
     plaintext: string,
     ctx: ControlPlaintextContext,
   ) => Promise<boolean>;
+  /**
+   * Step 8: own-device control traffic (USK request / share between this account's devices).
+   * Our own devices always reach this path, even without a shared group.
+   */
+  ingestOwnDeviceControl?: (
+    plaintext: string,
+    ctx: ControlPlaintextContext,
+  ) => Promise<boolean>;
   groupStore?: IGroupStore | null;
   groupReceiptStore?: IGroupReceiptStore | null;
+  /** KT gossip (Phase 1 step 5): heads in incoming text/media payloads go to the KtVerifier. */
+  ktGossip?: KtGossip | null;
   applyGroupControl?: (args: {
     groupId: string;
     event: GroupControlPayload["event"];
@@ -315,6 +326,13 @@ export class InboundEnvelopeProcessor {
     ciphertext: Uint8Array,
     error: unknown,
   ): Promise<void> {
+    if (error instanceof Error && error.name === "UnverifiedSenderError" && !(error as { transient?: boolean }).transient) {
+      // Step 9: not an active device of the sender's verified list — drop silently (alert raised).
+      this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: error.name });
+      await this.deps.attemptStore.clear(env.id);
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
     const trust = await this.deps.signalService.getIdentityTrust(
       conversation.peerUserId,
     );
@@ -529,6 +547,10 @@ export class InboundEnvelopeProcessor {
 
   /** True if the sender shares an active local group with us (or is us). */
   private async isGroupPeer(senderUserId: string | undefined): Promise<boolean> {
+    if (senderUserId && this.deps.ingestOwnDeviceControl && this.deps.ingestSenderKeyDistribution) {
+      const self = (await this.deps.localUserId?.()) ?? null;
+      if (self && self === senderUserId) return true;
+    }
     if (
       !senderUserId ||
       !this.deps.groupStore ||
@@ -611,14 +633,22 @@ export class InboundEnvelopeProcessor {
       senderDeviceId: env.senderDeviceId,
       channel: "direct",
     };
+    if (this.deps.ingestOwnDeviceControl && (await this.deps.ingestOwnDeviceControl(plaintext, ctx))) {
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
     if (await this.deps.ingestSenderKeyDistribution!(plaintext, ctx)) {
       await this.deps.messagesApi.ack(env.id);
       return;
     }
     const parsed = parseSignalPlaintext(plaintext);
-    if (parsed.kind === "receipt" && parsed.payload.groupId) {
-      const members = await this.deps.groupStore?.listMembers(parsed.payload.groupId, true);
-      if (members?.some((m) => m.userId === env.senderUserId)) {
+    // A receipt is never user-visible content: apply group receipts from members, drop the rest
+    // (e.g. delivery receipts our own other devices send for control traffic) — never a request.
+    if (parsed.kind === "receipt") {
+      const members = parsed.payload.groupId
+        ? await this.deps.groupStore?.listMembers(parsed.payload.groupId, true)
+        : undefined;
+      if (parsed.payload.groupId && members?.some((m) => m.userId === env.senderUserId)) {
         await this.applyIncomingReceipt(
           conversation,
           parsed.payload,
@@ -626,6 +656,12 @@ export class InboundEnvelopeProcessor {
           env.senderDeviceId,
         );
       }
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    // Our own other devices are never "strangers": unknown content from them is dropped.
+    const self = (await this.deps.localUserId?.()) ?? null;
+    if (self && self === env.senderUserId) {
       await this.deps.messagesApi.ack(env.id);
       return;
     }
@@ -681,6 +717,19 @@ export class InboundEnvelopeProcessor {
       }
     }
     const parsed = parseSignalPlaintext(plaintext);
+
+    if ((parsed.kind === "text" || parsed.kind === "media") && parsed.payload.kt && this.deps.ktGossip) {
+      try {
+        // Awaited so a fork alert is raised before the message is acked; never fails the message.
+        await this.deps.ktGossip.incoming(parsed.payload.kt, {
+          userId: env.senderUserId || conversation.peerUserId,
+          deviceId: env.senderDeviceId,
+          channel: opts?.channel ?? "direct",
+        });
+      } catch {
+        // KT problems surface as identity alerts, not as lost messages.
+      }
+    }
 
     if (isInvalidStructuredPayload(plaintext, parsed)) {
       await this.insertPlaceholder(conversation, env);

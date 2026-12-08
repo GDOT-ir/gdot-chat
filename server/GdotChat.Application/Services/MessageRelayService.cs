@@ -12,6 +12,7 @@ namespace GdotChat.Application.Services;
 
 public class MessageRelayService : IMessageRelayService
 {
+    private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     private readonly DbContext _db;
     private readonly IMessageNotifier _notifier;
     private readonly IEnvelopeNotifyQueue _notifyQueue;
@@ -23,8 +24,10 @@ public class MessageRelayService : IMessageRelayService
         IMessageNotifier notifier,
         IEnvelopeNotifyQueue notifyQueue,
         IOptions<RelayOptions> relayOptions,
-        ILogger<MessageRelayService> logger)
+        ILogger<MessageRelayService> logger,
+        GdotChat.Application.Identity.IdentityClock? identityClock = null)
     {
+        _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _notifier = notifier;
         _notifyQueue = notifyQueue;
@@ -70,10 +73,10 @@ public class MessageRelayService : IMessageRelayService
         }
 
         var recipient = await _db.Set<Device>()
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow)) // pending devices get nothing
             .FirstOrDefaultAsync(
                 d => d.Id == request.RecipientDeviceId
-                     && d.UserId == request.RecipientUserId
-                     && d.IsActive,
+                     && d.UserId == request.RecipientUserId,
                 ct)
             ?? throw new DeviceNotFoundException();
 

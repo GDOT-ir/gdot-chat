@@ -1,0 +1,437 @@
+/**
+ * Step 8 screens (QR device linking): new phone (link-device), existing phone (link-approve),
+ * Devices (veto / remove / co-sign), the Chats banner and the Settings app-lock card.
+ * The crypto + network flows are mocked here (covered by vitest unit + server E2E suites);
+ * routing, inputs, choices and hand-offs are real.
+ */
+import React from "react";
+import { Alert } from "react-native";
+import { act, fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
+
+import LinkDeviceScreen from "@/app/(auth)/link-device";
+import DevicesScreen from "@/app/devices";
+import LinkApproveScreen from "@/app/link-approve";
+import { AppLockCard } from "@/components/identity/app-lock-card";
+import { DevicePendingBanner, devicePendingBannerText } from "@/components/identity/device-pending-banner";
+import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import { EMPTY_DEVICE_LINK_STATE, mockAppServices, mockDeviceLinkService, randomId, renderWithServices } from "./helpers";
+
+const mockRefreshAuth = jest.fn(async () => undefined);
+jest.mock("@/lib/providers/auth-provider", () => ({
+  useAuth: () => ({ refresh: mockRefreshAuth, isLoggedIn: false, isLoading: false, signOut: jest.fn() }),
+}));
+
+const mockFlows = {
+  startLinkWithServices: jest.fn(),
+  pollLinkWithServices: jest.fn(),
+  completeLinkWithServices: jest.fn(),
+  approverDepsFromServices: jest.fn(async (..._a: unknown[]) => ({ deps: "approver" })),
+};
+jest.mock("@/lib/auth/link-flows", () => ({
+  startLinkWithServices: (...a: unknown[]) => mockFlows.startLinkWithServices(...a),
+  pollLinkWithServices: (...a: unknown[]) => mockFlows.pollLinkWithServices(...a),
+  completeLinkWithServices: (...a: unknown[]) => mockFlows.completeLinkWithServices(...a),
+  approverDepsFromServices: (...a: unknown[]) => mockFlows.approverDepsFromServices(...a),
+}));
+
+const mockLinking = {
+  inspectLink: jest.fn(),
+  approveLinkPending: jest.fn(),
+  approveLinkWithMik: jest.fn(),
+  startCosign: jest.fn(),
+  checkCosignRequest: jest.fn(),
+  cosignLink: jest.fn(),
+  vetoDevice: jest.fn(),
+  revokeDeviceWithMik: jest.fn(),
+};
+jest.mock("@/lib/identity/device-linking", () => {
+  class DeviceLinkError extends Error {
+    mockCode: string;
+    code: string;
+    constructor(mockCodeArg: string, message: string) {
+      super(message);
+      this.mockCode = mockCodeArg;
+      this.code = mockCodeArg;
+    }
+  }
+  return {
+    DeviceLinkError,
+    inspectLink: (...a: unknown[]) => mockLinking.inspectLink(...a),
+    approveLinkPending: (...a: unknown[]) => mockLinking.approveLinkPending(...a),
+    approveLinkWithMik: (...a: unknown[]) => mockLinking.approveLinkWithMik(...a),
+    startCosign: (...a: unknown[]) => mockLinking.startCosign(...a),
+    checkCosignRequest: (...a: unknown[]) => mockLinking.checkCosignRequest(...a),
+    cosignLink: (...a: unknown[]) => mockLinking.cosignLink(...a),
+    vetoDevice: (...a: unknown[]) => mockLinking.vetoDevice(...a),
+    revokeDeviceWithMik: (...a: unknown[]) => mockLinking.revokeDeviceWithMik(...a),
+  };
+});
+const mockRotate = jest.fn();
+jest.mock("@/lib/identity/identity-rotation-flow", () => ({
+  rotateIdentityKeyWithServices: (...a: unknown[]) => mockRotate(...a),
+}));
+const { DeviceLinkError } = jest.requireMock("@/lib/identity/device-linking") as { DeviceLinkError: new (c: string, m: string) => Error };
+
+const expoRouter = jest.requireMock("expo-router") as { useRouter: () => { replace: jest.Mock; push: jest.Mock; back: jest.Mock } };
+const H48 = 48 * 3600_000;
+let alertSpy: jest.SpyInstance;
+
+/** Press the named button of the last Alert.alert call. */
+function pressAlertButton(text: string) {
+  const buttons = alertSpy.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[] | undefined;
+  const b = buttons?.find((x) => x.text === text);
+  if (!b?.onPress) throw new Error(`no alert button ${text}`);
+  act(() => b.onPress!());
+}
+
+function started() {
+  return {
+    linkId: randomId("link"),
+    expiresAt: Date.now() + 5 * 60_000,
+    qr: `gdot-link:v1:${randomId("qr")}`,
+    safetyCode: "1234 5678",
+    deviceName: "Test Phone 9",
+  };
+}
+
+beforeEach(() => {
+  for (const f of [...Object.values(mockFlows), ...Object.values(mockLinking), mockRotate]) f.mockReset();
+  mockFlows.approverDepsFromServices.mockResolvedValue({ deps: "approver" });
+  mockRefreshAuth.mockClear();
+  alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+});
+afterEach(() => alertSpy.mockRestore());
+
+describe("Link this phone (new phone)", () => {
+  async function toQr(services = mockAppServices()) {
+    const s = started();
+    mockFlows.startLinkWithServices.mockResolvedValue(s);
+    const user = userEvent.setup();
+    renderWithServices(<LinkDeviceScreen />, services);
+    const pin = `pin-${randomId().slice(0, 6)}`;
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/), pin);
+    await user.type(screen.getByPlaceholderText("Confirm app PIN"), pin);
+    await user.press(screen.getByText("Show link code"));
+    return { s, pin, user, services };
+  }
+
+  it("requires a matching PIN before anything is created", async () => {
+    const user = userEvent.setup();
+    renderWithServices(<LinkDeviceScreen />);
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
+    await user.type(screen.getByPlaceholderText("Confirm app PIN"), "abcd9999");
+    await user.press(screen.getByText("Show link code"));
+    expect(alertSpy).toHaveBeenCalledWith("PIN mismatch", expect.any(String));
+    expect(mockFlows.startLinkWithServices).not.toHaveBeenCalled();
+  });
+
+  it("shows the QR + check code with the phone model as name, then a pending approval leads to the 48 h notice and /lock", async () => {
+    mockFlows.pollLinkWithServices.mockResolvedValueOnce({ status: "waiting" }).mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
+    const activatesAt = Date.now() + H48;
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt, contacts: [] });
+    const { pin, s, user, services } = await toQr();
+    expect(await screen.findByTestId("link-qr")).toBeTruthy();
+    expect(screen.getByTestId("link-safety-code").props.children).toBe(s.safetyCode);
+    expect(mockFlows.startLinkWithServices).toHaveBeenCalledWith(services, expect.objectContaining({ appPin: pin, deviceName: "Test Phone 9", enableBiometric: false }));
+    await act(async () => {
+      jest.advanceTimersByTime(2100);
+    });
+    expect(await screen.findByTestId("link-pending-notice")).toBeTruthy();
+    expect(mockFlows.completeLinkWithServices).toHaveBeenCalledTimes(1);
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    expect(mockRefreshAuth).toHaveBeenCalled();
+  });
+
+  it("instant approval: active right away", async () => {
+    mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "ACTIVE", activatesAt: null, contacts: [] });
+    await toQr();
+    expect(await screen.findByText(/This phone is active/)).toBeTruthy();
+  });
+
+  it("an expired code offers a new one", async () => {
+    mockFlows.pollLinkWithServices.mockRejectedValue(new DeviceLinkError("EXPIRED", "expired"));
+    const { user } = await toQr();
+    expect(await screen.findByText("Code expired")).toBeTruthy();
+    const second = started();
+    mockFlows.startLinkWithServices.mockResolvedValue(second);
+    mockFlows.pollLinkWithServices.mockReset().mockResolvedValue({ status: "waiting" });
+    await user.press(screen.getByText("New code"));
+    await waitFor(() => expect(mockFlows.startLinkWithServices).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId("link-qr")).toBeTruthy();
+  });
+
+  it("offers the fingerprint shortcut only when available (PIN still required)", async () => {
+    const services = mockAppServices();
+    (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
+    const s = started();
+    mockFlows.startLinkWithServices.mockResolvedValue(s);
+    mockFlows.pollLinkWithServices.mockResolvedValue({ status: "waiting" });
+    const user = userEvent.setup();
+    renderWithServices(<LinkDeviceScreen />, services);
+    const sw = await screen.findByTestId("link-enable-biometric-switch");
+    expect(sw.props.value).toBe(true);
+    await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
+    await user.type(screen.getByPlaceholderText("Confirm app PIN"), "abcd1234");
+    await user.press(screen.getByText("Show link code"));
+    await waitFor(() => expect(mockFlows.startLinkWithServices).toHaveBeenCalledWith(services, expect.objectContaining({ appPin: "abcd1234", enableBiometric: true })));
+  });
+});
+
+describe("Link a new device (existing phone)", () => {
+  function scanned(name = "Pixel 9") {
+    return { qr: { linkId: randomId("l"), name }, safetyCode: "8765 4321", keys: {}, session: {} };
+  }
+  async function paste(services = mockAppServices()) {
+    const sc = scanned();
+    mockLinking.inspectLink.mockResolvedValue(sc);
+    const user = userEvent.setup();
+    renderWithServices(<LinkApproveScreen />, services);
+    await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
+    await user.press(screen.getByText("Continue"));
+    expect(await screen.findByTestId("approve-safety-code")).toBeTruthy();
+    return { sc, user, services };
+  }
+
+  it("shows the check code; default 48 h add calls the pending approval and goes back", async () => {
+    mockLinking.approveLinkPending.mockResolvedValue({ activatesAt: Date.now() + H48 });
+    const { sc, user, services } = await paste();
+    expect(mockLinking.inspectLink).toHaveBeenCalledWith(services.linkSessionsApi, "gdot-link:v1:abc");
+    expect(screen.getByTestId("approve-safety-code").props.children).toBe(sc.safetyCode);
+    expect(screen.getByText(/Add “Pixel 9”/)).toBeTruthy();
+    expect(screen.getByTestId("link-mode-pending").props.accessibilityState).toEqual({ selected: true });
+    await user.press(screen.getByTestId("link-approve-button"));
+    await waitFor(() => expect(mockLinking.approveLinkPending).toHaveBeenCalledWith({ deps: "approver" }, sc));
+    expect(expoRouter.useRouter().back).toHaveBeenCalled();
+    expect(alertSpy).toHaveBeenCalledWith("Device added", expect.stringMatching(/becomes active/));
+  });
+
+  it("recovery code mode validates the 24 words before calling the instant add", async () => {
+    mockLinking.approveLinkWithMik.mockResolvedValue({});
+    const { sc, user } = await paste();
+    await user.press(screen.getByTestId("link-mode-mik"));
+    await user.type(screen.getByTestId("link-recovery-words"), "not a real code");
+    await user.press(screen.getByTestId("link-approve-button"));
+    expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
+    expect(mockLinking.approveLinkWithMik).not.toHaveBeenCalled();
+    const entropy = generateRecoveryEntropy();
+    fireEvent.changeText(screen.getByTestId("link-recovery-words"), entropyToWords(entropy).join(" "));
+    await user.press(screen.getByTestId("link-approve-button"));
+    await waitFor(() => expect(mockLinking.approveLinkWithMik).toHaveBeenCalledWith({ deps: "approver" }, sc, expect.objectContaining({ passphrase: "" })));
+    const passed = mockLinking.approveLinkWithMik.mock.calls[0][2].entropy as Uint8Array;
+    expect(passed.every((b) => b === 0)).toBe(true); // wiped after use
+  });
+
+  it("second-device mode starts a co-sign request", async () => {
+    mockLinking.startCosign.mockResolvedValue({});
+    const { sc, user } = await paste();
+    await user.press(screen.getByTestId("link-mode-cosign"));
+    await user.press(screen.getByTestId("link-approve-button"));
+    await waitFor(() => expect(mockLinking.startCosign).toHaveBeenCalledWith({ deps: "approver" }, sc));
+    expect(alertSpy).toHaveBeenCalledWith("Waiting for your other device", expect.any(String));
+  });
+
+  it("a code whose keys do not match is refused", async () => {
+    mockLinking.inspectLink.mockRejectedValue(new DeviceLinkError("FINGERPRINT_MISMATCH", "Do not link."));
+    const user = userEvent.setup();
+    renderWithServices(<LinkApproveScreen />);
+    await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:x");
+    await user.press(screen.getByText("Continue"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Can't link", "Do not link."));
+    expect(screen.queryByTestId("approve-safety-code")).toBeNull();
+  });
+});
+
+describe("Your devices", () => {
+  const dev = (o: Partial<{ deviceId: string; name: string | null; state: "ACTIVE" | "PENDING"; activatesAt: number | null; isThisDevice: boolean }>) => ({
+    deviceId: randomId("dev"),
+    name: "Phone",
+    hwLevel: "STRONGBOX" as const,
+    state: "ACTIVE" as const,
+    activatesAt: null,
+    isThisDevice: false,
+    ...o,
+  });
+
+  function servicesWith(state: Parameters<typeof mockDeviceLinkService>[0]) {
+    const deviceLinkService = mockDeviceLinkService(state);
+    return { services: mockAppServices({ deviceLinkService } as never), deviceLinkService };
+  }
+
+  it("lists devices with state and countdown; vetoes a pending device after confirmation", async () => {
+    const me = dev({ isThisDevice: true, name: "My phone" });
+    const tab = dev({ name: "Tablet", state: "PENDING", activatesAt: Date.now() + 5 * 3600_000 });
+    const { services, deviceLinkService } = servicesWith({ thisDevice: me, devices: [me, tab], pendingOthers: [tab] });
+    mockLinking.vetoDevice.mockResolvedValue({});
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.getByText("My phone · this phone")).toBeTruthy();
+    expect(screen.getByText(/Pending · active in 5 h/)).toBeTruthy();
+    expect(deviceLinkService.refresh).toHaveBeenCalled();
+    await user.press(screen.getByTestId(`veto-${tab.deviceId}`));
+    pressAlertButton("Cancel device");
+    await waitFor(() => expect(mockLinking.vetoDevice).toHaveBeenCalledWith({ deps: "approver", submit: services.accountsApi }, tab.deviceId));
+  });
+
+  it("removing another device needs the recovery code", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Old phone" });
+    const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
+    mockLinking.revokeDeviceWithMik.mockResolvedValue({});
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.queryByTestId(`remove-${me.deviceId}`)).toBeNull();
+    await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    await user.type(screen.getByTestId("remove-recovery-words"), "wrong words");
+    await user.press(screen.getByTestId("remove-confirm"));
+    expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
+    const words = entropyToWords(generateRecoveryEntropy()).join(" ");
+    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
+    await user.press(screen.getByTestId("remove-confirm"));
+    await waitFor(() =>
+      expect(mockLinking.revokeDeviceWithMik).toHaveBeenCalledWith(
+        { deps: "approver", submit: services.accountsApi },
+        other.deviceId,
+        expect.objectContaining({ passphrase: "" }),
+      ),
+    );
+  });
+
+  it("rotating this phone's key needs the recovery code and tells the user what contacts see", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Tablet" });
+    const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
+    mockRotate.mockResolvedValue({ version: 3, sessions: 1, senderKeys: 0 });
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.getAllByTestId("rotate-key")).toHaveLength(1);
+    await user.press(screen.getByTestId("rotate-key"));
+    expect(screen.getByText("Rotate this phone's key?")).toBeTruthy();
+    await user.type(screen.getByTestId("remove-recovery-words"), "not words");
+    await user.press(screen.getByTestId("rotate-confirm"));
+    expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
+    expect(mockRotate).not.toHaveBeenCalled();
+    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await user.press(screen.getByTestId("rotate-confirm"));
+    await waitFor(() => expect(mockRotate).toHaveBeenCalledWith(services, expect.objectContaining({ passphrase: "" })));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Key rotated", expect.stringMatching(/accept the new safety number/)));
+    // The entropy handed over is wiped after use.
+    const passed = mockRotate.mock.calls[0]![1] as { entropy: Uint8Array };
+    expect(passed.entropy.every((b) => b === 0)).toBe(true);
+  });
+
+  it("a failed rotation shows the reason and keeps the dialog open", async () => {
+    const me = dev({ isThisDevice: true });
+    const { services } = servicesWith({ thisDevice: me, devices: [me] });
+    mockRotate.mockRejectedValue(new Error("This recovery code does not belong to this account."));
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    await user.press(screen.getByTestId("rotate-key"));
+    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await user.press(screen.getByTestId("rotate-confirm"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rotate the key", "This recovery code does not belong to this account."));
+    expect(screen.getByTestId("rotate-confirm")).toBeTruthy();
+  });
+
+  it("reviews a co-sign request: checked first, then approved", async () => {
+    const me = dev({ isThisDevice: true });
+    const req = { linkId: randomId("l"), firstDeviceId: randomId("d"), draftBodyBase64: "", firstSignatureBase64: "", newDevice: {} };
+    const { services } = servicesWith({ thisDevice: me, devices: [me], cosignRequests: [req as never] });
+    mockLinking.checkCosignRequest.mockResolvedValue({ checked: true });
+    mockLinking.cosignLink.mockResolvedValue({});
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    await user.press(screen.getByText("Review"));
+    await waitFor(() => expect(mockLinking.checkCosignRequest).toHaveBeenCalledWith({ deps: "approver" }, req));
+    pressAlertButton("Approve");
+    await waitFor(() => expect(mockLinking.cosignLink).toHaveBeenCalledWith({ deps: "approver" }, { checked: true }));
+  });
+
+  it("a tampered co-sign request is refused with the reason", async () => {
+    const me = dev({ isThisDevice: true });
+    const { services } = servicesWith({ thisDevice: me, devices: [me], cosignRequests: [{ linkId: "x" } as never] });
+    mockLinking.checkCosignRequest.mockRejectedValue(new Error("The request changes other devices."));
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    await user.press(screen.getByText("Review"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Don't approve", "The request changes other devices."));
+    expect(mockLinking.cosignLink).not.toHaveBeenCalled();
+  });
+
+  it("this phone pending: notice shown, no veto/link buttons", () => {
+    const me = dev({ isThisDevice: true, state: "PENDING", activatesAt: Date.now() + H48 });
+    const other = dev({ state: "PENDING", activatesAt: Date.now() + H48 });
+    const { services } = servicesWith({ thisDevice: me, devices: [me, other], pendingOthers: [other] });
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.getByTestId("devices-this-pending")).toBeTruthy();
+    expect(screen.queryByTestId(`veto-${other.deviceId}`)).toBeNull();
+    expect(screen.queryByTestId("devices-link-new")).toBeNull();
+    expect(screen.queryByTestId("rotate-key")).toBeNull();
+  });
+});
+
+describe("Chats banner", () => {
+  const view = (o: object) => ({ ...EMPTY_DEVICE_LINK_STATE, ...o });
+  const d = (o: object) => ({ deviceId: randomId("d"), name: null, hwLevel: "TEE" as const, state: "ACTIVE" as const, activatesAt: null, isThisDevice: false, ...o });
+
+  it("texts for: this phone pending, co-sign waiting, another device pending, nothing", () => {
+    expect(devicePendingBannerText(view({ thisDevice: d({ isThisDevice: true, state: "PENDING", activatesAt: Date.now() + H48 }) }))).toMatch(/becomes active/);
+    expect(devicePendingBannerText(view({ thisDevice: d({ isThisDevice: true }), cosignRequests: [{}] }))).toMatch(/waiting for your approval/);
+    expect(devicePendingBannerText(view({ thisDevice: d({ isThisDevice: true }), pendingOthers: [d({ state: "PENDING" })] }))).toMatch(/Not you\? Tap to cancel it/);
+    expect(devicePendingBannerText(view({ thisDevice: d({ isThisDevice: true }), pendingOthers: [d({}), d({})] }))).toMatch(/^2 new devices/);
+    expect(devicePendingBannerText(view({ thisDevice: d({ isThisDevice: true }) }))).toBeNull();
+  });
+
+  it("tapping opens Devices; hidden when nothing is pending", async () => {
+    const me = d({ isThisDevice: true });
+    const svc = mockDeviceLinkService({ thisDevice: me, pendingOthers: [d({ state: "PENDING" })] });
+    const user = userEvent.setup();
+    renderWithServices(<DevicePendingBanner />, mockAppServices({ deviceLinkService: svc } as never));
+    await user.press(screen.getByTestId("device-pending-banner"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
+    act(() => svc.store.setState({ pendingOthers: [] }));
+    expect(screen.queryByTestId("device-pending-banner")).toBeNull();
+  });
+});
+
+describe("Settings app-lock card", () => {
+  it("PIN always on; fingerprint switch turns the shortcut on and off; rows open Devices / Link", async () => {
+    const services = mockAppServices();
+    const kek = services.kekManager as unknown as Record<string, jest.Mock>;
+    kek.canUseBiometric.mockResolvedValue(true);
+    kek.getLockMode.mockResolvedValue("pin");
+    const user = userEvent.setup();
+    renderWithServices(<AppLockCard />, services);
+    expect((await screen.findByTestId("app-lock-pin-state")).props.children).toBe("On (required)");
+    const sw = await screen.findByTestId("app-lock-biometric-switch");
+    expect(sw.props.value).toBe(false);
+    kek.getLockMode.mockResolvedValue("pin_biometric");
+    fireEvent(sw, "valueChange", true);
+    await waitFor(() => expect(kek.enableBiometric).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId("app-lock-biometric-switch").props.value).toBe(true));
+    kek.getLockMode.mockResolvedValue("pin");
+    fireEvent(screen.getByTestId("app-lock-biometric-switch"), "valueChange", false);
+    await waitFor(() => expect(kek.disableBiometric).toHaveBeenCalledTimes(1));
+    await user.press(screen.getByTestId("settings-devices-row"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
+    await user.press(screen.getByTestId("settings-link-device-row"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/link-approve");
+  });
+
+  it("no fingerprint hardware: no switch; an enable failure is shown", async () => {
+    const services = mockAppServices();
+    renderWithServices(<AppLockCard />, services);
+    await screen.findByTestId("app-lock-pin-state");
+    expect(screen.queryByTestId("app-lock-biometric-switch")).toBeNull();
+
+    const s2 = mockAppServices();
+    const kek = s2.kekManager as unknown as Record<string, jest.Mock>;
+    kek.canUseBiometric.mockResolvedValue(true);
+    kek.enableBiometric.mockRejectedValue(new Error("Fingerprint not enrolled"));
+    renderWithServices(<AppLockCard />, s2);
+    const sws = await screen.findAllByTestId("app-lock-biometric-switch");
+    fireEvent(sws.at(-1)!, "valueChange", true);
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Fingerprint", "Fingerprint not enrolled"));
+  });
+});

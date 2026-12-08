@@ -1,0 +1,31 @@
+using GdotChat.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace GdotChat.Infrastructure.Persistence.Configurations;
+
+public class KtLeafConfiguration : IEntityTypeConfiguration<KtLeaf>
+{
+    public void Configure(EntityTypeBuilder<KtLeaf> builder)
+    {
+        builder.ToTable("kt_leaves");
+        builder.HasKey(l => l.LeafIndex);
+        builder.Property(l => l.LeafIndex).ValueGeneratedNever();
+        builder.HasIndex(l => new { l.UserId, l.ListVersion }).IsUnique();
+        builder.Property(l => l.ListHash).HasMaxLength(32).IsRequired();
+        builder.Property(l => l.LeafHash).HasMaxLength(32).IsRequired();
+        // No FK to users: the log outlives accounts.
+    }
+}
+
+public class KtTreeHeadConfiguration : IEntityTypeConfiguration<KtTreeHead>
+{
+    public void Configure(EntityTypeBuilder<KtTreeHead> builder)
+    {
+        builder.ToTable("kt_tree_heads");
+        builder.HasKey(h => h.TreeSize);
+        builder.Property(h => h.TreeSize).ValueGeneratedNever();
+        builder.Property(h => h.RootHash).HasMaxLength(32).IsRequired();
+        builder.Property(h => h.Signature).HasMaxLength(64).IsRequired();
+    }
+}

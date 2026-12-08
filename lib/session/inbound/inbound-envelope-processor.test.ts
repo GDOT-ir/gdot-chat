@@ -37,6 +37,7 @@ function makeProcessor(opts?: {
   decrypt?: (userId: string, type: 2 | 3, ct: Uint8Array) => Promise<string>;
   keyChanged?: boolean;
   mediaTransfer?: unknown;
+  extra?: Record<string, unknown>;
 }) {
   const clock = fakeClock();
   const messageStore = new MemoryMessageStore();
@@ -85,6 +86,7 @@ function makeProcessor(opts?: {
     isDbReady: () => true,
     clock: () => clock.now(),
     logFailure: (e) => logs.push(e),
+    ...(opts?.extra ?? {}),
   });
 
   return {
@@ -478,5 +480,74 @@ describe("InboundEnvelopeProcessor delivery receipts + dedupe", () => {
     // receipts are control messages — no chat row
     const msgs = await ctx.messageStore.listByConversation(ctx.conversationId, 10);
     expect(msgs.filter((m) => m.direction === "incoming")).toHaveLength(0);
+  });
+});
+
+describe("InboundEnvelopeProcessor own-device control (step 8)", () => {
+  function setup(consume: boolean) {
+    const selfUserId = crypto.randomUUID();
+    const own = vi.fn(async () => consume);
+    const skd = vi.fn(async () => false);
+    const plaintext = JSON.stringify({ t: "gdot.own.usk_request.v1" });
+    const ctx = makeProcessor({
+      decrypt: async () => plaintext,
+      extra: {
+        localUserId: async () => selfUserId,
+        ingestOwnDeviceControl: own,
+        ingestSenderKeyDistribution: skd,
+      },
+    });
+    return { ctx, selfUserId, own, skd, plaintext };
+  }
+  const envFrom = (senderUserId: string) => ({
+    id: crypto.randomUUID(),
+    senderDeviceId: crypto.randomUUID(),
+    senderUserId,
+    messageType: 2 as const,
+    ciphertextBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
+    createdAt: new Date().toISOString(),
+  });
+
+  it("our own other device reaches the control handler without a conversation; consumed → acked, nothing stored", async () => {
+    const s = setup(true);
+    const env = envFrom(s.selfUserId);
+    await s.ctx.processor.processEnvelope(env);
+    expect(s.own).toHaveBeenCalledWith(s.plaintext, { senderUserId: s.selfUserId, senderDeviceId: env.senderDeviceId, channel: "direct" });
+    expect(s.skd).not.toHaveBeenCalled();
+    expect(s.ctx.acked).toEqual([env.id]);
+    expect(await s.ctx.processor.listMessageRequests()).toHaveLength(0);
+  });
+
+  it("not own-device control → falls through to sender-key handling", async () => {
+    const s = setup(false);
+    const env = envFrom(s.selfUserId);
+    await s.ctx.processor.processEnvelope(env);
+    expect(s.own).toHaveBeenCalledTimes(1);
+    expect(s.skd).toHaveBeenCalledTimes(1);
+  });
+
+  it("receipts and unknown content from our own other devices are acked, never message requests", async () => {
+    for (const body of [
+      serializeReceiptPayload([crypto.randomUUID()], { kind: "delivered" }),
+      "plain text from my other phone",
+    ]) {
+      const selfUserId = crypto.randomUUID();
+      const ctx = makeProcessor({
+        decrypt: async () => body,
+        extra: { localUserId: async () => selfUserId, ingestOwnDeviceControl: async () => false, ingestSenderKeyDistribution: async () => false },
+      });
+      const env = envFrom(selfUserId);
+      await ctx.processor.processEnvelope(env);
+      expect(ctx.acked).toEqual([env.id]);
+      expect(await ctx.processor.listMessageRequests()).toHaveLength(0);
+    }
+  });
+
+  it("a stranger is still a message request (never reaches the own-device handler)", async () => {
+    const s = setup(true);
+    const env = envFrom(crypto.randomUUID());
+    await s.ctx.processor.processEnvelope(env);
+    expect(s.own).not.toHaveBeenCalled();
+    expect(await s.ctx.processor.listMessageRequests()).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 import type { ApiClient } from "./api-client";
-import type { DeviceSummaryDto, UserSummaryDto } from "./api-types";
+import type { UserSummaryDto } from "./api-types";
 
 export class UsersApi {
   constructor(private readonly client: ApiClient) {}
@@ -14,7 +14,5 @@ export class UsersApi {
     return this.client.get<UserSummaryDto>(`/users/${userId}`);
   }
 
-  listDevices(userId: string): Promise<DeviceSummaryDto[]> {
-    return this.client.get<DeviceSummaryDto[]>(`/users/${userId}/devices`);
-  }
+  // SEC-11 / step 9: no per-user device listing — use PeerDirectory (signed device-list chain).
 }

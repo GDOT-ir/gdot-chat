@@ -30,6 +30,12 @@ internal sealed class EnvironmentHostFactory : WebApplicationFactory<Program>
         _settings = settings ?? new Dictionary<string, string?>();
     }
 
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add(GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName, GdotChatWebApplicationFactory.CurrentClientVersion);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(_environment);
@@ -40,6 +46,9 @@ internal sealed class EnvironmentHostFactory : WebApplicationFactory<Program>
         builder.UseSetting("Minio:SecretKey", "test-secret-key");
         builder.UseSetting("Minio:Endpoint", "127.0.0.1:1");
         builder.UseSetting("Database:MigrateOnStartup", "false");
+        // The KT key is required in every environment since the step-11 cutover; tests that check the
+        // missing-key failure override it with "".
+        builder.UseSetting("Kt:SigningKey", GdotChatWebApplicationFactory.TestKtSeedBase64);
         GdotChatWebApplicationFactory.ApplyUnlimitedAspNetRateLimits(builder);
         foreach (var (key, value) in _settings)
             builder.UseSetting(key, value ?? "");

@@ -5,7 +5,7 @@
  * environment / tight limits) spawn one with api-process.ts against the same Postgres.
  */
 import { execFileSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import type { TestProject } from "vitest/node";
 
 import { API_PROJECT, sleep, startApi, type ApiInstance } from "./api-process";
@@ -26,11 +26,19 @@ async function waitFor(what: string, fn: () => Promise<boolean> | boolean, timeo
   throw new Error(`server-e2e: timed out waiting for ${what}`);
 }
 
+/** Raw Ed25519 public key (base64) of a 32-byte seed — what the app pins as EXPO_PUBLIC_KT_PUBLIC_KEY. */
+export function ed25519PublicKeyBase64(seed: Buffer): string {
+  const pkcs8 = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
+  const jwk = createPublicKey(createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" })).export({ format: "jwk" });
+  return Buffer.from(jwk.x!, "base64url").toString("base64");
+}
+
 export default async function setup(project: TestProject) {
   const external = process.env.GDOT_SERVER_E2E_API_URL;
   if (external) {
     project.provide("apiUrl", external.replace(/\/$/, ""));
     project.provide("pgConnectionString", process.env.GDOT_SERVER_E2E_PG ?? "");
+    project.provide("ktPublicKeyBase64", process.env.GDOT_SERVER_E2E_KT_PUBLIC_KEY ?? "");
     return async () => undefined;
   }
   // Clean up even if the run is interrupted.
@@ -70,11 +78,19 @@ export default async function setup(project: TestProject) {
   });
 
   const connectionString = `Host=127.0.0.1;Port=${pgPort};Database=gdot_server_e2e;Username=gdot;Password=${pgPassword}`;
+  // Multi-device identity + KT on (Phase 1 steps 4-7: no passwords — every test account is a MIK
+  // account that logs in by challenge), a fresh KT signing key per run, and the
+  // Testing-only hooks (forkKtLog) — the hooks need Testing AND GDOT_TEST_HOOKS=1.
+  const ktSeed = randomBytes(32);
   try {
     api = await startApi({
       environment: "Testing",
       connectionString,
-      env: { Jwt__SigningKey: randomBytes(32).toString("hex") },
+      env: {
+        Jwt__SigningKey: randomBytes(32).toString("hex"),
+        Kt__SigningKey: ktSeed.toString("base64"),
+        GDOT_TEST_HOOKS: "1",
+      },
     });
   } catch (e) {
     console.error("[server-e2e] API failed to start.", e);
@@ -83,6 +99,7 @@ export default async function setup(project: TestProject) {
   }
   project.provide("apiUrl", api.apiUrl);
   project.provide("pgConnectionString", connectionString);
+  project.provide("ktPublicKeyBase64", ed25519PublicKeyBase64(ktSeed));
   return teardown;
 }
 
@@ -104,5 +121,7 @@ declare module "vitest" {
     apiUrl: string;
     /** Throwaway Postgres used by the shared API; tests may start more API instances on it. */
     pgConnectionString: string;
+    /** KT public key of the shared API (pinned by stacks that enable KT checks). */
+    ktPublicKeyBase64: string;
   }
 }

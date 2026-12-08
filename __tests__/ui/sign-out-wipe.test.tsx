@@ -53,7 +53,7 @@ describe("SEC-04: every zustand store is reset", () => {
 });
 
 describe("SEC-04: signOutApp wires every wipe step to the real services", () => {
-  it("calls logout, stops sync, deletes DB + KEK + media, clears tokens, resets memory, locks", async () => {
+  it("calls logout, stops sync, deletes DB + KEK + hardware keys + media, clears tokens, resets memory, locks", async () => {
     const order: string[] = [];
     const mark = (name: string) => jest.fn(async () => void order.push(name));
     const services = mockAppServices({
@@ -66,6 +66,8 @@ describe("SEC-04: signOutApp wires every wipe step to the real services", () => 
       syncService: { stop: mark("stop-sync") },
       db: { deleteDatabase: mark("delete-db") },
       kekManager: { wipeKek: mark("wipe-kek"), clearCachedPassphrase: jest.fn() },
+      hardwareKeys: { deleteAll: mark("delete-hardware-keys") },
+      cryptoKeyStore: { forgetCachedIdentityKey: jest.fn(() => void order.push("forget-identity-key")) },
       mediaVault: { wipeAll: mark("wipe-media") },
       groupSenderKeyService: { resetLocalState: jest.fn(() => void order.push("reset-memory")) },
       appLockStore: { lock: jest.fn(() => void order.push("lock")) },
@@ -73,15 +75,18 @@ describe("SEC-04: signOutApp wires every wipe step to the real services", () => 
 
     const result = await signOutApp(services);
 
-    expect(result).toEqual({ server: "revoked", failures: [] });
+    // No account identity on this (mock) phone: no self-removal to sign, so the server logout runs.
+    expect(result).toEqual({ server: "revoked", failures: [], selfRemoval: "not-listed" });
     expect(order).toEqual([
       "logout",
       "stop-sync",
       "delete-db",
       "wipe-kek",
+      "delete-hardware-keys",
       "wipe-media",
       "clear-tokens",
       "reset-memory",
+      "forget-identity-key",
       "lock",
     ]);
     expect(services.kekManager.clearCachedPassphrase).toHaveBeenCalled();

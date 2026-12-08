@@ -9,6 +9,7 @@ module.exports = {
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/$1",
     "^gdot-encrypted-media$": "<rootDir>/__mocks__/gdot-encrypted-media.ts",
+    "^gdot-hardware-keys$": "<rootDir>/__mocks__/gdot-hardware-keys.ts",
   },
   testTimeout: 20000,
   clearMocks: true,

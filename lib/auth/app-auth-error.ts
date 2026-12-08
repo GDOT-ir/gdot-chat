@@ -19,7 +19,7 @@ const MESSAGES: Record<AppAuthErrorCode, string> = {
   PASSCODE_NOT_SET:
     "Set a device PIN, pattern, or password in system settings before unlocking.",
   PIN_REQUIRED:
-    "This device has no Strong biometric. Set an app PIN (at least 8 characters) to protect your encrypted database.",
+    "Enter your app PIN (at least 8 characters). It protects your encrypted database; fingerprint is only an optional shortcut.",
   PIN_INVALID:
     "App PIN must be 8–128 characters (letters, digits, and symbols allowed).",
   USER_CANCEL: "Authentication canceled.",

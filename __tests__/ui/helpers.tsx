@@ -1,11 +1,69 @@
 import React from "react";
 import { render, type RenderOptions } from "@testing-library/react-native";
 
+import { createStore } from "zustand/vanilla";
+
+import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
+import type { DeviceLinkState } from "@/lib/identity/device-link-service";
+import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
 import type { AppServices } from "@/lib/services/app-services";
 
 export function randomId(prefix = "id"): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}_${Date.now().toString(36)}`;
+}
+
+export const EMPTY_DEVICE_LINK_STATE: DeviceLinkState = {
+  loaded: true,
+  thisDevice: null,
+  devices: [],
+  pendingOthers: [],
+  cosignRequests: [],
+  hasUsk: true,
+  error: null,
+};
+
+/** A DeviceLinkService stand-in: a real zustand store (tests set state) + jest fns. */
+export function mockDeviceLinkService(state: Partial<DeviceLinkState> = {}) {
+  return {
+    store: createStore<DeviceLinkState>(() => ({ ...EMPTY_DEVICE_LINK_STATE, ...state })),
+    refresh: jest.fn(async () => undefined),
+    reset: jest.fn(),
+    handleEvent: jest.fn(),
+  };
+}
+
+/** A contact's trust status as ContactTrustService.status returns it (override any field). */
+export function trustStatus(userId: string, over: Partial<ContactTrustStatus> = {}): ContactTrustStatus {
+  return {
+    userId,
+    safetyNumber: "123456789012345678901234567890123456789012345678901234567890",
+    verified: false,
+    strict: false,
+    mikChanged: false,
+    deviceCount: 1,
+    withheldCount: 0,
+    unseenAlerts: [],
+    ...over,
+  };
+}
+
+/** ContactTrustService stand-in: `statuses` map (mutable by tests) + jest fns. */
+export function mockContactTrust(statuses: Map<string, ContactTrustStatus> = new Map()) {
+  return {
+    statuses,
+    status: jest.fn(async (userId: string) => statuses.get(userId) ?? trustStatus(userId)),
+    markVerified: jest.fn(async (_userId: string): Promise<void> => undefined),
+    unverify: jest.fn(async (_userId: string): Promise<void> => undefined),
+    acknowledge: jest.fn(async (_userId: string): Promise<void> => undefined),
+    setStrict: jest.fn(async (_userId: string, _strict: boolean): Promise<void> => undefined),
+    acceptMikChange: jest.fn(async (_userId: string): Promise<void> => undefined),
+  };
+}
+
+/** A real IdentityAlertStore (in memory) so banners react to raise / markSeenFor like in the app. */
+export function mockIdentityAlerts() {
+  return new IdentityAlertStore(() => Date.now());
 }
 
 export function mockAppServices(
@@ -23,8 +81,11 @@ export function mockAppServices(
       getPassphraseForDb: jest.fn(async () => "pass"),
       clearCachedPassphrase: jest.fn(),
       hasCachedPassphrase: jest.fn(() => false),
-      createKekAfterBiometric: jest.fn(async () => undefined),
-      createKekWithPin: jest.fn(async () => undefined),
+      createKek: jest.fn(async () => ({ biometricEnabled: false })),
+      setRequiredPin: jest.fn(async () => undefined),
+      enableBiometric: jest.fn(async () => undefined),
+      disableBiometric: jest.fn(async () => undefined),
+      canUseBiometric: jest.fn(async () => false),
       wipeKek: jest.fn(async () => undefined),
     },
     db: {
@@ -34,7 +95,8 @@ export function mockAppServices(
       deleteDatabase: jest.fn(async () => undefined),
     },
     identityStore: { getLocalIdentity: jest.fn(async () => null) },
-    cryptoKeyStore: {},
+    cryptoKeyStore: { forgetCachedIdentityKey: jest.fn() },
+    hardwareKeys: { deleteAll: jest.fn(async () => undefined) },
     crypto: {},
     groupsApi: { listMine: jest.fn(async () => ({ items: [], nextCursor: null })) },
     groupStore: { upsertGroup: jest.fn(), upsertMember: jest.fn(), getGroup: jest.fn(async () => null), touchPreview: jest.fn(), listMembers: jest.fn(async () => []) },
@@ -97,6 +159,26 @@ export function mockAppServices(
       set: jest.fn(async () => undefined),
       clear: jest.fn(async () => undefined),
     },
+    accountsApi: {
+      usernameAvailable: jest.fn(async (username: string) => ({ username: username.toLowerCase(), available: true, reason: null })),
+      getDeviceLists: jest.fn(async () => []),
+      submitDeviceList: jest.fn(async () => ({ userId: "", version: 0, listHashBase64: "" })),
+    },
+    linkSessionsApi: {
+      create: jest.fn(),
+      result: jest.fn(),
+      get: jest.fn(),
+      approve: jest.fn(),
+      cosignDraft: jest.fn(),
+      cosignRequests: jest.fn(async () => []),
+      cosign: jest.fn(),
+    },
+    deviceLinkService: mockDeviceLinkService(),
+    contactTrust: mockContactTrust(),
+    identityAlerts: mockIdentityAlerts(),
+    peerDirectory: { subscribe: jest.fn(() => () => undefined) },
+    ownIdentityStore: { get: jest.fn(async () => null) },
+    deviceListStore: { save: jest.fn(async () => undefined) },
     reactionStore: {
       listForConversation: jest.fn(async () => new Map()),
       userHasReaction: jest.fn(async () => false),

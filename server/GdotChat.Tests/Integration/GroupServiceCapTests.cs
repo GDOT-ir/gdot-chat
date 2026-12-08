@@ -49,9 +49,9 @@ public sealed class GroupServiceCapTests
     public async Task CreateAsync_Throws_WhenMembersExceedCap()
     {
         await using var db = NewDb();
-        var admin = new User { Id = Guid.NewGuid(), Username = "a", PasswordHash = "x", CreatedAt = DateTimeOffset.UtcNow };
-        var u1 = new User { Id = Guid.NewGuid(), Username = "b", PasswordHash = "x", CreatedAt = DateTimeOffset.UtcNow };
-        var u2 = new User { Id = Guid.NewGuid(), Username = "c", PasswordHash = "x", CreatedAt = DateTimeOffset.UtcNow };
+        var admin = new User { Id = Guid.NewGuid(), Username = "a", CreatedAt = DateTimeOffset.UtcNow };
+        var u1 = new User { Id = Guid.NewGuid(), Username = "b", CreatedAt = DateTimeOffset.UtcNow };
+        var u2 = new User { Id = Guid.NewGuid(), Username = "c", CreatedAt = DateTimeOffset.UtcNow };
         db.Users.AddRange(admin, u1, u2);
         await db.SaveChangesAsync();
 

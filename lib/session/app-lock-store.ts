@@ -14,6 +14,7 @@ export function shouldLockOnAppStateChange(
 export class AppLockStore {
   isUnlocked = false;
   private onLockCallbacks: (() => void)[] = [];
+  private onUnlockCallbacks: (() => void)[] = [];
   private suppressBackgroundLockCount = 0;
 
   onLock(cb: () => void): () => void {
@@ -30,8 +31,23 @@ export class AppLockStore {
     }
   }
 
+  /** Called after every unlock (e.g. the one-time sealing of legacy Signal records). */
+  onUnlock(cb: () => void): () => void {
+    this.onUnlockCallbacks.push(cb);
+    return () => {
+      this.onUnlockCallbacks = this.onUnlockCallbacks.filter((x) => x !== cb);
+    };
+  }
+
   unlock(): void {
     this.isUnlocked = true;
+    for (const cb of this.onUnlockCallbacks) {
+      try {
+        cb();
+      } catch {
+        // An unlock hook must never keep the app locked.
+      }
+    }
   }
 
   /** Ignore AppState background locks (biometric dialog, file picker, camera). */

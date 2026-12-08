@@ -42,10 +42,10 @@ import {
 import { RecordingSlideMeter } from "@/components/recording-slide-meter";
 import { ReactionPicker } from "@/components/reactions/reaction-picker";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
-import { ThemedText } from "@/components/themed-text";
-import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
+import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
+import { useContactTrust } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
@@ -58,6 +58,7 @@ import {
   MAX_MESSAGE_TEXT_CHARS,
   MESSAGE_TOO_LONG_ERROR,
 } from "@/lib/protocol/message-limits";
+import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import {
   useInputStore,
@@ -80,7 +81,7 @@ export default function ChatRoomScreen() {
 
   const [composerError, setComposerError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
-  const { syncService, conversationStore, mediaTransfer, signalService } =
+  const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys } =
     useAppServices();
   const activePlaybackId = useMessagesStore((state) => state.activePlaybackId);
   const setActivePlayback = useMessagesStore(
@@ -158,7 +159,6 @@ export default function ChatRoomScreen() {
   });
   const [peerDeviceId, setPeerDeviceId] = useState("");
   const [peerUserId, setPeerUserId] = useState("");
-  const [identityKeyChanged, setIdentityKeyChanged] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
   const [pickerAnchor, setPickerAnchor] = useState({ x: 0, y: 0 });
   const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
@@ -170,32 +170,32 @@ export default function ChatRoomScreen() {
       if (!conv) return;
       setPeerDeviceId(conv.peerDeviceId);
       setPeerUserId(conv.peerUserId);
-      const trust = await signalService.getIdentityTrust(conv.peerUserId);
-      setIdentityKeyChanged(trust.keyChanged);
     })();
-  }, [chatId, conversationStore, signalService]);
+  }, [chatId, conversationStore]);
 
-
-  const acceptIdentityKey = useCallback(async () => {
+  // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
+  // changes show a banner (alerts are always on).
+  const { status: trustStatus, reload: reloadTrust } = useContactTrust(peerUserId || null);
+  const identityKeyChanged = !!trustStatus?.mikChanged;
+  const identityBanner = useMemo(
+    () => (trustStatus ? identityBannerText(contactName, trustStatus.unseenAlerts, trustStatus.mikChanged, "chat") : null),
+    [contactName, trustStatus],
+  );
+  const acknowledgeIdentityAlerts = useCallback(async () => {
     if (!peerUserId) return;
-    await signalService.acceptNewIdentityKey(peerUserId);
-    await syncService.retryIdentityQuarantine(peerUserId);
-    setIdentityKeyChanged(false);
-  }, [peerUserId, signalService]);
+    await contactTrust.acknowledge(peerUserId).catch(() => undefined);
+    await reloadTrust();
+  }, [contactTrust, peerUserId, reloadTrust]);
 
   useFocusEffect(
     useCallback(() => {
-      if (!peerUserId) return;
-      void (async () => {
-        const trust = await signalService.getIdentityTrust(peerUserId);
-        setIdentityKeyChanged(trust.keyChanged);
-      })();
-    }, [peerUserId, signalService]),
+      void reloadTrust();
+    }, [reloadTrust]),
   );
 
 
   const openSafetyNumber = useCallback(() => {
-    if (!peerUserId || !peerDeviceId) return;
+    if (!peerUserId) return;
     router.push({
       pathname: "/safety-number",
       params: { peerUserId, peerDeviceId },
@@ -409,7 +409,7 @@ export default function ChatRoomScreen() {
       setIsSending(true);
       try {
         if (identityKeyChanged) {
-          setComposerError("Cannot send until you accept the new safety number.");
+          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
           return;
         }
         try {
@@ -446,7 +446,7 @@ export default function ChatRoomScreen() {
     async (result: { uri: string; durationMs: number }) => {
       try {
         if (identityKeyChanged) {
-          setComposerError("Cannot send until you accept the new safety number.");
+          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
           return;
         }
         await syncService.sendOutgoingMedia(chatId, {
@@ -512,7 +512,7 @@ export default function ChatRoomScreen() {
     async (result: { uri: string; durationMs: number }) => {
       try {
         if (identityKeyChanged) {
-          setComposerError("Cannot send until you accept the new safety number.");
+          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
           return;
         }
         await syncService.sendOutgoingMedia(chatId, {
@@ -751,6 +751,7 @@ export default function ChatRoomScreen() {
           void onComposerPressOut();
         },
       }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- chatId re-creates the gesture when the chat changes
     [
       chatId,
       clearHoldTimer,
@@ -774,6 +775,7 @@ export default function ChatRoomScreen() {
       return video.elapsedMs;
     }
     return 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed on every HUD tick on purpose; elapsedMs is read from the live session
   }, [voiceRecordingActive, videoRecordingActive, recordHudTick]);
 
   const showVoiceRecordingMeter = voiceRecordingActive;
@@ -816,53 +818,12 @@ export default function ChatRoomScreen() {
                 />
               ) : null}
 
-              {identityKeyChanged ? (
-                <View
-                  style={{
-                    marginHorizontal: 12,
-                    marginBottom: 8,
-                    padding: 12,
-                    borderRadius: 12,
-                    backgroundColor: "rgba(217,119,6,0.15)",
-                    gap: 8,
-                  }}
-                >
-                  <ThemedText style={{ color: colors.text, fontWeight: "600" }}>
-                    Safety number changed
-                  </ThemedText>
-                  <ThemedText style={{ color: colors.text, opacity: 0.85 }}>
-                    This contact&apos;s identity key changed. Sending is blocked
-                    until you verify or accept the new key.
-                  </ThemedText>
-                  <View style={{ flexDirection: "row", gap: 8, flexWrap: "wrap" }}>
-                    <ScalePressable
-                      onPress={openSafetyNumber}
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: 8,
-                        backgroundColor: colors.primary,
-                      }}
-                    >
-                      <ThemedText style={{ color: colors.onPrimary, fontWeight: "600" }}>
-                        View safety number
-                      </ThemedText>
-                    </ScalePressable>
-                    <ScalePressable
-                      onPress={() => void acceptIdentityKey()}
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 8,
-                        borderRadius: 8,
-                        backgroundColor: colors.surfaceElevated,
-                      }}
-                    >
-                      <ThemedText style={{ color: colors.text, fontWeight: "600" }}>
-                        Accept new key
-                      </ThemedText>
-                    </ScalePressable>
-                  </View>
-                </View>
+              {identityBanner ? (
+                <IdentityAlertBanner
+                  text={identityBanner}
+                  onReview={openSafetyNumber}
+                  onDismiss={() => void acknowledgeIdentityAlerts()}
+                />
               ) : null}
 
               <FlashList
@@ -922,6 +883,7 @@ export default function ChatRoomScreen() {
                 }}
               />
 
+              <SendBlockedBanner source={hardwareKeys} />
               <View
                 style={[
                   styles.composerShell,

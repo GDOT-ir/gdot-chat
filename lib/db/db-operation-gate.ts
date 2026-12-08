@@ -8,7 +8,7 @@ import { DbLockedError } from "./db-errors";
 export class DbOperationGate {
   private acceptingOps = true;
   private inFlight = 0;
-  private drainWaiters: Array<() => void> = [];
+  private drainWaiters: (() => void)[] = [];
   private mutex: Promise<void> = Promise.resolve();
   private depth = 0;
 

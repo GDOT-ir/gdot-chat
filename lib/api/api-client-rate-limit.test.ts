@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/api/http-fetch", () => ({ httpFetch: vi.fn() }));
-vi.mock("@/lib/config", () => ({ API_BASE_URL: "http://default.test/v1" }));
-
 import { ApiClient, ApiError } from "@/lib/api/api-client";
 import { AuthApi } from "@/lib/api/auth-api";
 import { httpFetch } from "@/lib/api/http-fetch";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
+
+vi.mock("@/lib/api/http-fetch", () => ({ httpFetch: vi.fn() }));
+vi.mock("@/lib/config", () => ({ API_BASE_URL: "http://default.test/v1" }));
 
 const fetchMock = vi.mocked(httpFetch);
 const res = (status: number, body = "") => ({

@@ -31,10 +31,10 @@ public sealed class SignedPreKeyVerificationTests
             Device = req.Device with { SignedPreKey = badSpk },
         };
 
-        var response = await _client.PostAsJsonAsync("/v1/auth/register", bad);
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var body = await response.Content.ReadAsStringAsync();
-        Assert.Contains("Signed pre-key signature is invalid", body, StringComparison.OrdinalIgnoreCase);
+        // Account creation (v1/accounts) verifies the SPK against the identity key in the signed list.
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() => _client.RegisterAsync(bad));
+        Assert.Equal(HttpStatusCode.BadRequest, e.StatusCode);
+        Assert.Contains("Signed pre-key signature is invalid", e.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

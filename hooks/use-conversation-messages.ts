@@ -167,6 +167,7 @@ export function useConversationMessages(conversationId: string | undefined) {
         // Drop native media keys when leaving the chat screen.
         void mediaVault.clearOnLock();
       };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- lockEpoch restarts the refresh timer after an unlock
     }, [reload, dbReady, lockEpoch, mediaVault]),
   );
 

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const onEndHandlers: Array<(e: { translationX: number }) => void> = [];
+const onEndHandlers: ((e: { translationX: number }) => void)[] = [];
 let lastEnabled: boolean | undefined;
 
 vi.mock("expo-router", () => ({

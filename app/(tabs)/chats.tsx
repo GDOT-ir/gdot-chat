@@ -1,8 +1,9 @@
-﻿import { useRouter } from "expo-router";
+import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { DevicePendingBanner } from "@/components/identity/device-pending-banner";
 import { ChatSearchBar } from "@/components/chat-search-bar";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
@@ -132,6 +133,8 @@ export default function ChatsScreen() {
           accentHex={colors.tint}
           glowHex={colors.accentGlow}
         />
+
+        <DevicePendingBanner />
 
         {loading || groupsLoading ? (
           <View style={styles.loadingWrap}>

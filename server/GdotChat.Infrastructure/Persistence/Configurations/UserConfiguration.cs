@@ -12,7 +12,11 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.HasKey(u => u.Id);
         builder.Property(u => u.Username).HasMaxLength(32).IsRequired();
         builder.HasIndex(u => u.Username).IsUnique();
-        builder.Property(u => u.PasswordHash).HasMaxLength(255).IsRequired();
+        // Step 10 recovery lookup (GET v1/accounts/recovery?mik=); one account per MIK.
+        builder.HasIndex(u => u.MasterIdentityKey).IsUnique();
+        builder.Property(u => u.MasterIdentityKey).HasMaxLength(32);
+        builder.Property(u => u.UserSigningKey).HasMaxLength(32);
+        builder.Property(u => u.CurrentDeviceListVersion).HasDefaultValue(0L);
         builder.Property(u => u.CreatedAt).IsRequired();
     }
 }

@@ -1,16 +1,5 @@
 namespace GdotChat.Application.DTOs;
 
-public record RegisterRequest(string Username, string Password, RegisterDeviceRequest Device);
-
-public record RegisterDeviceRequest(
-    string DeviceName,
-    int RegistrationId,
-    string IdentityKeyPublicBase64,
-    SignedPreKeyDto SignedPreKey,
-    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys);
-
-public record LoginRequest(string Username, string Password, Guid DeviceId);
-
 public record RefreshRequest(string RefreshToken);
 
 public record AuthResultDto(
@@ -19,3 +8,16 @@ public record AuthResultDto(
     Guid UserId,
     Guid DeviceId,
     DateTimeOffset AccessTokenExpiresAt);
+
+/// <summary>Phase 1 step 6: ask for a login challenge for one device.</summary>
+public record CreateChallengeRequest(Guid DeviceId);
+
+public record LoginChallengeDto(Guid ChallengeId, string NonceBase64, long IssuedAtMs, long ExpiresAtMs, string Origin);
+
+/// <summary>Both signatures are over LoginChallengeMessage.Build(nonce, deviceId, origin, issuedAtMs).</summary>
+public record VerifyChallengeRequest(
+    Guid ChallengeId,
+    Guid DeviceId,
+    string NonceBase64,
+    string IdentitySignatureBase64,
+    string DskSignatureBase64);

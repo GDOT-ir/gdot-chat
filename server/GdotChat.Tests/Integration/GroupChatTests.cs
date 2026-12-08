@@ -162,15 +162,7 @@ public sealed class GroupChatTests
         var bob1Client = _factory.CreateClient();
         bob1Client.SetBearer(bob1.AccessToken);
 
-        var tokenResponse = await bob1Client.PostAsync("/v1/devices/link-tokens", null);
-        tokenResponse.EnsureSuccessStatusCode();
-        var link = (await tokenResponse.Content.ReadFromJsonAsync<CreateDeviceLinkTokenResponse>())!;
-        var (secondDeviceReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 5);
-        var redeemResponse = await _factory.CreateClient().PostAsJsonAsync(
-            "/v1/auth/device-link",
-            new RedeemDeviceLinkRequest(link.Token, secondDeviceReq.Device));
-        redeemResponse.EnsureSuccessStatusCode();
-        var bob2 = (await redeemResponse.Content.ReadFromJsonAsync<AuthResultDto>())!;
+        var bob2 = await TestFlows.LinkSecondDeviceAsync(_factory, bob1);
         var bob2Client = _factory.CreateClient();
         bob2Client.SetBearer(bob2.AccessToken);
 

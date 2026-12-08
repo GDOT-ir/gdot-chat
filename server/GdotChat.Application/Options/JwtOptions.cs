@@ -19,6 +19,7 @@ public class JwtOptions
 
     public string Issuer { get; set; } = "gdot-chat";
     public string Audience { get; set; } = "gdot-chat-mobile";
-    public int AccessTokenMinutes { get; set; } = 15;
+    /// <summary>Short-lived access tokens (Phase 1 step 6): 10 minutes; the refresh token rotates.</summary>
+    public int AccessTokenMinutes { get; set; } = 10;
     public int RefreshTokenDays { get; set; } = 30;
 }

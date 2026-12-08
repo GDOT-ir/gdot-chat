@@ -7,6 +7,9 @@ import { runLockShutdown } from "@/lib/session/lock-shutdown";
 import { DbLockedError } from "@/lib/db/db-errors";
 import { mockAppServices } from "./helpers";
 
+import { AppLockProvider, useAppLock } from "@/lib/providers/app-lock-provider";
+import { AppServicesProvider } from "@/lib/services/app-services-context";
+
 // Use the real AppLockProvider (setup.ts stubs it for other screens).
 jest.mock("@/lib/providers/app-lock-provider", () => {
   return jest.requireActual("@/lib/providers/app-lock-provider");
@@ -15,9 +18,6 @@ jest.mock("@/lib/providers/app-lock-provider", () => {
 jest.mock("@/lib/crypto/init-signal", () => ({
   ensureSignalInitialized: jest.fn(async () => undefined),
 }));
-
-import { AppLockProvider, useAppLock } from "@/lib/providers/app-lock-provider";
-import { AppServicesProvider } from "@/lib/services/app-services-context";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,8 +74,11 @@ describe("AppLockProvider lock shutdown vs in-flight sync", () => {
         getPassphraseForDb: jest.fn(async () => "pass"),
         clearCachedPassphrase: jest.fn(),
         hasCachedPassphrase: jest.fn(() => false),
-        createKekAfterBiometric: jest.fn(async () => undefined),
-        createKekWithPin: jest.fn(async () => undefined),
+        createKek: jest.fn(async () => ({ biometricEnabled: false })),
+        setRequiredPin: jest.fn(async () => undefined),
+        enableBiometric: jest.fn(async () => undefined),
+        disableBiometric: jest.fn(async () => undefined),
+        canUseBiometric: jest.fn(async () => false),
         wipeKek: jest.fn(async () => undefined),
       } as never,
     });

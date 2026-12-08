@@ -3,11 +3,14 @@
  * API, real libsignal 1:1 sessions, real Sender Keys v2, real GroupSyncService,
  * GroupSenderKeyService, InboundEnvelopeProcessor and SyncService — only the
  * persistence layer is in-memory and SignalR is replaced by explicit pulls.
- * Every stack registers its own fresh user/device, so tests are isolated — or, with
- * `existing`, runs on a phone that an app sign-in flow (loginUser/registerUser) prepared.
+ * Every stack registers its own fresh MIK account (fresh recovery code, hardware DSK, signed
+ * device list v1, challenge login — the production registration path; no password anywhere), so
+ * tests are isolated. `linkFrom` adds the stack as a second phone of that account (MIK instant
+ * add); `existing` runs on a phone that an app flow (registerUser / signInOnThisPhone) prepared.
  */
+import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
 import { ApiClient } from "@/lib/api/api-client";
-import type { AuthResult, RegisterDevicePayload } from "@/lib/api/api-types";
+import type { AuthResult } from "@/lib/api/api-types";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
 import { AuthApi } from "@/lib/api/auth-api";
 import { DevicesApi } from "@/lib/api/devices-api";
@@ -15,7 +18,6 @@ import { GroupsApi } from "@/lib/api/groups-api";
 import { MessagesApi } from "@/lib/api/messages-api";
 import { SessionResetApi } from "@/lib/api/session-reset-api";
 import { UsersApi } from "@/lib/api/users-api";
-import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { PreKeyManager } from "@/lib/crypto/pre-key-manager";
@@ -30,6 +32,47 @@ import { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 import { SyncService } from "@/lib/session/sync-service";
 import { createPhoneStores, type PhoneStores } from "@/lib/test/memory-phone";
+import { HardwareKeys } from "@/lib/identity/hardware-keys";
+import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
+import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
+import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
+import type { ISenderKeyStore } from "@/lib/db/sender-key-store";
+import type { ISessionStore } from "@/lib/db/session-store";
+import { AccountsApi } from "@/lib/api/accounts-api";
+import {
+  linkTestIdentity,
+  registerTestIdentity,
+  type PhoneIdentityDeps,
+  type RegisteredIdentity,
+} from "@/lib/test/identity-fixtures";
+import { KtApi } from "@/lib/api/kt-api";
+import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
+import { DeviceLinkService } from "@/lib/identity/device-link-service";
+import {
+  approveLinkPending,
+  approveLinkWithMik,
+  checkCosignRequest,
+  completeLink,
+  cosignLink,
+  inspectLink,
+  pollLink,
+  startCosign,
+  startLink,
+  type ApproverDeps,
+  type CompletedLink,
+} from "@/lib/identity/device-linking";
+import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
+import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
+import { ContactTrustService } from "@/lib/identity/contact-trust-service";
+import { PeerDirectory } from "@/lib/identity/peer-directory";
+import { softwareFallbackGuard } from "@/lib/identity/send-block";
+import { KtVerifier, MemoryKtStateStore, ktGossipFor } from "@/lib/identity/kt-verifier";
+import {
+  HardwareWrappedSenderKeyStore,
+  HardwareWrappedSessionStore,
+  RecordCipher,
+} from "@/lib/identity/record-protection";
 
 /** SignalR is not used: tests pull explicitly. All setters are no-ops. */
 function signalrStub() {
@@ -49,7 +92,47 @@ function signalrStub() {
 
 export type ClientStack = Awaited<ReturnType<typeof createClientStack>>;
 
-export const E2E_PASSWORD = "password-123";
+/**
+ * Client-side view of the server's test clock (POST /v1/test-hooks/clock). Tests that shift the
+ * server clock set the same offset here so device-list activation is derived consistently, and
+ * reset both afterwards (`setE2eClockOffset(0)`).
+ */
+export const e2eClock = { offsetMs: 0, now: () => Date.now() + e2eClock.offsetMs };
+
+export async function setE2eClockOffset(apiUrl: string, offsetMs: number): Promise<void> {
+  const res = await fetch(`${apiUrl}/test-hooks/clock`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [CLIENT_VERSION_HEADER]: CLIENT_VERSION },
+    body: JSON.stringify({ offsetMs }),
+  });
+  if (res.status !== 204 && res.status !== 200) throw new Error(`test clock hook failed: ${res.status}`);
+  e2eClock.offsetMs = offsetMs;
+}
+
+/** Approver-side deps (step 8) of an existing, signed-in stack. */
+type ApproverSource = {
+  label: string;
+  username: string;
+  signingKeys: HardwareKeys | null;
+  stores: PhoneStores;
+  linkSessionsApi: LinkSessionsApi;
+  accountsApi: AccountsApi;
+};
+
+export async function approverDepsOf(s: ApproverSource): Promise<ApproverDeps> {
+  const own = await s.stores.ownIdentityStore.get();
+  if (!own || !s.signingKeys) throw new Error(`${s.label} has no own identity`);
+  return {
+    linkApi: s.linkSessionsApi,
+    accountsApi: s.accountsApi,
+    hardwareKeys: s.signingKeys,
+    own,
+    username: s.username,
+    deviceListStore: s.stores.deviceListStore,
+    contacts: await contactSnapshot(s.stores.conversationStore),
+    now: e2eClock.now,
+  };
+}
 
 let counter = 0;
 export function uniqueUsername(label: string) {
@@ -73,6 +156,22 @@ export async function createClientStack(
     baseUrl?: string;
     /** Build the stack on top of an already signed-in phone instead of registering. */
     existing?: ExistingSession;
+    /**
+     * Device-bound keys of this phone. Default: a fresh simulated hardware backend per stack, so
+     * the identity private key is stored hardware-wrapped like in the app. `false` = raw store.
+     */
+    hardwareKeys?: HardwareKeys | false;
+    /**
+     * Step 8: link this phone by the real QR flow — this phone starts a link session, `from`
+     * approves it (pending 48 h, recovery code, or co-signed with `cosigner`).
+     */
+    qrLinkFrom?: {
+      from: ApproverSource & { identity: RegisteredIdentity | null };
+      mode: "pending" | "mik" | "cosign";
+      cosigner?: ApproverSource;
+    };
+    /** Pinned KT public key: enables the KT verifier + head gossip on this phone (like the app with the flag on). */
+    ktPublicKey?: Uint8Array | null;
   },
 ) {
   await ensureSignalInitialized();
@@ -86,75 +185,170 @@ export async function createClientStack(
   const groupsApi = new GroupsApi(apiClient);
   const attachmentsApi = new AttachmentsApi(apiClient);
   const sessionResetApi = new SessionResetApi(apiClient);
+  const linkSessionsApi = new LinkSessionsApi(apiClient);
 
-  const { identityStore, cryptoKeyStore, sessionStore } = stores;
+  const hardwareKeys =
+    opts?.hardwareKeys === false
+      ? null
+      : (opts?.hardwareKeys ??
+        new HardwareKeys({
+          native: new MemoryNativeKeyBackend("STRONGBOX"),
+          software: new SoftwareKeyBackend(new MemorySecretStorage()),
+        }));
+  const { identityStore } = stores;
+  const cryptoKeyStore = hardwareKeys
+    ? new HardwareWrappedCryptoKeyStore(stores.cryptoKeyStore, new IdentityKeyProtector(hardwareKeys))
+    : stores.cryptoKeyStore;
+  // Like the app: Signal session records + sender-key secrets sealed with the hardware-bound key.
+  const recordCipher: RecordCipher | null = hardwareKeys ? new RecordCipher(() => cryptoKeyStore.getIdentityPrivateKey()) : null;
+  const sessionStore: ISessionStore = recordCipher
+    ? new HardwareWrappedSessionStore(stores.sessionStore, recordCipher)
+    : stores.sessionStore;
   const engine = new LibSignalAdapter(identityStore, cryptoKeyStore, sessionStore);
+  /** Keys holding this phone's DSK (= hardwareKeys unless that is disabled). */
+  let signingKeys: HardwareKeys | null = hardwareKeys;
 
+  const accountsApi = new AccountsApi(apiClient);
   let auth: AuthResult;
   let username: string;
+  /** Test-only identity handle (recovery code + own identity) when this stack made the account. */
+  let identity: RegisteredIdentity | null = null;
+  /** Step 8 QR link result (state PENDING / ACTIVE) when this stack was linked by QR. */
+  let linked: CompletedLink | null = null;
   if (opts?.existing) {
     auth = opts.existing.auth;
     username = opts.existing.username;
   } else {
-    const idPair = await engine.generateIdentityKeyPair();
-    const registrationId = await engine.generateRegistrationId();
-    const spk = await engine.generateSignedPreKey(idPair, 1);
-    const otks = await engine.generatePreKeys(1, 30);
-    const device: RegisterDevicePayload = {
-      deviceName: `${label}-device`,
-      registrationId,
-      identityKeyPublicBase64: bytesToBase64(idPair.publicKey),
-      signedPreKey: {
-        keyId: spk.keyId,
-        publicKeyBase64: bytesToBase64(spk.publicKey),
-        signatureBase64: bytesToBase64(spk.signature),
-      },
-      oneTimePreKeys: otks.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
+    // The DSK always needs a key backend; `hardwareKeys: false` only leaves the identity key raw.
+    const deviceKeys =
+      hardwareKeys ??
+      new HardwareKeys({ native: new MemoryNativeKeyBackend("STRONGBOX"), software: new SoftwareKeyBackend(new MemorySecretStorage()) });
+    const deps: PhoneIdentityDeps = {
+      engine,
+      hardwareKeys: deviceKeys,
+      identityStore,
+      cryptoKeyStore,
+      ownIdentityStore: stores.ownIdentityStore,
+      deviceListStore: stores.deviceListStore,
+      authApi,
+      accountsApi,
     };
-
-    if (opts?.linkFrom) {
-      const link = await opts.linkFrom.devicesApi.createLinkToken();
-      auth = await authApi.redeemDeviceLink({ token: link.token, device });
-      username = opts.linkFrom.username;
+    if (opts?.qrLinkFrom) {
+      const { from, mode, cosigner } = opts.qrLinkFrom;
+      if (!from.identity) throw new Error("qrLinkFrom needs a stack with its own identity");
+      const started = await startLink({ linkApi: linkSessionsApi, engine, hardwareKeys: deviceKeys, deviceName: `${label}-device`, otkCount: 30 });
+      const scanned = await inspectLink(from.linkSessionsApi, started.qr);
+      if (scanned.safetyCode !== started.safetyCode) throw new Error("safety codes differ");
+      const fromDeps = await approverDepsOf(from);
+      if (mode === "pending") await approveLinkPending(fromDeps, scanned);
+      else if (mode === "mik") await approveLinkWithMik(fromDeps, scanned, { entropy: from.identity.recoveryEntropy });
+      else {
+        if (!cosigner) throw new Error("cosign needs a cosigner");
+        await startCosign(fromDeps, scanned);
+        const req = (await cosigner.linkSessionsApi.cosignRequests()).find((r) => r.linkId === scanned.qr.linkId);
+        if (!req) throw new Error("cosign request not visible to the second device");
+        const cosignerDeps = await approverDepsOf(cosigner);
+        await cosignLink(cosignerDeps, await checkCosignRequest(cosignerDeps, req));
+      }
+      const outcome = await pollLink(linkSessionsApi, started);
+      if (outcome.status !== "approved") throw new Error(`link not approved: ${outcome.status}`);
+      linked = await completeLink({
+        started,
+        outcome,
+        authApi,
+        accountsApi,
+        setTokens: (a) => authStore.setTokens(a),
+        hardwareKeys: deviceKeys,
+        identityStore,
+        cryptoKeyStore,
+        ownIdentityStore: stores.ownIdentityStore,
+        deviceListStore: stores.deviceListStore,
+        loginOrigin: "gdot-chat",
+        now: e2eClock.now,
+      });
+      await importLinkedContacts(stores.conversationStore, linked.contacts, linked.own.userId);
+      identity = { auth: linked.auth, username: from.username, recoveryEntropy: from.identity.recoveryEntropy, own: linked.own };
+    } else if (opts?.linkFrom) {
+      const from = opts.linkFrom;
+      if (!from.identity || !from.signingKeys) throw new Error("linkFrom needs a stack that registered its own account");
+      identity = await linkTestIdentity(deps, { ...from.identity, hardwareKeys: from.signingKeys, username: from.username, accountsApi: from.accountsApi });
     } else {
-      username = uniqueUsername(label);
-      auth = await authApi.register({ username, password: E2E_PASSWORD, device });
+      identity = await registerTestIdentity(deps, { username: uniqueUsername(label), deviceName: `${label}-device` });
     }
+    auth = identity.auth;
+    username = identity.username;
     await authStore.setTokens(auth);
-    await cryptoKeyStore.saveIdentityPrivateKey(idPair.privateKey);
-    await cryptoKeyStore.saveSignedPreKey(spk);
-    await cryptoKeyStore.saveOneTimePreKeys(otks);
-    await identityStore.saveLocalIdentity({
-      userId: auth.userId,
-      deviceId: auth.deviceId,
-      username,
-      registrationId,
-      identityKeyPublic: idPair.publicKey,
-    });
+    signingKeys = deviceKeys;
   }
-
   const preKeyManager = new PreKeyManager(engine, cryptoKeyStore, identityStore, devicesApi);
   const signalService = new SignalService(engine, identityStore, devicesApi, preKeyManager, sessionStore);
-  const { groupStore, senderKeyStore, messageStore, conversationStore, quarantineStore } = stores;
+  const { groupStore, messageStore, conversationStore, quarantineStore } = stores;
+  const senderKeyStore: ISenderKeyStore = recordCipher
+    ? new HardwareWrappedSenderKeyStore(stores.senderKeyStore, recordCipher)
+    : stores.senderKeyStore;
+  const ktApi = new KtApi(apiClient);
+  const identityAlerts = new IdentityAlertStore(e2eClock.now, stores.identityAlertRows);
+  await identityAlerts.hydrate();
+  const ktVerifier: KtVerifier = new KtVerifier({
+    source: ktApi,
+    publicKey: opts?.ktPublicKey ?? null,
+    state: new MemoryKtStateStore(),
+    alerts: identityAlerts,
+  });
+  // Step 9 (same as the app): verified, MIK-pinned device lists gate every encryption.
+  const contactTrustRef: { current: ContactTrustService | null } = { current: null };
+  const groupKeysRef: { current: GroupSenderKeyService | null } = { current: null };
+  const peerDirectory = new PeerDirectory({
+    accountsApi,
+    deviceListStore: stores.deviceListStore,
+    trustStore: stores.contactTrustStore,
+    ownIdentityStore: stores.ownIdentityStore,
+    alerts: identityAlerts,
+    kt: ktVerifier,
+    now: e2eClock.now,
+    // Tests change device lists and expect the next send to see it (the app uses SignalR + 30 s).
+    maxAgeMs: 0,
+    afterRefresh: async (userId) => {
+      await contactTrustRef.current?.migrateLegacy(userId);
+    },
+    // Round-6 decision 2: a removed / re-keyed device of a member → rotate our group sender keys.
+    onDevicesShrunk: async (userId) => {
+      await groupKeysRef.current?.rotateForAccountChange(userId);
+    },
+  });
+  signalService.setDeviceGate(peerDirectory);
+  const sendSignal = async ({ recipientUserId, recipientDeviceId, plaintext }: { recipientUserId: string; recipientDeviceId: string; plaintext: string }) => {
+    const payload = await signalService.encryptOutgoing(recipientUserId, recipientDeviceId, plaintext);
+    await messagesApi.send({
+      recipientUserId: payload.recipientUserId,
+      recipientDeviceId: payload.recipientDeviceId,
+      messageType: payload.messageType,
+      ciphertextBase64: payload.ciphertextBase64,
+    });
+  };
+  const contactTrust = new ContactTrustService({
+    directory: peerDirectory,
+    trustStore: stores.contactTrustStore,
+    ownIdentityStore: stores.ownIdentityStore,
+    hardwareKeys: signingKeys!,
+    alerts: identityAlerts,
+    identityStore,
+    distribute: sendSignal,
+    onDevicesReleased: (userId, deviceIds) => groupSenderKeyService.shareOwnKeysWithReleasedDevices(userId, deviceIds),
+    now: e2eClock.now,
+  });
+  contactTrustRef.current = contactTrust;
   const controlLog: { ctx: ControlPlaintextContext; outcome: ControlIngestOutcome }[] = [];
 
-  const groupSenderKeyService = new GroupSenderKeyService({
+  const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
     store: senderKeyStore,
     groupStore,
     groupsApi,
     localUserId: "",
     localDeviceId: "",
     listMemberDevices: async (userId) =>
-      (await usersApi.listDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
-    distribute: async ({ recipientUserId, recipientDeviceId, plaintext }) => {
-      const payload = await signalService.encryptOutgoing(recipientUserId, recipientDeviceId, plaintext);
-      await messagesApi.send({
-        recipientUserId: payload.recipientUserId,
-        recipientDeviceId: payload.recipientDeviceId,
-        messageType: payload.messageType,
-        ciphertextBase64: payload.ciphertextBase64,
-      });
-    },
+      (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
+    distribute: sendSignal,
     messageStore,
     resolveUsername: async (userId) => {
       try {
@@ -164,6 +358,7 @@ export async function createClientStack(
       }
     },
   });
+  groupKeysRef.current = groupSenderKeyService;
   const groupSyncService = new GroupSyncService({
     groupsApi,
     groupStore,
@@ -172,6 +367,15 @@ export async function createClientStack(
   });
   groupSenderKeyService.setMembershipRefresher(async (groupId) => {
     await groupSyncService.syncGroup(groupId);
+  });
+
+  const ownDeviceControl = new OwnDeviceControl({
+    ownIdentityStore: stores.ownIdentityStore,
+    hardwareKeys: signingKeys!,
+    accountsApi,
+    distribute: sendSignal,
+    onUskShared: (deviceId) => contactTrust.shareAllWith(deviceId),
+    now: e2eClock.now,
   });
 
   const syncService = new SyncService(
@@ -191,8 +395,7 @@ export async function createClientStack(
       sessionStore,
       outboxStore: stores.outboxStore,
       deviceDirectory: {
-        listPeerDevices: async (userId) => usersApi.listDevices(userId),
-        listOwnDevices: async () => devicesApi.listMyDevices(),
+        sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
       },
       resolveUsername: async (userId) => {
         try {
@@ -211,10 +414,31 @@ export async function createClientStack(
       groupSyncService,
       groupStore,
       groupReceiptStore: stores.groupReceiptStore,
+      // Step 11: like the app — a real software fallback blocks every user send.
+      sendGuard: hardwareKeys ? softwareFallbackGuard(hardwareKeys) : null,
+      ingestOwnDeviceControl: async (plaintext, ctx) =>
+        (await ownDeviceControl.handle(plaintext, ctx)) || (await contactTrust.handleControl(plaintext, ctx)),
+      ktGossip: ktVerifier.enabled ? ktGossipFor(ktVerifier) : null,
     },
   );
   // What SyncService.start() does for identity (start() itself is not used: no timers/SignalR).
   groupSenderKeyService.setLocalIdentity(auth.userId, auth.deviceId);
+  const caughtUp = new Set<string>();
+  const deviceLinkService = new DeviceLinkService({
+    accountsApi,
+    linkApi: linkSessionsApi,
+    ownIdentityStore: stores.ownIdentityStore,
+    deviceListStore: stores.deviceListStore,
+    hardwareKeys: signingKeys!,
+    catchUpGroups: () => syncService.catchUpAllGroups(),
+    requestUsk: () => ownDeviceControl.requestUskIfMissing(),
+    requestContactSync: () => contactTrust.requestSync(),
+    groupsCaughtUp: { has: async (id) => caughtUp.has(id), mark: async (id) => void caughtUp.add(id) },
+    now: e2eClock.now,
+    // No real timers in tests: activation is driven by explicit refresh() calls.
+    setTimer: () => null,
+    clearTimer: () => undefined,
+  });
 
   const stack = {
     label,
@@ -225,6 +449,32 @@ export async function createClientStack(
     authApi,
     apiClient,
     stores,
+    /** The crypto key store the stack actually uses (hardware-wrapped unless disabled). */
+    cryptoKeyStore,
+    /** libsignal key generation / sessions of this phone. */
+    engine,
+    hardwareKeys,
+    /** The key backend holding this phone's DSK (used for challenge logins / endorsements). */
+    signingKeys,
+    /** Test-only: recovery code + own identity of an account this stack created or linked. */
+    identity,
+    /** Session store the stack uses (sealed at rest unless hardwareKeys === false). */
+    sessionStore,
+    accountsApi,
+    linkSessionsApi,
+    ownDeviceControl,
+    deviceLinkService,
+    /** Step 8: the QR link result when this stack was linked by QR (else null). */
+    linked,
+    ktApi,
+    ktVerifier,
+    identityAlerts,
+    peerDirectory,
+    contactTrust,
+    /** Device ids of `userId` in its verified device list that may receive messages now. */
+    async verifiedDeviceIds(userId: string): Promise<string[]> {
+      return (await peerDirectory.verifiedDevices(userId, { force: true })).devices.map((d) => d.deviceId).sort();
+    },
     devicesApi,
     messagesApi,
     usersApi,

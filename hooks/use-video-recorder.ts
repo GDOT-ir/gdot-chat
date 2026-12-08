@@ -98,6 +98,7 @@ export function useVideoRecorder(
   const elapsedMs = useMemo(() => {
     void tick;
     return sessionRef.current?.elapsedMs ?? 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- isRecording forces a re-read when recording starts / stops
   }, [tick, isRecording]);
 
   useEffect(() => {

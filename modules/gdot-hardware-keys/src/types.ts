@@ -1,0 +1,18 @@
+/** Types of the native bridge (kept dependency-free so tests can import them). */
+export type NativeHwLevel = "SE" | "STRONGBOX" | "TEE" | "SOFTWARE";
+
+export type GdotHardwareKeysNative = {
+  /** Best level a new key can get on this device (no key is created). */
+  bestAvailableLevel(): Promise<NativeHwLevel>;
+  generateSigningKey(alias: string): Promise<{ publicKey: string; level: NativeHwLevel }>;
+  getSigningPublicKey(alias: string): Promise<string | null>;
+  sign(alias: string, dataBase64: string): Promise<string>;
+  generateWrapKey(alias: string): Promise<NativeHwLevel>;
+  wrap(alias: string, plaintextBase64: string, aadBase64: string): Promise<string>;
+  unwrap(alias: string, blobBase64: string, aadBase64: string): Promise<string>;
+  hasKey(alias: string): Promise<boolean>;
+  securityLevel(alias: string): Promise<NativeHwLevel | null>;
+  deleteKey(alias: string): Promise<void>;
+  /** Android: toggles FLAG_SECURE on the current window (no screenshots / recents preview). iOS: no-op. */
+  setScreenCaptureBlocked(blocked: boolean): Promise<void>;
+};

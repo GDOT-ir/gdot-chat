@@ -1,4 +1,4 @@
-import type { IDatabase, RunResult, SqlParams } from "./database-types";
+import type { IDatabase, RunResult } from "./database-types";
 
 export type { IDatabase, RunResult, SqlParams } from "./database-types";
 export { DbLockedError, isDbLockedError, isQuietDbCancel } from "./db-errors";

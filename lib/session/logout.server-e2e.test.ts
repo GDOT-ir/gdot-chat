@@ -1,7 +1,8 @@
 /**
  * SEC-04 end to end against the real API: destructive logout on a phone, then a different
- * account signs in on the same phone. Real REST, real libsignal, real KEK manager and the real
- * app sign-in functions (registerUser / loginUser); only persistence is in-memory (MemoryPhone).
+ * account is set up on the same phone. Real REST, real libsignal, real KEK manager, simulated
+ * hardware keys and the real app registration (registerUser: MIK + DSK + signed device list +
+ * challenge login, no password); only persistence is in-memory (MemoryPhone).
  */
 import { beforeEach, describe, expect, inject, it } from "vitest";
 
@@ -15,9 +16,16 @@ import {
 import { ApiClient, ApiError } from "@/lib/api/api-client";
 import type { AuthResult } from "@/lib/api/api-types";
 import { AuthApi } from "@/lib/api/auth-api";
+import { AccountsApi } from "@/lib/api/accounts-api";
 import { DevicesApi } from "@/lib/api/devices-api";
 import { ensureConversation } from "@/lib/auth/start-conversation";
-import { loginUser, registerUser } from "@/lib/auth/registration";
+import { ensureKek, registerUser } from "@/lib/auth/registration";
+import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import { DSK_ALIAS, HardwareKeys } from "@/lib/identity/hardware-keys";
+import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
+import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
+import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
+import { linkTestIdentity, TEST_LOGIN_ORIGIN } from "@/lib/test/identity-fixtures";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { KekManager } from "@/lib/db/kek-manager";
@@ -29,7 +37,6 @@ import { flushPendingRevokes, MemoryPendingRevokeStore } from "@/lib/session/pen
 import { createMemoryPhone, type MemoryPhone } from "@/lib/test/memory-phone";
 import {
   createClientStack,
-  E2E_PASSWORD,
   uniqueUsername,
   type ClientStack,
 } from "@/lib/test/server-e2e/client-stack";
@@ -89,15 +96,21 @@ function texts(stack: ClientStack): string[] {
 function phoneParts(phone: MemoryPhone) {
   const authStore = new MemoryAuthStore();
   const files = createNativeVaultFileAccess();
+  // The phone's secure hardware (survives logout — only its keys are deleted).
+  const hardwareKeys = new HardwareKeys({
+    native: new MemoryNativeKeyBackend("STRONGBOX"),
+    software: new SoftwareKeyBackend(new MemorySecretStorage()),
+  });
+  const cryptoKeyStore = new HardwareWrappedCryptoKeyStore(phone.stores.cryptoKeyStore, new IdentityKeyProtector(hardwareKeys));
+  const client = new ApiClient(authStore);
   return {
     phone,
     authStore,
-    authApi: new AuthApi(new ApiClient(authStore)),
-    engine: new LibSignalAdapter(
-      phone.stores.identityStore,
-      phone.stores.cryptoKeyStore,
-      phone.stores.sessionStore,
-    ),
+    hardwareKeys,
+    cryptoKeyStore,
+    authApi: new AuthApi(client),
+    accountsApi: new AccountsApi(client),
+    engine: new LibSignalAdapter(phone.stores.identityStore, cryptoKeyStore, phone.stores.sessionStore),
     kek: new KekManager(),
     files,
     vault: new MediaPlaybackVault({ files, native: null }),
@@ -124,20 +137,26 @@ describe("SEC-04 destructive logout (server e2e)", () => {
     const alicePin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
     await registerUser({
       username: aliceName,
-      password: E2E_PASSWORD,
+      recoveryEntropy: generateRecoveryEntropy(),
       deviceName: "phone",
       authApi: p.authApi,
+      accountsApi: p.accountsApi,
       crypto: p.engine,
+      hardwareKeys: p.hardwareKeys,
       authStore: p.authStore,
       kekManager: p.kek,
       db: p.phone.db,
       identityStore: p.phone.stores.identityStore,
-      cryptoKeyStore: p.phone.stores.cryptoKeyStore,
+      cryptoKeyStore: p.cryptoKeyStore,
+      ownIdentityStore: p.phone.stores.ownIdentityStore,
+      deviceListStore: p.phone.stores.deviceListStore,
+      loginOrigin: TEST_LOGIN_ORIGIN,
       appPin: alicePin,
     });
     const aliceAuth = await sessionOf(p.authStore);
     const alice = await createClientStack("alice", {
       existing: { stores: p.phone.stores, authStore: p.authStore, auth: aliceAuth, username: aliceName },
+      hardwareKeys: p.hardwareKeys,
     });
 
     // Alice has the peer as a contact (otherwise the message lands in message requests).
@@ -159,6 +178,7 @@ describe("SEC-04 destructive logout (server e2e)", () => {
       stopSync: () => alice.syncService.stop(),
       db: p.phone.db,
       kekManager: p.kek,
+      hardwareKeys: p.hardwareKeys,
       wipeMedia: () => p.vault.wipeAll(),
       resetStores: async () => undefined,
       resetMemory: () => alice.groupSenderKeyService.resetLocalState(),
@@ -168,7 +188,7 @@ describe("SEC-04 destructive logout (server e2e)", () => {
     // Server: refresh family revoked, access token dead, device gone for contacts.
     expect(await refreshIsRejected(aliceAuth.refreshToken)).toBe(true);
     expect(await accessIsRejected(aliceAuth)).toBe(true);
-    expect((await peer.usersApi.listDevices(alice.userId)).map((d) => d.deviceId)).not.toContain(alice.deviceId);
+    await expect(peer.devicesApi.getPreKeyBundle(alice.userId, alice.deviceId)).rejects.toMatchObject({ status: 404 });
 
     // Phone: nothing left.
     expect(p.phone.db.isEmpty()).toBe(true);
@@ -176,28 +196,36 @@ describe("SEC-04 destructive logout (server e2e)", () => {
     expect(await p.kek.hasKek()).toBe(false);
     expect(await p.authStore.getRefreshToken()).toBeNull();
     expect(await p.files.listDurableFiles()).toEqual([]);
+    expect(await p.hardwareKeys.ownerOf(DSK_ALIAS)).toBeNull();
+    expect(await p.phone.stores.ownIdentityStore.get()).toBeNull();
+    expect(await p.phone.stores.deviceListStore.chain(alice.userId)).toEqual([]);
 
-    // Bob signs in on the same phone (same stores, same AuthStore, same KEK manager).
+    // Bob sets the same phone up for his account (same stores, AuthStore, KEK manager, hardware):
+    // new app lock first, then this phone joins Bob's account (MIK add) and logs in by challenge.
     const bobPin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
-    await loginUser({
-      username: bobHome.username,
-      password: E2E_PASSWORD,
-      deviceName: "phone",
-      authApi: p.authApi,
-      crypto: p.engine,
-      authStore: p.authStore,
-      kekManager: p.kek,
-      db: p.phone.db,
-      identityStore: p.phone.stores.identityStore,
-      cryptoKeyStore: p.phone.stores.cryptoKeyStore,
-      appPin: bobPin,
-    });
+    await ensureKek(p.kek, bobPin);
+    await p.phone.db.open(await p.kek.getPassphraseForDb({ pin: bobPin }));
+    const bobLinked = await linkTestIdentity(
+      {
+        engine: p.engine,
+        hardwareKeys: p.hardwareKeys,
+        identityStore: p.phone.stores.identityStore,
+        cryptoKeyStore: p.cryptoKeyStore,
+        ownIdentityStore: p.phone.stores.ownIdentityStore,
+        deviceListStore: p.phone.stores.deviceListStore,
+        authApi: p.authApi,
+        accountsApi: p.accountsApi,
+      },
+      { ...bobHome.identity!, hardwareKeys: bobHome.signingKeys!, username: bobHome.username, accountsApi: bobHome.accountsApi },
+    );
+    await p.authStore.setTokens(bobLinked.auth);
     const bobAuth = await sessionOf(p.authStore);
     expect(bobAuth.userId).toBe(bobHome.userId);
     expect(bobAuth.deviceId).not.toBe(alice.deviceId);
     expect(bobAuth.deviceId).not.toBe(bobHome.deviceId);
     const bobPhone = await createClientStack("bobphone", {
       existing: { stores: p.phone.stores, authStore: p.authStore, auth: bobAuth, username: bobHome.username },
+      hardwareKeys: p.hardwareKeys,
     });
 
     // No old data is visible to Bob.
@@ -248,7 +276,7 @@ describe("SEC-04 destructive logout (server e2e)", () => {
     expect(await refreshIsRejected(before.refreshToken)).toBe(true);
     expect(await accessIsRejected(before)).toBe(true);
     const other = await createClientStack("observer");
-    expect((await other.usersApi.listDevices(victim.userId)).map((d) => d.deviceId)).not.toContain(victim.deviceId);
+    await expect(other.devicesApi.getPreKeyBundle(victim.userId, victim.deviceId)).rejects.toMatchObject({ status: 404 });
 
     // A second flush finds nothing to do.
     expect(await flushPendingRevokes(pending, { baseUrl: inject("apiUrl") })).toEqual({ revoked: 0, dropped: 0, kept: 0 });

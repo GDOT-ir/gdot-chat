@@ -12,6 +12,7 @@ namespace GdotChat.Application.Services;
 
 public class AttachmentService : IAttachmentService
 {
+    private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     private readonly DbContext _db;
     private readonly IAttachmentStorage _storage;
     private readonly AttachmentOptions _options;
@@ -21,8 +22,10 @@ public class AttachmentService : IAttachmentService
         DbContext db,
         IAttachmentStorage storage,
         IOptions<AttachmentOptions> options,
-        ILogger<AttachmentService> logger)
+        ILogger<AttachmentService> logger,
+        GdotChat.Application.Identity.IdentityClock? identityClock = null)
     {
+        _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _storage = storage;
         _options = options.Value;
@@ -58,8 +61,8 @@ public class AttachmentService : IAttachmentService
             // BUG-03 option B: snapshot the same recipient set GroupService.SendAsync fans
             // out to (active devices of active members, minus the sending device).
             groupRecipients = (await _db.Set<Device>()
-                    .Where(d => d.IsActive
-                                && d.Id != senderDeviceId
+                    .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+                    .Where(d => d.Id != senderDeviceId
                                 && _db.Set<GroupMember>().Any(m =>
                                     m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
                     .Select(d => new { d.Id, d.UserId })
@@ -70,10 +73,10 @@ public class AttachmentService : IAttachmentService
         else
         {
             var recipient = await _db.Set<Device>()
+                .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
                 .FirstOrDefaultAsync(
                     d => d.Id == request.RecipientDeviceId
-                         && d.UserId == request.RecipientUserId
-                         && d.IsActive,
+                         && d.UserId == request.RecipientUserId,
                     ct)
                 ?? throw new DeviceNotFoundException();
             recipientDeviceId = recipient.Id;
@@ -277,7 +280,7 @@ public class AttachmentService : IAttachmentService
 
             var outstanding = await _db.Set<AttachmentDownload>()
                 .Where(d => d.AttachmentId == attachment.Id && d.CompletedAt == null)
-                .Where(d => _db.Set<Device>().Any(dev => dev.Id == d.DeviceId && dev.IsActive))
+                .Where(d => _db.Set<Device>().Any(dev => dev.Id == d.DeviceId && (dev.State == GdotChat.Domain.Enums.DeviceState.Active || dev.State == GdotChat.Domain.Enums.DeviceState.Pending)))
                 .Where(d => _db.Set<GroupMember>().Any(m =>
                     m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
                 .AnyAsync(ct);

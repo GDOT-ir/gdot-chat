@@ -8,7 +8,7 @@ import {
   MemoryReactionStore,
   MemorySessionStore,
 } from "@/lib/test/memory-stores";
-import { MemoryEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
+import { MemoryEnvelopeAttemptStore , MemorySessionResetCooldownStore } from "@/lib/db/envelope-attempt-store";
 import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import { OUTBOX_TTL_MS } from "@/lib/session/outbox-constants";
 import { SyncService } from "@/lib/session/sync-service";
@@ -18,7 +18,6 @@ import {
   serializeReceiptPayload,
 } from "@/lib/protocol/payload";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
-import { MemorySessionResetCooldownStore } from "@/lib/db/envelope-attempt-store";
 
 /**
  * End-to-end: Bob sends → session reset → resend → Alice decrypts/dedupes/receipts → Bob marks delivered.

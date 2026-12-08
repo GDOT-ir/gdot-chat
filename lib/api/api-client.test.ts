@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { httpFetch } from "@/lib/api/http-fetch";
+import { ApiClient, ApiError } from "@/lib/api/api-client";
+import type { AuthStore } from "@/lib/session/auth-store";
+
 vi.mock("@/lib/api/http-fetch", () => ({
   httpFetch: vi.fn(),
 }));
@@ -7,10 +11,6 @@ vi.mock("@/lib/api/http-fetch", () => ({
 vi.mock("@/lib/config", () => ({
   API_BASE_URL: "http://api.test/v1",
 }));
-
-import { httpFetch } from "@/lib/api/http-fetch";
-import { ApiClient, ApiError } from "@/lib/api/api-client";
-import type { AuthStore } from "@/lib/session/auth-store";
 
 const httpFetchMock = vi.mocked(httpFetch);
 
@@ -114,12 +114,10 @@ describe("ApiClient", () => {
   it("priority lane aborts in-flight pending pull", async () => {
     const client = new ApiClient(fakeAuthStore());
     let pendingAbort: AbortSignal | undefined;
-    let pendingReject: ((e: unknown) => void) | undefined;
     httpFetchMock.mockImplementation(async (_url, init) => {
       if (String(_url).includes("/messages/pending")) {
         pendingAbort = init.signal;
         await new Promise((_, reject) => {
-          pendingReject = reject;
           init.signal?.addEventListener("abort", () => {
             reject(new Error("aborted"));
           });

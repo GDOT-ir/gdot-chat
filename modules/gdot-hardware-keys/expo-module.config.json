@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["GdotHardwareKeysModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.gdothardwarekeys.GdotHardwareKeysModule"]
+  }
+}

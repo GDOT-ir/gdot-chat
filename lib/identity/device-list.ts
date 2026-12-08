@@ -1,0 +1,329 @@
+/**
+ * Signed device list — build, sign, verify and derive the effective state (Phase 1 plan step 7).
+ *
+ * Building blocks used by registration (v1, MIK-signed), "set this phone up again" / recovery
+ * (MIK instant add) and later QR linking (DSK-endorsed PENDING add, step 8). Verification is the
+ * full transition chain (`validateChain`) plus an optional pinned MIK; the effective state applies
+ * time-based activation with an injected clock so tests never depend on the wall clock.
+ */
+import { gcm } from "@noble/ciphers/aes.js";
+import { hkdf } from "@noble/hashes/hkdf";
+import { sha256 } from "@noble/hashes/sha256";
+import { randomBytes } from "@noble/hashes/utils";
+
+import { bytesEqual, concatBytes, utf8, uuidToBytes } from "./bytes";
+import { encodeDeviceList, encodeSignedDeviceList, decodeSignedDeviceList } from "./codec";
+import { DSK_ALIAS, type HardwareKeys } from "./hardware-keys";
+import { dskCertMessage, dskEndorseMessage, listHash, listSigMessage, type DskCertFields } from "./hash";
+import type { Mik } from "./mik";
+import { isActiveAt } from "./signatures";
+import { PENDING_WINDOW_MS, validateChain, type TransitionErrorCode } from "./transition";
+import type { DeviceEntry, DeviceList, HwLevel, ListSigner, RemovalReason, RemovedEntry, SignedDeviceList } from "./types";
+
+/** The public parts of a device that go into its list entry. */
+export type DeviceKeys = {
+  deviceId: string;
+  /** libsignal identity public key (33 bytes). */
+  identityKey: Uint8Array;
+  /** DSK public key (65 bytes, P-256 uncompressed). */
+  dskPublic: Uint8Array;
+  hwLevel: HwLevel;
+};
+
+/** Account-level keys every version repeats. */
+export type AccountKeys = {
+  accountId: string;
+  mikPublic: Uint8Array;
+  uskPublic: Uint8Array;
+  uskCertSig: Uint8Array;
+};
+
+export function certFields(accountId: string, d: DeviceKeys): DskCertFields {
+  return { accountId, deviceId: d.deviceId, dskPublic: d.dskPublic, identityKey: d.identityKey, hwLevel: d.hwLevel };
+}
+
+// ---------- device names (encrypted to the account's own devices) ----------
+
+const DEVICE_NAME_INFO = utf8("gdot/devname/v1");
+const MAX_NAME_BYTES = 200;
+
+function nameKey(uskSeed: Uint8Array): Uint8Array {
+  return hkdf(sha256, uskSeed, new Uint8Array(0), DEVICE_NAME_INFO, 32);
+}
+
+/** AES-256-GCM(HKDF(USK seed)) — only devices holding the USK can read device names. */
+export function sealDeviceName(uskSeed: Uint8Array, deviceId: string, name: string): Uint8Array {
+  let bytes = utf8(name.trim());
+  if (bytes.length > MAX_NAME_BYTES) bytes = bytes.slice(0, MAX_NAME_BYTES);
+  const nonce = randomBytes(12);
+  return concatBytes(nonce, gcm(nameKey(uskSeed), nonce, uuidToBytes(deviceId)).encrypt(bytes));
+}
+
+export function openDeviceName(uskSeed: Uint8Array, deviceId: string, encName: Uint8Array): string | null {
+  if (encName.length < 12 + 16) return null;
+  try {
+    const plain = gcm(nameKey(uskSeed), encName.slice(0, 12), uuidToBytes(deviceId)).decrypt(encName.slice(12));
+    return new TextDecoder("utf-8", { fatal: true }).decode(plain);
+  } catch {
+    return null;
+  }
+}
+
+// ---------- entries ----------
+
+/** MIK-certified, instantly ACTIVE entry (registration, recovery, "set this phone up again"). */
+export function mikCertifiedEntry(mik: Mik, accountId: string, d: DeviceKeys, addedInVersion: number, encName: Uint8Array): DeviceEntry {
+  return {
+    deviceId: d.deviceId,
+    identityKey: d.identityKey,
+    dskPublic: d.dskPublic,
+    dskCert: { kind: "MIK", sig: mik.sign(dskCertMessage(certFields(accountId, d))) },
+    hwLevel: d.hwLevel,
+    state: "ACTIVE",
+    addedInVersion,
+    activatesAt: null,
+    encName,
+  };
+}
+
+/** Entry endorsed by an active device's hardware DSK → PENDING for exactly 48 h (QR link, step 8). */
+export async function endorsedPendingEntry(opts: {
+  hardwareKeys: HardwareKeys;
+  endorserDeviceId: string;
+  accountId: string;
+  device: DeviceKeys;
+  addedInVersion: number;
+  issuedAt: number;
+  encName: Uint8Array;
+  endorserAlias?: string;
+}): Promise<DeviceEntry> {
+  const sig = await opts.hardwareKeys.sign(
+    opts.endorserAlias ?? DSK_ALIAS,
+    dskEndorseMessage({ ...certFields(opts.accountId, opts.device), endorserDeviceId: opts.endorserDeviceId }),
+  );
+  return {
+    deviceId: opts.device.deviceId,
+    identityKey: opts.device.identityKey,
+    dskPublic: opts.device.dskPublic,
+    dskCert: { kind: "ENDORSED", endorserDeviceId: opts.endorserDeviceId, sig },
+    hwLevel: opts.device.hwLevel,
+    state: "PENDING",
+    addedInVersion: opts.addedInVersion,
+    activatesAt: opts.issuedAt + PENDING_WINDOW_MS,
+    encName: opts.encName,
+  };
+}
+
+// ---------- lists ----------
+
+/** Body of the next version (or v1 when `prev` is null). `removed` names only devices leaving now. */
+export function buildDeviceList(opts: {
+  prev: SignedDeviceList | null;
+  account: AccountKeys;
+  devices: DeviceEntry[];
+  removed?: RemovedEntry[];
+  issuedAt: number;
+}): { list: DeviceList; body: Uint8Array } {
+  const prev = opts.prev;
+  const issuedAt = prev ? Math.max(opts.issuedAt, prev.list.issuedAt + 1) : opts.issuedAt;
+  const list: DeviceList = {
+    accountId: opts.account.accountId,
+    version: prev ? prev.list.version + 1 : 1,
+    prevHash: prev ? listHash(prev.body) : new Uint8Array(32),
+    issuedAt,
+    mikPublic: opts.account.mikPublic,
+    uskPublic: opts.account.uskPublic,
+    uskCertSig: opts.account.uskCertSig,
+    devices: opts.devices,
+    removed: opts.removed ?? [],
+  };
+  return { list, body: encodeDeviceList(list) };
+}
+
+export function accountKeysOf(list: DeviceList): AccountKeys {
+  return { accountId: list.accountId, mikPublic: list.mikPublic, uskPublic: list.uskPublic, uskCertSig: list.uskCertSig };
+}
+
+function signed(body: Uint8Array, list: DeviceList, signer: ListSigner, sigs: Uint8Array[]) {
+  const s: SignedDeviceList = { body, list, signer, sigs };
+  return { signed: s, wire: encodeSignedDeviceList(body, signer, sigs) };
+}
+
+export function signListWithMik(mik: Mik, b: { list: DeviceList; body: Uint8Array }) {
+  return signed(b.body, b.list, { kind: "MIK" }, [mik.sign(listSigMessage(b.body))]);
+}
+
+export async function signListWithDsk(hw: HardwareKeys, deviceId: string, b: { list: DeviceList; body: Uint8Array }, alias = DSK_ALIAS) {
+  return signed(b.body, b.list, { kind: "DSK", deviceId }, [await hw.sign(alias, listSigMessage(b.body))]);
+}
+
+/** Registration: v1 with `device` as the only (MIK-certified, ACTIVE) device. */
+export function genesisDeviceList(opts: { mik: Mik; account: AccountKeys; device: DeviceKeys; encName: Uint8Array; issuedAt: number }) {
+  const entry = mikCertifiedEntry(opts.mik, opts.account.accountId, opts.device, 1, opts.encName);
+  return signListWithMik(opts.mik, buildDeviceList({ prev: null, account: opts.account, devices: [entry], issuedAt: opts.issuedAt }));
+}
+
+/** MIK instant add of `device` on top of `prev` (recovery / "set this phone up again"). */
+export function mikAddDevice(opts: { mik: Mik; prev: SignedDeviceList; device: DeviceKeys; encName: Uint8Array; issuedAt: number }) {
+  if (!bytesEqual(opts.mik.publicKey, opts.prev.list.mikPublic)) throw new Error("recovery code does not belong to this account");
+  const entry = mikCertifiedEntry(opts.mik, opts.prev.list.accountId, opts.device, opts.prev.list.version + 1, opts.encName);
+  return signListWithMik(
+    opts.mik,
+    buildDeviceList({ prev: opts.prev, account: accountKeysOf(opts.prev.list), devices: [...opts.prev.list.devices, entry], issuedAt: opts.issuedAt }),
+  );
+}
+
+/** The removal reason the transition rules accept at `atMs`: VETO while pending, REVOKE once active. */
+export function removalReasonAt(d: DeviceEntry, atMs: number): RemovalReason {
+  return isActiveAt(d, atMs) ? "REVOKE" : "VETO";
+}
+
+/**
+ * Remaining devices whose DSK was endorsed by a device that is leaving get a fresh MIK
+ * certificate over the same keys (state, window, name unchanged) — the transition rules refuse
+ * a list that leaves them hanging on a removed endorser.
+ */
+export function recertifyOrphans(mik: Mik, accountId: string, devices: DeviceEntry[], removedIds: ReadonlySet<string>): DeviceEntry[] {
+  return devices.map((d) =>
+    d.dskCert.kind === "ENDORSED" && removedIds.has(d.dskCert.endorserDeviceId)
+      ? { ...d, dskCert: { kind: "MIK" as const, sig: mik.sign(dskCertMessage(certFields(accountId, d))) } }
+      : d,
+  );
+}
+
+/**
+ * MIK removal of one or more devices (revoke with the recovery code, account recovery):
+ * pending devices are vetoed, active ones revoked, devices they endorsed are re-certified by the
+ * MIK. `add` may append new entries (recovery adds the new phone); `account` may rotate the USK.
+ */
+export function mikRemoveDevices(opts: {
+  mik: Mik;
+  prev: SignedDeviceList;
+  deviceIds: readonly string[];
+  issuedAt: number;
+  add?: DeviceEntry[];
+  account?: AccountKeys;
+}) {
+  const p = opts.prev.list;
+  if (!bytesEqual(opts.mik.publicKey, p.mikPublic)) throw new Error("recovery code does not belong to this account");
+  const ids = new Set(opts.deviceIds);
+  for (const id of ids) if (!p.devices.some((d) => d.deviceId === id)) throw new Error(`device ${id} is not in the list`);
+  const t = Math.max(opts.issuedAt, p.issuedAt + 1);
+  const removed: RemovedEntry[] = p.devices.filter((d) => ids.has(d.deviceId)).map((d) => ({ deviceId: d.deviceId, reason: removalReasonAt(d, t) }));
+  const kept = recertifyOrphans(opts.mik, p.accountId, p.devices.filter((d) => !ids.has(d.deviceId)), ids);
+  return signListWithMik(
+    opts.mik,
+    buildDeviceList({ prev: opts.prev, account: opts.account ?? accountKeysOf(p), devices: [...kept, ...(opts.add ?? [])], removed, issuedAt: t }),
+  );
+}
+
+/** MIK revocation of a device (vetoes it while still pending; re-certifies what it endorsed). */
+export function mikRevokeDevice(opts: { mik: Mik; prev: SignedDeviceList; deviceId: string; issuedAt: number }) {
+  return mikRemoveDevices({ mik: opts.mik, prev: opts.prev, deviceIds: [opts.deviceId], issuedAt: opts.issuedAt });
+}
+
+/**
+ * MIK re-key of one device's Signal identity key (identity-key rotation): same DSK, level and
+ * name, new identity key under a fresh MIK certificate.
+ */
+export function mikRekeyDevice(opts: { mik: Mik; prev: SignedDeviceList; deviceId: string; identityKey: Uint8Array; issuedAt: number }) {
+  const p = opts.prev.list;
+  if (!bytesEqual(opts.mik.publicKey, p.mikPublic)) throw new Error("recovery code does not belong to this account");
+  if (!p.devices.some((d) => d.deviceId === opts.deviceId)) throw new Error(`device ${opts.deviceId} is not in the list`);
+  const devices = p.devices.map((d) => {
+    if (d.deviceId !== opts.deviceId) return d;
+    const next = { ...d, identityKey: opts.identityKey };
+    return { ...next, dskCert: { kind: "MIK" as const, sig: opts.mik.sign(dskCertMessage(certFields(p.accountId, next))) } };
+  });
+  return signListWithMik(opts.mik, buildDeviceList({ prev: opts.prev, account: accountKeysOf(p), devices, issuedAt: opts.issuedAt }));
+}
+
+/** A device's own signed removal (logout): DSK-signed list without this device. */
+export async function dskRemoveSelf(opts: { hardwareKeys: HardwareKeys; prev: SignedDeviceList; deviceId: string; issuedAt: number; alias?: string }) {
+  const p = opts.prev.list;
+  return signListWithDsk(
+    opts.hardwareKeys,
+    opts.deviceId,
+    buildDeviceList({
+      prev: opts.prev,
+      account: accountKeysOf(p),
+      devices: p.devices.filter((d) => d.deviceId !== opts.deviceId),
+      removed: [{ deviceId: opts.deviceId, reason: "REVOKE" }],
+      issuedAt: opts.issuedAt,
+    }),
+    opts.alias,
+  );
+}
+
+export function parseSignedDeviceList(wire: Uint8Array): SignedDeviceList {
+  return decodeSignedDeviceList(wire);
+}
+
+// ---------- verification + effective state ----------
+
+export type EffectiveDevice = DeviceEntry & {
+  /** State after time-based activation at the injected `now`. */
+  effectiveState: "ACTIVE" | "PENDING";
+};
+
+export type DeviceListState = {
+  ok: true;
+  list: DeviceList;
+  version: number;
+  devices: EffectiveDevice[];
+  active: EffectiveDevice[];
+  pending: EffectiveDevice[];
+  /** Every device removed anywhere in the chain (veto or revoke), latest reason wins. */
+  removed: RemovedEntry[];
+  /** Earliest future activation, or null — when the caller should re-derive. */
+  nextActivationAt: number | null;
+};
+
+export type DeviceListStateError = {
+  ok: false;
+  /** Index into the chain of the first bad version (-1 = pinned MIK mismatch / empty chain). */
+  at: number;
+  code: TransitionErrorCode | "EMPTY_CHAIN" | "PINNED_MIK_MISMATCH";
+  detail: string;
+};
+
+/** Effective device states of one (already verified) list at time `nowMs`. */
+export function effectiveDevices(list: DeviceList, nowMs: number): EffectiveDevice[] {
+  return list.devices.map((d) => ({ ...d, effectiveState: isActiveAt(d, nowMs) ? "ACTIVE" : "PENDING" }));
+}
+
+/**
+ * Verify a whole chain (v1 → latest) and derive what it means now. `now` is injected so
+ * pending → active is testable without waiting 48 h. A pinned MIK (e.g. from the contact's
+ * first-seen list or this phone's own identity) must match v1's MIK.
+ */
+export function deriveDeviceListState(
+  chain: readonly SignedDeviceList[],
+  opts: { now: () => number; pinnedMik?: Uint8Array | null },
+): DeviceListState | DeviceListStateError {
+  if (chain.length === 0) return { ok: false, at: -1, code: "EMPTY_CHAIN", detail: "no device list" };
+  if (opts.pinnedMik && !bytesEqual(opts.pinnedMik, chain[0]!.list.mikPublic)) {
+    return { ok: false, at: -1, code: "PINNED_MIK_MISMATCH", detail: "the account's MIK differs from the pinned one" };
+  }
+  const v = validateChain(chain);
+  if (!v.ok) return v;
+  const list = chain[chain.length - 1]!.list;
+  const nowMs = opts.now();
+  const devices = effectiveDevices(list, nowMs);
+  const removedById = new Map<string, RemovedEntry>();
+  for (const s of chain) for (const r of s.list.removed) removedById.set(r.deviceId, r);
+  for (const d of list.devices) removedById.delete(d.deviceId);
+  const future = devices
+    .filter((d) => d.effectiveState === "PENDING" && d.activatesAt !== null)
+    .map((d) => d.activatesAt as number);
+  return {
+    ok: true,
+    list,
+    version: list.version,
+    devices,
+    active: devices.filter((d) => d.effectiveState === "ACTIVE"),
+    pending: devices.filter((d) => d.effectiveState === "PENDING"),
+    removed: [...removedById.values()],
+    nextActivationAt: future.length ? Math.min(...future) : null,
+  };
+}

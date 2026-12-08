@@ -1,32 +1,29 @@
 import type { ApiClient } from "./api-client";
-import type {
-  AuthResult,
-  LoginRequest,
-  RegisterDevicePayload,
-  RegisterRequest,
-} from "./api-types";
+import type { AuthResult } from "./api-types";
 
-export type LoginNewDeviceRequest = {
-  username: string;
-  password: string;
-  device: RegisterDevicePayload;
+/** Phase 1 step 6 (SEC-08): single-use login challenge for one device. */
+export type LoginChallenge = {
+  challengeId: string;
+  nonceBase64: string;
+  issuedAtMs: number;
+  expiresAtMs: number;
+  origin: string;
 };
 
-export type RedeemDeviceLinkRequest = {
-  token: string;
-  device: RegisterDevicePayload;
+export type VerifyChallengeRequest = {
+  challengeId: string;
+  deviceId: string;
+  nonceBase64: string;
+  identitySignatureBase64: string;
+  dskSignatureBase64: string;
 };
 
+/**
+ * Session endpoints. Since Phase 1 step 7 there is no password: accounts are created with a
+ * MIK-signed device list (AccountsApi) and devices log in with the challenge-response login.
+ */
 export class AuthApi {
   constructor(private readonly client: ApiClient) {}
-
-  register(body: RegisterRequest): Promise<AuthResult> {
-    return this.client.post<AuthResult>("/auth/register", body);
-  }
-
-  login(body: LoginRequest): Promise<AuthResult> {
-    return this.client.post<AuthResult>("/auth/login", body);
-  }
 
   /**
    * SEC-04: revoke this device server-side (refresh-token family, device, live SignalR connections).
@@ -36,20 +33,17 @@ export class AuthApi {
     return this.client.post<void>("/auth/logout");
   }
 
+  /** Ask for a login challenge for one device. */
+  createChallenge(deviceId: string): Promise<LoginChallenge> {
+    return this.client.post<LoginChallenge>("/auth/challenge", { deviceId });
+  }
+
+  /** Tokens for a challenge signed with the identity key AND the hardware DSK. */
+  verifyChallenge(body: VerifyChallengeRequest): Promise<AuthResult> {
+    return this.client.post<AuthResult>("/auth/verify", body);
+  }
+
   refresh(refreshToken: string): Promise<AuthResult> {
     return this.client.post<AuthResult>("/auth/refresh", { refreshToken });
-  }
-
-  /** Preferred: redeem short-lived link token from an existing device. */
-  redeemDeviceLink(body: RedeemDeviceLinkRequest): Promise<AuthResult> {
-    return this.client.post<AuthResult>("/auth/device-link", body);
-  }
-
-  /**
-   * Password fallback to register a new device on an existing account.
-   * Prefer redeemDeviceLink; this path is rate-limited server-side.
-   */
-  loginNewDevice(body: LoginNewDeviceRequest): Promise<AuthResult> {
-    return this.client.post<AuthResult>("/auth/login-new-device", body);
   }
 }

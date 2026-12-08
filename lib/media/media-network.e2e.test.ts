@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { encryptChunk, generateMediaKey, generateNoncePrefix, plainChunkLength } from "@/lib/crypto/media-aead";
 import {
   MemoryAttachmentStore,
   MemoryConversationStore,
@@ -10,7 +9,7 @@ import {
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
-import { encodeMediaKey, encodeNoncePrefix, MEDIA_ALGORITHM, parseSignalPlaintext } from "@/lib/protocol/payload";
+import { parseSignalPlaintext } from "@/lib/protocol/payload";
 
 /**
  * E2E: Alice uploads → opaque relay store → Bob downloads & decrypts.

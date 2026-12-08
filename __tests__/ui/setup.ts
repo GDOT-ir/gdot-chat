@@ -20,8 +20,11 @@ jest.mock("@/components/video-message-bubble", () => {
 
 jest.mock("@/components/video-message", () => {
   const React = require("react");
+  const VideoMessage = React.forwardRef(function VideoMessage(_props: unknown, _ref: unknown) {
+    return null;
+  });
   return {
-    VideoMessage: React.forwardRef((_props: unknown, _ref: unknown) => null),
+    VideoMessage,
   };
 });
 
@@ -41,12 +44,21 @@ jest.mock("expo-video", () => {
 jest.mock("expo-camera", () => {
   const React = require("react");
   return {
-    CameraView: React.forwardRef((props: Record<string, unknown>, ref: React.Ref<unknown>) =>
-      React.createElement("CameraView", { ...props, ref }),
-    ),
+    CameraView: React.forwardRef(function CameraView(props: Record<string, unknown>, ref: React.Ref<unknown>) {
+      return React.createElement("CameraView", { ...props, ref });
+    }),
     useCameraPermissions: () => [{ granted: true }, jest.fn(async () => ({ granted: true }))],
     useMicrophonePermissions: () => [{ granted: true }, jest.fn(async () => ({ granted: true }))],
   };
+});
+
+jest.mock("expo-device", () => ({ modelName: "Test Phone 9", deviceName: "Test Phone", brand: "Test" }));
+
+jest.mock("react-native-qrcode-svg", () => {
+  const React = require("react");
+  const QRCode = (props: Record<string, unknown>) => React.createElement("QRCode", props);
+  QRCode.displayName = "QRCode";
+  return QRCode;
 });
 
 jest.mock("expo-audio", () => {
@@ -116,7 +128,6 @@ jest.mock("expo-haptics", () => ({
 }));
 
 jest.mock("expo-router", () => {
-  const React = require("react");
   const router = {
     push: jest.fn(),
     replace: jest.fn(),
@@ -128,7 +139,7 @@ jest.mock("expo-router", () => {
     useLocalSearchParams: jest.fn(() => ({})),
     usePathname: jest.fn(() => "/"),
     useSegments: jest.fn(() => []),
-    Link: ({ children }: { children: React.ReactNode }) => children,
+    Link: ({ children }: { children: import("react").ReactNode }) => children,
     Stack: { Screen: () => null },
     router,
   };
@@ -152,9 +163,9 @@ jest.mock("@shopify/flash-list", () => {
   const React = require("react");
   const { FlatList } = require("react-native");
   return {
-    FlashList: React.forwardRef((props: object, ref: unknown) =>
-      React.createElement(FlatList, { ...props, ref }),
-    ),
+    FlashList: React.forwardRef(function FlashList(props: object, ref: unknown) {
+      return React.createElement(FlatList, { ...props, ref });
+    }),
   };
 });
 
@@ -201,9 +212,8 @@ jest.mock("expo-symbols", () => ({
 
 
 jest.mock("@/lib/providers/app-lock-provider", () => {
-  const React = require("react");
   return {
-    AppLockProvider: ({ children }: { children: React.ReactNode }) => children,
+    AppLockProvider: ({ children }: { children: import("react").ReactNode }) => children,
     useAppLock: () => ({
       isUnlocked: true,
       dbReady: true,

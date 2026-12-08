@@ -7,7 +7,11 @@ import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import "react-native-reanimated";
 
+import { AppGate } from "@/components/app-gate";
+import { HardwareKeyWarning } from "@/components/identity/hardware-key-warning";
 import { buildNavigationTheme } from "@/constants/theme";
+import { KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
+import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { AppLockProvider } from "@/lib/providers/app-lock-provider";
 import { AuthProvider } from "@/lib/providers/auth-provider";
 import { SyncProvider } from "@/lib/providers/sync-provider";
@@ -57,8 +61,6 @@ function RootNavigation() {
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
         <Stack.Screen name="lock" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="verify-otp" options={{ headerShown: false }} />
         <Stack.Screen name="ChatRoom" options={{ title: "Chat" }} />
         <Stack.Screen name="add-contact" options={{ title: "Add contact" }} />
         <Stack.Screen name="edit-profile" options={{ title: "Edit profile" }} />
@@ -70,6 +72,8 @@ function RootNavigation() {
           options={{ title: "Safety number" }}
         />
         <Stack.Screen name="profile-themes" options={{ title: "Themes" }} />
+        <Stack.Screen name="devices" options={{ title: "Your devices" }} />
+        <Stack.Screen name="link-approve" options={{ title: "Link a new device" }} />
         <Stack.Screen
           name="modal"
           options={{
@@ -80,6 +84,8 @@ function RootNavigation() {
         />
       </Stack>
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
+      {/* Decision 2026-12-06 (3): hardware-key failures are hard errors the user must see. */}
+      <HardwareKeyWarning source={appHardwareKeys} />
     </ThemeProvider>
   );
 }
@@ -88,15 +94,18 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ThemeInitializer>
-        <AppServicesProvider>
-          <AuthProvider>
-            <AppLockProvider>
-              <SyncProvider>
-                <RootNavigation />
-              </SyncProvider>
-            </AppLockProvider>
-          </AuthProvider>
-        </AppServicesProvider>
+        {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
+        <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
+          <AppServicesProvider>
+            <AuthProvider>
+              <AppLockProvider>
+                <SyncProvider>
+                  <RootNavigation />
+                </SyncProvider>
+              </AppLockProvider>
+            </AuthProvider>
+          </AppServicesProvider>
+        </AppGate>
       </ThemeInitializer>
     </GestureHandlerRootView>
   );

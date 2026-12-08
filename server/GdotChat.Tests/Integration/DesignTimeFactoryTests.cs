@@ -19,8 +19,9 @@ public sealed class DesignTimeFactoryTests
             using var ctx = factory.CreateDbContext([]);
             Assert.NotNull(ctx);
             Assert.True(ctx.Database.IsNpgsql());
-            // Model includes device_link_tokens; reactions entity is absent (E2EE-only).
-            Assert.Contains(ctx.Model.GetEntityTypes(), e => e.ClrType.Name == "DeviceLinkToken");
+            // Model includes the device lists; link tokens are gone (step 11); reactions are absent (E2EE-only).
+            Assert.Contains(ctx.Model.GetEntityTypes(), e => e.ClrType.Name == "StoredDeviceList");
+            Assert.DoesNotContain(ctx.Model.GetEntityTypes(), e => e.ClrType.Name == "DeviceLinkToken");
             Assert.DoesNotContain(ctx.Model.GetEntityTypes(), e => e.ClrType.Name.Contains("Reaction"));
         }
         finally

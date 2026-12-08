@@ -100,6 +100,38 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("attachment_downloads", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.AuthChallenge", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("IssuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("NonceHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.ToTable("auth_challenges", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.ChatGroup", b =>
                 {
                     b.Property<Guid>("Id")
@@ -133,15 +165,25 @@ namespace GdotChat.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("ActivatesAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("AddedInVersion")
+                        .HasColumnType("bigint");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("DskPublic")
+                        .HasMaxLength(65)
+                        .HasColumnType("bytea");
+
+                    b.Property<short?>("HardwareLevel")
+                        .HasColumnType("smallint");
 
                     b.Property<byte[]>("IdentityKeyPublic")
                         .IsRequired()
                         .HasColumnType("bytea");
-
-                    b.Property<bool>("IsActive")
-                        .HasColumnType("boolean");
 
                     b.Property<DateTimeOffset>("LastSeenAt")
                         .HasColumnType("timestamp with time zone");
@@ -154,6 +196,11 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<int>("RegistrationId")
                         .HasColumnType("integer");
 
+                    b.Property<short>("State")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("smallint")
+                        .HasDefaultValue((short)2);
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
@@ -163,44 +210,6 @@ namespace GdotChat.Infrastructure.Migrations
                         .IsUnique();
 
                     b.ToTable("devices", (string)null);
-                });
-
-            modelBuilder.Entity("GdotChat.Domain.Entities.DeviceLinkToken", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset?>("ConsumedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<Guid>("CreatedByDeviceId")
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("ExpiresAt")
-                        .HasColumnType("timestamp with time zone");
-
-                    b.Property<string>("TokenHash")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("CreatedByDeviceId");
-
-                    b.HasIndex("TokenHash")
-                        .IsUnique();
-
-                    b.HasIndex("UserId", "ExpiresAt");
-
-                    b.ToTable("device_link_tokens", (string)null);
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.GroupMember", b =>
@@ -233,6 +242,142 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasIndex("UserId", "LeftAt", "GroupId");
 
                     b.ToTable("group_members", (string)null);
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.KtLeaf", b =>
+                {
+                    b.Property<long>("LeafIndex")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("IssuedAtMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("LeafHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("ListHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<long>("ListVersion")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("LeafIndex");
+
+                    b.HasIndex("UserId", "ListVersion")
+                        .IsUnique();
+
+                    b.ToTable("kt_leaves", (string)null);
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.KtTreeHead", b =>
+                {
+                    b.Property<long>("TreeSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("IssuedAtMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("RootHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("bytea");
+
+                    b.HasKey("TreeSize");
+
+                    b.ToTable("kt_tree_heads", (string)null);
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.LinkSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("ApprovalCiphertext")
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("ApprovedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("ApprovedUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BundleJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("CosignDraft")
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid?>("CosignFirstDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CosignUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("DskPublic")
+                        .IsRequired()
+                        .HasMaxLength(65)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("EphemeralPublic")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte>("HardwareLevel")
+                        .HasColumnType("smallint");
+
+                    b.Property<byte[]>("IdentityKey")
+                        .IsRequired()
+                        .HasMaxLength(33)
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("NewDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("RegistrationId")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("SecretHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CosignUserId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("NewDeviceId")
+                        .IsUnique();
+
+                    b.ToTable("link_sessions", (string)null);
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.MessageEnvelope", b =>
@@ -376,6 +521,53 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("signed_pre_keys", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.StoredDeviceList", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Body")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("IssuedAtMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("ListHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("PrevHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("SignedEnvelope")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<short>("SignerKind")
+                        .HasColumnType("smallint");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("Version")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("device_lists", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -385,10 +577,18 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("PasswordHash")
-                        .IsRequired()
-                        .HasMaxLength(255)
-                        .HasColumnType("character varying(255)");
+                    b.Property<long>("CurrentDeviceListVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L);
+
+                    b.Property<byte[]>("MasterIdentityKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("UserSigningKey")
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
 
                     b.Property<string>("Username")
                         .IsRequired()
@@ -396,6 +596,9 @@ namespace GdotChat.Infrastructure.Migrations
                         .HasColumnType("character varying(32)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("MasterIdentityKey")
+                        .IsUnique();
 
                     b.HasIndex("Username")
                         .IsUnique();
@@ -466,25 +669,6 @@ namespace GdotChat.Infrastructure.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-
-                    b.Navigation("User");
-                });
-
-            modelBuilder.Entity("GdotChat.Domain.Entities.DeviceLinkToken", b =>
-                {
-                    b.HasOne("GdotChat.Domain.Entities.Device", "CreatedByDevice")
-                        .WithMany()
-                        .HasForeignKey("CreatedByDeviceId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("GdotChat.Domain.Entities.User", "User")
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.Navigation("CreatedByDevice");
 
                     b.Navigation("User");
                 });
@@ -565,6 +749,15 @@ namespace GdotChat.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Device");
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.StoredDeviceList", b =>
+                {
+                    b.HasOne("GdotChat.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.ChatGroup", b =>

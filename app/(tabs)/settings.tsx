@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AppLockCard } from "@/components/identity/app-lock-card";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { SecuritySummaryCard } from "@/components/security-summary-card";
 import { SettingsSection } from "@/components/settings-section";
@@ -140,6 +141,7 @@ export default function SettingsScreen() {
         </View>
 
         <ThemesCard />
+        <AppLockCard />
         <SecuritySummaryCard />
         <StorageSummaryCard />
 

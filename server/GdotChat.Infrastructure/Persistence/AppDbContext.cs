@@ -15,9 +15,13 @@ public class AppDbContext : DbContext
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Attachment> Attachments => Set<Attachment>();
     public DbSet<AttachmentDownload> AttachmentDownloads => Set<AttachmentDownload>();
-    public DbSet<DeviceLinkToken> DeviceLinkTokens => Set<DeviceLinkToken>();
     public DbSet<ChatGroup> ChatGroups => Set<ChatGroup>();
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+    public DbSet<StoredDeviceList> DeviceLists => Set<StoredDeviceList>();
+    public DbSet<KtLeaf> KtLeaves => Set<KtLeaf>();
+    public DbSet<KtTreeHead> KtTreeHeads => Set<KtTreeHead>();
+    public DbSet<AuthChallenge> AuthChallenges => Set<AuthChallenge>();
+    public DbSet<LinkSession> LinkSessions => Set<LinkSession>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

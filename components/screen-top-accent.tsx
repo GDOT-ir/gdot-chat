@@ -2,7 +2,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 
-import { useThemeStore, useColors } from "@/stores/theme-store";
+import { useColors } from "@/stores/theme-store";
 
 const ACCENT_HEIGHT = 112;
 

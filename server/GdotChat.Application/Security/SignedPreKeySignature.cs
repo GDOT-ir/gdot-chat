@@ -43,17 +43,9 @@ public static class SignedPreKeySignature
         if (signedPreKeyPublic.Length is not (32 or 33))
             return false;
 
-        try
-        {
-            var identityMont = ToMontgomeryPublic(identityKeyPublic);
-            // Message is the SPK public key bytes as libsignal signs them
-            // (full DJB 33-byte form when that is what the client uploaded).
-            return Curve.verifySignature(identityMont, signedPreKeyPublic, signature);
-        }
-        catch
-        {
-            return false;
-        }
+        // Message is the SPK public key bytes as libsignal signs them
+        // (full DJB 33-byte form when that is what the client uploaded).
+        return XEdDsa.Verify(identityKeyPublic, signedPreKeyPublic, signature);
     }
 
     public static void EnsureValid(

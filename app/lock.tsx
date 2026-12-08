@@ -15,7 +15,7 @@ import {
   type AppAuthErrorCode,
   messageForAppAuthCode,
 } from "@/lib/auth/app-auth-error";
-import { APP_PIN_MIN_LENGTH } from "@/lib/crypto/pin-kek";
+import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import type { LockMode } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -31,20 +31,30 @@ function yieldToUi(): Promise<void> {
   });
 }
 
+/**
+ * Lock screen. Round 5: the app PIN always unlocks; the fingerprint is an optional shortcut
+ * ("pin_biometric"). A legacy fingerprint-only install ("biometric_only") unlocks with the
+ * fingerprint once more and must then set the now-required PIN before it can continue (same
+ * KEK, so nothing is lost).
+ */
 export default function LockScreen() {
   const router = useRouter();
   const { kekManager } = useAppServices();
-  const { unlock, isUnlocked, dbReady, lockEpoch } = useAppLock();
+  const { unlock, isUnlocked, dbReady, lockEpoch, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
   const [busy, setBusy] = useState(false);
   const [lockMode, setLockMode] = useState<LockMode | null>(null);
   const [pin, setPin] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  /** Legacy fingerprint-only install: unlocked by fingerprint, PIN still to be set. */
+  const [mustSetPin, setMustSetPin] = useState(false);
   const unlockInFlightRef = useRef(false);
 
   useEffect(() => {
-    if (isUnlocked && dbReady) {
+    if (isUnlocked && dbReady && !mustSetPin) {
       router.replace("/(tabs)/chats" as Href);
     }
-  }, [isUnlocked, dbReady, router]);
+  }, [isUnlocked, dbReady, mustSetPin, router]);
 
   const tryUnlock = useCallback(
     async (appPin?: string) => {
@@ -68,6 +78,26 @@ export default function LockScreen() {
     [unlock, router],
   );
 
+  /** Legacy install: fingerprint unwraps the KEK (cached), the app stays locked until a PIN is set. */
+  const legacyBiometricUnlock = useCallback(async () => {
+    if (unlockInFlightRef.current) return;
+    unlockInFlightRef.current = true;
+    setBusy(true);
+    beginSuppressBackgroundLock();
+    try {
+      await yieldToUi();
+      await kekManager.getPassphraseForDb();
+      setMustSetPin(true);
+    } catch (e) {
+      const code = (e as { code?: AppAuthErrorCode })?.code ?? "UNKNOWN";
+      if (code !== "USER_CANCEL") showUnlockAlert(code);
+    } finally {
+      endSuppressBackgroundLock();
+      unlockInFlightRef.current = false;
+      setBusy(false);
+    }
+  }, [kekManager, beginSuppressBackgroundLock, endSuppressBackgroundLock]);
+
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -75,6 +105,13 @@ export default function LockScreen() {
       if (cancelled) return;
       setLockMode(mode);
       if (handledAutoUnlockEpochs.has(lockEpoch)) return;
+      if (mode === "biometric_only") {
+        handledAutoUnlockEpochs.add(lockEpoch);
+        // Never enter without a PIN: a warm session goes straight to "set your PIN".
+        if (kekManager.hasCachedPassphrase()) setMustSetPin(true);
+        else void legacyBiometricUnlock();
+        return;
+      }
       // Warm session after login/register: passphrase still cached (lock clears it
       // synchronously). Do not key off db.isOpen() — close() is async and races.
       if (kekManager.hasCachedPassphrase()) {
@@ -89,7 +126,7 @@ export default function LockScreen() {
     return () => {
       cancelled = true;
     };
-  }, [kekManager, lockEpoch, tryUnlock]);
+  }, [kekManager, lockEpoch, tryUnlock, legacyBiometricUnlock]);
 
   const onPinUnlock = () => {
     if (pin.length < APP_PIN_MIN_LENGTH) {
@@ -102,6 +139,34 @@ export default function LockScreen() {
     void tryUnlock(pin);
   };
 
+  const onSetRequiredPin = async () => {
+    try {
+      validateAppPin(newPin);
+    } catch (e) {
+      Alert.alert("Invalid PIN", e instanceof Error ? e.message : "Check your app PIN");
+      return;
+    }
+    if (newPin !== confirmPin) {
+      Alert.alert("PIN mismatch", "App PIN and confirmation do not match");
+      return;
+    }
+    setBusy(true);
+    try {
+      await yieldToUi();
+      await kekManager.setRequiredPin(newPin);
+      setNewPin("");
+      setConfirmPin("");
+      setMustSetPin(false);
+      setLockMode(await kekManager.getLockMode());
+    } catch (e) {
+      setBusy(false);
+      Alert.alert("Could not save the PIN", e instanceof Error ? e.message : "Try again");
+      return;
+    }
+    setBusy(false);
+    void tryUnlock(); // KEK still cached: opens the DB without another prompt.
+  };
+
   if (lockMode === null) {
     return (
       <SafeAreaView style={styles.container}>
@@ -110,35 +175,64 @@ export default function LockScreen() {
     );
   }
 
-  if (lockMode === "pin") {
+  if (mustSetPin) {
     return (
       <SafeAreaView style={styles.container}>
-        <ThemedText type="title">Locked</ThemedText>
+        <ThemedText type="title">Set your app PIN</ThemedText>
         <ThemedText style={styles.sub}>
-          Enter your app PIN to open your encrypted database.
+          {`An app PIN is now required on every phone. Your fingerprint stays as a shortcut, but the PIN always works — choose one with at least ${APP_PIN_MIN_LENGTH} characters. Your chats are kept.`}
         </ThemedText>
         <TextInput
           style={styles.input}
-          placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
+          placeholder={`New app PIN (min ${APP_PIN_MIN_LENGTH})`}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
           editable={!busy}
-          value={pin}
-          onChangeText={setPin}
+          value={newPin}
+          onChangeText={setNewPin}
         />
-        <ScalePressable
-          style={styles.button}
-          disabled={busy}
-          onPress={onPinUnlock}
-        >
+        <TextInput
+          style={styles.input}
+          placeholder="Confirm app PIN"
+          secureTextEntry
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!busy}
+          value={confirmPin}
+          onChangeText={setConfirmPin}
+        />
+        <ScalePressable style={styles.button} disabled={busy} onPress={() => void onSetRequiredPin()}>
           {busy ? (
             <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
               <ActivityIndicator color="#fff" />
               <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
             </View>
           ) : (
-            <ThemedText style={styles.buttonText}>Unlock</ThemedText>
+            <ThemedText style={styles.buttonText}>Save PIN and continue</ThemedText>
+          )}
+        </ScalePressable>
+      </SafeAreaView>
+    );
+  }
+
+  if (lockMode === "biometric_only") {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ThemedText type="title">Locked</ThemedText>
+        <ThemedText style={styles.sub}>
+          Unlock with your fingerprint once more, then set the app PIN that is now required.
+        </ThemedText>
+        <ScalePressable
+          style={styles.button}
+          disabled={busy}
+          testID="biometric-unlock-button"
+          onPress={() => void legacyBiometricUnlock()}
+        >
+          {busy ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <ThemedText style={styles.buttonText}>Unlock with fingerprint</ThemedText>
           )}
         </ScalePressable>
       </SafeAreaView>
@@ -149,21 +243,44 @@ export default function LockScreen() {
     <SafeAreaView style={styles.container}>
       <ThemedText type="title">Locked</ThemedText>
       <ThemedText style={styles.sub}>
-        Use your fingerprint (or other Strong biometric) to open your encrypted
-        database. PIN unlock is only for devices without Strong biometrics.
+        {lockMode === "pin_biometric"
+          ? "Use your fingerprint, or enter your app PIN, to open your encrypted database."
+          : "Enter your app PIN to open your encrypted database."}
       </ThemedText>
+      <TextInput
+        style={styles.input}
+        placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!busy}
+        value={pin}
+        onChangeText={setPin}
+      />
       <ScalePressable
         style={styles.button}
         disabled={busy}
-        testID="biometric-unlock-button"
-        onPress={() => void tryUnlock()}
+        onPress={onPinUnlock}
       >
         {busy ? (
-          <ActivityIndicator color="#fff" />
+          <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
+            <ActivityIndicator color="#fff" />
+            <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
+          </View>
         ) : (
-          <ThemedText style={styles.buttonText}>Unlock with biometrics</ThemedText>
+          <ThemedText style={styles.buttonText}>Unlock</ThemedText>
         )}
       </ScalePressable>
+      {lockMode === "pin_biometric" ? (
+        <ScalePressable
+          style={styles.secondaryButton}
+          disabled={busy}
+          testID="biometric-unlock-button"
+          onPress={() => void tryUnlock()}
+        >
+          <ThemedText style={styles.secondaryText}>Unlock with fingerprint</ThemedText>
+        </ScalePressable>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -207,6 +324,8 @@ const styles = StyleSheet.create({
     minWidth: 160,
     alignItems: "center",
   },
+  secondaryButton: { paddingHorizontal: 24, paddingVertical: 10 },
+  secondaryText: { color: "#3B82F6", fontWeight: "600" },
   busyRow: {
     flexDirection: "row",
     alignItems: "center",

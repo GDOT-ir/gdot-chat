@@ -115,10 +115,10 @@ public sealed class RateLimitPartitionTests
     {
         using var host = Tight(("RateLimits:AuthLoginPermitLimit", "2"));
         using var anon = host.CreateClient();
-        // Different usernames, same client IP → same bucket (credential stuffing across accounts is limited).
+        // Different devices, same client IP → same bucket (guessing across accounts is limited).
         var codes = await RepeatAsync(3, () => anon.PostAsJsonAsync(
-            "/v1/auth/login",
-            new LoginRequest(TestData.UniqueUsername(), "wrong-password-123", Guid.NewGuid())));
+            "/v1/auth/verify",
+            new VerifyChallengeRequest(Guid.NewGuid(), Guid.NewGuid(), Convert.ToBase64String(new byte[32]), "", "")));
         Assert.All(codes.Take(2), c => Assert.Equal(HttpStatusCode.Unauthorized, c));
         Assert.Equal(HttpStatusCode.TooManyRequests, codes[2]);
     }
@@ -132,7 +132,7 @@ public sealed class RateLimitPartitionTests
         var alice = await anon.RegisterAsync();
         using var a = TestFlows.ClientFor(host, alice);
         await RepeatAsync(5, () => a.GetAsync("/v1/users/search?q=x"));
-        var more = await anon.PostAsJsonAsync("/v1/auth/register", TestData.CreateRegisterRequest());
-        Assert.Equal(HttpStatusCode.Created, more.StatusCode);
+        var more = await anon.RegisterAsync();
+        Assert.NotEqual(alice.UserId, more.UserId);
     }
 }

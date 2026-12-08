@@ -8,8 +8,7 @@ import {
   SIGNAL_PAYLOAD_VERSION,
   type MediaPayload,
 } from "./payload";
-import { encodeMediaKey, encodeNoncePrefix } from "./payload";
-import { MEDIA_ALGORITHM } from "./payload";
+import { encodeMediaKey, encodeNoncePrefix , MEDIA_ALGORITHM } from "./payload";
 
 describe("typed Signal plaintext protocol", () => {
   test("serializes and parses v1 text", () => {

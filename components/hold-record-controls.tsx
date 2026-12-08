@@ -19,7 +19,7 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 
-import { useThemeStore, useColors } from "@/stores/theme-store";
+import { useColors } from "@/stores/theme-store";
 
 const FAB = 44;
 const LOCK_SIZE = 40;
@@ -48,15 +48,6 @@ type HoldRecordControlsProps = {
   accentColor?: string;
   iconColor?: string;
 };
-
-function formatDuration(ms: number) {
-  const s = Math.max(0, Math.round(ms / 1000));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return m > 0
-    ? `${m}:${r.toString().padStart(2, "0")}`
-    : `0:${r.toString().padStart(2, "0")}`;
-}
 
 export { LOCK_DRAG_PX };
 
@@ -163,9 +154,6 @@ export const HoldRecordControls = forwardRef<
   const recDotStyle = useAnimatedStyle(() => ({
     opacity: recPulse.value,
   }));
-
-  const remainingMs =
-    maxDurationMs !== undefined ? Math.max(0, maxDurationMs - elapsedMs) : null;
 
   return (
     <View style={styles.root} pointerEvents="box-none">

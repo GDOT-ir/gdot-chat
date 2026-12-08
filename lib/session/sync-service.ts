@@ -37,9 +37,11 @@ import {
   serializeReactionPayload,
   serializeReceiptPayload,
   serializeTextPayload,
+  type KtGossipHead,
   type MediaPayload,
   type ReactionOp,
 } from "@/lib/protocol/payload";
+import type { KtGossip } from "@/lib/identity/kt-verifier";
 import { assertMessageTextWithinLimit } from "@/lib/protocol/message-limits";
 import { isOfflineToken, type AuthStore } from "@/lib/session/auth-store";
 import { appLockStore } from "@/lib/session/app-lock-store";
@@ -64,9 +66,19 @@ export type ReactionAppliedHandler = (conversationId: string) => void;
 
 export type FanOutDevice = { userId: string; deviceId: string };
 
+/** A per-device refusal: the device is gone server-side (404/410) or not verified (gate). */
+export function isSkippableDeviceError(e: unknown): boolean {
+  if (e instanceof Error && e.name === "UnverifiedDeviceError") return true;
+  const status = (e as { status?: unknown } | null)?.status;
+  return e instanceof Error && e.name === "ApiError" && (status === 404 || status === 410);
+}
+
+/**
+ * Step 9: devices that may receive ciphertext come only from the verified, MIK-pinned device list
+ * (PeerDirectory.sendableDevices) — the same source for contacts and for our own other devices.
+ */
 export type SyncServiceDeviceDirectory = {
-  listPeerDevices: (userId: string) => Promise<{ deviceId: string }[]>;
-  listOwnDevices: () => Promise<{ deviceId: string }[]>;
+  sendableDevices: (userId: string) => Promise<{ deviceId: string }[]>;
 };
 
 export type SyncServiceInboundDeps = {
@@ -103,11 +115,24 @@ export type SyncServiceInboundDeps = {
     plaintext: string,
     ctx: ControlPlaintextContext,
   ) => Promise<boolean>;
+  /** Step 8: own-device control (USK transfer after a linked device becomes active). */
+  ingestOwnDeviceControl?: (
+    plaintext: string,
+    ctx: ControlPlaintextContext,
+  ) => Promise<boolean>;
   groupSenderKeyService?: GroupSenderKeyService | null;
   /** Server-truth group membership sync (BUG-01). */
   groupSyncService?: GroupSyncService | null;
   groupStore?: IGroupStore | null;
   groupReceiptStore?: IGroupReceiptStore | null;
+  /**
+   * Key-transparency gossip (Phase 1 step 5; optional, not wired in the app yet):
+   * our last signed tree head rides in outgoing 1:1 and group text payloads, incoming heads are
+   * checked by the KtVerifier. Absent → payloads are byte-identical to before.
+   */
+  ktGossip?: KtGossip | null;
+  /** Step 11: throws (SendBlockedError) when this phone may not send — checked by every user send. */
+  sendGuard?: (() => void) | null;
 };
 
 export class SyncService {
@@ -144,6 +169,8 @@ export class SyncService {
   private groupSyncService: GroupSyncService | null;
   private readonly groupStore: IGroupStore | null;
   private readonly groupReceiptStore: IGroupReceiptStore | null;
+  private readonly ktGossip: KtGossip | null;
+  private readonly sendGuard: () => void;
 
   constructor(
     private readonly messagesApi: MessagesApi,
@@ -170,6 +197,8 @@ export class SyncService {
     this.groupSyncService = inboundDeps.groupSyncService ?? null;
     this.groupStore = inboundDeps.groupStore ?? null;
     this.groupReceiptStore = inboundDeps.groupReceiptStore ?? null;
+    this.ktGossip = inboundDeps.ktGossip ?? null;
+    this.sendGuard = inboundDeps.sendGuard ?? (() => undefined);
     this.clock = inboundDeps.clock ?? systemClock;
     this.receiptRetry = inboundDeps.pendingReceiptStore
       ? new ReceiptRetryService({
@@ -203,7 +232,7 @@ export class SyncService {
               if (!this.groupSenderKeyService) throw new Error("Group crypto not ready");
               const result = await this.groupSenderKeyService.encryptAndSendGroupText(
                 conversation.id,
-                plaintext,
+                this.groupTextPlaintext(plaintext),
               );
               const envelopeId = result.envelopeIds[0] ?? clientMessageId;
               await this.messageStore.updateServerEnvelopeId(localMessageId, envelopeId);
@@ -223,7 +252,7 @@ export class SyncService {
             }
             const result = await this.encryptAndPost(
               conversation,
-              serializeTextPayload(plaintext, clientMessageId),
+              this.textPlaintext(plaintext, clientMessageId),
             );
             await this.messageStore.updateServerEnvelopeId(localMessageId, result.envelopeId);
             await this.outboxStore.upsertPending({
@@ -277,8 +306,10 @@ export class SyncService {
           : this.groupSenderKeyService
             ? this.groupSenderKeyService.ingestControlPlaintext(plaintext, ctx)
             : Promise.resolve(false),
+      ingestOwnDeviceControl: inboundDeps.ingestOwnDeviceControl,
       groupStore: this.groupStore,
       groupReceiptStore: this.groupReceiptStore,
+      ktGossip: this.ktGossip,
       applyGroupControl: (args) =>
         this.groupSenderKeyService
           ? this.groupSenderKeyService.applyVerifiedGroupControl(args)
@@ -352,6 +383,27 @@ export class SyncService {
   }
 
   /** Server-truth sync of every group (start-up, group list load). */
+  /**
+   * Step 8 group parity: when this (linked) device becomes ACTIVE, share our sender key with
+   * every member device and ask theirs for their current keys (same as a fresh start).
+   */
+  async catchUpAllGroups(): Promise<number> {
+    const local = await this.identityStore.getLocalIdentity();
+    if (!local || !this.groupSenderKeyService) return 0;
+    this.groupSenderKeyService.setLocalIdentity(local.userId, local.deviceId);
+    if (this.groupSyncService) {
+      await this.groupSyncService.syncAll().catch(() => undefined);
+    }
+    let n = 0;
+    for (const g of (await this.groupStore?.listGroups()) ?? []) {
+      const active = (await this.groupStore?.listMembers(g.id, true)) ?? [];
+      if (!active.some((m) => m.userId === local.userId)) continue;
+      await this.groupSenderKeyService.catchUpForLinkedDevice(g.id).catch(() => undefined);
+      n++;
+    }
+    return n;
+  }
+
   async syncGroups(): Promise<void> {
     await this.groupSyncService?.syncAll();
   }
@@ -768,6 +820,28 @@ export class SyncService {
    * else re-upload cached encrypted blob (new attachment id) then descriptor;
    * else descriptor-only fallback when blob over cap / evicted.
    */
+  /** 1:1 text wire plaintext, with our KT head when gossip is on. */
+  private textPlaintext(text: string, clientMessageId?: string): string {
+    return serializeTextPayload(text, clientMessageId, this.ktGossipHead());
+  }
+
+  /**
+   * Group text wire plaintext. Unchanged raw text unless KT gossip has a head to share; then a
+   * v1 text payload (no clientMessageId, so group receipts / dedupe behave exactly as before).
+   */
+  private groupTextPlaintext(text: string): string {
+    const kt = this.ktGossipHead();
+    return kt ? serializeTextPayload(text, undefined, kt) : text;
+  }
+
+  private ktGossipHead(): KtGossipHead | undefined {
+    try {
+      return this.ktGossip?.outgoing();
+    } catch {
+      return undefined;
+    }
+  }
+
   private async buildResendPlaintext(
     conversation: Conversation,
     entry: OutboxEntry,
@@ -915,6 +989,7 @@ export class SyncService {
   }
 
   async sendOutgoing(conversationId: string, text: string): Promise<void> {
+    this.sendGuard();
     const run = this.sendChain.then(() =>
       this.sendOutgoingInner(conversationId, text),
     );
@@ -952,7 +1027,7 @@ export class SyncService {
     try {
       const result = await this.encryptAndPost(
         conversation,
-        serializeTextPayload(text, clientId),
+        this.textPlaintext(text, clientId),
       );
       await this.messageStore.updateServerEnvelopeId(id, result.envelopeId);
       await this.messageStore.updateStatus(id, "sent");
@@ -1017,6 +1092,7 @@ export class SyncService {
 
 
   async sendGroupOutgoing(groupId: string, text: string): Promise<void> {
+    this.sendGuard();
     const run = this.sendChain.then(() => this.sendGroupOutgoingInner(groupId, text));
     this.sendChain = run.then(
       () => undefined,
@@ -1061,7 +1137,7 @@ export class SyncService {
     try {
       const result = await this.groupSenderKeyService.encryptAndSendGroupText(
         groupId,
-        text,
+        this.groupTextPlaintext(text),
       );
       const envelopeId = result.envelopeIds[0] ?? clientId;
       await this.messageStore.updateServerEnvelopeId(id, envelopeId);
@@ -1130,6 +1206,7 @@ export class SyncService {
       groupId?: string;
     },
   ): Promise<void> {
+    this.sendGuard();
     if (!this.mediaTransfer) throw new Error("Media transfer is not initialized");
     const run = this.sendChain.then(() =>
       this.mediaTransfer!.sendOutgoingMedia({
@@ -1165,26 +1242,50 @@ export class SyncService {
       return await this.signalr.runWithTransportPaused(async () => {
         const targets = await this.resolveFanOutTargets(conversation);
         let primaryEnvelopeId = "";
+        let peerDelivered = 0;
+        let peerSkipped: unknown = null;
         for (const target of targets) {
-          const payload = await this.signalService.encryptOutgoing(
-            target.userId,
-            target.deviceId,
-            plaintext,
-          );
-          const result = await this.messagesApi.send({
-            recipientUserId: payload.recipientUserId,
-            recipientDeviceId: payload.recipientDeviceId,
-            messageType: payload.messageType,
-            ciphertextBase64: payload.ciphertextBase64,
-          });
+          const isPeer = target.userId === conversation.peerUserId;
+          // Peer devices come first; no own-device copies of a message no peer device got.
+          if (!isPeer && peerDelivered === 0) break;
+          let result: { envelopeId: string };
+          try {
+            const payload = await this.signalService.encryptOutgoing(
+              target.userId,
+              target.deviceId,
+              plaintext,
+            );
+            result = await this.messagesApi.send({
+              recipientUserId: payload.recipientUserId,
+              recipientDeviceId: payload.recipientDeviceId,
+              messageType: payload.messageType,
+              ciphertextBase64: payload.ciphertextBase64,
+            });
+          } catch (e) {
+            // Step 9: a device still in the signed list but gone on the server (logged out), or
+            // one the gate refuses (bundle key ≠ list key) is skipped — never the whole send.
+            if (isSkippableDeviceError(e)) {
+              if (isPeer) peerSkipped = e;
+              continue;
+            }
+            // Own-device sync copies are best effort (the peer already has the message).
+            if (!isPeer && peerDelivered > 0) continue;
+            throw e;
+          }
+          if (isPeer) peerDelivered++;
           if (
-            target.userId === conversation.peerUserId &&
+            isPeer &&
             target.deviceId === conversation.peerDeviceId
           ) {
             primaryEnvelopeId = result.envelopeId;
           } else if (!primaryEnvelopeId) {
             primaryEnvelopeId = result.envelopeId;
           }
+        }
+        if (peerDelivered === 0) {
+          throw peerSkipped instanceof Error
+            ? peerSkipped
+            : new Error("None of this contact's devices can receive messages right now.");
         }
         return { envelopeId: primaryEnvelopeId };
       });
@@ -1193,43 +1294,47 @@ export class SyncService {
     }
   }
 
-  /** Peer devices + own other devices (sent-message sync). Dedupes by deviceId. */
+  /**
+   * Peer devices + own other devices (sent-message sync). Dedupes by deviceId.
+   * With a verified directory only its devices are used (never the conversation's stored device
+   * on its own); without one (legacy unit tests) the conversation device is the only target.
+   */
   private async resolveFanOutTargets(
     conversation: Conversation,
   ): Promise<FanOutDevice[]> {
     const byDevice = new Map<string, FanOutDevice>();
-    byDevice.set(conversation.peerDeviceId, {
-      userId: conversation.peerUserId,
-      deviceId: conversation.peerDeviceId,
-    });
-
     if (!this.deviceDirectory) {
+      byDevice.set(conversation.peerDeviceId, {
+        userId: conversation.peerUserId,
+        deviceId: conversation.peerDeviceId,
+      });
       return [...byDevice.values()];
     }
 
-    try {
-      const peerDevices = await this.deviceDirectory.listPeerDevices(
-        conversation.peerUserId,
+    const peerDevices = await this.deviceDirectory.sendableDevices(
+      conversation.peerUserId,
+    );
+    // Keep the conversation's device first (its envelope id is the primary one) when verified.
+    const ordered = [
+      ...peerDevices.filter((d) => d.deviceId === conversation.peerDeviceId),
+      ...peerDevices.filter((d) => d.deviceId !== conversation.peerDeviceId),
+    ];
+    for (const d of ordered) {
+      byDevice.set(d.deviceId, {
+        userId: conversation.peerUserId,
+        deviceId: d.deviceId,
+      });
+    }
+    if (byDevice.size === 0) {
+      throw new Error(
+        "This contact has no verified device that can receive messages right now.",
       );
-      for (const d of peerDevices) {
-        byDevice.set(d.deviceId, {
-          userId: conversation.peerUserId,
-          deviceId: d.deviceId,
-        });
-      }
-    } catch (e) {
-      if (__DEV__) {
-        console.warn(
-          "[SyncService] listPeerDevices failed; using conversation device",
-          e instanceof Error ? e.message : e,
-        );
-      }
     }
 
     const local = await this.identityStore.getLocalIdentity();
     if (local) {
       try {
-        const own = await this.deviceDirectory.listOwnDevices();
+        const own = await this.deviceDirectory.sendableDevices(local.userId);
         for (const d of own) {
           if (d.deviceId === local.deviceId) continue;
           byDevice.set(d.deviceId, {
@@ -1240,7 +1345,7 @@ export class SyncService {
       } catch (e) {
         if (__DEV__) {
           console.warn(
-            "[SyncService] listOwnDevices failed",
+            "[SyncService] own verified devices unavailable",
             e instanceof Error ? e.message : e,
           );
         }
@@ -1258,6 +1363,7 @@ export class SyncService {
     /** When set, reaction is fan-out via Sender Keys. */
     groupId?: string;
   }): Promise<void> {
+    this.sendGuard();
     const plaintext = serializeReactionPayload({
       op: input.op,
       targetServerEnvelopeId: input.targetServerEnvelopeId,

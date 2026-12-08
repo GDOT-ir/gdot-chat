@@ -16,25 +16,6 @@ public class AuthController : ControllerBase
     public AuthController(IAuthService authService) => _authService = authService;
 
     [AllowAnonymous]
-    [EnableRateLimiting("auth-register")]
-    [HttpPost("register")]
-    public async Task<ActionResult<AuthResultDto>> RegisterAsync(
-        [FromBody] RegisterRequest request,
-        CancellationToken ct)
-    {
-        var result = await _authService.RegisterAsync(request, ct);
-        return Created(string.Empty, result);
-    }
-
-    [AllowAnonymous]
-    [EnableRateLimiting("auth-login")]
-    [HttpPost("login")]
-    public async Task<ActionResult<AuthResultDto>> LoginAsync(
-        [FromBody] LoginRequest request,
-        CancellationToken ct) =>
-        Ok(await _authService.LoginAsync(request, ct));
-
-    [AllowAnonymous]
     [EnableRateLimiting("auth-refresh")]
     [HttpPost("refresh")]
     public async Task<ActionResult<AuthResultDto>> RefreshAsync(
@@ -42,25 +23,23 @@ public class AuthController : ControllerBase
         CancellationToken ct) =>
         Ok(await _authService.RefreshAsync(request.RefreshToken, ct));
 
-    /// <summary>
-    /// Password-based fallback to add a new device. Prefer link-token approval from an existing device.
-    /// Rate limited (auth-login + in-memory per-username limiter).
-    /// </summary>
+    /// <summary>Phase 1 step 6 (SEC-08): a single-use challenge for one device.</summary>
     [AllowAnonymous]
     [EnableRateLimiting("auth-login")]
-    [HttpPost("login-new-device")]
-    public async Task<ActionResult<AuthResultDto>> LoginNewDeviceAsync(
-        [FromBody] LoginNewDeviceRequest request,
+    [HttpPost("challenge")]
+    public async Task<ActionResult<LoginChallengeDto>> CreateChallengeAsync(
+        [FromBody] CreateChallengeRequest request,
         CancellationToken ct) =>
-        Ok(await _authService.LoginNewDeviceAsync(request, ct));
+        Ok(await _authService.CreateChallengeAsync(request.DeviceId, ct));
 
+    /// <summary>Phase 1 step 6: tokens for a challenge signed with the identity key (XEdDSA) AND the DSK (P-256).</summary>
     [AllowAnonymous]
     [EnableRateLimiting("auth-login")]
-    [HttpPost("device-link")]
-    public async Task<ActionResult<AuthResultDto>> RedeemDeviceLinkAsync(
-        [FromBody] RedeemDeviceLinkRequest request,
+    [HttpPost("verify")]
+    public async Task<ActionResult<AuthResultDto>> VerifyChallengeAsync(
+        [FromBody] VerifyChallengeRequest request,
         CancellationToken ct) =>
-        Ok(await _authService.RedeemDeviceLinkAsync(request, ct));
+        Ok(await _authService.VerifyChallengeAsync(request, ct));
 
     /// <summary>
     /// Destructive logout of the calling device (SEC-04): revokes its refresh-token family,

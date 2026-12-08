@@ -41,8 +41,13 @@ function opts(environment: StartApiOptions["environment"], env: Record<string, s
     environment,
     connectionString: inject("pgConnectionString"),
     bindHost,
-    // The shared Testing API already migrated the DB.
-    env: { Database__MigrateOnStartup: "false", ...env },
+    // The shared Testing API already migrated the DB. Accounts are MIK accounts since Phase 1
+    // step 7, so every instance runs with the identity flag and its own KT key.
+    env: {
+      Database__MigrateOnStartup: "false",
+      Kt__SigningKey: randomBytes(32).toString("base64"),
+      ...env,
+    },
   };
 }
 
@@ -137,6 +142,20 @@ describe("SEC-02 startup rules and per-environment surface (server e2e)", () => 
 
     const stack = await createClientStack("staging", { baseUrl: api.apiUrl });
     expect((await stack.devicesApi.listMyDevices()).map((d) => d.deviceId)).toContain(stack.deviceId);
+  });
+
+  it("step 11: a server that needs a newer app answers 426 and the app's own client raises the update screen", async () => {
+    const { getAppGateState, resetAppGateForTests } = await import("@/lib/app-gate/app-gate");
+    const { AccountsApi } = await import("@/lib/api/accounts-api");
+    resetAppGateForTests();
+    const min = `${50 + Math.floor(Math.random() * 40)}.0.0`;
+    const api = await start(opts("Staging", { Jwt__SigningKey: realKey(), Client__MinVersion: min }));
+    const accounts = new AccountsApi(new ApiClient(new MemoryAuthStore(), api.apiUrl));
+    const err = await accounts.usernameAvailable(`u${Date.now()}`).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(426);
+    expect(getAppGateState()).toEqual({ kind: "UPGRADE_REQUIRED", minVersion: min });
+    resetAppGateForTests();
   });
 
   it("a token signed by one instance's key is rejected by an instance with another key", async () => {

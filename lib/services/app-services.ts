@@ -1,7 +1,24 @@
 import { ApiClient } from "@/lib/api/api-client";
+import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
-import { ENABLE_SIGNALR } from "@/lib/config";
+import { ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN } from "@/lib/config";
+import { KtApi } from "@/lib/api/kt-api";
+import { base64ToBytes } from "@/lib/crypto/encoding";
+import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
+import { ContactTrustService } from "@/lib/identity/contact-trust-service";
+import { IdentityAlertStore, SqlIdentityAlertPersistence } from "@/lib/identity/identity-alerts";
+import { KtVerifier } from "@/lib/identity/kt-verifier";
+import { SqlKtStateStore } from "@/lib/identity/kt-state-store";
+import { PeerDirectory } from "@/lib/identity/peer-directory";
+import { softwareFallbackGuard } from "@/lib/identity/send-block";
 import { AuthApi } from "@/lib/api/auth-api";
+import { AccountsApi } from "@/lib/api/accounts-api";
+import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
+import { DeviceLinkService } from "@/lib/identity/device-link-service";
+import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import { createChallengeReauthenticator } from "@/lib/auth/registration";
+import { DeviceListStore } from "@/lib/identity/device-list-store";
+import { OwnIdentityStore } from "@/lib/identity/own-identity-store";
 import { DevicesApi } from "@/lib/api/devices-api";
 import { MessagesApi } from "@/lib/api/messages-api";
 import { SessionResetApi } from "@/lib/api/session-reset-api";
@@ -17,6 +34,7 @@ import { SignalService } from "@/lib/crypto/signal-service";
 import { AttachmentStore } from "@/lib/db/attachment-store";
 import { ConversationStore } from "@/lib/db/conversation-store";
 import { CryptoKeyStore } from "@/lib/db/crypto-key-store";
+// eslint-disable-next-line import/no-unresolved -- platform file (database.native.ts / database.web.ts), resolved by Metro
 import { sqlCipherDatabase } from "@/lib/db/database";
 import { DraftStore } from "@/lib/db/draft-store";
 import { IdentityStore } from "@/lib/db/identity-store";
@@ -41,6 +59,14 @@ import { appLockStore } from "@/lib/session/app-lock-store";
 import { SyncService } from "@/lib/session/sync-service";
 import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
+import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
+import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
+import {
+  HardwareWrappedSenderKeyStore,
+  HardwareWrappedSessionStore,
+  RecordCipher,
+  migrateRecordsToSealed,
+} from "@/lib/identity/record-protection";
 
 const signalr = new SignalRClient(authStore);
 const apiClient = new ApiClient(authStore);
@@ -51,8 +77,52 @@ authStore.onTokensUpdated(() => {
   }
 });
 const identityStore = new IdentityStore(sqlCipherDatabase);
-const cryptoKeyStore = new CryptoKeyStore(sqlCipherDatabase);
-const sessionStore = new SessionStore(sqlCipherDatabase);
+// Phase 1 step 2: the Signal identity private key is stored hardware-wrapped (SE / StrongBox /
+// TEE; software only on devices without hardware) inside SQLCipher; the plaintext copy is dropped from memory on lock.
+const cryptoKeyStore = new HardwareWrappedCryptoKeyStore(
+  new CryptoKeyStore(sqlCipherDatabase),
+  new IdentityKeyProtector(appHardwareKeys),
+);
+appLockStore.onLock(() => cryptoKeyStore.forgetCachedIdentityKey());
+// Phase 1 step 7: this phone's identity hierarchy (MIK/USK public keys, wrapped USK, DSK) and
+// the verified signed device lists (migration 015).
+const ownIdentityStore = new OwnIdentityStore(sqlCipherDatabase);
+const deviceListStore = new DeviceListStore(sqlCipherDatabase);
+const accountsApi = new AccountsApi(apiClient);
+const linkSessionsApi = new LinkSessionsApi(apiClient);
+// No password anywhere: when the refresh token is rejected, re-login with the device keys.
+apiClient.setReauthenticator(
+  createChallengeReauthenticator({
+    db: sqlCipherDatabase,
+    identityStore,
+    cryptoKeyStore,
+    ownIdentityStore,
+    hardwareKeys: appHardwareKeys,
+    loginOrigin: LOGIN_ORIGIN,
+    isUnlocked: () => appLockStore.isUnlocked,
+  }),
+);
+// Decision 2026-12-06 (2): Signal session records and sender-key secrets are sealed with a key
+// derived from the hardware-unwrapped identity key, so a copied DB cannot decrypt old chats/groups.
+const recordCipher = new RecordCipher(() => cryptoKeyStore.getIdentityPrivateKey());
+const sessionStore = new HardwareWrappedSessionStore(new SessionStore(sqlCipherDatabase), recordCipher);
+let legacyRecordsSealed = false;
+let softwareFallbackAudited = false;
+appLockStore.onUnlock(() => {
+  // Round 3 decision (3): no grandfathering — keys in software storage on a phone with secure
+  // hardware raise the "set this phone up again" warning (HardwareKeyWarning). Once per process.
+  if (!softwareFallbackAudited) {
+    softwareFallbackAudited = true;
+    void appHardwareKeys.auditSoftwareFallback().catch(() => undefined);
+  }
+  if (legacyRecordsSealed) return;
+  void migrateRecordsToSealed(sqlCipherDatabase, recordCipher)
+    .then(() => {
+      legacyRecordsSealed = true;
+    })
+    // Not signed in yet / key unavailable: legacy rows stay readable and seal on their next save.
+    .catch(() => undefined);
+});
 const crypto = new LibSignalAdapter(
   identityStore,
   cryptoKeyStore,
@@ -65,7 +135,7 @@ const usersApi = new UsersApi(apiClient);
 const groupsApi = new GroupsApi(apiClient);
 const groupStore = new GroupStore(sqlCipherDatabase);
 const groupReceiptStore = new GroupReceiptStore(sqlCipherDatabase);
-const senderKeyStore = new SenderKeyStore(sqlCipherDatabase);
+const senderKeyStore = new HardwareWrappedSenderKeyStore(new SenderKeyStore(sqlCipherDatabase), recordCipher);
 const envelopeQuarantineStore = new EnvelopeQuarantineStore(sqlCipherDatabase);
 const envelopeAttemptStore = new EnvelopeAttemptStore(sqlCipherDatabase);
 const messageStore = new MessageStore(sqlCipherDatabase);
@@ -100,18 +170,66 @@ const signalService = new SignalService(
   preKeyManager,
   sessionStore,
 );
+// Step 9: identity alerts + KT head are persisted; every device that receives ciphertext comes
+// from a verified, MIK-pinned (and, with KT on, logged) device list.
+const identityAlerts = new IdentityAlertStore(Date.now, new SqlIdentityAlertPersistence(sqlCipherDatabase));
+appLockStore.onUnlock(() => void identityAlerts.hydrate());
+const ktVerifier = new KtVerifier({
+  source: new KtApi(apiClient),
+  publicKey: KT_PUBLIC_KEY_BASE64 ? base64ToBytes(KT_PUBLIC_KEY_BASE64) : null,
+  state: new SqlKtStateStore(sqlCipherDatabase),
+  alerts: identityAlerts,
+});
+const contactTrustStore = new ContactTrustStore(sqlCipherDatabase);
+const contactTrustRef: { current: ContactTrustService | null } = { current: null };
+const groupKeysRef: { current: GroupSenderKeyService | null } = { current: null };
+const peerDirectory = new PeerDirectory({
+  accountsApi,
+  deviceListStore,
+  trustStore: contactTrustStore,
+  ownIdentityStore,
+  alerts: identityAlerts,
+  kt: ktVerifier,
+  afterRefresh: async (userId) => {
+    await contactTrustRef.current?.migrateLegacy(userId);
+  },
+  // Round-6 decision 2: a removed / re-keyed device of a member → rotate our group sender keys.
+  onDevicesShrunk: async (userId) => {
+    await groupKeysRef.current?.rotateForAccountChange(userId);
+  },
+});
+signalService.setDeviceGate(peerDirectory);
+const sendSignal = async (args: { recipientUserId: string; recipientDeviceId: string; plaintext: string }) => {
+  const payload = await signalService.encryptOutgoing(args.recipientUserId, args.recipientDeviceId, args.plaintext);
+  await messagesApi.send({
+    recipientUserId: payload.recipientUserId,
+    recipientDeviceId: payload.recipientDeviceId,
+    messageType: payload.messageType,
+    ciphertextBase64: payload.ciphertextBase64,
+  });
+};
+const contactTrust = new ContactTrustService({
+  directory: peerDirectory,
+  trustStore: contactTrustStore,
+  ownIdentityStore,
+  hardwareKeys: appHardwareKeys,
+  alerts: identityAlerts,
+  identityStore,
+  distribute: sendSignal,
+  // Strict-mode acknowledgement / accepted identity: the released devices get our group keys.
+  onDevicesReleased: (userId, deviceIds) => groupSenderKeyService.shareOwnKeysWithReleasedDevices(userId, deviceIds),
+});
+contactTrustRef.current = contactTrust;
 const mediaTransferRef: { current: MediaTransferService | null } = { current: null };
 
-const groupSenderKeyService = new GroupSenderKeyService({
+const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   store: senderKeyStore,
   groupStore,
   groupsApi,
   localUserId: "",
   localDeviceId: "",
-  listMemberDevices: async (userId) => {
-    const devices = await usersApi.listDevices(userId);
-    return devices.map((d) => ({ deviceId: d.deviceId }));
-  },
+  listMemberDevices: async (userId) =>
+    (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
   distribute: async ({ recipientUserId, recipientDeviceId, plaintext }) => {
     const payload = await signalService.encryptOutgoing(
       recipientUserId,
@@ -134,7 +252,16 @@ const groupSenderKeyService = new GroupSenderKeyService({
     }
   },
 });
+groupKeysRef.current = groupSenderKeyService;
 
+// Step 8: USK request / share between this account's own devices (Signal-encrypted).
+const ownDeviceControl = new OwnDeviceControl({
+  ownIdentityStore,
+  hardwareKeys: appHardwareKeys,
+  accountsApi,
+  distribute: sendSignal,
+  onUskShared: (deviceId) => contactTrust.shareAllWith(deviceId),
+});
 const groupSyncService = new GroupSyncService({
   groupsApi,
   groupStore,
@@ -167,8 +294,7 @@ const syncService = new SyncService(
     pendingOutgoingSendStore,
     mediaBlobCache,
     deviceDirectory: {
-      listPeerDevices: async (userId) => usersApi.listDevices(userId),
-      listOwnDevices: async () => devicesApi.listMyDevices(),
+      sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
     },
     attachmentExists: async (attachmentId) => {
       try {
@@ -196,8 +322,28 @@ const syncService = new SyncService(
     groupSyncService,
     groupStore,
     groupReceiptStore,
+    // Step 11: a real software fallback (keys in software on a phone with secure hardware) blocks sending.
+    sendGuard: softwareFallbackGuard(appHardwareKeys),
+    ingestOwnDeviceControl: async (plaintext, ctx) =>
+      (await ownDeviceControl.handle(plaintext, ctx)) || (await contactTrust.handleControl(plaintext, ctx)),
   },
 );
+const deviceLinkService = new DeviceLinkService({
+  accountsApi,
+  linkApi: linkSessionsApi,
+  ownIdentityStore,
+  deviceListStore,
+  hardwareKeys: appHardwareKeys,
+  catchUpGroups: () => syncService.catchUpAllGroups(),
+  requestUsk: () => ownDeviceControl.requestUskIfMissing(),
+  requestContactSync: () => contactTrust.requestSync(),
+  groupsCaughtUp: groupCatchUpMarker(),
+});
+signalr.setIdentityEventHandler((ev) => {
+  // A contact's (or our own) device list changed: the next send / receive fetches the delta.
+  if (ev.kind === "DeviceListChanged" || ev.kind === "PendingDeviceAdded") peerDirectory.invalidate(ev.userId);
+  return deviceLinkService.handleEvent(ev);
+});
 syncService.setGroupSenderKeyService(groupSenderKeyService);
 const mediaTransfer = new MediaTransferService(
   attachmentsApi,
@@ -227,9 +373,21 @@ export const appServices = {
   pendingRevokes: new SecureStorePendingRevokeStore(),
   appLockStore,
   kekManager,
+  hardwareKeys: appHardwareKeys,
   db: sqlCipherDatabase,
   apiClient,
   authApi: new AuthApi(apiClient),
+  accountsApi,
+  linkSessionsApi,
+  ownDeviceControl,
+  deviceLinkService,
+  identityAlerts,
+  ktVerifier,
+  contactTrustStore,
+  peerDirectory,
+  contactTrust,
+  ownIdentityStore,
+  deviceListStore,
   devicesApi,
   messagesApi,
   usersApi,

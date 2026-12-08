@@ -12,7 +12,7 @@ import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
-import { base64ToBytes, bytesToBase64 } from "./encoding";
+import { base64ToBytes } from "./encoding";
 import {
   arrayBufferToBytes,
   arrayBufferToUtf8,

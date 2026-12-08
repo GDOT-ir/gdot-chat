@@ -18,11 +18,29 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
 
     private string? _connectionString;
 
+    /// <summary>Test-only KT seed (32 bytes, not a secret: it exists only in this test suite).</summary>
+    public const string TestKtSeedBase64 = "Z2RvdC10ZXN0LWt0LXNlZWQtMzItYnl0ZXMtLS0tLS0=";
+
     /// <summary>Connection string of the shared test database (for hosts built with other environments).</summary>
     public string ConnectionString =>
         _connectionString
         ?? Environment.GetEnvironmentVariable("GDOT_INTEGRATION_PG")
         ?? "Host=127.0.0.1;Port=5432;Database=gdotchat_test;Username=gdot;Password=gdot_test";
+
+    /// <summary>
+    /// Kept for the identity suites written before the step-11 cutover: MIK accounts, signed device
+    /// lists, KT and challenge login are always on now, so this is the factory itself.
+    /// </summary>
+    public WebApplicationFactory<Program> IdentityHost => this;
+
+    /// <summary>Every test client is a current app (the step-11 version gate answers 426 otherwise).</summary>
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add(GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName, CurrentClientVersion);
+    }
+
+    public const string CurrentClientVersion = "0.2.0";
 
     public async Task InitializeAsync()
     {
@@ -47,6 +65,8 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("Jwt:SigningKey", "testing-signing-key-min-32-characters-long!!");
+        // A fixed throwaway KT key so every host built from this factory signs heads with the same key.
+        builder.UseSetting("Kt:SigningKey", TestKtSeedBase64);
 
         var cs = _connectionString
             ?? Environment.GetEnvironmentVariable("GDOT_INTEGRATION_PG")
@@ -93,6 +113,9 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
         builder.UseSetting("RateLimits:GroupsCreatePermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:GroupsMutatePermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:GroupsSendPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:LinkCreatePermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:LinkPollPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:UsernameCheckPermitLimit", int.MaxValue.ToString());
         builder.UseSetting("Attachments:CreatePermitLimit", int.MaxValue.ToString());
         builder.UseSetting("Attachments:ChunkPermitLimit", int.MaxValue.ToString());
     }

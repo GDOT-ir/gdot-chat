@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   generateMediaKey,
   generateNoncePrefix,
-} from "@/lib/crypto/media-aead";
+ encryptChunk, plainChunkLength } from "@/lib/crypto/media-aead";
 import {
   decryptFixedSlotCipherToPlaintext,
   decryptPackedCipherToPlaintext,
@@ -14,7 +14,6 @@ import {
   cipherChunkOffset,
 } from "@/lib/media/media-at-rest";
 import { packCipherChunks } from "@/lib/media/media-pack";
-import { encryptChunk, plainChunkLength } from "@/lib/crypto/media-aead";
 
 describe("media at-rest helpers", () => {
   it("packed cipher roundtrip is byte-exact", () => {

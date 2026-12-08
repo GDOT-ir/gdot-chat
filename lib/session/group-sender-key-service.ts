@@ -95,6 +95,14 @@ export type SecurityEventLogFn = (event: {
   reason: string;
 }) => void;
 
+/** Gate refusals (PeerDirectory) are per-device: skip that device, keep going. */
+function isUnverifiedDevice(e: unknown): boolean {
+  if (e instanceof Error && e.name === "UnverifiedDeviceError") return true;
+  // Still in the signed list but gone server-side (e.g. logged out): skip it as well.
+  const status = (e as { status?: unknown } | null)?.status;
+  return e instanceof Error && e.name === "ApiError" && (status === 404 || status === 410);
+}
+
 export type GroupSenderKeyServiceDeps = {
   store: ISenderKeyStore;
   groupStore: IGroupStore;
@@ -199,6 +207,31 @@ export class GroupSenderKeyService {
     return state;
   }
 
+  /**
+   * Round-6 decision 2: when an account (a contact or ourselves) loses a device or a device's
+   * identity key changes, our sender key in every group we share with it is replaced, so the
+   * removed / re-keyed device cannot read what we send next. Returns the groups rotated.
+   */
+  async rotateForAccountChange(userId: string): Promise<string[]> {
+    if (!this.deps.localUserId || !this.deps.localDeviceId) return [];
+    const groupIds =
+      userId === this.deps.localUserId
+        ? (await this.deps.groupStore.listGroups()).map((g) => g.id)
+        : await this.deps.groupStore.listActiveGroupIdsForMember(userId);
+    const rotated: string[] = [];
+    for (const groupId of groupIds) {
+      const stillIn = (await this.deps.groupStore.listMembers(groupId, true)).some((m) => m.userId === this.deps.localUserId);
+      if (!stillIn || !(await this.hasOwnSendingKey(groupId))) continue;
+      try {
+        await this.rotateOwnSenderKey(groupId);
+        rotated.push(groupId);
+      } catch {
+        // Next send creates a fresh key if this one failed half way.
+      }
+    }
+    return rotated;
+  }
+
   private async persistOwn(groupId: string, state: SenderKeyState): Promise<void> {
     await this.deps.store.upsert({
       groupId,
@@ -234,7 +267,7 @@ export class GroupSenderKeyService {
     );
     const members = await this.deps.groupStore.listMembers(groupId, true);
     for (const m of members) {
-      const devices = await this.deps.listMemberDevices(m.userId);
+      const devices = await this.memberDevicesOrNone(m.userId);
       for (const d of devices) {
         if (
           m.userId === this.deps.localUserId &&
@@ -242,7 +275,7 @@ export class GroupSenderKeyService {
         ) {
           continue;
         }
-        await this.deps.distribute({
+        await this.distributeUnlessUnverified({
           recipientUserId: m.userId,
           recipientDeviceId: d.deviceId,
           plaintext: dist,
@@ -251,12 +284,60 @@ export class GroupSenderKeyService {
     }
   }
 
+  /**
+   * Step 9: verified devices of a member; a member we must not send to right now (identity
+   * changed / no verifiable list) gets nothing instead of aborting the whole fan-out.
+   */
+  private async memberDevicesOrNone(userId: string): Promise<{ deviceId: string }[]> {
+    try {
+      return await this.deps.listMemberDevices(userId);
+    } catch (e) {
+      if (__DEV__) {
+        console.warn("[GroupSenderKeys] member devices unavailable", userId, e instanceof Error ? e.message : e);
+      }
+      return [];
+    }
+  }
+
+  private async distributeUnlessUnverified(args: Parameters<DistributeFn>[0]): Promise<void> {
+    try {
+      await this.deps.distribute(args);
+    } catch (e) {
+      if (!isUnverifiedDevice(e)) throw e;
+    }
+  }
+
   /** Share current own key with every device of one (newly added) member. */
   async shareOwnKeyWithUser(groupId: string, userId: string): Promise<void> {
-    const devices = await this.deps.listMemberDevices(userId);
+    const devices = await this.memberDevicesOrNone(userId);
     for (const d of devices) {
-      await this.shareOwnKeyWithDevice(groupId, userId, d.deviceId);
+      try {
+        await this.shareOwnKeyWithDevice(groupId, userId, d.deviceId);
+      } catch (e) {
+        if (!isUnverifiedDevice(e)) throw e;
+      }
     }
+  }
+
+  /**
+   * Step 9: devices of `userId` we may send to again (strict-mode acknowledgement, accepted new
+   * identity) get our current sender key for every group we share with that user. Only groups
+   * where we already have a key: the key ratchets forward, so nothing sent earlier becomes readable.
+   */
+  async shareOwnKeysWithReleasedDevices(userId: string, deviceIds: string[]): Promise<number> {
+    let n = 0;
+    for (const groupId of await this.deps.groupStore.listActiveGroupIdsForMember(userId)) {
+      if (!(await this.hasOwnSendingKey(groupId))) continue;
+      for (const deviceId of deviceIds) {
+        try {
+          await this.shareOwnKeyWithDevice(groupId, userId, deviceId);
+          n++;
+        } catch (e) {
+          if (!isUnverifiedDevice(e)) throw e;
+        }
+      }
+    }
+    return n;
   }
 
   /** Share current own key to one device (catch-up / request response). */
@@ -701,12 +782,16 @@ export class GroupSenderKeyService {
   async requestCatchUp(groupId: string): Promise<void> {
     const members = await this.deps.groupStore.listMembers(groupId, true);
     for (const m of members) {
-      const devices = await this.deps.listMemberDevices(m.userId);
+      const devices = await this.memberDevicesOrNone(m.userId);
       for (const d of devices) {
         if (m.userId === this.deps.localUserId && d.deviceId === this.deps.localDeviceId) {
           continue;
         }
-        await this.requestSenderKeyFrom(groupId, m.userId, d.deviceId);
+        try {
+          await this.requestSenderKeyFrom(groupId, m.userId, d.deviceId);
+        } catch (e) {
+          if (!isUnverifiedDevice(e)) throw e;
+        }
       }
     }
   }

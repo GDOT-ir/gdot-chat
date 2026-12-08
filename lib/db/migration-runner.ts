@@ -14,6 +14,8 @@ import { MIGRATION_011_SQL } from "./migrations/011-groups-sender-keys";
 import { MIGRATION_012_SQL } from "./migrations/012-group-receipts";
 import { MIGRATION_013_SQL } from "./migrations/013-group-outbox-media-at-rest";
 import { MIGRATION_014_SQL } from "./migrations/014-sender-keys-v2-signing";
+import { MIGRATION_015_SQL } from "./migrations/015-identity-hierarchy";
+import { MIGRATION_016_SQL } from "./migrations/016-contact-trust";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -31,6 +33,8 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 12, sql: MIGRATION_012_SQL },
   { version: 13, sql: MIGRATION_013_SQL },
   { version: 14, sql: MIGRATION_014_SQL },
+  { version: 15, sql: MIGRATION_015_SQL },
+  { version: 16, sql: MIGRATION_016_SQL },
 ];
 
 export class MigrationRunner {

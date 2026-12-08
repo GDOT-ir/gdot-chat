@@ -13,20 +13,6 @@ public class UserService : IUserService
 
     public UserService(DbContext db) => _db = db;
 
-    public async Task<User> CreateUserAsync(string username, string passwordHash, CancellationToken ct = default)
-    {
-        var user = new User
-        {
-            Id = Guid.NewGuid(),
-            Username = username,
-            PasswordHash = passwordHash,
-            CreatedAt = DateTimeOffset.UtcNow,
-        };
-        _db.Set<User>().Add(user);
-        await _db.SaveChangesAsync(ct);
-        return user;
-    }
-
     public Task<User?> FindByUsernameAsync(string username, CancellationToken ct = default) =>
         _db.Set<User>().FirstOrDefaultAsync(u => u.Username == username, ct);
 

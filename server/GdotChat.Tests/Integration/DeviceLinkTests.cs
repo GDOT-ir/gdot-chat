@@ -5,6 +5,7 @@ using GdotChat.Application.DTOs;
 namespace GdotChat.Tests.Integration;
 
 [Collection("Integration")]
+/// <summary>Multi-device prekeys per device, and the legacy link/password endpoints being gone (step 11).</summary>
 public sealed class DeviceLinkTests
 {
     private readonly GdotChatWebApplicationFactory _factory;
@@ -17,72 +18,11 @@ public sealed class DeviceLinkTests
     }
 
     [Fact]
-    public async Task LinkToken_Redeem_AddsSecondDevice_AndListsBoth()
-    {
-        var username = TestData.UniqueUsername();
-        var (regReq, _) = TestData.CreateRegisterRequestWithKeys(username, oneTimePreKeyCount: 5);
-        var first = await _client.RegisterAsync(regReq);
-
-        using var existing = _factory.CreateClient();
-        existing.SetBearer(first.AccessToken);
-
-        var tokenResponse = await existing.PostAsync("/v1/devices/link-tokens", null);
-        tokenResponse.EnsureSuccessStatusCode();
-        var link = await tokenResponse.Content.ReadFromJsonAsync<CreateDeviceLinkTokenResponse>();
-        Assert.NotNull(link);
-        Assert.False(string.IsNullOrWhiteSpace(link.Token));
-
-        var (secondDeviceReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 5);
-        using var anonymous = _factory.CreateClient();
-        var redeemResponse = await anonymous.PostAsJsonAsync(
-            "/v1/auth/device-link",
-            new RedeemDeviceLinkRequest(link.Token, secondDeviceReq.Device));
-        redeemResponse.EnsureSuccessStatusCode();
-        var second = await redeemResponse.Content.ReadFromJsonAsync<AuthResultDto>();
-        Assert.NotNull(second);
-        Assert.Equal(first.UserId, second.UserId);
-        Assert.NotEqual(first.DeviceId, second.DeviceId);
-
-        var listResponse = await existing.GetAsync("/v1/devices/me");
-        listResponse.EnsureSuccessStatusCode();
-        var devices = await listResponse.Content.ReadFromJsonAsync<List<DeviceSummaryDto>>();
-        Assert.NotNull(devices);
-        Assert.Equal(2, devices.Count);
-        Assert.Contains(devices, d => d.DeviceId == first.DeviceId);
-        Assert.Contains(devices, d => d.DeviceId == second.DeviceId);
-    }
-
-    [Fact]
-    public async Task LoginNewDevice_PasswordFallback_CreatesDistinctDevice()
-    {
-        var username = TestData.UniqueUsername();
-        var first = await _client.RegisterAsync(TestData.CreateRegisterRequest(username, oneTimePreKeyCount: 5));
-
-        var (secondReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 5);
-        using var anonymous = _factory.CreateClient();
-        var response = await anonymous.PostAsJsonAsync(
-            "/v1/auth/login-new-device",
-            new LoginNewDeviceRequest(username, "password-123", secondReq.Device));
-        response.EnsureSuccessStatusCode();
-        var second = await response.Content.ReadFromJsonAsync<AuthResultDto>();
-        Assert.NotNull(second);
-        Assert.Equal(first.UserId, second.UserId);
-        Assert.NotEqual(first.DeviceId, second.DeviceId);
-    }
-
-    [Fact]
     public async Task PreKeyBundle_PerDevice_FetchesDistinctBundles()
     {
         var username = TestData.UniqueUsername();
         var first = await _client.RegisterAsync(TestData.CreateRegisterRequest(username, oneTimePreKeyCount: 8));
-        var (secondReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 8);
-        using var anon = _factory.CreateClient();
-        var secondResp = await anon.PostAsJsonAsync(
-            "/v1/auth/login-new-device",
-            new LoginNewDeviceRequest(username, "password-123", secondReq.Device));
-        secondResp.EnsureSuccessStatusCode();
-        var second = await secondResp.Content.ReadFromJsonAsync<AuthResultDto>();
-        Assert.NotNull(second);
+        var second = await TestFlows.LinkSecondDeviceAsync(_factory, first);
 
         var caller = await _client.RegisterAsync(TestData.CreateRegisterRequest(oneTimePreKeyCount: 3));
         using var callerClient = _factory.CreateClient();
@@ -103,21 +43,28 @@ public sealed class DeviceLinkTests
         Assert.Equal(second.DeviceId, bundle2.DeviceId);
         Assert.NotEqual(bundle1.IdentityKeyPublicBase64, bundle2.IdentityKeyPublicBase64);
 
-        var list = await callerClient.GetAsync($"/v1/users/{first.UserId}/devices");
-        list.EnsureSuccessStatusCode();
-        var devices = await list.Content.ReadFromJsonAsync<List<DeviceSummaryDto>>();
-        Assert.NotNull(devices);
-        Assert.Equal(2, devices.Count);
+        // SEC-11: the unsigned per-user device listing no longer exists.
+        Assert.Equal(HttpStatusCode.NotFound, (await callerClient.GetAsync($"/v1/users/{first.UserId}/devices")).StatusCode);
+    }
+
+    /// <summary>Step 11 cutover: the password and link-token endpoints no longer exist.</summary>
+    [Theory]
+    [InlineData("/v1/auth/register")]
+    [InlineData("/v1/auth/login")]
+    [InlineData("/v1/auth/login-new-device")]
+    [InlineData("/v1/auth/device-link")]
+    public async Task LegacyAuthEndpoints_AreGone(string path)
+    {
+        var response = await _client.PostAsJsonAsync(path, new { username = TestData.UniqueUsername(), password = "password-123" });
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Fact]
-    public async Task Redeem_InvalidToken_Returns400()
+    public async Task LegacyLinkTokenEndpoint_IsGone_ForAnAuthenticatedDevice()
     {
-        var (deviceReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 2);
-        using var anon = _factory.CreateClient();
-        var response = await anon.PostAsJsonAsync(
-            "/v1/auth/device-link",
-            new RedeemDeviceLinkRequest("not-a-real-token", deviceReq.Device));
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var auth = await _client.RegisterAsync();
+        using var c = TestFlows.ClientFor(_factory, auth);
+        var response = await c.PostAsync("/v1/devices/link-tokens", null);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 }

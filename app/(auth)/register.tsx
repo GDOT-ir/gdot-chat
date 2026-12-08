@@ -1,90 +1,75 @@
+/**
+ * Create account (Phase 1 step 7): username only — no password. Next: the 24-word recovery code
+ * (/(auth)/recovery-code), then /(auth)/finish-registration creates the account (app lock first:
+ * the required app PIN, optional fingerprint). Round 5: a rate-limited "is this username free?"
+ * check runs BEFORE the 24 words are shown, so nobody writes down a code for a taken name.
+ */
 import { type Href, Link, useRouter } from "expo-router";
 import React, { useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  StyleSheet,
-  TextInput,
-} from "react-native";
+import { ActivityIndicator, Alert, StyleSheet, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
+import { MAX_USERNAME_LENGTH } from "@/lib/auth/account-flows";
+import { isValidUsername, normalizeUsername, USERNAME_RULE_MESSAGE } from "@/lib/auth/username";
 import {
-  AppAuthError,
-  type AppAuthErrorCode,
-} from "@/lib/auth/app-auth-error";
-import { setPendingAppPinAuth } from "@/lib/auth/pending-app-pin-auth";
-import { registerUser } from "@/lib/auth/registration";
-import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
-import { useAppLock } from "@/lib/providers/app-lock-provider";
-import { useAuth } from "@/lib/providers/auth-provider";
+  peekPendingRegistration,
+  setPendingRegistration,
+  updatePendingRegistration,
+} from "@/lib/auth/pending-registration";
+import { setPendingRecoverySetup } from "@/lib/identity/pending-recovery-code";
+import { defaultDeviceName } from "@/lib/identity/device-name";
+import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
-
-function authErrorCode(error: unknown): AppAuthErrorCode | null {
-  if (error instanceof AppAuthError) return error.code;
-  if (error && typeof error === "object" && "code" in error) {
-    return String((error as { code: unknown }).code) as AppAuthErrorCode;
-  }
-  return null;
-}
 
 export default function RegisterScreen() {
   const router = useRouter();
-  const { refresh } = useAuth();
-  const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
-  const services = useAppServices();
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [loading, setLoading] = useState(false);
+  const existing = peekPendingRegistration();
+  const [username, setUsername] = useState(existing?.username ?? "");
+  const [checking, setChecking] = useState(false);
+  const { accountsApi } = useAppServices();
 
-  const onRegister = async () => {
-    if (!username.trim() || password.length < 8) {
-      Alert.alert("Error", "Username required and password min 8 characters");
+  const onContinue = async () => {
+    const name = normalizeUsername(username);
+    if (!isValidUsername(name)) {
+      Alert.alert("Choose a username", USERNAME_RULE_MESSAGE);
       return;
     }
-    setLoading(true);
-    beginSuppressBackgroundLock();
+    setChecking(true);
     try {
-      await registerUser({
-        username,
-        password,
-        deviceName: "Mobile",
-        authApi: services.authApi,
-        crypto: services.crypto as LibSignalAdapter,
-        authStore: services.authStore,
-        kekManager: services.kekManager,
-        db: services.db,
-        identityStore: services.identityStore,
-        cryptoKeyStore: services.cryptoKeyStore,
-      });
-      await refresh();
-      // Mark session unlocked so /lock does not prompt again.
-      await unlock();
-      router.replace("/lock" as Href);
-    } catch (e) {
-      const code = authErrorCode(e);
-      if (
-        code === "PIN_REQUIRED" ||
-        code === "NOT_ENROLLED" ||
-        code === "STRONG_BIOMETRIC_REQUIRED"
-      ) {
-        setPendingAppPinAuth({
-          kind: "register",
-          username,
-          password,
-          deviceName: "Mobile",
-        });
-        router.push("/(auth)/set-app-pin" as Href);
+      const r = await accountsApi.usernameAvailable(name);
+      if (!r.available) {
+        Alert.alert(
+          r.reason === "invalid" ? "Choose a username" : "Username taken",
+          r.reason === "invalid"
+            ? USERNAME_RULE_MESSAGE
+            : `"${name}" is already taken. Try another one.`,
+        );
         return;
       }
+    } catch (e) {
+      const status = (e as { status?: number })?.status;
       Alert.alert(
-        "Registration failed",
-        e instanceof Error ? e.message : "Unknown error",
+        "Could not check the username",
+        status === 429 ? "Too many tries. Wait a minute and try again." : "Check your connection and try again.",
       );
+      return;
     } finally {
-      endSuppressBackgroundLock();
-      setLoading(false);
+      setChecking(false);
     }
+    const current = peekPendingRegistration();
+    if (current?.codeConfirmed) {
+      // The recovery code is already written down (e.g. the first username was taken): keep it.
+      updatePendingRegistration({ username: name });
+      router.replace("/(auth)/finish-registration" as Href);
+      return;
+    }
+    const entropy = generateRecoveryEntropy();
+    setPendingRegistration({ username: name, deviceName: defaultDeviceName(), recoveryEntropy: entropy, codeConfirmed: false });
+    // The recovery-code screen zeroises its copy when it is done.
+    setPendingRecoverySetup({ entropy: entropy.slice(), next: "/(auth)/finish-registration" });
+    router.push("/(auth)/recovery-code" as Href);
   };
 
   return (
@@ -92,25 +77,27 @@ export default function RegisterScreen() {
       <ThemedText type="title" style={styles.title}>
         Create account
       </ThemedText>
+      <ThemedText style={styles.sub}>
+        No password: your account lives on this phone, protected by its secure hardware and your
+        fingerprint or app PIN. Next you get a 24-word recovery code — the only way back in if you
+        lose all your phones.
+      </ThemedText>
       <TextInput
         style={styles.input}
         placeholder="Username"
         autoCapitalize="none"
+        autoCorrect={false}
+        maxLength={MAX_USERNAME_LENGTH}
         value={username}
         onChangeText={setUsername}
       />
-      <TextInput
-        style={styles.input}
-        placeholder="Password (min 8)"
-        secureTextEntry
-        value={password}
-        onChangeText={setPassword}
-      />
-      <ScalePressable style={styles.button} onPress={() => void onRegister()}>
-        {loading ? (
-          <ActivityIndicator color="#fff" />
+      <ScalePressable style={styles.button} disabled={checking} onPress={() => void onContinue()}>
+        {checking ? (
+          <View accessibilityLabel="Checking username…">
+            <ActivityIndicator color="#fff" />
+          </View>
         ) : (
-          <ThemedText style={styles.buttonText}>Register</ThemedText>
+          <ThemedText style={styles.buttonText}>Continue</ThemedText>
         )}
       </ScalePressable>
       <Link href={"/(auth)/login" as Href} asChild>
@@ -124,7 +111,8 @@ export default function RegisterScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
-  title: { marginBottom: 16 },
+  title: { marginBottom: 8 },
+  sub: { opacity: 0.75, marginBottom: 8 },
   input: {
     borderWidth: 1,
     borderColor: "#94a3b8",

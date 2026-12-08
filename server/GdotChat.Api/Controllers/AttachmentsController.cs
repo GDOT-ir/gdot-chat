@@ -28,6 +28,7 @@ public class AttachmentsController : ControllerBase
     }
 
     [EnableRateLimiting("attachments-create")]
+    [RequireActiveDevice]
     [HttpPost]
     public async Task<ActionResult<CreateAttachmentResponse>> CreateAsync(
         [FromBody] CreateAttachmentRequest request,

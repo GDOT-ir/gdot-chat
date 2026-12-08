@@ -36,6 +36,13 @@ public class ExceptionHandlingMiddleware
     private static (int Status, string Message) MapException(Exception ex) => ex switch
     {
         UsernameTakenException => (409, ex.Message),
+        DevicePendingException => (403, ex.Message),
+        InvalidDeviceListException => (400, ex.Message),
+        DeviceListForbiddenException => (403, ex.Message),
+        DeviceListConflictException => (409, ex.Message),
+        LinkSessionNotFoundException => (404, ex.Message),
+        LinkSessionGoneException => (410, ex.Message),
+        KtNotFoundException => (404, ex.Message),
         PreKeysExhaustedException => (428, ex.Message),
         ForbiddenDeviceException => (403, ex.Message),
         DeviceNotFoundException => (404, ex.Message),
@@ -53,7 +60,6 @@ public class ExceptionHandlingMiddleware
         InvalidSignedPreKeySignatureException => (400, ex.Message),
         SessionResetRateLimitedException => (429, ex.Message),
         DeviceLinkRateLimitedException => (429, ex.Message),
-        DeviceLinkTokenInvalidException => (400, ex.Message),
         WeakPasswordException => (400, ex.Message),
         RefreshTokenReuseException => (401, ex.Message),
         InvalidCredentialsException => (401, ex.Message),

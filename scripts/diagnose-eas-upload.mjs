@@ -1,3 +1,4 @@
+/* global Buffer */
 /**
  * Diagnose EAS Build upload (Expo GraphQL + GCS presigned PUT).
  * Writes NDJSON to eas-upload-diagnostic.log (gitignored).

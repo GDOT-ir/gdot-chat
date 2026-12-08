@@ -22,7 +22,6 @@ import {
   encodeNoncePrefix,
   MEDIA_ALGORITHM,
   serializeTextPayload,
-  serializeReceiptPayload,
 } from "@/lib/protocol/payload";
 
 import { InboundEnvelopeProcessor } from "./inbound-envelope-processor";

@@ -1,0 +1,251 @@
+/**
+ * Your devices (Phase 1 step 8): every device on the account with its state; PENDING devices show
+ * when they become active and can be cancelled (veto) from any active device; co-sign requests
+ * from another of your devices are reviewed here; any other device can be removed with the
+ * recovery code. This phone's Signal identity key can be rotated with the recovery code (step 10):
+ * contacts see "device key rotated by owner" and resume after accepting the new safety number.
+ */
+import { type Href, useRouter } from "expo-router";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, Alert, Modal, RefreshControl, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useStore } from "zustand";
+
+import { ThemedText } from "@/components/themed-text";
+import { ScalePressable } from "@/components/ui/scale-pressable";
+import { approverDepsFromServices } from "@/lib/auth/link-flows";
+import { checkCosignRequest, cosignLink, revokeDeviceWithMik, vetoDevice } from "@/lib/identity/device-linking";
+import type { OwnDeviceView } from "@/lib/identity/device-link-service";
+import { rotateIdentityKeyWithServices } from "@/lib/identity/identity-rotation-flow";
+import { formatActivation, formatCountdown } from "@/lib/identity/device-name";
+import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
+import { useAppServices } from "@/lib/services/app-services-context";
+import { useColors } from "@/stores/theme-store";
+
+const TICK_MS = 30_000;
+
+export default function DevicesScreen() {
+  const router = useRouter();
+  const services = useAppServices();
+  const svc = services.deviceLinkService;
+  const colors = useColors();
+  const state = useStore(svc.store);
+  const [now, setNow] = useState(Date.now());
+  const [busy, setBusy] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<OwnDeviceView | null>(null);
+  const [rotating, setRotating] = useState(false);
+  const [words, setWords] = useState("");
+  const [passphrase, setPassphrase] = useState("");
+
+  useEffect(() => {
+    void svc.refresh();
+    const h = setInterval(() => setNow(Date.now()), TICK_MS);
+    return () => clearInterval(h);
+  }, [svc]);
+
+  const run = async (fn: () => Promise<unknown>, failTitle: string) => {
+    setBusy(true);
+    try {
+      await fn();
+      await svc.refresh();
+      return true;
+    } catch (e) {
+      Alert.alert(failTitle, e instanceof Error ? e.message : "Try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onVeto = (d: OwnDeviceView) =>
+    Alert.alert("Cancel this device?", `“${d.name ?? "Unnamed device"}” will be removed and will never become active.`, [
+      { text: "Keep", style: "cancel" },
+      {
+        text: "Cancel device",
+        style: "destructive",
+        onPress: () =>
+          void run(async () => {
+            const deps = await approverDepsFromServices(services);
+            await vetoDevice({ ...deps, submit: services.accountsApi }, d.deviceId);
+          }, "Could not cancel"),
+      },
+    ]);
+
+  const onReviewCosign = (index: number) =>
+    void (async () => {
+      const req = state.cosignRequests[index];
+      if (!req) return;
+      setBusy(true);
+      let check;
+      try {
+        check = await checkCosignRequest(await approverDepsFromServices(services), req);
+      } catch (e) {
+        Alert.alert("Don't approve", e instanceof Error ? e.message : "This request is not valid.");
+        return;
+      } finally {
+        setBusy(false);
+      }
+      Alert.alert("Approve new device now?", "Another of your devices asked to add a new device right away. Only approve if you started this.", [
+        { text: "Not now", style: "cancel" },
+        {
+          text: "Approve",
+          onPress: () => void run(async () => cosignLink(await approverDepsFromServices(services), check), "Could not approve"),
+        },
+      ]);
+    })();
+
+  const onConfirmRemove = async () => {
+    if (!removeTarget) return;
+    let entropy: Uint8Array;
+    try {
+      entropy = parseRecoveryPhrase(words);
+    } catch (e) {
+      Alert.alert("Recovery code", e instanceof Error ? e.message : "Check the 24 words.");
+      return;
+    }
+    const ok = await run(async () => {
+      try {
+        const deps = await approverDepsFromServices(services);
+        await revokeDeviceWithMik({ ...deps, submit: services.accountsApi }, removeTarget.deviceId, { entropy, passphrase });
+      } finally {
+        entropy.fill(0);
+      }
+    }, "Could not remove");
+    if (ok) {
+      setRemoveTarget(null);
+      setWords("");
+      setPassphrase("");
+    }
+  };
+
+  const closeModal = () => {
+    setRemoveTarget(null);
+    setRotating(false);
+    setWords("");
+    setPassphrase("");
+  };
+
+  const onConfirmRotate = async () => {
+    let entropy: Uint8Array;
+    try {
+      entropy = parseRecoveryPhrase(words);
+    } catch (e) {
+      Alert.alert("Recovery code", e instanceof Error ? e.message : "Check the 24 words.");
+      return;
+    }
+    const ok = await run(async () => {
+      try {
+        await rotateIdentityKeyWithServices(services, { entropy, passphrase });
+      } finally {
+        entropy.fill(0);
+      }
+    }, "Could not rotate the key");
+    if (ok) {
+      closeModal();
+      Alert.alert(
+        "Key rotated",
+        "This phone now uses a new identity key. Your contacts will see that you rotated it and must accept the new safety number before messages continue.",
+      );
+    }
+  };
+
+  const thisActive = state.thisDevice?.state === "ACTIVE";
+
+  return (
+    <ScrollView contentContainerStyle={styles.container} refreshControl={<RefreshControl refreshing={!state.loaded} onRefresh={() => void svc.refresh()} />}>
+      {state.error ? <ThemedText style={styles.error}>{state.error}</ThemedText> : null}
+      {state.thisDevice?.state === "PENDING" && state.thisDevice.activatesAt ? (
+        <View style={styles.notice} testID="devices-this-pending">
+          <ThemedText type="defaultSemiBold">This phone is pending</ThemedText>
+          <ThemedText style={styles.sub}>{`It becomes active on ${formatActivation(state.thisDevice.activatesAt)} (in ${formatCountdown(state.thisDevice.activatesAt, now)}). Until then it receives no messages.`}</ThemedText>
+        </View>
+      ) : null}
+
+      {state.cosignRequests.map((r, i) => (
+        <View key={r.linkId} style={styles.notice} testID={`cosign-request-${i}`}>
+          <ThemedText type="defaultSemiBold">A device is waiting for your approval</ThemedText>
+          <ScalePressable style={styles.smallButton} disabled={busy} onPress={() => onReviewCosign(i)}>
+            <ThemedText style={styles.buttonText}>Review</ThemedText>
+          </ScalePressable>
+        </View>
+      ))}
+
+      {state.devices.map((d) => (
+        <View key={d.deviceId} style={styles.row} testID={`device-row-${d.deviceId}`}>
+          <View style={styles.rowText}>
+            <ThemedText type="defaultSemiBold">{`${d.name ?? (state.hasUsk ? "Unnamed device" : "Device (name hidden until active)")}${d.isThisDevice ? " · this phone" : ""}`}</ThemedText>
+            <ThemedText style={styles.sub}>
+              {d.state === "PENDING" && d.activatesAt ? `Pending · active in ${formatCountdown(d.activatesAt, now)}` : "Active"}
+            </ThemedText>
+          </View>
+          {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
+            <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} disabled={busy} onPress={() => onVeto(d)}>
+              <ThemedText style={styles.buttonText}>Cancel</ThemedText>
+            </ScalePressable>
+          ) : null}
+          {d.isThisDevice && thisActive ? (
+            <ScalePressable testID="rotate-key" style={styles.secondaryButton} disabled={busy} onPress={() => setRotating(true)}>
+              <ThemedText>Rotate key</ThemedText>
+            </ScalePressable>
+          ) : null}
+          {!d.isThisDevice ? (
+            <ScalePressable testID={`remove-${d.deviceId}`} style={styles.secondaryButton} disabled={busy} onPress={() => setRemoveTarget(d)}>
+              <ThemedText>Remove</ThemedText>
+            </ScalePressable>
+          ) : null}
+        </View>
+      ))}
+
+      {thisActive ? (
+        <ScalePressable testID="devices-link-new" style={styles.button} disabled={busy} onPress={() => router.push("/link-approve" as Href)}>
+          <ThemedText style={styles.buttonText}>Link a new device</ThemedText>
+        </ScalePressable>
+      ) : null}
+      {busy ? <ActivityIndicator /> : null}
+
+      <Modal visible={removeTarget !== null || rotating} transparent animationType="fade" onRequestClose={closeModal}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
+            <ThemedText type="defaultSemiBold">{rotating ? "Rotate this phone's key?" : `Remove “${removeTarget?.name ?? "this device"}”?`}</ThemedText>
+            <ThemedText style={styles.sub}>
+              {rotating
+                ? "Enter your 24 recovery words. This phone gets a new identity key; contacts must accept the new safety number before messages continue."
+                : "Enter your 24 recovery words. The device stops receiving messages right away."}
+            </ThemedText>
+            <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
+            <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
+            {rotating ? (
+              <ScalePressable testID="rotate-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRotate()}>
+                <ThemedText style={styles.buttonText}>Rotate key</ThemedText>
+              </ScalePressable>
+            ) : (
+              <ScalePressable testID="remove-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRemove()}>
+                <ThemedText style={styles.buttonText}>Remove device</ThemedText>
+              </ScalePressable>
+            )}
+            <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeModal}>
+              <ThemedText>Cancel</ThemedText>
+            </ScalePressable>
+          </View>
+        </View>
+      </Modal>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { padding: 20, gap: 12 },
+  sub: { opacity: 0.75 },
+  error: { color: "#DC2626" },
+  notice: { borderWidth: 1, borderColor: "#F59E0B", borderRadius: 12, padding: 12, gap: 6 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: "#94a3b8", borderRadius: 12, padding: 12 },
+  rowText: { flex: 1, gap: 2 },
+  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center" },
+  smallButton: { backgroundColor: "#3B82F6", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, alignSelf: "flex-start" },
+  dangerButton: { backgroundColor: "#DC2626", paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignItems: "center" },
+  secondaryButton: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: "#94a3b8", alignItems: "center" },
+  buttonText: { color: "#fff", fontWeight: "600" },
+  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
+  words: { minHeight: 90, textAlignVertical: "top" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 20 },
+  modalCard: { borderRadius: 16, padding: 18, gap: 10 },
+});

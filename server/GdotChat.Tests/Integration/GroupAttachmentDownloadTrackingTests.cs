@@ -31,17 +31,9 @@ public sealed class GroupAttachmentDownloadTrackingTests
         return (auth, client);
     }
 
-    private async Task<(AuthResultDto Auth, HttpClient Client)> LinkDeviceAsync(HttpClient existing)
+    private async Task<(AuthResultDto Auth, HttpClient Client)> LinkDeviceAsync(AuthResultDto existing)
     {
-        var tokenResponse = await existing.PostAsync("/v1/devices/link-tokens", null);
-        tokenResponse.EnsureSuccessStatusCode();
-        var link = (await tokenResponse.Content.ReadFromJsonAsync<CreateDeviceLinkTokenResponse>())!;
-        var (deviceReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 2);
-        var redeem = await _factory.CreateClient().PostAsJsonAsync(
-            "/v1/auth/device-link",
-            new RedeemDeviceLinkRequest(link.Token, deviceReq.Device));
-        redeem.EnsureSuccessStatusCode();
-        var auth = (await redeem.Content.ReadFromJsonAsync<AuthResultDto>())!;
+        var auth = await TestFlows.LinkSecondDeviceAsync(_factory, existing);
         var client = _factory.CreateClient();
         client.SetBearer(auth.AccessToken);
         return (auth, client);
@@ -132,9 +124,9 @@ public sealed class GroupAttachmentDownloadTrackingTests
     public async Task MultiDeviceMember_AllDevicesIncludingSendersOtherDevice_MustComplete()
     {
         var (admin, adminClient) = await NewUserAsync();
-        var (adminPhone, adminPhoneClient) = await LinkDeviceAsync(adminClient);
+        var (adminPhone, adminPhoneClient) = await LinkDeviceAsync(admin);
         var (bob, bobClient) = await NewUserAsync();
-        var (bobTablet, bobTabletClient) = await LinkDeviceAsync(bobClient);
+        var (bobTablet, bobTabletClient) = await LinkDeviceAsync(bob);
         var (carol, carolClient) = await NewUserAsync();
         var group = await CreateGroupAsync(adminClient, bob.UserId, carol.UserId);
 

@@ -32,6 +32,13 @@ internal sealed class DeviceKeyMaterial
 internal static class TestData
 {
     private static int _counter;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> IdentityPrivates = new();
+
+    /// <summary>The identity private key behind a public key made by <see cref="CreateRegisterRequestWithKeys"/>.</summary>
+    public static byte[] IdentityPrivateFor(string identityKeyPublicBase64) =>
+        IdentityPrivates.TryGetValue(identityKeyPublicBase64, out var k)
+            ? k
+            : throw new InvalidOperationException("identity key was not created by TestData");
 
     public static string UniqueUsername() => $"user{Interlocked.Increment(ref _counter)}";
 
@@ -64,6 +71,7 @@ internal static class TestData
             OneTimePreKeys = otks,
         };
 
+        IdentityPrivates[keys.IdentityKeyPublicBase64] = priv;
         var request = new RegisterRequest(
             username ?? UniqueUsername(),
             "password-123",

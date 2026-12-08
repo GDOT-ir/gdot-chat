@@ -11,7 +11,6 @@ import {
   getBiometricCapability,
   assertStrongBiometricForSecureStore,
 } from "@/lib/auth/biometric-capability";
-import { AppAuthError } from "@/lib/auth/app-auth-error";
 
 describe("getBiometricCapability", () => {
   beforeEach(() => {

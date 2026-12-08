@@ -21,6 +21,17 @@ function setSecureStoreBiometric(value: boolean) {
   ).__setCanUseBiometricAuthentication?.(value);
 }
 
+type StoreCall = { key: string; options?: { requireAuthentication?: boolean } };
+const store = SecureStore as unknown as {
+  __clearCallLog?: () => void;
+  __getGetCalls?: () => StoreCall[];
+  __getSetCalls?: () => StoreCall[];
+};
+/** A fresh valid PIN per call (≥ 8 characters) so tests never share secrets. */
+const freshPin = () => `pin-${crypto.randomUUID().slice(0, 8)}!!`;
+const authReads = () =>
+  (store.__getGetCalls?.() ?? []).filter((c) => c.key === SECURE_STORE_KEK_KEY && c.options?.requireAuthentication === true);
+
 function resetAll() {
   (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
   __resetBiometricStub();
@@ -39,7 +50,7 @@ describe("KekManager biometric unlock prompts", () => {
 
   it("unwrap does exactly one SecureStore auth read and zero authenticateAsync", async () => {
     const kek = new KekManager();
-    await kek.createKekAfterBiometric();
+    expect(await kek.createKek(freshPin(), { biometric: true })).toEqual({ biometricEnabled: true });
     expect(__getAuthenticateCallCount()).toBe(0);
 
     const authSets = (
@@ -78,12 +89,12 @@ describe("KekManager biometric unlock prompts", () => {
 
   it("hasKek and getLockMode never read the auth-bound KEK key", async () => {
     const kek = new KekManager();
-    await kek.createKekAfterBiometric();
+    await kek.createKek(freshPin(), { biometric: true });
     (
       SecureStore as { __clearCallLog?: () => void }
     ).__clearCallLog?.();
 
-    expect(await kek.getLockMode()).toBe("biometric");
+    expect(await kek.getLockMode()).toBe("pin_biometric");
     expect(await kek.hasKek()).toBe(true);
 
     const gets =
@@ -96,7 +107,7 @@ describe("KekManager biometric unlock prompts", () => {
 
   it("concurrent getPassphraseForDb shares one in-flight auth read", async () => {
     const kek = new KekManager();
-    await kek.createKekAfterBiometric();
+    await kek.createKek(freshPin(), { biometric: true });
     kek.clearCachedPassphrase();
     (
       SecureStore as { __clearCallLog?: () => void }
@@ -128,7 +139,7 @@ describe("KekManager biometric unlock prompts", () => {
 
   it("clearCachedPassphrase forces a new auth read", async () => {
     const kek = new KekManager();
-    await kek.createKekAfterBiometric();
+    await kek.createKek(freshPin(), { biometric: true });
     await kek.getPassphraseForDb();
     kek.clearCachedPassphrase();
     (
@@ -164,7 +175,8 @@ describe("KekManager biometric unlock prompts", () => {
     ).__clearCallLog?.();
 
     const kek = new KekManager();
-    expect(await kek.getLockMode()).toBe("biometric");
+    // Legacy fingerprint-only install (before round 5): it must set a PIN after its next unlock.
+    expect(await kek.getLockMode()).toBe("biometric_only");
     expect(await kek.hasKek()).toBe(true);
     const gets =
       (
@@ -184,7 +196,7 @@ describe("KekManager pin path cache", () => {
   it("second getPassphraseForDb uses memory cache (no extra pin unwrap store reads of wrapped blob after cache)", async () => {
     const pin = `pin-${crypto.randomUUID().slice(0, 8)}!!`;
     const kek = new KekManager();
-    await kek.createKekWithPin(pin);
+    await kek.createKek(pin);
     (
       SecureStore as { __clearCallLog?: () => void }
     ).__clearCallLog?.();
@@ -205,5 +217,116 @@ describe("KekManager pin path cache", () => {
     ).__clearCallLog?.();
     const second = await kek.getPassphraseForDb({ pin });
     expect(second).toBe(first);
+  });
+});
+
+describe("KekManager round 5: PIN required, fingerprint optional", () => {
+  beforeEach(() => {
+    resetAll();
+    setSecureStoreBiometric(true);
+    __setBiometricStub({ hasHardware: true, enrolled: true, level: SecurityLevel.BIOMETRIC_STRONG });
+  });
+
+  it("createKek always writes the PIN-wrapped KEK; without the fingerprint option the mode is pin", async () => {
+    const pin = freshPin();
+    const kek = new KekManager();
+    expect(await kek.createKek(pin)).toEqual({ biometricEnabled: false });
+    expect(await kek.getLockMode()).toBe("pin");
+    expect(await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).not.toBeNull();
+    expect(await SecureStore.getItemAsync(SECURE_STORE_KEK_PRESENT_KEY)).toBeNull();
+    kek.clearCachedPassphrase();
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+  });
+
+  it("rejects a short PIN before writing anything", async () => {
+    const kek = new KekManager();
+    await expect(kek.createKek("123")).rejects.toBeTruthy();
+    expect(await kek.getLockMode()).toBe("none");
+    expect(await kek.hasKek()).toBe(false);
+  });
+
+  it("with the fingerprint enabled the PIN still unlocks the same KEK (no biometric prompt)", async () => {
+    const pin = freshPin();
+    const kek = new KekManager();
+    await kek.createKek(pin, { biometric: true });
+    const created = await kek.getPassphraseForDb();
+    kek.clearCachedPassphrase();
+    store.__clearCallLog?.();
+    expect(await kek.getPassphraseForDb({ pin })).toBe(created);
+    expect(authReads()).toHaveLength(0);
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb()).toBe(created); // fingerprint shortcut, same KEK
+    expect(authReads()).toHaveLength(1);
+  });
+
+  it("a wrong PIN fails even when the fingerprint is enabled", async () => {
+    const kek = new KekManager();
+    await kek.createKek(freshPin(), { biometric: true });
+    kek.clearCachedPassphrase();
+    await expect(kek.getPassphraseForDb({ pin: freshPin() })).rejects.toBeTruthy();
+  });
+
+  it("a fingerprint failure while creating keeps a working PIN-only KEK", async () => {
+    setSecureStoreBiometric(false);
+    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
+    const pin = freshPin();
+    const kek = new KekManager();
+    expect(await kek.createKek(pin, { biometric: true })).toEqual({ biometricEnabled: false });
+    expect(await kek.getLockMode()).toBe("pin");
+    expect(await SecureStore.getItemAsync(SECURE_STORE_KEK_PRESENT_KEY)).toBeNull();
+    const hex = await kek.getPassphraseForDb();
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb({ pin })).toBe(hex);
+  });
+
+  it("enableBiometric / disableBiometric toggle the shortcut; the PIN keeps working throughout", async () => {
+    const pin = freshPin();
+    const kek = new KekManager();
+    await kek.createKek(pin);
+    const hex = await kek.getPassphraseForDb();
+    await kek.enableBiometric();
+    expect(await kek.getLockMode()).toBe("pin_biometric");
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb()).toBe(hex);
+    await kek.disableBiometric();
+    expect(await kek.getLockMode()).toBe("pin");
+    kek.clearCachedPassphrase();
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(await kek.getPassphraseForDb({ pin })).toBe(hex);
+  });
+
+  it("enableBiometric needs an unlocked KEK", async () => {
+    const kek = new KekManager();
+    await kek.createKek(freshPin());
+    kek.clearCachedPassphrase();
+    await expect(kek.enableBiometric()).rejects.toMatchObject({ code: "KEK_MISSING" });
+  });
+
+  it("legacy fingerprint-only install: biometric unlock, then setRequiredPin keeps the SAME KEK (no data loss)", async () => {
+    const legacyHex = "cd".repeat(32);
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, legacyHex, { requireAuthentication: true });
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "biometric");
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
+    const kek = new KekManager();
+    expect(await kek.getLockMode()).toBe("biometric_only");
+    // A PIN cannot unlock it yet (there is none) — the fingerprint does.
+    await expect(kek.setRequiredPin(freshPin())).rejects.toMatchObject({ code: "KEK_MISSING" });
+    expect(await kek.getPassphraseForDb({ pin: freshPin() })).toBe(legacyHex);
+
+    const pin = freshPin();
+    await kek.setRequiredPin(pin);
+    expect(await kek.getLockMode()).toBe("pin_biometric");
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb({ pin })).toBe(legacyHex);
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb()).toBe(legacyHex);
+  });
+
+  it("disableBiometric is refused while no PIN exists (would lock the user out)", async () => {
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, "ef".repeat(32), { requireAuthentication: true });
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "biometric");
+    const kek = new KekManager();
+    await expect(kek.disableBiometric()).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(await kek.getLockMode()).toBe("biometric_only");
   });
 });

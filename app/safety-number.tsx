@@ -1,109 +1,163 @@
+/**
+ * Safety number (Phase 1 step 9). The number comes from both accounts' master identity keys
+ * (MIK), so it stays the same when either side adds or removes devices. From here the user can
+ * mark the contact verified (signed with their account key and synced to their other devices),
+ * turn strict mode on for this contact, acknowledge device changes, and accept a changed identity.
+ */
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import React, { useState } from "react";
+import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
+import { useContactTrust } from "@/hooks/use-contact-trust";
+import { formatSafetyNumber } from "@/lib/identity/contact-verification";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function SafetyNumberScreen() {
   const router = useRouter();
-  const { peerUserId, peerDeviceId } = useLocalSearchParams<{
-    peerUserId: string;
-    peerDeviceId: string;
-  }>();
-  const { signalService, syncService } = useAppServices();
-  const [formatted, setFormatted] = useState("…");
-  const [keyChanged, setKeyChanged] = useState(false);
+  const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
+  const { contactTrust, syncService } = useAppServices();
+  const { status, reload } = useContactTrust(peerUserId);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!peerUserId || !peerDeviceId) return;
-    void (async () => {
-      const sn = await signalService.getSafetyNumber(peerUserId, peerDeviceId);
-      setFormatted(sn.replace(/(.{5})/g, "$1 ").trim());
-      const trust = await signalService.getIdentityTrust(peerUserId);
-      setKeyChanged(trust.keyChanged);
-    })();
-  }, [peerUserId, peerDeviceId, signalService]);
-
-  const onAccept = async (markVerified: boolean) => {
+  const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     if (!peerUserId) return;
     setBusy(true);
+    setError(null);
     try {
-      await signalService.acceptNewIdentityKey(peerUserId, { markVerified });
-      await syncService.retryIdentityQuarantine(peerUserId);
-      setKeyChanged(false);
-      router.back();
+      await fn();
+      await reload();
+      after?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
     } finally {
       setBusy(false);
     }
   };
 
+  const onAccept = () =>
+    run(
+      async () => {
+        await contactTrust.acceptMikChange(peerUserId!);
+        await syncService.retryIdentityQuarantine(peerUserId!).catch(() => undefined);
+      },
+      () => router.back(),
+    );
+
+  const alerts = status?.unseenAlerts ?? [];
   return (
     <SafeAreaView style={styles.container}>
       <Stack.Screen options={{ title: "Safety number" }} />
-      {keyChanged ? (
-        <ThemedText type="subtitle" style={styles.warn}>
-          This contact&apos;s identity key changed. Confirm the safety number
-          with them in person before trusting messages again.
-        </ThemedText>
-      ) : (
-        <ThemedText type="subtitle">
-          Verify with your contact in person
-        </ThemedText>
-      )}
-      <View style={styles.codeBox}>
-        <ThemedText style={styles.code}>{formatted}</ThemedText>
-      </View>
-      {keyChanged ? (
-        <>
-          <ScalePressable
-            style={[styles.button, styles.accept]}
-            disabled={busy}
-            onPress={() => void onAccept(false)}
-          >
-            <ThemedText style={styles.buttonText}>Accept new key</ThemedText>
+      <ScrollView contentContainerStyle={styles.content}>
+        {status?.mikChanged ? (
+          <ThemedText type="subtitle" style={styles.warn} testID="safety-mik-changed">
+            This contact&apos;s identity changed. The number below is for their new identity. Compare it with them in person before you accept it.
+          </ThemedText>
+        ) : (
+          <ThemedText type="subtitle">Compare this number with your contact in person</ThemedText>
+        )}
+        <View style={styles.codeBox}>
+          <ThemedText style={styles.code} testID="safety-number-code">
+            {status?.safetyNumber ? formatSafetyNumber(status.safetyNumber) : status ? "Not available yet" : "…"}
+          </ThemedText>
+        </View>
+        {status && !status.mikChanged ? (
+          <ThemedText testID="safety-verified-state" style={status.verified ? styles.ok : undefined}>
+            {status.verified ? "✓ Verified — stays verified when they add or remove devices." : "Not verified"}
+          </ThemedText>
+        ) : null}
+        {status ? (
+          <ThemedText testID="safety-device-count" style={styles.muted}>
+            {status.deviceCount === 1 ? "1 device gets your messages." : `${status.deviceCount} devices get your messages.`}
+            {status.withheldCount > 0
+              ? ` ${status.withheldCount === 1 ? "1 new device is" : `${status.withheldCount} new devices are`} waiting for your approval.`
+              : ""}
+          </ThemedText>
+        ) : null}
+
+        {alerts.length > 0 ? (
+          <View style={styles.alerts} testID="safety-alerts">
+            {alerts.map((a) => (
+              <ThemedText key={a.id} style={styles.alertText}>
+                • {a.title[0]!.toUpperCase() + a.title.slice(1)}
+                {a.version ? ` (list v${a.version})` : ""}
+              </ThemedText>
+            ))}
+            {!status?.mikChanged ? (
+              <ScalePressable testID="safety-acknowledge" style={styles.secondary} disabled={busy} onPress={() => void run(() => contactTrust.acknowledge(peerUserId!))}>
+                <ThemedText style={styles.secondaryText}>{status?.withheldCount ? "Approve new devices" : "OK, I've seen this"}</ThemedText>
+              </ScalePressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        {status?.mikChanged ? (
+          <ScalePressable testID="safety-accept-identity" style={[styles.button, styles.accept]} disabled={busy} onPress={() => void onAccept()}>
+            <ThemedText style={styles.buttonText}>Accept new identity</ThemedText>
           </ScalePressable>
+        ) : status?.verified ? (
+          <ScalePressable testID="safety-unverify" style={[styles.button, styles.neutral]} disabled={busy} onPress={() => void run(() => contactTrust.unverify(peerUserId!))}>
+            <ThemedText style={styles.buttonText}>Remove verification</ThemedText>
+          </ScalePressable>
+        ) : (
           <ScalePressable
+            testID="safety-mark-verified"
             style={styles.button}
-            disabled={busy}
-            onPress={() => void onAccept(true)}
+            disabled={busy || !status?.safetyNumber}
+            onPress={() => void run(() => contactTrust.markVerified(peerUserId!))}
           >
-            <ThemedText style={styles.buttonText}>
-              Accept and mark verified
-            </ThemedText>
+            <ThemedText style={styles.buttonText}>Mark verified</ThemedText>
           </ScalePressable>
-        </>
-      ) : (
-        <ScalePressable
-          style={styles.button}
-          disabled={busy}
-          onPress={() => void onAccept(true)}
-        >
-          <ThemedText style={styles.buttonText}>Mark verified</ThemedText>
-        </ScalePressable>
-      )}
+        )}
+
+        {status && !status.mikChanged ? (
+          <View style={styles.strictRow}>
+            <View style={styles.strictText}>
+              <ThemedText style={styles.strictTitle}>Strict mode</ThemedText>
+              <ThemedText style={styles.muted}>
+                New devices of this contact get your messages only after you approve them here. You are always told about device changes.
+              </ThemedText>
+            </View>
+            <Switch
+              testID="safety-strict-switch"
+              value={status.strict}
+              disabled={busy}
+              onValueChange={(v) => void run(() => contactTrust.setStrict(peerUserId!, v))}
+            />
+          </View>
+        ) : null}
+
+        {error ? (
+          <ThemedText style={styles.error} testID="safety-error">
+            {error}
+          </ThemedText>
+        ) : null}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 20, gap: 16 },
-  warn: { color: "#B45309" },
-  codeBox: {
-    padding: 16,
-    borderRadius: 12,
-    backgroundColor: "rgba(59,130,246,0.12)",
-  },
+  container: { flex: 1 },
+  content: { padding: 20, gap: 16 },
+  warn: { color: "#B91C1C" },
+  ok: { color: "#059669", fontWeight: "600" },
+  muted: { opacity: 0.75, lineHeight: 20 },
+  codeBox: { padding: 16, borderRadius: 12, backgroundColor: "rgba(59,130,246,0.12)" },
   code: { fontSize: 18, fontFamily: "monospace", lineHeight: 28 },
-  button: {
-    backgroundColor: "#10B981",
-    padding: 14,
-    borderRadius: 10,
-    alignItems: "center",
-  },
+  alerts: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: "rgba(245,158,11,0.12)" },
+  alertText: { lineHeight: 20 },
+  button: { backgroundColor: "#10B981", padding: 14, borderRadius: 10, alignItems: "center" },
   accept: { backgroundColor: "#D97706" },
+  neutral: { backgroundColor: "#6B7280" },
   buttonText: { color: "#fff", fontWeight: "600" },
+  secondary: { alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: "rgba(127,127,127,0.18)" },
+  secondaryText: { fontWeight: "600" },
+  strictRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  strictText: { flex: 1, gap: 4 },
+  strictTitle: { fontWeight: "600" },
+  error: { color: "#B91C1C" },
 });

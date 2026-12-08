@@ -18,6 +18,7 @@ public class GroupsController : ControllerBase
     public GroupsController(IGroupService groups) => _groups = groups;
 
     [EnableRateLimiting("groups-create")]
+    [RequireActiveDevice]
     [HttpPost]
     public async Task<ActionResult<GroupSummaryDto>> CreateAsync(
         [FromBody] CreateGroupRequest request,
@@ -41,6 +42,7 @@ public class GroupsController : ControllerBase
         Ok(await _groups.ListMembersAsync(User.GetUserId(), groupId, ct));
 
     [EnableRateLimiting("groups-mutate")]
+    [RequireActiveDevice]
     [HttpPost("{groupId:guid}/members")]
     public async Task<IActionResult> AddMembersAsync(
         Guid groupId,
@@ -72,6 +74,7 @@ public class GroupsController : ControllerBase
     }
 
     [EnableRateLimiting("groups-send")]
+    [RequireActiveDevice]
     [HttpPost("{groupId:guid}/messages")]
     public async Task<ActionResult<SendGroupMessageResponse>> SendAsync(
         Guid groupId,

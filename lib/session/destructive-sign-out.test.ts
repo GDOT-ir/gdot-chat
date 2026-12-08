@@ -7,9 +7,11 @@ import {
   SecurityLevel,
 } from "expo-local-authentication";
 
-import type { AuthApi } from "@/lib/api/auth-api";
-import { loginUser } from "@/lib/auth/registration";
-import type { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { registerUser } from "@/lib/auth/registration";
+import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
+import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
 import { KekManager } from "@/lib/db/kek-manager";
 import { createNativeVaultFileAccess } from "@/lib/media/chunk-file.web";
 import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
@@ -25,6 +27,11 @@ import {
   SecureStorePendingRevokeStore,
 } from "@/lib/session/pending-revoke-store";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { secureStoreSecretStorage } from "@/lib/identity/app-hardware-keys";
+import { DSK_ALIAS, HardwareKeys, IDENTITY_WRAP_ALIAS } from "@/lib/identity/hardware-keys";
+import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
+import { SoftwareKeyBackend } from "@/lib/identity/software-keys";
+import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { resetZustandStores, type ResettableStore } from "@/lib/session/reset-zustand-stores";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -79,6 +86,7 @@ function recordingDeps(overrides: Partial<DestructiveSignOutDeps> = {}) {
     stopSync: async () => void calls.push("stop-sync"),
     db: { deleteDatabase: async () => void calls.push("delete-database") },
     kekManager: { wipeKek: async () => void calls.push("wipe-kek") },
+    hardwareKeys: { deleteAll: async () => void calls.push("delete-hardware-keys") },
     wipeMedia: async () => void calls.push("wipe-media"),
     resetStores: async () => void calls.push("reset-stores"),
     resetMemory: () => void calls.push("reset-memory"),
@@ -133,6 +141,33 @@ describe("destructiveSignOut — orchestration", () => {
     }
   });
 
+  it("signs the device's own removal before the server logout; failures or hangs never block the wipe", async () => {
+    const order: string[] = [];
+    const ok = recordingDeps({ signSelfRemoval: async () => (order.push("self"), "signed"), authApi: { logout: async () => void order.push("logout") } });
+    const r1 = await destructiveSignOut(ok.deps);
+    expect(r1.selfRemoval).toBe("signed");
+    // The accepted signed removal already revoked the tokens: no second (failing) server logout.
+    expect(order).toEqual(["self"]);
+    expect(r1.server).toBe("revoked");
+
+    const failing = recordingDeps({ signSelfRemoval: async () => Promise.reject(new Error("403")) });
+    const r2 = await destructiveSignOut(failing.deps);
+    expect(r2).toMatchObject({ selfRemoval: "error", server: "revoked", failures: [] });
+    expect(failing.calls).toEqual(["logout", ...DESTRUCTIVE_SIGN_OUT_STEPS]);
+
+    const hanging = recordingDeps({ signSelfRemoval: () => new Promise(() => undefined), logoutTimeoutMs: 20 });
+    expect((await destructiveSignOut(hanging.deps)).selfRemoval).toBe("error");
+    expect(hanging.calls).toContain("delete-database");
+
+    let called = false;
+    const offline = recordingDeps({
+      signSelfRemoval: async () => void (called = true),
+      authStore: { getRefreshToken: async () => "offline.x", clear: async () => undefined },
+    });
+    expect((await destructiveSignOut(offline.deps)).selfRemoval).toBe("skipped");
+    expect(called).toBe(false);
+  });
+
   it("a failing step is reported and never stops the remaining steps", async () => {
     const { deps, calls } = recordingDeps({
       db: { deleteDatabase: async () => Promise.reject(new Error("database is locked")) },
@@ -161,7 +196,7 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
   async function phoneWithAccountA() {
     const pin = `pin-${id().slice(0, 8)}!!`;
     const kek = new KekManager();
-    await kek.createKekWithPin(pin);
+    await kek.createKek(pin);
     const phone = createMemoryPhone();
     await phone.db.open(await kek.getPassphraseForDb({ pin }));
 
@@ -203,7 +238,19 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
     useChats.setState({ chats: ["conv-a"] });
     expect(persisted.get("test_prefs_v1")).toContain("notifications");
 
-    return { pin, kek, phone, authStore, a, vault, files, native };
+    // Device-bound keys: the identity wrap key in (simulated) hardware, plus a DSK left in
+    // SecureStore by an older app version (software fallback; since decision 2026-12-06 (3) the
+    // facade no longer falls back, but such leftovers must still be wiped).
+    const hwNative = new MemoryNativeKeyBackend("SE");
+    const hardwareKeys = new HardwareKeys({ native: hwNative, software: new SoftwareKeyBackend(secureStoreSecretStorage) });
+    const wrapped = new HardwareWrappedCryptoKeyStore(phone.stores.cryptoKeyStore, new IdentityKeyProtector(hardwareKeys));
+    await wrapped.saveIdentityPrivateKey(crypto.getRandomValues(new Uint8Array(32)));
+    expect(hwNative.aliases).toContain(IDENTITY_WRAP_ALIAS);
+    await new SoftwareKeyBackend(secureStoreSecretStorage).generateSigningKey(DSK_ALIAS);
+    expect((await hardwareKeys.securityLevel(DSK_ALIAS))?.backend).toBe("software");
+    expect(stub.__keys().some((k) => k.includes(DSK_ALIAS))).toBe(true);
+
+    return { pin, kek, phone, authStore, a, vault, files, native, hardwareKeys, hwNative };
   }
 
   function depsFor(p: Awaited<ReturnType<typeof phoneWithAccountA>>, logout: () => Promise<void>) {
@@ -214,6 +261,7 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
       stopSync: async () => undefined,
       db: p.phone.db,
       kekManager: p.kek,
+      hardwareKeys: p.hardwareKeys,
       wipeMedia: () => p.vault.wipeAll(),
       resetStores: resetAllStores,
       resetMemory: () => p.kek.clearCachedPassphrase(),
@@ -226,6 +274,10 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
     expect(p.phone.db.isOpen()).toBe(false);
     expect(p.phone.db.isEmpty()).toBe(true);
     expect(await p.phone.stores.identityStore.getLocalIdentity()).toBeNull();
+    // Hardware keys gone (native + software fallback).
+    expect(p.hwNative.aliases).toEqual([]);
+    expect(await p.hardwareKeys.ownerOf(DSK_ALIAS)).toBeNull();
+    expect(await p.hardwareKeys.ownerOf(IDENTITY_WRAP_ALIAS)).toBeNull();
     // KEK gone.
     expect(await p.kek.hasKek()).toBe(false);
     expect(await p.kek.getLockMode()).toBe("none");
@@ -270,65 +322,73 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
     const p = await phoneWithAccountA();
     await destructiveSignOut(depsFor(p, async () => undefined));
 
-    const b = authResult();
-    let existingDeviceLogin = false;
-    const authApi = {
-      login: async () => {
-        existingDeviceLogin = true;
-        throw new Error("must not reuse A's device");
-      },
-      loginNewDevice: async () => b,
-    } as unknown as AuthApi;
+    // Bob creates a brand-new account on the same phone (same hardware, KEK manager, stores).
+    await ensureSignalInitialized();
+    const server = new FakeIdentityServer();
     const newPin = `pin-${id().slice(0, 8)}!!`;
-
-    await loginUser({
+    const cryptoKeyStore = new HardwareWrappedCryptoKeyStore(p.phone.stores.cryptoKeyStore, new IdentityKeyProtector(p.hardwareKeys));
+    const b = await registerUser({
       username: "bob",
-      password: "password-123",
-      authApi,
-      crypto: fakeCrypto(),
+      recoveryEntropy: generateRecoveryEntropy(),
+      deviceName: "phone",
+      authApi: server.authApi,
+      accountsApi: server.accountsApi,
+      crypto: new LibSignalAdapter(p.phone.stores.identityStore, cryptoKeyStore, p.phone.stores.sessionStore),
+      hardwareKeys: p.hardwareKeys,
       authStore: p.authStore,
       kekManager: p.kek,
       db: p.phone.db,
       identityStore: p.phone.stores.identityStore,
-      cryptoKeyStore: p.phone.stores.cryptoKeyStore,
+      cryptoKeyStore,
+      ownIdentityStore: p.phone.stores.ownIdentityStore,
+      deviceListStore: p.phone.stores.deviceListStore,
+      loginOrigin: server.origin,
       appPin: newPin,
     });
 
-    expect(existingDeviceLogin).toBe(false);
+    expect(b.userId).not.toBe(p.a.userId);
+    expect(b.deviceId).not.toBe(p.a.deviceId);
     expect(p.phone.db.isOpen()).toBe(true);
     const local = await p.phone.stores.identityStore.getLocalIdentity();
     expect(local).toMatchObject({ userId: b.userId, deviceId: b.deviceId, username: "bob" });
+    expect((await p.phone.stores.ownIdentityStore.get())?.userId).toBe(b.userId);
     expect(await p.authStore.getUserId()).toBe(b.userId);
     expect(p.phone.stores.messageStore.messages.size).toBe(0);
     expect(p.phone.stores.conversationStore.conversations.size).toBe(0);
     expect(await p.files.listDurableFiles()).toEqual([]);
+    // A fresh hardware DSK (A's was deleted by the logout).
+    expect((await p.hardwareKeys.securityLevel(DSK_ALIAS))?.backend).toBe("native");
   });
 
-  it("without the wipe, B cannot be signed into A's leftover data (account-switch guard)", async () => {
+  it("without the wipe, B cannot be registered over A's leftover data (account guard)", async () => {
     const p = await phoneWithAccountA();
-    const authApi = {
-      login: async () => authResult(),
-      loginNewDevice: async () => authResult(),
-    } as unknown as AuthApi;
+    const server = new FakeIdentityServer();
     await expect(
-      loginUser({
+      registerUser({
         username: "bob",
-        password: "password-123",
-        authApi,
+        recoveryEntropy: generateRecoveryEntropy(),
+        deviceName: "phone",
+        authApi: server.authApi,
+        accountsApi: server.accountsApi,
         crypto: fakeCrypto(),
+        hardwareKeys: p.hardwareKeys,
         authStore: p.authStore,
         kekManager: p.kek,
         db: p.phone.db,
         identityStore: p.phone.stores.identityStore,
         cryptoKeyStore: p.phone.stores.cryptoKeyStore,
+        ownIdentityStore: p.phone.stores.ownIdentityStore,
+        deviceListStore: p.phone.stores.deviceListStore,
+        loginOrigin: server.origin,
         appPin: p.pin,
       }),
-    ).rejects.toThrow(/another account/);
+    ).rejects.toMatchObject({ code: "PHONE_HAS_ACCOUNT" });
+    expect(server.log).toEqual([]);
     expect((await p.phone.stores.identityStore.getLocalIdentity())?.username).toBe("alice");
   });
 });
 
-function fakeCrypto(): LibSignalAdapter {
+function fakeCrypto() {
   const key = (n: number) => new Uint8Array(32).fill(n);
   return {
     generateIdentityKeyPair: async () => ({ publicKey: key(7), privateKey: key(8) }),
@@ -345,5 +405,5 @@ function fakeCrypto(): LibSignalAdapter {
         publicKey: key(6),
         privateKey: key(6),
       })),
-  } as unknown as LibSignalAdapter;
+  };
 }

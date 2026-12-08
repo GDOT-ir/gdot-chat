@@ -1,4 +1,5 @@
 import { type Href, useRouter, useSegments } from "expo-router";
+import { Alert } from "react-native";
 import React, {
   createContext,
   useCallback,
@@ -17,6 +18,8 @@ import {
   type DestructiveSignOutResult,
 } from "@/lib/session/destructive-sign-out";
 import { flushPendingRevokes } from "@/lib/session/pending-revoke-store";
+import { wipeIfRemoved } from "@/lib/session/removed-device-wipe";
+import { signSelfRemoval } from "@/lib/identity/account-recovery";
 import { resetAllStores } from "@/stores/reset-all-stores";
 
 type AuthContextValue = {
@@ -34,11 +37,22 @@ type AuthContextValue = {
 export function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
   return destructiveSignOut({
     authApi: services.authApi,
+    signSelfRemoval: async () => {
+      const own = await services.ownIdentityStore.get();
+      if (!own) return "not-listed";
+      return signSelfRemoval({
+        own,
+        accountsApi: services.accountsApi,
+        hardwareKeys: services.hardwareKeys,
+        deviceListStore: services.deviceListStore,
+      });
+    },
     authStore: services.authStore,
     pendingRevokes: services.pendingRevokes,
     stopSync: () => services.syncService.stop(),
     db: services.db,
     kekManager: services.kekManager,
+    hardwareKeys: services.hardwareKeys,
     wipeMedia: async () => {
       await services.mediaVault.wipeAll();
       await wipeMediaPlaybackTemp();
@@ -49,6 +63,7 @@ export function signOutApp(services: AppServices): Promise<DestructiveSignOutRes
     },
     resetMemory: () => {
       services.groupSenderKeyService.resetLocalState();
+      services.cryptoKeyStore.forgetCachedIdentityKey();
       services.kekManager.clearCachedPassphrase();
       clearPendingAppPinAuth();
     },
@@ -89,8 +104,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     return authStore.onSessionExpired(() => {
       setIsLoggedIn(false);
+      // Revoked from another phone / recovered elsewhere → wipe this phone (verified, step 10).
+      void wipeIfRemoved({
+        ownIdentityStore: services.ownIdentityStore,
+        deviceListStore: services.deviceListStore,
+        accountsApi: services.accountsApi,
+        wipe: () => signOutApp(services),
+      })
+        .then((wiped) => {
+          if (wiped) Alert.alert("This phone was removed", "Your account was removed from this phone from another device. Everything it stored here has been erased.");
+        })
+        .catch(() => undefined);
     });
-  }, [authStore]);
+  }, [authStore, services]);
 
   useEffect(() => {
     if (isLoading) return;

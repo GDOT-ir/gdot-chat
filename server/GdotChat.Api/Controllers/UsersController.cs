@@ -44,14 +44,12 @@ public class UsersController : ControllerBase
         return Ok(DtoMapper.ToDto(user));
     }
 
-    [Authorize(Policy = ScopePolicies.Devices)]
-    [HttpGet("{userId:guid}/devices")]
-    public async Task<ActionResult<IReadOnlyList<DeviceSummaryDto>>> ListDevicesAsync(
-        Guid userId,
-        CancellationToken ct) =>
-        Ok(await _deviceService.ListDevicesForUserAsync(userId, ct));
+    // SEC-11 / Phase 1 step 9: GET v1/users/{id}/devices is gone. Clients learn a contact's devices
+    // only from the signed, MIK-pinned device-list chain (GET v1/accounts/{id}/device-lists), so the
+    // server can no longer slip in a device the account never signed.
 
     [Authorize(Policy = ScopePolicies.Prekeys)]
+    [RequireActiveDevice]
     [HttpGet("{userId:guid}/devices/{deviceId:guid}/prekey-bundle")]
     public async Task<ActionResult<PreKeyBundleDto>> GetPreKeyBundleAsync(
         Guid userId,

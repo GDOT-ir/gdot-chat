@@ -1,9 +1,12 @@
 using System.Data;
+using System.Security.Cryptography;
+using GdotChat.Application.Identity;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
 using GdotChat.Application.Security;
 using GdotChat.Domain.Entities;
+using GdotChat.Domain.Enums;
 using GdotChat.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -19,71 +22,29 @@ public class AuthService : IAuthService
     internal static readonly TimeSpan RefreshReuseTheftGrace = TimeSpan.FromSeconds(5);
 
     private readonly DbContext _db;
-    private readonly IUserService _userService;
-    private readonly IDeviceService _deviceService;
     private readonly IJwtTokenService _jwtTokenService;
-    private readonly IPasswordHasher _passwordHasher;
     private readonly IRefreshSuccessorProtector _successorProtector;
     private readonly JwtOptions _jwtOptions;
-    private readonly IDeviceLinkRateLimiter _deviceLinkRateLimiter;
     private readonly IDeviceConnectionTerminator _connections;
+    private readonly IdentityOptions _identity;
+    private readonly ILoginChallengeRateLimiter _challengeLimiter;
 
     public AuthService(
         DbContext db,
-        IUserService userService,
-        IDeviceService deviceService,
         IJwtTokenService jwtTokenService,
-        IPasswordHasher passwordHasher,
         IRefreshSuccessorProtector successorProtector,
         IOptions<JwtOptions> jwtOptions,
-        IDeviceLinkRateLimiter deviceLinkRateLimiter,
-        IDeviceConnectionTerminator connections)
+        IDeviceConnectionTerminator connections,
+        IOptions<IdentityOptions> identityOptions,
+        ILoginChallengeRateLimiter challengeLimiter)
     {
+        _identity = identityOptions.Value;
+        _challengeLimiter = challengeLimiter;
         _db = db;
-        _userService = userService;
-        _deviceService = deviceService;
         _jwtTokenService = jwtTokenService;
-        _passwordHasher = passwordHasher;
         _successorProtector = successorProtector;
         _jwtOptions = jwtOptions.Value;
-        _deviceLinkRateLimiter = deviceLinkRateLimiter;
         _connections = connections;
-    }
-
-    public async Task<AuthResultDto> RegisterAsync(RegisterRequest request, CancellationToken ct = default)
-    {
-        PasswordPolicy.Validate(request.Password);
-
-        var username = request.Username.Trim().ToLowerInvariant();
-        if (await _userService.FindByUsernameAsync(username, ct) is not null)
-            throw new UsernameTakenException();
-
-        var passwordHash = _passwordHasher.Hash(request.Password);
-        var user = await _userService.CreateUserAsync(username, passwordHash, ct);
-        var device = await _deviceService.RegisterDeviceWithPreKeysAsync(user.Id, request.Device, ct);
-
-        var (result, _) = await IssueTokensAsync(user, device, ct);
-        return result;
-    }
-
-    public async Task<AuthResultDto> LoginAsync(LoginRequest request, CancellationToken ct = default)
-    {
-        var username = request.Username.Trim().ToLowerInvariant();
-        var user = await _userService.FindByUsernameAsync(username, ct)
-            ?? throw new InvalidCredentialsException();
-
-        if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
-            throw new InvalidCredentialsException();
-
-        var device = await _db.Set<Device>()
-            .FirstOrDefaultAsync(d => d.Id == request.DeviceId && d.UserId == user.Id && d.IsActive, ct)
-            ?? throw new InvalidCredentialsException();
-
-        device.LastSeenAt = DateTimeOffset.UtcNow;
-        await _db.SaveChangesAsync(ct);
-
-        var (result, _) = await IssueTokensAsync(user, device, ct);
-        return result;
     }
 
     public async Task<AuthResultDto> RefreshAsync(string refreshToken, CancellationToken ct = default)
@@ -114,6 +75,17 @@ public class AuthService : IAuthService
             var device = await _db.Set<Device>()
                 .Include(d => d.User)
                 .FirstAsync(d => d.Id == stored.DeviceId, ct);
+
+            // SEC-14: a logged-out, vetoed or revoked device never gets new tokens — and its whole
+            // token family dies (a pending device may still refresh; it just cannot talk to anyone).
+            if (!DeviceDelivery.IsLive(device))
+            {
+                await RevokeAllActiveForDeviceAsync(device.Id, now, ct);
+                stored.SuccessorCiphertext = null;
+                await _db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                throw new InvalidCredentialsException();
+            }
 
             var (result, successorId) = await IssueTokensAsync(device.User, device, ct);
             stored.ReplacedByTokenId = successorId;
@@ -185,34 +157,6 @@ public class AuthService : IAuthService
         return null;
     }
 
-    public async Task<AuthResultDto> LoginNewDeviceAsync(LoginNewDeviceRequest request, CancellationToken ct = default)
-    {
-        var username = request.Username.Trim().ToLowerInvariant();
-        if (!_deviceLinkRateLimiter.TryAcquireLoginNewDevice(username))
-            throw new DeviceLinkRateLimitedException();
-
-        var user = await _userService.FindByUsernameAsync(username, ct)
-            ?? throw new InvalidCredentialsException();
-
-        if (!_passwordHasher.Verify(request.Password, user.PasswordHash))
-            throw new InvalidCredentialsException();
-
-        var device = await _deviceService.RegisterDeviceWithPreKeysAsync(user.Id, request.Device, ct);
-        var (result, _) = await IssueTokensAsync(user, device, ct);
-        return result;
-    }
-
-    public async Task<AuthResultDto> RedeemDeviceLinkAsync(RedeemDeviceLinkRequest request, CancellationToken ct = default)
-    {
-        var key = request.Token?.Trim() ?? "";
-        if (!_deviceLinkRateLimiter.TryAcquireRedeem(key.Length > 16 ? key[..16] : key))
-            throw new DeviceLinkRateLimitedException();
-
-        var (user, device) = await _deviceService.RedeemLinkTokenAsync(request, ct);
-        var (result, _) = await IssueTokensAsync(user, device, ct);
-        return result;
-    }
-
     public async Task LogoutDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
@@ -229,7 +173,8 @@ public class AuthService : IAuthService
                     SET "RevokedAt" = COALESCE("RevokedAt", {now}), "SuccessorCiphertext" = NULL
                     WHERE "DeviceId" = {deviceId}
                     """, ct);
-                device.IsActive = false;
+                // Step 11 (IsActive dropped): logged out unless the signed list already removed it.
+                if (DeviceDelivery.IsLive(device)) device.State = DeviceState.LoggedOut;
                 device.LastSeenAt = now;
                 await _db.SaveChangesAsync(ct);
                 // Nobody can ever read these: the phone wiped the keys.
@@ -243,6 +188,90 @@ public class AuthService : IAuthService
 
         // After commit: a reconnect now fails token validation (device inactive).
         _connections.DisconnectDevice(deviceId);
+    }
+
+    public async Task<LoginChallengeDto> CreateChallengeAsync(Guid deviceId, CancellationToken ct = default)
+    {
+        if (deviceId == Guid.Empty) throw new InvalidMessageRequestException("deviceId is required");
+        if (!_challengeLimiter.TryAcquire(deviceId)) throw new DeviceLinkRateLimitedException();
+
+        var now = DateTimeOffset.UtcNow;
+        // Millisecond precision so the signed issuedAt equals the stored one exactly.
+        now = DateTimeOffset.FromUnixTimeMilliseconds(now.ToUnixTimeMilliseconds());
+        var nonce = RandomNumberGenerator.GetBytes(LoginChallengeMessage.NonceLength);
+        var challenge = new AuthChallenge
+        {
+            Id = Guid.NewGuid(),
+            DeviceId = deviceId,
+            NonceHash = SHA256.HashData(nonce),
+            IssuedAt = now,
+            ExpiresAt = now.AddSeconds(Math.Clamp(_identity.ChallengeTtlSeconds, 10, 600)),
+        };
+        _db.Set<AuthChallenge>().Add(challenge);
+        await _db.SaveChangesAsync(ct);
+        // Housekeeping: drop long-expired challenges.
+        var cutoff = now.AddHours(-1);
+        await _db.Set<AuthChallenge>().Where(c => c.ExpiresAt < cutoff).ExecuteDeleteAsync(ct);
+
+        return new LoginChallengeDto(
+            challenge.Id,
+            Convert.ToBase64String(nonce),
+            challenge.IssuedAt.ToUnixTimeMilliseconds(),
+            challenge.ExpiresAt.ToUnixTimeMilliseconds(),
+            _identity.LoginOrigin);
+    }
+
+    public async Task<AuthResultDto> VerifyChallengeAsync(VerifyChallengeRequest request, CancellationToken ct = default)
+    {
+        byte[] nonce, idSig, dskSig;
+        try
+        {
+            nonce = Convert.FromBase64String(request.NonceBase64 ?? "");
+            idSig = Convert.FromBase64String(request.IdentitySignatureBase64 ?? "");
+            dskSig = Convert.FromBase64String(request.DskSignatureBase64 ?? "");
+        }
+        catch (FormatException)
+        {
+            throw new InvalidCredentialsException();
+        }
+        if (nonce.Length != LoginChallengeMessage.NonceLength) throw new InvalidCredentialsException();
+
+        var now = DateTimeOffset.UtcNow;
+        // Single use: the challenge is burnt by the first attempt, right or wrong.
+        var consumed = await _db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE auth_challenges
+            SET "ConsumedAt" = {now}
+            WHERE "Id" = {request.ChallengeId}
+              AND "DeviceId" = {request.DeviceId}
+              AND "ConsumedAt" IS NULL
+              AND "ExpiresAt" > {now}
+            """, ct);
+        if (consumed != 1) throw new InvalidCredentialsException();
+
+        var challenge = await _db.Set<AuthChallenge>().AsNoTracking().FirstAsync(c => c.Id == request.ChallengeId, ct);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(nonce), challenge.NonceHash))
+            throw new InvalidCredentialsException();
+
+        var device = await _db.Set<Device>()
+            .Include(d => d.User)
+            .AsTracking()
+            .FirstOrDefaultAsync(d => d.Id == request.DeviceId, ct);
+        // Only MIK devices (with a DSK) that are ACTIVE or PENDING; same error for every failure.
+        if (device is null
+            || device.DskPublic is null
+            || device.User.MasterIdentityKey is null
+            || !DeviceDelivery.IsLive(device))
+            throw new InvalidCredentialsException();
+
+        var message = LoginChallengeMessage.Build(nonce, device.Id, _identity.LoginOrigin, challenge.IssuedAt.ToUnixTimeMilliseconds());
+        var idOk = XEdDsa.Verify(device.IdentityKeyPublic, message, idSig);
+        var dskOk = P256Verify.Verify(device.DskPublic, message, dskSig);
+        if (!(idOk & dskOk)) throw new InvalidCredentialsException();
+
+        device.LastSeenAt = now;
+        await _db.SaveChangesAsync(ct);
+        var (result, _) = await IssueTokensAsync(device.User, device, ct);
+        return result;
     }
 
     private async Task RevokeAllActiveForDeviceAsync(Guid deviceId, DateTimeOffset now, CancellationToken ct)

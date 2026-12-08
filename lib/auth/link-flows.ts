@@ -1,0 +1,88 @@
+/**
+ * Step 8 QR linking wired to the app services (new phone side). Logic: device-linking.ts.
+ */
+import { prepareLinkOnThisPhone } from "@/lib/auth/registration";
+import { LOGIN_ORIGIN } from "@/lib/config";
+import type { SignalKeyGenerator } from "@/lib/identity/account-setup";
+import {
+  DeviceLinkError,
+  completeLink,
+  pollLink,
+  startLink,
+  type ApproverDeps,
+  type ContactTrustEntry,
+  type PollOutcome,
+  type StartedLink,
+} from "@/lib/identity/device-linking";
+import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
+import type { AppServices } from "@/lib/services/app-services";
+
+/** Step 8 (new phone): app lock + DB, then fresh keys and a link session (QR). */
+export async function startLinkWithServices(
+  services: AppServices,
+  p: { appPin: string; enableBiometric?: boolean; deviceName: string },
+): Promise<StartedLink> {
+  await prepareLinkOnThisPhone({
+    kekManager: services.kekManager,
+    db: services.db,
+    identityStore: services.identityStore,
+    appPin: p.appPin,
+    enableBiometric: p.enableBiometric,
+  });
+  return startLink({
+    linkApi: services.linkSessionsApi,
+    engine: services.crypto as unknown as SignalKeyGenerator,
+    hardwareKeys: services.hardwareKeys,
+    deviceName: p.deviceName,
+  });
+}
+
+export function pollLinkWithServices(services: AppServices, started: StartedLink) {
+  return pollLink(services.linkSessionsApi, started);
+}
+
+export async function completeLinkWithServices(
+  services: AppServices,
+  started: StartedLink,
+  outcome: Extract<PollOutcome, { status: "approved" }>,
+) {
+  const done = await completeLink({
+    started,
+    outcome,
+    authApi: services.authApi,
+    accountsApi: services.accountsApi,
+    setTokens: (auth) => services.authStore.setTokens(auth),
+    hardwareKeys: services.hardwareKeys,
+    identityStore: services.identityStore,
+    cryptoKeyStore: services.cryptoKeyStore,
+    ownIdentityStore: services.ownIdentityStore,
+    deviceListStore: services.deviceListStore,
+    loginOrigin: LOGIN_ORIGIN,
+  });
+  // Existing contacts become chats on this phone (else their messages would be "requests").
+  await importLinkedContacts(services.conversationStore, done.contacts, done.own.userId).catch(() => 0);
+  return done;
+}
+
+
+/** Existing phone: everything the approve / co-sign / veto helpers need, from the app services. */
+export async function approverDepsFromServices(services: AppServices): Promise<ApproverDeps> {
+  const own = await services.ownIdentityStore.get();
+  const local = await services.identityStore.getLocalIdentity();
+  if (!own || !local) throw new DeviceLinkError("NO_ACCOUNT", "This phone has no account to link from.");
+  let contacts: ContactTrustEntry[] = [];
+  try {
+    contacts = await contactSnapshot(services.conversationStore);
+  } catch {
+    contacts = [];
+  }
+  return {
+    linkApi: services.linkSessionsApi,
+    accountsApi: services.accountsApi,
+    hardwareKeys: services.hardwareKeys,
+    own,
+    username: local.username,
+    deviceListStore: services.deviceListStore,
+    contacts,
+  };
+}

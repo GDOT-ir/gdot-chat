@@ -1,4 +1,7 @@
 import { Platform } from "react-native";
+
+import { markUpgradeRequired } from "@/lib/app-gate/app-gate";
+import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
 export type HttpFetchBody = string | Uint8Array | ArrayBuffer;
 
 export type HttpFetchInit = {
@@ -22,8 +25,12 @@ export async function httpFetch(
   url: string,
   init: HttpFetchInit,
 ): Promise<HttpFetchResponse> {
+  // Step 11: every request says which app version it is; the server answers 426 when too old.
+  const withVersion: HttpFetchInit = { ...init, headers: { [CLIENT_VERSION_HEADER]: CLIENT_VERSION, ...init.headers } };
   const useXhr = Platform.OS !== "web";
-  return useXhr ? xhrFetch(url, init) : globalFetch(url, init);
+  const res = await (useXhr ? xhrFetch(url, withVersion) : globalFetch(url, withVersion));
+  if (res.status === 426) markUpgradeRequired(await res.text());
+  return res;
 }
 
 function toArrayBuffer(body: Uint8Array | ArrayBuffer): ArrayBuffer {

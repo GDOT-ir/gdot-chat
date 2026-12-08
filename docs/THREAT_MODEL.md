@@ -26,7 +26,7 @@
 
 ## Out of scope (MVP)
 
-- Live calls, groups, multi-device fan-out, sealed sender
+- Live calls, sealed sender
 - Web client / SQLCipher on web
 - Server-side message or media decryption
 - Certificate pinning (documented in deployment guide for production)
@@ -36,7 +36,7 @@
 
 The server is an **honest relay**:
 
-- Sees usernames, device metadata, envelope metadata (ids, timestamps, sizes).
+- Sees usernames, signed device lists (public keys, states; device names are sealed with the USK), device metadata, envelope metadata (ids, timestamps, sizes).
 - Never receives identity private keys, message plaintext, or reaction emoji/targets (with a correct Signal client).
 - Can drop, delay, or reorder messages; cannot forge valid ciphertext without breaking Signal.
 
@@ -46,6 +46,28 @@ The server is an **honest relay**:
 - Unlocked device: plaintext is readable in memory and inside the open SQLCipher DB.
 - Compromised OS/kernel can read memory while unlocked.
 - Devices without Strong biometrics rely on the app PIN; a short or guessable PIN weakens local confidentiality.
+
+## Account identity (Phase 1)
+
+- **No passwords.** The 24-word recovery code derives the Master Identity Key (MIK); each device has
+  a hardware-backed device signing key (DSK). Login is a DSK challenge signature.
+- **Signed device lists** form a hash chain logged in key transparency (KT). Contacts verify every
+  version against the pinned MIK; the server cannot add a device to an account by itself.
+  Release builds refuse to start without the KT public key ("This build is not configured").
+- **New devices** are PENDING for 48 h (any active device can veto) unless the recovery code adds
+  them instantly; contacts see an alert for every add/remove.
+- **Lost or stolen phone:** remove it from another device with the recovery code, or recover the
+  whole account on a new phone. The server tears down its tokens, mailbox and prekeys at once; it
+  cannot read new 1:1 or group messages (group sender keys rotate). The phone wipes its local data
+  when it next sees a verified list without itself. Messages it already had stay readable on it
+  until then.
+- **Identity-key rotation** is MIK-signed; contacts must accept the new safety number before
+  sending resumes (never silent).
+- **Software-key fallback** (secure hardware present but keys ended up in software) blocks sending
+  until the phone is set up again.
+- **Old clients** (no `X-Gdot-Client` or below `Client:MinVersion`) are refused with 426.
+- **Phase 2:** removing a device does not yet rotate the USK (the removed device could still open
+  device *names*, which are low-value metadata); multi-party approval policies.
 
 ## Known limitations
 

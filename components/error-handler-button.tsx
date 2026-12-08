@@ -8,7 +8,7 @@ import {
 } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
-import { useThemeStore, useColors } from "@/stores/theme-store";
+import { useColors } from "@/stores/theme-store";
 
 type ErrorHandlerButtonProps = {
   /** Shown when a gesture was too short (e.g. under one second). */

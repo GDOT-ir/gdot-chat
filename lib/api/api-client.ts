@@ -2,6 +2,8 @@ import { API_BASE_URL } from "@/lib/config";
 
 import type { AuthResult } from "@/lib/api/api-types";
 
+import type { LoginChallenge, VerifyChallengeRequest } from "@/lib/api/auth-api";
+
 import { httpFetch } from "@/lib/api/http-fetch";
 
 import type { AuthStore } from "@/lib/session/auth-store";
@@ -36,11 +38,13 @@ function isAuthPath(path: string): boolean {
 
   return (
 
-    path.startsWith("/auth/login") ||
-
-    path.startsWith("/auth/register") ||
-
-    path.startsWith("/auth/refresh")
+    path.startsWith("/auth/challenge") ||
+    path.startsWith("/auth/verify") ||
+    path.startsWith("/auth/refresh") ||
+    // Anonymous step-8 endpoints used by a new (not yet signed-in) device.
+    path === "/link-sessions" ||
+    /^\/link-sessions\/[^/]+\/result$/.test(path) ||
+    path.startsWith("/accounts/username-available")
 
   );
 
@@ -52,7 +56,22 @@ function isPendingPath(path: string): boolean {
 
 }
 
+/** Raw (unqueued, unauthenticated) login calls handed to the re-login hook. */
+export type ReauthTransport = {
+  createChallenge(deviceId: string): Promise<LoginChallenge>;
+  verifyChallenge(body: VerifyChallengeRequest): Promise<AuthResult>;
+};
+
+/**
+ * Re-login when the refresh token is gone or rejected (Phase 1 step 7): the app signs a fresh
+ * challenge with this phone's identity key + hardware DSK. Returns null when it cannot (e.g. the
+ * app is locked, so the identity key is not available) — the session then expires as before.
+ */
+export type Reauthenticator = (transport: ReauthTransport) => Promise<AuthResult | null>;
+
 export class ApiClient {
+
+  private reauthenticator: Reauthenticator | null = null;
 
   private refreshInFlight: Promise<boolean> | null = null;
 
@@ -67,6 +86,10 @@ export class ApiClient {
     private readonly authStore: AuthStore,
     private readonly baseUrl: string = API_BASE_URL,
   ) {}
+
+  setReauthenticator(fn: Reauthenticator | null): void {
+    this.reauthenticator = fn;
+  }
 
   /** Cancel in-flight pullPending fetch and wait for it to release the HTTP slot. */
 
@@ -106,6 +129,15 @@ export class ApiClient {
 
     return this.request<T>("GET", path, undefined, false, "sync");
 
+  }
+
+  /** GET / POST with extra request headers (e.g. the QR link secret, which never goes in a URL). */
+  async getWithHeaders<T>(path: string, headers: Record<string, string>): Promise<T> {
+    return this.request<T>("GET", path, undefined, false, "sync", headers);
+  }
+
+  async postWithHeaders<T>(path: string, body: unknown, headers: Record<string, string>): Promise<T> {
+    return this.request<T>("POST", path, body, false, "sync", headers);
   }
 
   /** Send-path GET — not queued behind background sync. */
@@ -273,22 +305,12 @@ export class ApiClient {
   }
 
   private async refreshTokenInner(): Promise<boolean> {
-
-    // #endregion
-
     const refreshToken = await this.authStore.getRefreshToken();
-
-    if (!refreshToken || refreshToken.startsWith("offline.")) {
-
-      // #endregion
-
-      return false;
-
-    }
-
+    if (refreshToken && isOfflineToken(refreshToken)) return false;
+    if (!refreshToken) return this.reauthenticate();
+    let res: Awaited<ReturnType<typeof httpFetch>>;
     try {
-
-      const res = await httpFetch(`${this.baseUrl}/auth/refresh`, {
+      res = await httpFetch(`${this.baseUrl}/auth/refresh`, {
         method: "POST",
         headers: {
           Accept: "application/json",
@@ -298,31 +320,52 @@ export class ApiClient {
         body: JSON.stringify({ refreshToken }),
         timeoutMs: REFRESH_TIMEOUT_MS,
       });
-
-      if (res.status !== 200) {
-
-        // #endregion
-
-        return false;
-
-      }
-
-      const auth = JSON.parse(await res.text()) as AuthResult;
-
-      await this.authStore.setTokens(auth);
-
-      // #endregion
-
-      return true;
-
-    } catch (e) {
-
-      // #endregion
-
+    } catch {
+      // Offline / timeout: keep the session, try again later (no re-login without a server).
       return false;
-
     }
+    if (res.status === 200) {
+      try {
+        const auth = JSON.parse(await res.text()) as AuthResult;
+        await this.authStore.setTokens(auth);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+    // The server rejected the refresh token (expired, revoked family, rotated elsewhere):
+    // prove possession of the device keys again instead of asking for a password.
+    if (res.status === 400 || res.status === 401 || res.status === 403) return this.reauthenticate();
+    return false;
+  }
 
+  private async reauthenticate(): Promise<boolean> {
+    const fn = this.reauthenticator;
+    if (!fn) return false;
+    try {
+      const auth = await fn({
+        createChallenge: (deviceId) => this.rawAuthPost<LoginChallenge>("/auth/challenge", { deviceId }),
+        verifyChallenge: (body) => this.rawAuthPost<AuthResult>("/auth/verify", body),
+      });
+      if (!auth) return false;
+      await this.authStore.setTokens(auth);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Unqueued POST for the re-login (runs inside a queued request, so it must not queue). */
+  private async rawAuthPost<T>(path: string, body: unknown): Promise<T> {
+    const res = await httpFetch(`${this.baseUrl}${path}`, {
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json", Connection: "close" },
+      body: JSON.stringify(body),
+      timeoutMs: REFRESH_TIMEOUT_MS,
+    });
+    const text = await res.text();
+    if (res.status < 200 || res.status >= 300) throw new ApiError(text || res.statusText, res.status);
+    return JSON.parse(text) as T;
   }
 
   private async request<T>(
@@ -337,11 +380,13 @@ export class ApiClient {
 
     lane: "sync" | "priority",
 
+    extraHeaders?: Record<string, string>,
+
   ): Promise<T> {
 
     return this.scheduleHttp(lane, () =>
 
-      this.requestOnce<T>(method, path, body, isRetry, lane),
+      this.requestOnce<T>(method, path, body, isRetry, lane, extraHeaders),
 
     );
 
@@ -358,6 +403,8 @@ export class ApiClient {
     isRetry: boolean,
 
     lane: "sync" | "priority",
+
+    extraHeaders?: Record<string, string>,
 
   ): Promise<T> {
 
@@ -378,6 +425,8 @@ export class ApiClient {
       Accept: "application/json",
 
       Connection: "close",
+
+      ...extraHeaders,
 
     };
 
@@ -475,7 +524,7 @@ export class ApiClient {
 
       if (refreshed) {
 
-        return this.requestOnce<T>(method, path, body, true, lane);
+        return this.requestOnce<T>(method, path, body, true, lane, extraHeaders);
 
       }
 

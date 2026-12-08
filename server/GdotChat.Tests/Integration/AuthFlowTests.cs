@@ -31,20 +31,16 @@ public sealed class AuthFlowTests
     }
 
     [Fact]
-    public async Task Login_WithValidCredentials_ReturnsTokens()
+    public async Task ChallengeLogin_AgainForTheSameDevice_ReturnsTokensForThatDevice()
     {
-        var username = TestData.UniqueUsername();
-        var reg = await _client.RegisterAsync(TestData.CreateRegisterRequest(username));
+        var reg = await _client.RegisterAsync();
+        var (_, phone) = HttpClientExtensions.KitFor(reg.DeviceId);
 
-        var loginResponse = await _client.PostAsJsonAsync(
-            "/v1/auth/login",
-            new LoginRequest(username, "password-123", reg.DeviceId));
+        var login = await GdotChat.Tests.Identity.ChallengeKit.LoginAsync(_factory, phone);
 
-        loginResponse.EnsureSuccessStatusCode();
-        var login = await loginResponse.Content.ReadFromJsonAsync<AuthResultDto>();
-        Assert.NotNull(login);
         Assert.Equal(reg.UserId, login.UserId);
         Assert.Equal(reg.DeviceId, login.DeviceId);
+        Assert.NotEqual(reg.RefreshToken, login.RefreshToken);
     }
 
     [Fact]
@@ -89,10 +85,8 @@ public sealed class AuthFlowTests
         var username = TestData.UniqueUsername();
         await _client.RegisterAsync(TestData.CreateRegisterRequest(username));
 
-        var response = await _client.PostAsJsonAsync(
-            "/v1/auth/register",
-            TestData.CreateRegisterRequest(username));
+        var e = await Assert.ThrowsAsync<HttpRequestException>(() => _client.RegisterAsync(TestData.CreateRegisterRequest(username)));
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, e.StatusCode);
     }
 }

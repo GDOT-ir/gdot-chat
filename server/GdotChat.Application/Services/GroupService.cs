@@ -12,6 +12,7 @@ namespace GdotChat.Application.Services;
 
 public class GroupService : IGroupService
 {
+    private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     public const int DefaultMaxMembers = 256;
     public const int DefaultListPageSize = 50;
     public const int MaxListPageSize = 100;
@@ -29,8 +30,10 @@ public class GroupService : IGroupService
         IEnvelopeNotifyQueue notifyQueue,
         IOptions<RelayOptions> relayOptions,
         IOptions<GroupOptions> groupOptions,
-        ILogger<GroupService> logger)
+        ILogger<GroupService> logger,
+        GdotChat.Application.Identity.IdentityClock? identityClock = null)
     {
+        _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _notifier = notifier;
         _notifyQueue = notifyQueue;
@@ -367,7 +370,8 @@ public class GroupService : IGroupService
             .ToListAsync(ct);
 
         var recipientDevices = await _db.Set<Device>()
-            .Where(d => memberUserIds.Contains(d.UserId) && d.IsActive && d.Id != callerDeviceId)
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow)) // pending devices get nothing
+            .Where(d => memberUserIds.Contains(d.UserId) && d.Id != callerDeviceId)
             .Select(d => d.Id)
             .ToListAsync(ct);
 
@@ -463,7 +467,7 @@ public class GroupService : IGroupService
             notifyUserIds.Add(sid);
 
         var devices = await _db.Set<Device>()
-            .Where(d => notifyUserIds.Contains(d.UserId) && d.IsActive)
+            .Where(d => notifyUserIds.Contains(d.UserId) && (d.State == GdotChat.Domain.Enums.DeviceState.Active || d.State == GdotChat.Domain.Enums.DeviceState.Pending))
             .Select(d => d.Id)
             .ToListAsync(ct);
 

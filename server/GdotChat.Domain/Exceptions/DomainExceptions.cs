@@ -81,11 +81,6 @@ public class InvalidSignedPreKeySignatureException : Exception
         : base("Signed pre-key signature is invalid") { }
 }
 
-public class DeviceLinkTokenInvalidException : Exception
-{
-    public DeviceLinkTokenInvalidException() : base("Device link token is invalid or expired.") { }
-}
-
 public class DeviceLinkRateLimitedException : Exception
 {
     public DeviceLinkRateLimitedException() : base("Too many device link or new-device login attempts.") { }
@@ -109,4 +104,48 @@ public class GroupFullException : Exception
 public class NotGroupMemberException : Exception
 {
     public NotGroupMemberException() : base("Not a current group member") { }
+}
+
+/// <summary>Malformed or rule-breaking device list / account request (400).</summary>
+public class InvalidDeviceListException : Exception
+{
+    public InvalidDeviceListException(string code, string detail) : base($"{code}: {detail}") => Code = code;
+    public string Code { get; }
+}
+
+/// <summary>Rule that needs the MIK was attempted with a device key (403).</summary>
+public class DeviceListForbiddenException : Exception
+{
+    public DeviceListForbiddenException(string code, string detail) : base($"{code}: {detail}") => Code = code;
+    public string Code { get; }
+}
+
+/// <summary>Stale version, concurrent submission, or an id that already exists (409).</summary>
+public class DeviceListConflictException : Exception
+{
+    public DeviceListConflictException(string code, string detail) : base($"{code}: {detail}") => Code = code;
+    public string Code { get; }
+}
+
+public class KtNotFoundException : Exception
+{
+    public KtNotFoundException(string message) : base(message) { }
+}
+
+/// <summary>A pending (not yet activated) device tried to talk to someone (403).</summary>
+public class DevicePendingException : Exception
+{
+    public DevicePendingException() : base("DEVICE_PENDING: this device is pending until it is activated") { }
+}
+
+/// <summary>Unknown, expired link session or wrong secret — indistinguishable on purpose (404).</summary>
+public class LinkSessionNotFoundException : Exception
+{
+    public LinkSessionNotFoundException() : base("Link session not found or expired") { }
+}
+
+/// <summary>The link session was already used (approved twice, or its approval already read) (410).</summary>
+public class LinkSessionGoneException : Exception
+{
+    public LinkSessionGoneException(string detail) : base(detail) { }
 }

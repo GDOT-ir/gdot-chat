@@ -38,6 +38,7 @@ public sealed class DesignTimeFactoryE2ETests
             .ToHashSet(StringComparer.Ordinal);
         Assert.DoesNotContain("message_reactions", tables);
         Assert.Contains("attachments", tables);
-        Assert.Contains("device_link_tokens", tables);
+        Assert.Contains("device_lists", tables);
+        Assert.DoesNotContain("device_link_tokens", tables);
     }
 }

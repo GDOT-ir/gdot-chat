@@ -220,6 +220,23 @@ export class MemorySenderKeyStore implements ISenderKeyStore {
     return [...this.rows.values()].filter((r) => r.groupId === groupId);
   }
 
+  /** Raw rows as stored (tests / identity-key rotation over memory stores). */
+  async listAllRaw(): Promise<StoredSenderKey[]> {
+    return [...this.rows.values()].map((r) => ({ ...r }));
+  }
+
+  /** Replace the stored secrets of one row in place (identity-key rotation). */
+  async replaceSecretsRaw(
+    id: { groupId: string; senderUserId: string; senderDeviceId: string; keyId: number },
+    chainKey: Uint8Array,
+    signingPrivateKey: Uint8Array | null,
+  ): Promise<void> {
+    const k = this.key(id.groupId, id.senderUserId, id.senderDeviceId, id.keyId);
+    const row = this.rows.get(k);
+    if (!row) throw new Error(`sender key row ${k} vanished`);
+    this.rows.set(k, { ...row, chainKey: new Uint8Array(chainKey), signingPrivateKey: signingPrivateKey ? new Uint8Array(signingPrivateKey) : null });
+  }
+
   async deleteOwn(
     groupId: string,
     senderUserId: string,

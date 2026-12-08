@@ -47,6 +47,12 @@ public sealed class RateLimitedWebApplicationFactory : WebApplicationFactory<Pro
         await base.DisposeAsync();
     }
 
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add(GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName, GdotChatWebApplicationFactory.CurrentClientVersion);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");

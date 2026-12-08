@@ -8,6 +8,7 @@ namespace GdotChat.Application.Services;
 
 public class SessionResetService : ISessionResetService
 {
+    private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     private readonly DbContext _db;
     private readonly IMessageNotifier _notifier;
     private readonly ISessionResetRateLimiter _rateLimiter;
@@ -15,8 +16,10 @@ public class SessionResetService : ISessionResetService
     public SessionResetService(
         DbContext db,
         IMessageNotifier notifier,
-        ISessionResetRateLimiter rateLimiter)
+        ISessionResetRateLimiter rateLimiter,
+        GdotChat.Application.Identity.IdentityClock? identityClock = null)
     {
+        _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _notifier = notifier;
         _rateLimiter = rateLimiter;
@@ -35,7 +38,8 @@ public class SessionResetService : ISessionResetService
             throw new SessionResetRateLimitedException();
 
         var target = await _db.Set<Device>()
-            .FirstOrDefaultAsync(d => d.Id == targetDeviceId && d.IsActive, ct)
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            .FirstOrDefaultAsync(d => d.Id == targetDeviceId, ct)
             ?? throw new DeviceNotFoundException();
 
         await _notifier.NotifySessionResetRequestedAsync(

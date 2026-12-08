@@ -8,7 +8,10 @@ import { useAppServices } from "@/lib/services/app-services-context";
  * AppLockProvider (runLockShutdown); this cleanup stop is idempotent.
  */
 export function SyncProvider({ children }: { children: React.ReactNode }) {
-  const { syncService } = useAppServices();
+  const services = useAppServices();
+  const { syncService } = services;
+  // Step 8: linked-device state (pending countdown, veto banner, activation). Optional in tests.
+  const deviceLinkService = (services as { deviceLinkService?: { refresh(): Promise<void>; reset(): void } }).deviceLinkService;
   const { dbReady, isUnlocked } = useAppLock();
   const startedRef = useRef(false);
 
@@ -19,11 +22,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
     startedRef.current = true;
     void syncService.start();
+    void deviceLinkService?.refresh().catch(() => undefined);
     return () => {
       startedRef.current = false;
+      deviceLinkService?.reset();
       void syncService.stop();
     };
-  }, [dbReady, isUnlocked, syncService]);
+  }, [dbReady, isUnlocked, syncService, deviceLinkService]);
 
   return <>{children}</>;
 }

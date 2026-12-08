@@ -16,21 +16,21 @@ internal static class TestFlows
         return client;
     }
 
-    /// <summary>Adds a second device to <paramref name="first"/>'s account via the link-token flow.</summary>
+    /// <summary>
+    /// Adds a second ACTIVE device to <paramref name="first"/>'s account with a MIK-signed instant add
+    /// (what QR linking / recovery-code approval end in) and logs it in by challenge.
+    /// </summary>
     public static async Task<AuthResultDto> LinkSecondDeviceAsync<T>(WebApplicationFactory<T> host, AuthResultDto first)
         where T : class
     {
-        using var existing = ClientFor(host, first);
-        var tokenResponse = await existing.PostAsync("/v1/devices/link-tokens", null);
-        tokenResponse.EnsureSuccessStatusCode();
-        var link = (await tokenResponse.Content.ReadFromJsonAsync<CreateDeviceLinkTokenResponse>())!;
-        var (secondReq, _) = TestData.CreateRegisterRequestWithKeys(oneTimePreKeyCount: 5);
-        using var anonymous = host.CreateClient();
-        var redeem = await anonymous.PostAsJsonAsync(
-            "/v1/auth/device-link",
-            new RedeemDeviceLinkRequest(link.Token, secondReq.Device));
-        redeem.EnsureSuccessStatusCode();
-        return (await redeem.Content.ReadFromJsonAsync<AuthResultDto>())!;
+        var (acct, _) = HttpClientExtensions.KitFor(first.DeviceId);
+        var phone = acct.NewPhone();
+        var version = acct.Current!.List.Version + 1;
+        var next = acct.SignMik(acct.Body(version, [.. acct.Carried(), acct.Entry(phone, acct.MikCert(phone), version)]));
+        var r = await GdotChat.Tests.Identity.IdentityApi.SubmitAndAcceptAsync(host, acct, next, phone.Bundle(otks: 5));
+        r.EnsureSuccessStatusCode();
+        HttpClientExtensions.Remember(acct, phone);
+        return await GdotChat.Tests.Identity.ChallengeKit.LoginAsync(host, phone);
     }
 
     public static Task<HttpResponseMessage> SendOpaqueAsync(HttpClient sender, AuthResultDto recipient, string text = "opaque") =>

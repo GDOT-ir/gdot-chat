@@ -82,5 +82,30 @@ public class SignalRMessageNotifier : IMessageNotifier
             .SendAsync("GroupMembershipChanged", payload, ct);
     }
 
+    public Task NotifyDeviceListChangedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        DeviceListChangedPayload payload,
+        CancellationToken ct = default) =>
+        SendManyAsync(recipientDeviceIds, "DeviceListChanged", payload, ct);
+
+    public Task NotifyPendingDeviceAddedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        PendingDeviceAddedPayload payload,
+        CancellationToken ct = default) =>
+        SendManyAsync(recipientDeviceIds, "PendingDeviceAdded", payload, ct);
+
+    public Task NotifyCosignRequestedManyAsync(
+        IReadOnlyList<Guid> recipientDeviceIds,
+        CosignRequestedPayload payload,
+        CancellationToken ct = default) =>
+        SendManyAsync(recipientDeviceIds, "CosignRequested", payload, ct);
+
+    private Task SendManyAsync(IReadOnlyList<Guid> deviceIds, string method, object payload, CancellationToken ct)
+    {
+        if (deviceIds.Count == 0) return Task.CompletedTask;
+        var groups = deviceIds.Distinct().Select(DeviceGroup).ToArray();
+        return _hubContext.Clients.Groups(groups).SendAsync(method, payload, ct);
+    }
+
     private static string DeviceGroup(Guid deviceId) => $"device:{deviceId}";
 }

@@ -24,6 +24,9 @@ export const unlimitedRateLimitEnv: Record<string, string> = {
   RateLimits__GroupsCreatePermitLimit: UNLIMITED,
   RateLimits__GroupsMutatePermitLimit: UNLIMITED,
   RateLimits__GroupsSendPermitLimit: UNLIMITED,
+  RateLimits__LinkCreatePermitLimit: UNLIMITED,
+  RateLimits__LinkPollPermitLimit: UNLIMITED,
+  RateLimits__UsernameCheckPermitLimit: UNLIMITED,
   RateLimits__PreKeyFetchCallerPermitLimit: UNLIMITED,
   RateLimits__PreKeyFetchTargetPermitLimit: UNLIMITED,
   RateLimits__SessionResetPermitLimit: UNLIMITED,
@@ -43,7 +46,12 @@ const SCRUB = [
   "Jwt__DevelopmentKeyFile",
   "Cors__AllowedOrigins__0",
   "Gdot__LoadUserSecrets",
+  "Kt__SigningKey",
+  "Kt__DevelopmentKeyFile",
 ];
+
+/** Flags that cannot be blanked (bool parsing): removed from the inherited env instead. */
+const DROP = ["GDOT_TEST_HOOKS"];
 
 /** Every child this process spawned: killed on exit so a crashed test never leaks an API. */
 const live = new Set<ChildProcess>();
@@ -102,6 +110,7 @@ export async function spawnApi(opts: StartApiOptions): Promise<ApiInstance & { p
   for (const k of SCRUB) env[k] = "";
   // Booleans cannot be blanked (""), so drop it entirely rather than override it.
   delete env.Gdot__LoadUserSecrets;
+  for (const k of DROP) delete env[k];
   Object.assign(env, {
     ASPNETCORE_ENVIRONMENT: opts.environment,
     DOTNET_ENVIRONMENT: opts.environment,
@@ -144,7 +153,7 @@ export async function spawnApi(opts: StartApiOptions): Promise<ApiInstance & { p
   };
 }
 
-/** Wait until the API answers (unauthenticated GET → 401), or throw with the log tail. */
+/** Wait until the API answers (unauthenticated GET → 401, or 426 from a raised Client:MinVersion), or throw with the log tail. */
 export async function waitReady(api: ApiInstance, timeoutMs = 120_000): Promise<void> {
   const until = Date.now() + timeoutMs;
   while (Date.now() < until) {
@@ -152,8 +161,8 @@ export async function waitReady(api: ApiInstance, timeoutMs = 120_000): Promise<
       throw new Error(`API exited with ${api.exitCode()} before becoming ready:\n${api.log().slice(-4000)}`);
     }
     try {
-      const res = await fetch(`${api.apiUrl}/groups`);
-      if (res.status === 401) return;
+      const res = await fetch(`${api.apiUrl}/groups`, { headers: { "X-Gdot-Client": "0.2.0" } });
+      if (res.status === 401 || res.status === 426) return;
     } catch {
       /* not up yet */
     }
