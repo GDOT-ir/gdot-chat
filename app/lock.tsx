@@ -293,7 +293,7 @@ function showUnlockAlert(code: AppAuthErrorCode) {
         ? "Biometrics not set up"
         : code === "PIN_REQUIRED" || code === "PIN_INVALID"
           ? "App PIN required"
-          : code === "NATIVE_SCRYPT_UNAVAILABLE"
+          : code === "NATIVE_SCRYPT_UNAVAILABLE" || code === "NATIVE_ARGON2_UNAVAILABLE"
             ? "Native crypto unavailable"
             : "Unlock failed";
   Alert.alert(title, messageForAppAuthCode(code));

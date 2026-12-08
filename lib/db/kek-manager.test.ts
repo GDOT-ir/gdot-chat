@@ -350,8 +350,8 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
     let seenDuringKdf: { failedCount: number } | null = null;
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    const { setPinScryptDeriveForTests } = await import("@/lib/crypto/pin-scrypt");
-    setPinScryptDeriveForTests(async () => {
+    const { setPinArgon2DeriveForTests } = await import("@/lib/crypto/pin-argon2");
+    setPinArgon2DeriveForTests(async () => {
       seenDuringKdf = await lockout();
       await gate; // the "kill" happens here: we read the store before the KDF returns
       return crypto.getRandomValues(new Uint8Array(32));
@@ -368,7 +368,7 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
       expect(await lockout()).toMatchObject({ failedCount: 2, lockedUntil: now + 1_000 });
       await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "LOCKOUT" });
     } finally {
-      setPinScryptDeriveForTests(null);
+      setPinArgon2DeriveForTests(null);
     }
     now += 1_000;
     await kek.getPassphraseForDb({ pin });
@@ -380,15 +380,15 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
     const kek = new KekManager();
     await kek.createKek(pin);
     kek.clearCachedPassphrase();
-    const { setPinScryptDeriveForTests } = await import("@/lib/crypto/pin-scrypt");
+    const { setPinArgon2DeriveForTests } = await import("@/lib/crypto/pin-argon2");
     const { AppAuthError } = await import("@/lib/auth/app-auth-error");
-    setPinScryptDeriveForTests(async () => {
-      throw new AppAuthError("NATIVE_SCRYPT_UNAVAILABLE");
+    setPinArgon2DeriveForTests(async () => {
+      throw new AppAuthError("NATIVE_ARGON2_UNAVAILABLE");
     });
     try {
-      await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "NATIVE_SCRYPT_UNAVAILABLE" });
+      await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "NATIVE_ARGON2_UNAVAILABLE" });
     } finally {
-      setPinScryptDeriveForTests(null);
+      setPinArgon2DeriveForTests(null);
     }
     expect((await lockout())?.failedCount ?? 0).toBe(0);
     expect(await kek.getPassphraseForDb({ pin })).toBeTruthy();

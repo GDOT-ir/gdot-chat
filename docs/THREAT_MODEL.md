@@ -16,14 +16,14 @@
 | Message history on device | SQLCipher `gdot.db`; plaintext columns inside DB after unlock |
 | Identity / session keys | SQLCipher tables + `crypto_prekeys`; identity private key in `local_identity` |
 | JWT / refresh tokens | `expo-secure-store` with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY` (device-bound; unavailable while phone locked). Not biometric-gated / not KEK-wrapped so background sync can still refresh. |
-| DB encryption key (KEK) | **PIN (always):** KEK wrapped with scrypt (`N=2^17`, `r=8`, `p=1`; per-blob params, so older `N=2^15` blobs still unlock) + AES-256-GCM; wrapped blob in SecureStore without biometric gate. **Fingerprint shortcut (optional):** a second copy of the same KEK in `expo-secure-store` with `requireAuthentication` (Strong / Class 3). |
+| DB encryption key (KEK) | **PIN (always):** KEK wrapped with Argon2id (native OpenSSL via react-native-quick-crypto; 64 MiB, `t=3`, `p=1`, or the 32 MiB floor on phones where 64 MiB takes > 1.6 s; settings stored in the blob, v3, bound into the AES-GCM AAD; blobs asking for less than 32 MiB / `t=3` are refused) + AES-256-GCM. Older scrypt blobs (`N=2^17` or `N=2^15`) still unlock and are re-wrapped as Argon2id on that unlock; a build without native Argon2 keeps native scrypt (never the JS implementation on a phone); wrapped blob in SecureStore without biometric gate. **Fingerprint shortcut (optional):** a second copy of the same KEK in `expo-secure-store` with `requireAuthentication` (Strong / Class 3). |
 
 ## App lock modes
 
 - The app PIN is **required** for everyone (`lib/db/kek-manager.ts`, modes `pin` and `pin_biometric`) and always unwraps the KEK. Min length 8, max 128; letters, digits, and symbols are allowed (`lib/crypto/pin-kek.ts`).
 - Fingerprint is an **optional shortcut** that can be turned on or off in Settings; it is never the only factor. Legacy fingerprint-only installs (`biometric_only`, before Phase 1 round 5) must set a PIN right after their next fingerprint unlock, with the same KEK.
 - Wrong PINs are slowed down by `lib/crypto/pin-lockout.ts` (failure 2 → 1 s, 3 → 2 s, 4 → 5 s, 5 → 15 s, 6 → 60 s, 7 and later → 5 min; no wipe). Each attempt is stored as failed before the KDF runs, so killing the app mid-attempt does not skip it. The delay uses the wall clock (Phase 2 hardens this).
-- The PIN-wrapped blob can be guessed offline by an attacker who extracts it from SecureStore; scrypt `N=2^17` makes each guess expensive, so a long PIN matters.
+- The PIN-wrapped blob can be guessed offline by an attacker who extracts it from SecureStore; Argon2id at 64 MiB (memory-hard, so GPU / ASIC guessing gains less than with scrypt at the same time cost) makes each guess expensive, so a long PIN matters.
 
 ## Out of scope (MVP)
 

@@ -6,16 +6,27 @@ import { scrypt as nobleScrypt } from "@noble/hashes/scrypt.js";
 
 import {
   APP_PIN_MIN_LENGTH,
+  isPinArgon2KnownUnavailable,
   needsPinKdfUpgrade,
   parsePinWrappedKek,
   PIN_KEK_BLOB_VERSION,
+  PIN_KEK_SCRYPT_BLOB_VERSION,
   PIN_SCRYPT,
   PIN_SCRYPT_LEGACY,
+  resetPinKdfStateForTests,
   serializePinWrappedKek,
   unwrapKekWithPin,
   validateAppPin,
   wrapKekWithPin,
 } from "./pin-kek";
+import {
+  deriveArgon2idNoble,
+  PIN_ARGON2,
+  PIN_ARGON2_FLOOR,
+  PIN_ARGON2_SLOW_MS,
+  setPinArgon2DeriveForTests,
+  type PinArgon2Params,
+} from "./pin-argon2";
 import { setPinScryptDeriveForTests } from "./pin-scrypt";
 
 function randomKekHex(): string {
@@ -30,120 +41,190 @@ function randomPin(): string {
 
 const FAST = { N: 2 ** 10, r: 8, p: 1, dkLen: 32 } as const;
 
+const nobleScryptDerive = async (password: Uint8Array, salt: Uint8Array, params: { N: number; r: number; p: number; dkLen: number }) =>
+  nobleScrypt(password, salt, { N: params.N, r: params.r, p: params.p, dkLen: params.dkLen });
+
+/**
+ * Fast stand-in for Argon2id at the stored settings: real Argon2id (noble) at 1/256 of the
+ * memory, keyed by m/t/p so different settings still give different keys.
+ */
+const argonCalls: PinArgon2Params[] = [];
+const fastArgon = async (password: Uint8Array, salt: Uint8Array, k: PinArgon2Params) => {
+  argonCalls.push(k);
+  const tag = new TextEncoder().encode(`${k.m}/${k.t}/${k.p}`);
+  return deriveArgon2idNoble(password, salt, { m: 256, t: 1, p: 1, dkLen: k.dkLen }, { associatedData: tag });
+};
+
 afterEach(() => {
   setPinScryptDeriveForTests(null);
+  setPinArgon2DeriveForTests(null);
+  resetPinKdfStateForTests();
+  argonCalls.length = 0;
 });
 
 describe("pin-kek", () => {
   test("rejects short PIN", () => {
     expect(() => validateAppPin("short")).toThrow(AppAuthError);
-    expect(() => validateAppPin("a".repeat(APP_PIN_MIN_LENGTH - 1))).toThrow(
-      AppAuthError,
-    );
+    expect(() => validateAppPin("a".repeat(APP_PIN_MIN_LENGTH - 1))).toThrow(AppAuthError);
   });
 
   test("accepts passphrase-style PIN with letters and symbols", () => {
     expect(() => validateAppPin("Correct!Horse")).not.toThrow();
   });
 
-  test("wrap/unwrap round-trip with mocked native scrypt", async () => {
-    const derive = vi.fn(async (password: Uint8Array, salt: Uint8Array, params) =>
-      nobleScrypt(password, salt, {
-        N: params.N,
-        r: params.r,
-        p: params.p,
-        dkLen: params.dkLen,
-      }),
-    );
-    setPinScryptDeriveForTests(derive);
+  test("default wrap is Argon2id v3 with 64 MiB / t=3 / p=1 stored in the blob", async () => {
+    setPinArgon2DeriveForTests(fastArgon);
+    const kek = randomKekHex();
+    const pin = randomPin();
+    const blob = await wrapKekWithPin(kek, pin);
+    expect(blob.v).toBe(PIN_KEK_BLOB_VERSION);
+    expect(PIN_KEK_BLOB_VERSION).toBe(3);
+    expect(blob.kdf).toEqual({ alg: "argon2id", m: 65536, t: 3, p: 1, dkLen: 32 });
+    expect(await unwrapKekWithPin(blob, pin)).toBe(kek);
+    expect(needsPinKdfUpgrade(blob)).toBe(false);
+    expect(argonCalls.every((k) => k.m === 65536 && k.t === 3 && k.p === 1)).toBe(true);
+  });
 
+  test("calibration: a slow 64 MiB derive is redone at the 32 MiB floor, and that blob is kept", async () => {
+    let now = 1_000;
+    setPinArgon2DeriveForTests(async (pw, salt, k) => {
+      if (k.m === PIN_ARGON2.m) now += PIN_ARGON2_SLOW_MS + 1;
+      return fastArgon(pw, salt, k);
+    });
+    const kek = randomKekHex();
+    const pin = randomPin();
+    const blob = await wrapKekWithPin(kek, pin, PIN_ARGON2, { now: () => now });
+    expect(blob.kdf).toEqual({ ...PIN_ARGON2_FLOOR });
+    expect(await unwrapKekWithPin(blob, pin)).toBe(kek);
+    expect(needsPinKdfUpgrade(blob)).toBe(false);
+  });
+
+  test("a fast phone keeps 64 MiB", async () => {
+    let now = 0;
+    setPinArgon2DeriveForTests(async (pw, salt, k) => {
+      now += PIN_ARGON2_SLOW_MS - 1;
+      return fastArgon(pw, salt, k);
+    });
+    const blob = await wrapKekWithPin(randomKekHex(), randomPin(), PIN_ARGON2, { now: () => now });
+    expect(blob.kdf).toMatchObject({ m: 65536 });
+  });
+
+  test.each([
+    ["memory below the 32 MiB floor", { m: 16384 }],
+    ["passes below the floor", { t: 2 }],
+    ["memory above the max", { m: 1024 * 1024 }],
+    ["too many lanes", { p: 64 }],
+    ["wrong key length", { dkLen: 16 }],
+    ["other algorithm", { alg: "argon2i" }],
+  ])("a v3 blob with %s is rejected before any KDF runs", async (_n, patch) => {
+    setPinArgon2DeriveForTests(fastArgon);
+    const pin = randomPin();
+    const blob = await wrapKekWithPin(randomKekHex(), pin);
+    const bad = { ...blob, kdf: { ...blob.kdf, ...patch } } as typeof blob;
+    argonCalls.length = 0;
+    expect(() => parsePinWrappedKek(serializePinWrappedKek(bad))).toThrow(AppAuthError);
+    await expect(unwrapKekWithPin(bad, pin)).rejects.toMatchObject({ code: "UNKNOWN" });
+    expect(argonCalls).toEqual([]);
+  });
+
+  test("changing the stored settings (downgrade attempt) does not open the blob", async () => {
+    setPinArgon2DeriveForTests(fastArgon);
+    const pin = randomPin();
+    const blob = await wrapKekWithPin(randomKekHex(), pin);
+    const downgraded = { ...blob, kdf: { ...PIN_ARGON2_FLOOR } };
+    await expect(unwrapKekWithPin(downgraded, pin)).rejects.toMatchObject({ code: "AUTH_FAILED" });
+  });
+
+  test("native Argon2 missing: falls back to native scrypt v2 and keeps it on later unlocks", async () => {
+    setPinArgon2DeriveForTests(async () => {
+      throw new AppAuthError("NATIVE_ARGON2_UNAVAILABLE");
+    });
+    const scrypt = vi.fn(nobleScryptDerive);
+    setPinScryptDeriveForTests(scrypt);
+    const kek = randomKekHex();
+    const pin = randomPin();
+    const blob = await wrapKekWithPin(kek, pin);
+    expect(blob.v).toBe(PIN_KEK_SCRYPT_BLOB_VERSION);
+    expect(blob.kdf).toEqual(PIN_SCRYPT);
+    expect(isPinArgon2KnownUnavailable()).toBe(true);
+    expect(needsPinKdfUpgrade(blob)).toBe(false);
+    expect(scrypt).toHaveBeenCalled();
+    // After an app update with native Argon2 the same blob is upgraded.
+    resetPinKdfStateForTests();
+    expect(needsPinKdfUpgrade(blob)).toBe(true);
+  });
+
+  test("other KDF errors are not swallowed into a scrypt fallback", async () => {
+    setPinArgon2DeriveForTests(async () => {
+      throw new Error("out of memory");
+    });
+    await expect(wrapKekWithPin(randomKekHex(), randomPin())).rejects.toThrow("out of memory");
+    expect(isPinArgon2KnownUnavailable()).toBe(false);
+  });
+
+  test("scrypt wrap/unwrap round-trip still works (explicit scrypt params)", async () => {
+    const derive = vi.fn(nobleScryptDerive);
+    setPinScryptDeriveForTests(derive);
     const kek = randomKekHex();
     const pin = randomPin();
     const blob = await wrapKekWithPin(kek, pin, FAST);
     expect(await unwrapKekWithPin(blob, pin)).toBe(kek);
-    expect(blob.kdf?.N).toBe(2 ** 10);
-    expect(blob.v).toBe(PIN_KEK_BLOB_VERSION);
+    expect(blob.kdf).toMatchObject({ N: 2 ** 10 });
+    expect(blob.v).toBe(PIN_KEK_SCRYPT_BLOB_VERSION);
     expect(derive).toHaveBeenCalled();
   });
 
-  test("legacy blob without kdf/v still unwraps with N=2^15", async () => {
-    setPinScryptDeriveForTests(async (password, salt, params) =>
-      nobleScrypt(password, salt, {
-        N: params.N,
-        r: params.r,
-        p: params.p,
-        dkLen: params.dkLen,
-      }),
-    );
+  test("legacy blob without kdf/v still unwraps with N=2^15 and needs upgrade", async () => {
+    setPinScryptDeriveForTests(nobleScryptDerive);
     const kek = randomKekHex();
     const pin = randomPin();
     const modern = await wrapKekWithPin(kek, pin, PIN_SCRYPT_LEGACY);
-    const legacy = {
-      saltB64: modern.saltB64,
-      nonceB64: modern.nonceB64,
-      ciphertextB64: modern.ciphertextB64,
-    };
+    const legacy = { saltB64: modern.saltB64, nonceB64: modern.nonceB64, ciphertextB64: modern.ciphertextB64 };
     expect(needsPinKdfUpgrade(legacy)).toBe(true);
     expect(await unwrapKekWithPin(legacy, pin)).toBe(kek);
   });
 
-  test("v1 blob with current params still needs upgrade to v2", async () => {
-    setPinScryptDeriveForTests(async (password, salt, params) =>
-      nobleScrypt(password, salt, {
-        N: params.N,
-        r: params.r,
-        p: params.p,
-        dkLen: params.dkLen,
-      }),
-    );
+  test("v1 and v2 scrypt blobs need an upgrade to Argon2id", async () => {
+    setPinScryptDeriveForTests(nobleScryptDerive);
     const kek = randomKekHex();
     const pin = randomPin();
-    const current = await wrapKekWithPin(kek, pin, PIN_SCRYPT);
-    const v1 = {
-      saltB64: current.saltB64,
-      nonceB64: current.nonceB64,
-      ciphertextB64: current.ciphertextB64,
-      kdf: { ...PIN_SCRYPT },
-      v: 1,
-    };
+    const v2 = await wrapKekWithPin(kek, pin, PIN_SCRYPT);
+    const v1 = { ...v2, v: 1 };
     expect(needsPinKdfUpgrade(v1)).toBe(true);
+    expect(needsPinKdfUpgrade(v2)).toBe(true);
     expect(await unwrapKekWithPin(v1, pin)).toBe(kek);
-    expect(needsPinKdfUpgrade(current)).toBe(false);
   });
 
-  test("wrong PIN fails authentication", async () => {
-    setPinScryptDeriveForTests(async (password, salt, params) =>
-      nobleScrypt(password, salt, {
-        N: params.N,
-        r: params.r,
-        p: params.p,
-        dkLen: params.dkLen,
-      }),
-    );
-    const blob = await wrapKekWithPin(randomKekHex(), randomPin(), FAST);
-    await expect(unwrapKekWithPin(blob, randomPin())).rejects.toThrow(
-      AppAuthError,
-    );
+  test("a v3 blob is never read as scrypt and a scrypt blob never as v3", async () => {
+    setPinArgon2DeriveForTests(fastArgon);
+    setPinScryptDeriveForTests(nobleScryptDerive);
+    const pin = randomPin();
+    const v3 = await wrapKekWithPin(randomKekHex(), pin);
+    const v2 = await wrapKekWithPin(randomKekHex(), pin, FAST);
+    expect(() => parsePinWrappedKek(serializePinWrappedKek({ ...v3, v: 2 }))).toThrow(AppAuthError);
+    expect(() => parsePinWrappedKek(serializePinWrappedKek({ ...v2, v: 3 }))).toThrow(AppAuthError);
+    expect(() => parsePinWrappedKek(serializePinWrappedKek({ ...v3, v: 4 }))).toThrow(AppAuthError);
+  });
+
+  test("wrong PIN fails authentication (Argon2id and scrypt)", async () => {
+    setPinArgon2DeriveForTests(fastArgon);
+    setPinScryptDeriveForTests(nobleScryptDerive);
+    for (const params of [PIN_ARGON2, FAST] as const) {
+      const blob = await wrapKekWithPin(randomKekHex(), randomPin(), params);
+      await expect(unwrapKekWithPin(blob, randomPin())).rejects.toMatchObject({ code: "AUTH_FAILED" });
+    }
   });
 
   test("serialize/parse preserves blob including kdf and version", async () => {
-    setPinScryptDeriveForTests(async (password, salt, params) =>
-      nobleScrypt(password, salt, {
-        N: params.N,
-        r: params.r,
-        p: params.p,
-        dkLen: params.dkLen,
-      }),
-    );
-    const blob = await wrapKekWithPin(randomKekHex(), randomPin(), FAST);
-    const restored = parsePinWrappedKek(serializePinWrappedKek(blob));
-    expect(restored).toEqual(blob);
+    setPinArgon2DeriveForTests(fastArgon);
+    const blob = await wrapKekWithPin(randomKekHex(), randomPin());
+    expect(parsePinWrappedKek(serializePinWrappedKek(blob))).toEqual(blob);
   });
 
-  test("current PIN_SCRYPT is N=2^17 and blob version is 2", () => {
+  test("current settings", () => {
+    expect(PIN_ARGON2).toEqual({ alg: "argon2id", m: 64 * 1024, t: 3, p: 1, dkLen: 32 });
+    expect(PIN_ARGON2_FLOOR).toMatchObject({ m: 32 * 1024, t: 3, p: 1 });
     expect(PIN_SCRYPT.N).toBe(2 ** 17);
-    expect(PIN_SCRYPT.r).toBe(8);
-    expect(PIN_SCRYPT.p).toBe(1);
-    expect(PIN_KEK_BLOB_VERSION).toBe(2);
+    expect(PIN_KEK_BLOB_VERSION).toBe(3);
   });
 });
