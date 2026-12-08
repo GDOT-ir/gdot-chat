@@ -52,7 +52,7 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<long>("PlainSizeBytes")
                         .HasColumnType("bigint");
 
-                    b.Property<Guid>("RecipientDeviceId")
+                    b.Property<Guid?>("RecipientUserId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("SenderDeviceId")
@@ -67,7 +67,7 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.HasIndex("GroupId");
 
-                    b.HasIndex("RecipientDeviceId", "ExpiresAt");
+                    b.HasIndex("RecipientUserId", "ExpiresAt");
 
                     b.HasIndex("SenderDeviceId", "Status");
 
@@ -613,11 +613,10 @@ namespace GdotChat.Infrastructure.Migrations
                         .HasForeignKey("GroupId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("GdotChat.Domain.Entities.Device", "RecipientDevice")
+                    b.HasOne("GdotChat.Domain.Entities.User", "RecipientUser")
                         .WithMany()
-                        .HasForeignKey("RecipientDeviceId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .HasForeignKey("RecipientUserId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("GdotChat.Domain.Entities.Device", "SenderDevice")
                         .WithMany()
@@ -627,7 +626,7 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.Navigation("Group");
 
-                    b.Navigation("RecipientDevice");
+                    b.Navigation("RecipientUser");
 
                     b.Navigation("SenderDevice");
                 });

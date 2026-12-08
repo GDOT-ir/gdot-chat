@@ -3,10 +3,11 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: gdot
-      POSTGRES_PASSWORD: gdot_dev
+      # SEC-09: no default. Set it in server/.env (see server/.env.example); compose stops if missing.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in server/.env (see server/.env.example)}
       POSTGRES_DB: gdotchat
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
 
@@ -14,8 +15,9 @@ services:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-gdotminio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-gdot_minio_dev_change_me}
+      # SEC-09: no defaults. Set both in server/.env (see server/.env.example).
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in server/.env (see server/.env.example)}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in server/.env (see server/.env.example)}
       # Optional SSE-S3 (format keyname:base64-32-bytes). Leave empty for local E2EE-only.
       MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:-}
     ports:

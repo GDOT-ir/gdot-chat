@@ -1,13 +1,13 @@
 import type { ApiClient } from "./api-client";
 import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
 
-export interface CreateAttachmentRequest {
-  recipientUserId: string;
-  recipientDeviceId: string;
-  sizeBytes: number;
-  /** When set, any current group member may download. */
-  groupId?: string;
-}
+/**
+ * BUG-04: 1:1 media names the contact (`recipientUserId`); every device of the contact and our
+ * other devices may download it. Group media names the group instead.
+ */
+export type CreateAttachmentRequest =
+  | { recipientUserId: string; sizeBytes: number; groupId?: undefined }
+  | { groupId: string; sizeBytes: number; recipientUserId?: undefined };
 
 export interface CreateAttachmentResponse {
   attachmentId: string;

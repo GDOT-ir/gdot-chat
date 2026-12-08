@@ -168,15 +168,18 @@ The server lives in the `server/` folder. It needs PostgreSQL running first.
 
 ```powershell
 cd C:\Users\mobas\Documents\projects\gdot-chat\server
+copy .env.example .env   # first time only, then fill in strong values (SEC-09)
 docker compose up -d
 ```
+
+`server/.env` must set `POSTGRES_PASSWORD`, `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` (no defaults; compose refuses to start without them). Never commit it.
 
 What this does:
 
 - Starts PostgreSQL 16 in a container
 - Database name: `gdotchat`
 - Username: `gdot`
-- Password: `gdot_dev`
+- Password: the `POSTGRES_PASSWORD` from `server/.env`
 - Port on your PC: **5433** (not the default 5432, to avoid conflicts)
 
 Check it is running:
@@ -226,7 +229,7 @@ Your browser may warn about the HTTPS certificate — that is normal for local d
 
 Local settings are in `server/GdotChat.Api/appsettings.json`:
 
-- **Database:** `Host=localhost;Port=5433;Database=gdotchat;Username=gdot;Password=gdot_dev`
+- **Database:** `Host=localhost;Port=5433;Database=gdotchat;Username=gdot;Password=<POSTGRES_PASSWORD>` (set `ConnectionStrings__Default` via env or user-secrets; the password is not in appsettings)
 - **JWT signing key:** a dev-only key (change this in production)
 
 In **Development** mode, the server automatically runs migrations on startup. You still run `dotnet ef database update` the first time to be safe.
@@ -676,7 +679,7 @@ Do **not** expose PostgreSQL port 5432 to the internet.
 
 ### Step 6.12 — Production security checklist
 
-- [ ] Changed PostgreSQL password from `gdot_dev`
+- [ ] Strong `POSTGRES_PASSWORD` / `MINIO_ROOT_*` in `server/.env` (no defaults exist)
 - [ ] Generated new JWT `SigningKey` (32+ characters)
 - [ ] `ASPNETCORE_ENVIRONMENT=Production`
 - [ ] HTTPS enabled (Caddy/nginx + valid certificate)

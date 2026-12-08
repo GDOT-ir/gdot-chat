@@ -233,12 +233,16 @@ export class KekManager implements IKekManager {
   private async unwrapWithPin(pin: string): Promise<string> {
     const now = this.clock();
     const lockRaw = await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
-    let lockState = parsePinLockoutState(lockRaw);
+    const lockState = parsePinLockoutState(lockRaw);
     assertPinUnlockAllowed(lockState, now);
 
     const raw = await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
     if (!raw) throw new AppAuthError("KEK_MISSING");
     const blob = parsePinWrappedKek(raw);
+    // Phase 2 round 0: count the attempt as failed BEFORE the slow KDF, so killing the app while
+    // scrypt runs (0.5–2 s) cannot skip the failure and its delay. Success resets it below.
+    const failed = registerPinFailure(lockState, now);
+    await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(failed));
     try {
       const kekHex = await unwrapKekWithPin(blob, pin);
       await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(registerPinSuccess()));
@@ -249,9 +253,10 @@ export class KekManager implements IKekManager {
       return kekHex;
     } catch (e) {
       if (e instanceof AppAuthError && e.code === "AUTH_FAILED") {
-        lockState = registerPinFailure(lockState, now);
+        assertPinUnlockAllowed(failed, now);
+      } else {
+        // Not a wrong PIN (e.g. native scrypt unavailable): the attempt does not count.
         await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
-        assertPinUnlockAllowed(lockState, now);
       }
       throw e;
     }

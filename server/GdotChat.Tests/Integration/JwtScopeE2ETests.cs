@@ -59,7 +59,7 @@ public sealed class JwtScopeE2ETests
             new AuthenticationHeaderValue("Bearer", noAttach);
         var att = await noAttClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, 1024));
+            new CreateAttachmentRequest(recipient.UserId, 1024));
         Assert.Equal(HttpStatusCode.Forbidden, att.StatusCode);
     }
 

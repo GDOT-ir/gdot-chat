@@ -19,7 +19,7 @@ import type { ContactTrust, IContactTrustStore } from "./contact-trust-store";
 import type { HardwareKeys } from "./hardware-keys";
 import type { IdentityAlert, IdentityAlertStore } from "./identity-alerts";
 import type { IOwnIdentityStore, OwnIdentity } from "./own-identity-store";
-import type { PeerDirectory } from "./peer-directory";
+import type { BlockReason, PeerDirectory } from "./peer-directory";
 
 export const CONTACT_VERIFIED_TYPE = "gdot.own.contact_verified.v1";
 export const CONTACT_UNVERIFIED_TYPE = "gdot.own.contact_unverified.v1";
@@ -33,6 +33,12 @@ export type ContactTrustStatus = {
   verified: boolean;
   strict: boolean;
   mikChanged: boolean;
+  /**
+   * Why sending to this contact is blocked right now (peer directory), or null. Phase 2 round 0:
+   * `identity_changed` (device list re-keyed) blocks sends just like `mikChanged` but was not
+   * visible to the UI before.
+   */
+  sendBlocked: BlockReason | null;
   /** Devices that get messages / withheld by strict mode. */
   deviceCount: number;
   withheldCount: number;
@@ -92,6 +98,7 @@ export class ContactTrustService {
       verified: this.isVerified(trust, own),
       strict: trust?.strict ?? false,
       mikChanged: !!trust?.mikChangedTo,
+      sendBlocked: v.blocked,
       deviceCount: v.devices.length,
       withheldCount: v.withheld.length,
       unseenAlerts: this.d.alerts.unseenFor(userId),

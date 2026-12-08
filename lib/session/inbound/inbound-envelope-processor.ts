@@ -33,6 +33,7 @@ import {
   shouldRequestSessionReset,
 } from "./classify-decrypt-error";
 import {
+  GROUP_MISSING_KEY_MAX_HOLD_MS,
   MESSAGE_REQUEST_TTL_MS,
   SESSION_RESET_CLIENT_COOLDOWN_MS,
   UNDISPLAYABLE_MESSAGE_PLACEHOLDER,
@@ -1014,6 +1015,13 @@ export class InboundEnvelopeProcessor {
       ciphertextBase64: env.ciphertextBase64,
     });
     if (result === "missing_key") {
+      // Held on the server until the sender's key arrives — but not forever.
+      const now = this.clock();
+      const attempt = await this.deps.attemptStore.recordAttempt(env.id, "missing_key", "missing_key", now);
+      if (now - attempt.firstAttemptAt < GROUP_MISSING_KEY_MAX_HOLD_MS) return;
+      this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: "missing_key" });
+      await this.deps.attemptStore.clear(env.id);
+      await this.deps.messagesApi.ack(env.id);
       return;
     }
     if (result === "failed") {
@@ -1021,6 +1029,7 @@ export class InboundEnvelopeProcessor {
       await this.deps.messagesApi.ack(env.id);
       return;
     }
+    await this.deps.attemptStore.clear(env.id);
     const conversation: Conversation = {
       id: groupId,
       peerUserId: env.senderUserId,

@@ -377,8 +377,6 @@ describe("group security (server E2E)", () => {
 
       const plainSize = 64;
       const created = await alice.attachmentsApi.create({
-        recipientUserId: alice.userId,
-        recipientDeviceId: alice.deviceId,
         sizeBytes: plainSize,
         groupId,
       });

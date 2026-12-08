@@ -404,6 +404,49 @@ export class SyncService {
     return n;
   }
 
+  /**
+   * App open (start()). BUG-08: membership is still pulled from the server for every group, and
+   * group messages still come from the inbox pull; only the sender-key part is incremental
+   * (GroupSenderKeyService.catchUpMissing) instead of re-sending every key to every member device
+   * on every open. Returns the groups looked at.
+   */
+  async catchUpGroupsOnOpen(): Promise<{ groupId: string; shared: number; requested: number }[]> {
+    const local = await this.identityStore.getLocalIdentity();
+    if (!local || !this.groupSenderKeyService) return [];
+    this.groupSenderKeyService.setLocalIdentity(local.userId, local.deviceId);
+    // BUG-01: pull server membership first so invited members have local rows.
+    const joined = new Set<string>();
+    if (this.groupSyncService) {
+      try {
+        for (const r of await this.groupSyncService.syncAll()) {
+          if (r.joined) joined.add(r.groupId); // already distributed + requested
+        }
+      } catch (e) {
+        if (__DEV__ && !isQuietDbCancel(e)) {
+          console.warn(
+            "[SyncService] start group sync failed",
+            e instanceof Error ? e.message : e,
+          );
+        }
+      }
+    }
+    // Apply what is already waiting in the inbox (keys, requests, messages) first, so the
+    // catch-up below does not re-ask for keys that are sitting there.
+    await this.pullPending().catch(() => undefined);
+    const out: { groupId: string; shared: number; requested: number }[] = [];
+    for (const g of (await this.groupStore?.listGroups()) ?? []) {
+      if (joined.has(g.id)) continue;
+      const active = (await this.groupStore?.listMembers(g.id, true)) ?? [];
+      if (!active.some((m) => m.userId === local.userId)) continue;
+      try {
+        out.push({ groupId: g.id, ...(await this.groupSenderKeyService.catchUpMissing(g.id)) });
+      } catch {
+        // One group failing must not stop the others; the decrypt path still asks on demand.
+      }
+    }
+    return out;
+  }
+
   async syncGroups(): Promise<void> {
     await this.groupSyncService?.syncAll();
   }
@@ -487,35 +530,7 @@ export class SyncService {
     this.signalr.setSessionResetHandler((fromDeviceId) => {
       void this.handleSessionResetRequested(fromDeviceId);
     });
-    void (async () => {
-      const local = await this.identityStore.getLocalIdentity();
-      if (local && this.groupSenderKeyService) {
-        this.groupSenderKeyService.setLocalIdentity(local.userId, local.deviceId);
-        // BUG-01: pull server membership first so invited members have local rows.
-        const joined = new Set<string>();
-        if (this.groupSyncService) {
-          try {
-            for (const r of await this.groupSyncService.syncAll()) {
-              if (r.joined) joined.add(r.groupId); // already distributed + requested
-            }
-          } catch (e) {
-            if (__DEV__ && !isQuietDbCancel(e)) {
-              console.warn(
-                "[SyncService] start group sync failed",
-                e instanceof Error ? e.message : e,
-              );
-            }
-          }
-        }
-        const groups = (await this.groupStore?.listGroups()) ?? [];
-        for (const g of groups) {
-          if (joined.has(g.id)) continue;
-          const active = (await this.groupStore?.listMembers(g.id, true)) ?? [];
-          if (!active.some((m) => m.userId === local.userId)) continue;
-          await this.groupSenderKeyService.catchUpForLinkedDevice(g.id).catch(() => undefined);
-        }
-      }
-    })().catch(() => undefined);
+    void this.catchUpGroupsOnOpen().catch(() => undefined);
     this.signalr.setEnvelopeHandler(() => {
       this.schedulePullPending();
     });
@@ -701,20 +716,12 @@ export class SyncService {
       const localDeviceId = await this.authStore.getDeviceId();
       if (!localDeviceId) return;
 
-      let sawTransient = false;
       for (const env of envelopes) {
-        const beforeAttempts = env.id;
         try {
           await this.inbound.processEnvelope(env);
         } catch {
           /* processEnvelope already isolates */
         }
-        void beforeAttempts;
-      }
-      // Soft backoff when failures logged as transient via onError path —
-      // attempt store remaining on server implies retry; bump short backoff.
-      if (sawTransient) {
-        this.transientBackoffUntil = now + 2_000;
       }
     } catch (e) {
       if (isQuietDbCancel(e)) {

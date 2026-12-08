@@ -7,7 +7,10 @@ import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
+import { getAppGateState, subscribeAppGate, type AppGateState } from "@/lib/app-gate/app-gate";
+import { composerBlock, type ComposerBlock } from "@/lib/identity/composer-block";
 import type { HardwareKeys } from "@/lib/identity/hardware-keys";
+import type { BlockReason } from "@/lib/identity/peer-directory";
 import { isSendBlocked, SEND_BLOCKED_MESSAGE } from "@/lib/identity/send-block";
 
 type Source = Pick<HardwareKeys, "recentFailures" | "onHardwareFailure">;
@@ -25,12 +28,34 @@ export function useSendBlocked(input: Partial<Source> | null | undefined): boole
   return blocked;
 }
 
-export function SendBlockedBanner({ source }: { source: Partial<Source> | null | undefined }) {
+/**
+ * Phase 2 round 0: the composer's combined block (app gate, software fallback, 1:1 peer block).
+ * Rooms grey out and disable send / record while this is non-null.
+ */
+export function useComposerBlock(
+  input: Partial<Source> | null | undefined,
+  peerBlocked?: BlockReason | null,
+): ComposerBlock {
+  const softwareFallback = useSendBlocked(input);
+  const [gate, setGate] = useState<AppGateState>(() => getAppGateState());
+  useEffect(() => {
+    setGate(getAppGateState());
+    return subscribeAppGate(setGate);
+  }, []);
+  return composerBlock({ appGate: gate, softwareFallback, peerBlocked });
+}
+
+/**
+ * `block` (from useComposerBlock) explains whatever greyed out the composer; without it only the
+ * software-key fallback is shown.
+ */
+export function SendBlockedBanner({ source, block }: { source: Partial<Source> | null | undefined; block?: ComposerBlock }) {
   const blocked = useSendBlocked(source);
-  if (!blocked) return null;
+  const message = block ? block.message : blocked ? SEND_BLOCKED_MESSAGE : null;
+  if (!message) return null;
   return (
     <View style={styles.banner} testID="send-blocked-banner" accessibilityRole="alert">
-      <ThemedText style={styles.text}>{SEND_BLOCKED_MESSAGE}</ThemedText>
+      <ThemedText style={styles.text}>{message}</ThemedText>
     </View>
   );
 }

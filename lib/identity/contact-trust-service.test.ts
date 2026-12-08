@@ -88,6 +88,7 @@ describe("ContactTrustService", () => {
     const { me, bob, a } = await world();
     const before = await a.service.status(bob.userId);
     expect(before.verified).toBe(false);
+    expect(before.sendBlocked).toBeNull();
     expect(before.safetyNumber).toBe(mikSafetyNumber({ userId: me.userId, mikPublic: me.mik.publicKey }, { userId: bob.userId, mikPublic: bob.mik.publicKey }));
     await a.service.markVerified(bob.userId);
     expect((await a.service.status(bob.userId)).verified).toBe(true);
@@ -120,12 +121,14 @@ describe("ContactTrustService", () => {
     server.override(bob.userId, impostor.chain);
     const s = await a.service.status(bob.userId);
     expect(s.mikChanged).toBe(true);
+    expect(s.sendBlocked).toBe("mik_changed");
     expect(s.verified).toBe(false);
     expect(s.deviceCount).toBe(0);
     await expect(a.service.markVerified(bob.userId)).rejects.toThrow(/new identity/);
     await a.service.acceptMikChange(bob.userId);
     const after = await a.service.status(bob.userId);
     expect(after.mikChanged).toBe(false);
+    expect(after.sendBlocked).toBeNull();
     expect(after.verified).toBe(false);
     expect(after.deviceCount).toBe(3);
   });

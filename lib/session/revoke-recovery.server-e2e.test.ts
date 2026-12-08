@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import type { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
+import { composerBlock } from "@/lib/identity/composer-block";
 import { revokeDeviceWithMik } from "@/lib/identity/device-linking";
 import { UNDISPLAYABLE_MESSAGE_PLACEHOLDER } from "@/lib/session/inbound/constants";
 import { rotateIdentityKeyWithServices, type RotationServices } from "@/lib/identity/identity-rotation-flow";
@@ -159,6 +160,10 @@ describe("revoked device reads nothing new (server E2E)", () => {
       const v = await bob.peerDirectory.verifiedDevices(alice.userId, { force: true });
       expect(v.blocked).toBe("identity_changed");
       expect(v.devices).toEqual([]);
+      // Phase 2 round 0: the 1:1 room sees this through the trust status and greys out send.
+      const blockedStatus = await bob.contactTrust.status(alice.userId);
+      expect(blockedStatus).toMatchObject({ mikChanged: false, sendBlocked: "identity_changed" });
+      expect(composerBlock({ peerBlocked: blockedStatus.sendBlocked })?.reason).toBe("identity_changed");
       expect(bob.identityAlerts.list("contact_identity_key_changed").some((a) => a.userId === alice.userId && /rotated by its owner/.test(a.detail))).toBe(true);
       const paused = `paused-${crypto.randomUUID()}`;
       await sendDirect(bob, alice, paused).catch(() => undefined);
@@ -169,6 +174,7 @@ describe("revoked device reads nothing new (server E2E)", () => {
       // Bob accepts; traffic flows both ways again (1:1 and group).
       await bob.contactTrust.acknowledge(alice.userId);
       expect((await bob.peerDirectory.verifiedDevices(alice.userId)).blocked).toBeNull();
+      expect((await bob.contactTrust.status(alice.userId)).sendBlocked).toBeNull();
       const ok1 = `ok-${crypto.randomUUID()}`;
       const okG = `ok-g-${crypto.randomUUID()}`;
       const back = `back-${crypto.randomUUID()}`;

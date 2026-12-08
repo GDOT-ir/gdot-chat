@@ -155,7 +155,11 @@ describe("SEC-02 startup rules and per-environment surface (server e2e)", () => 
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).status).toBe(426);
     expect(getAppGateState()).toEqual({ kind: "UPGRADE_REQUIRED", minVersion: min });
+    // Phase 2 round 0: the composer reads the same gate state and turns send off.
+    const { composerBlock } = await import("@/lib/identity/composer-block");
+    expect(composerBlock({ appGate: getAppGateState() })?.reason).toBe("upgrade_required");
     resetAppGateForTests();
+    expect(composerBlock({ appGate: getAppGateState() })).toBeNull();
   });
 
   it("a token signed by one instance's key is rejected by an instance with another key", async () => {

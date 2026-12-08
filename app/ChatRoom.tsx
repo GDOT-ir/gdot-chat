@@ -58,7 +58,7 @@ import {
   MAX_MESSAGE_TEXT_CHARS,
   MESSAGE_TOO_LONG_ERROR,
 } from "@/lib/protocol/message-limits";
-import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
+import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import {
   useInputStore,
@@ -176,7 +176,11 @@ export default function ChatRoomScreen() {
   // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
   // changes show a banner (alerts are always on).
   const { status: trustStatus, reload: reloadTrust } = useContactTrust(peerUserId || null);
-  const identityKeyChanged = !!trustStatus?.mikChanged;
+  // Phase 2 round 0: one combined block (app gate, software-key fallback, contact identity changed /
+  // re-keyed) greys out and disables send + record; the send path still enforces every rule.
+  const peerSendBlock = trustStatus?.mikChanged ? "mik_changed" : (trustStatus?.sendBlocked ?? null);
+  const composerBlocked = useComposerBlock(hardwareKeys, peerSendBlock);
+  const sendBlockMessage = composerBlocked?.message ?? null;
   const identityBanner = useMemo(
     () => (trustStatus ? identityBannerText(contactName, trustStatus.unseenAlerts, trustStatus.mikChanged, "chat") : null),
     [contactName, trustStatus],
@@ -227,6 +231,10 @@ export default function ChatRoomScreen() {
   const handleReactionPress = useCallback(
     (messageId: string, emoji: string) => {
       if (!peerDeviceId) return;
+      if (sendBlockMessage) {
+        setComposerError(sendBlockMessage);
+        return;
+      }
       const msg = messages.find((m) => m.id === messageId);
       setHighlightEmoji(emoji);
       void sendReaction(
@@ -237,7 +245,7 @@ export default function ChatRoomScreen() {
       );
       setTimeout(() => setHighlightEmoji(null), 500);
     },
-    [messages, peerDeviceId, sendReaction],
+    [messages, peerDeviceId, sendReaction, sendBlockMessage],
   );
 
   const onActivatePlayback = useCallback(
@@ -408,8 +416,8 @@ export default function ChatRoomScreen() {
     void (async () => {
       setIsSending(true);
       try {
-        if (identityKeyChanged) {
-          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
+        if (sendBlockMessage) {
+          setComposerError(sendBlockMessage);
           return;
         }
         try {
@@ -439,14 +447,14 @@ export default function ChatRoomScreen() {
     reloadMessages,
     resetComposerAfterSend,
     isSending,
-    identityKeyChanged,
+    sendBlockMessage,
   ]);
 
   const sendVoiceMedia = useCallback(
     async (result: { uri: string; durationMs: number }) => {
       try {
-        if (identityKeyChanged) {
-          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
+        if (sendBlockMessage) {
+          setComposerError(sendBlockMessage);
           return;
         }
         await syncService.sendOutgoingMedia(chatId, {
@@ -466,7 +474,7 @@ export default function ChatRoomScreen() {
     },
     [
       chatId,
-      identityKeyChanged,
+      sendBlockMessage,
       reloadMessages,
       resetComposerAfterSend,
       syncService,
@@ -511,8 +519,8 @@ export default function ChatRoomScreen() {
   const sendVideoMedia = useCallback(
     async (result: { uri: string; durationMs: number }) => {
       try {
-        if (identityKeyChanged) {
-          setComposerError("Can't send: this contact's identity changed. Check their safety number first.");
+        if (sendBlockMessage) {
+          setComposerError(sendBlockMessage);
           return;
         }
         await syncService.sendOutgoingMedia(chatId, {
@@ -532,7 +540,7 @@ export default function ChatRoomScreen() {
     },
     [
       chatId,
-      identityKeyChanged,
+      sendBlockMessage,
       reloadMessages,
       resetComposerAfterSend,
       syncService,
@@ -869,6 +877,11 @@ export default function ChatRoomScreen() {
                 anchorY={pickerAnchor.y}
                 onClose={() => setPickerVisible(false)}
                 onSelect={(emoji) => {
+                  if (sendBlockMessage) {
+                    setPickerVisible(false);
+                    setComposerError(sendBlockMessage);
+                    return;
+                  }
                   if (pickerMessageId && peerDeviceId) {
                     const msg = messages.find((m) => m.id === pickerMessageId);
                     setHighlightEmoji(emoji);
@@ -883,7 +896,7 @@ export default function ChatRoomScreen() {
                 }}
               />
 
-              <SendBlockedBanner source={hardwareKeys} />
+              <SendBlockedBanner source={hardwareKeys} block={composerBlocked} />
               <View
                 style={[
                   styles.composerShell,
@@ -950,7 +963,9 @@ export default function ChatRoomScreen() {
                     )}
                   </View>
                   <View style={styles.actionSlot}>
-                    {!isSendOnly &&
+                    {/* A recording already under way finishes normally (its send is then refused with the message). */}
+                    {(!sendBlockMessage || recordingLive) &&
+                    !isSendOnly &&
                     (composerMode === "voice" || composerMode === "video") ? (
                       <HoldRecordControls
                         ref={holdRecordControlsRef}
@@ -989,6 +1004,9 @@ export default function ChatRoomScreen() {
                         onCycleSendEmpty={() => cycleComposerMode(chatId)}
                         fabColor={colors.primary}
                         iconColor={colors.onPrimary}
+                        disabled={!!sendBlockMessage}
+                        disabledReason={sendBlockMessage ?? undefined}
+                        testID="chat-composer-send"
                       />
                     )}
                   </View>

@@ -32,8 +32,8 @@ describe("MediaTransferService network path", () => {
 
     const attachmentsApi = {
       create: async (body: {
-        recipientUserId: string;
-        recipientDeviceId: string;
+        recipientUserId?: string;
+        groupId?: string;
         sizeBytes: number;
       }) => {
         createBodies.push(body);
@@ -120,9 +120,9 @@ describe("MediaTransferService network path", () => {
     });
 
     expect(createBodies).toEqual([
+      // BUG-04: names the contact, not one of their devices.
       {
         recipientUserId: peerUserId,
-        recipientDeviceId: peerDeviceId,
         sizeBytes: plain.length,
       },
     ]);

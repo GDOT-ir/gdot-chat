@@ -78,8 +78,9 @@ The limiter runs after authentication (BUG-02): per-device policies (`messages-s
 
 ```powershell
 cd server
+copy .env.example .env   # first time: set POSTGRES_PASSWORD, MINIO_ROOT_USER, MINIO_ROOT_PASSWORD (no defaults)
 docker compose up -d
-# Set ConnectionStrings__Default, Minio__*, Jwt__SigningKey (see above)
+# Set ConnectionStrings__Default (same Postgres password), Minio__* (= MINIO_ROOT_*), Jwt__SigningKey (see above)
 dotnet ef database update -p GdotChat.Infrastructure -s GdotChat.Api
 dotnet run --project GdotChat.Api
 ```

@@ -31,7 +31,6 @@ describe("encrypted media pipeline", () => {
     const relayChunks = new Map<number, Uint8Array>();
     const createBody = {
       recipientUserId: "bob-user",
-      recipientDeviceId: "bob-device",
       sizeBytes: original.length,
     };
 

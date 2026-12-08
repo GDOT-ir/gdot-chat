@@ -191,12 +191,11 @@ export class MediaTransferService {
     });
 
     try {
-      const created = await this.attachmentsApi.create({
-        recipientUserId: conversation.peerUserId,
-        recipientDeviceId: conversation.peerDeviceId,
-        sizeBytes: size,
-        ...(input.groupId ? { groupId: input.groupId } : {}),
-      });
+      const created = await this.attachmentsApi.create(
+        input.groupId
+          ? { groupId: input.groupId, sizeBytes: size }
+          : { recipientUserId: conversation.peerUserId, sizeBytes: size },
+      );
 
       const row: LocalAttachment = {
         attachmentId: created.attachmentId,
@@ -726,7 +725,6 @@ export class MediaTransferService {
 
     const created = await this.attachmentsApi.create({
       recipientUserId: conversation.peerUserId,
-      recipientDeviceId: conversation.peerDeviceId,
       sizeBytes: descriptor.size,
     });
 

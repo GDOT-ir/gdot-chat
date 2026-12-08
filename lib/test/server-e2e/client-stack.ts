@@ -8,6 +8,7 @@
  * tests are isolated. `linkFrom` adds the stack as a second phone of that account (MIK instant
  * add); `existing` runs on a phone that an app flow (registerUser / signInOnThisPhone) prepared.
  */
+import { memorySenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
 import { ApiClient } from "@/lib/api/api-client";
 import type { AuthResult } from "@/lib/api/api-types";
@@ -172,9 +173,12 @@ export async function createClientStack(
     };
     /** Pinned KT public key: enables the KT verifier + head gossip on this phone (like the app with the flag on). */
     ktPublicKey?: Uint8Array | null;
+    /** Clock of the inbound pipeline + group sender keys (default: system clock). Lets a test age held envelopes. */
+    inboxClock?: () => number;
   },
 ) {
   await ensureSignalInitialized();
+  const inboxClock: (() => number) | undefined = opts?.inboxClock;
   const stores = opts?.existing?.stores ?? createPhoneStores();
   const authStore = opts?.existing?.authStore ?? new MemoryAuthStore();
   const apiClient = new ApiClient(authStore, opts?.baseUrl);
@@ -340,16 +344,20 @@ export async function createClientStack(
   contactTrustRef.current = contactTrust;
   const controlLog: { ctx: ControlPlaintextContext; outcome: ControlIngestOutcome }[] = [];
 
+  // BUG-08: like the app (AsyncStorage there), persisted across a simulated app restart.
+  const senderKeyShareLog = memorySenderKeyShareLog();
   const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
     store: senderKeyStore,
     groupStore,
     groupsApi,
     localUserId: "",
     localDeviceId: "",
+    shareLog: senderKeyShareLog,
     listMemberDevices: async (userId) =>
       (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
     distribute: sendSignal,
     messageStore,
+    ...(inboxClock ? { clock: inboxClock } : {}),
     resolveUsername: async (userId) => {
       try {
         return (await usersApi.getProfile(userId)).username;
@@ -394,6 +402,7 @@ export async function createClientStack(
       sessionResetApi,
       sessionStore,
       outboxStore: stores.outboxStore,
+      ...(inboxClock ? { clock: inboxClock } : {}),
       deviceDirectory: {
         sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
       },
@@ -489,6 +498,7 @@ export async function createClientStack(
     groupSenderKeyService,
     groupSyncService,
     syncService,
+    senderKeyShareLog,
     controlLog,
     /** The real inbound processor inside SyncService (to inject crafted envelopes). */
     get inbound(): InboundEnvelopeProcessor {

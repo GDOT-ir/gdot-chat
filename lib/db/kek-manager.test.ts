@@ -12,6 +12,7 @@ import {
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
   SECURE_STORE_KEK_PRESENT_KEY,
+  SECURE_STORE_PIN_LOCKOUT_KEY,
   SECURE_STORE_PIN_WRAPPED_KEK_KEY,
 } from "@/lib/db/constants";
 
@@ -328,5 +329,68 @@ describe("KekManager round 5: PIN required, fingerprint optional", () => {
     const kek = new KekManager();
     await expect(kek.disableBiometric()).rejects.toMatchObject({ code: "PIN_REQUIRED" });
     expect(await kek.getLockMode()).toBe("biometric_only");
+  });
+});
+
+describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)", () => {
+  beforeEach(() => {
+    resetAll();
+    setSecureStoreBiometric(false);
+    __setBiometricStub({ hasHardware: false, enrolled: false, level: SecurityLevel.NONE });
+  });
+
+  const lockout = async () => JSON.parse((await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY)) ?? "null") as { failedCount: number; lockedUntil: number } | null;
+
+  it("the failure is already stored while the KDF runs (app killed mid-scrypt still counts)", async () => {
+    let now = 50_000_000 + Math.floor(Math.random() * 1_000_000);
+    const pin = freshPin();
+    const kek = new KekManager({ clock: () => now });
+    await kek.createKek(pin);
+    kek.clearCachedPassphrase();
+    let seenDuringKdf: { failedCount: number } | null = null;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { setPinScryptDeriveForTests } = await import("@/lib/crypto/pin-scrypt");
+    setPinScryptDeriveForTests(async () => {
+      seenDuringKdf = await lockout();
+      await gate; // the "kill" happens here: we read the store before the KDF returns
+      return crypto.getRandomValues(new Uint8Array(32));
+    });
+    try {
+      const attempt = kek.getPassphraseForDb({ pin: freshPin() }).catch((e) => e);
+      await new Promise((r) => setTimeout(r, 10));
+      expect(seenDuringKdf).toMatchObject({ failedCount: 1 });
+      release();
+      expect(await attempt).toMatchObject({ code: "AUTH_FAILED" });
+      // Second wrong PIN → 1 s delay; the next try inside it is refused without running the KDF.
+      const second = await kek.getPassphraseForDb({ pin: freshPin() }).catch((e) => e);
+      expect(second).toMatchObject({ code: "LOCKOUT" });
+      expect(await lockout()).toMatchObject({ failedCount: 2, lockedUntil: now + 1_000 });
+      await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "LOCKOUT" });
+    } finally {
+      setPinScryptDeriveForTests(null);
+    }
+    now += 1_000;
+    await kek.getPassphraseForDb({ pin });
+    expect(await lockout()).toMatchObject({ failedCount: 0, lockedUntil: 0 });
+  });
+
+  it("a KDF error that is not a wrong PIN does not count", async () => {
+    const pin = freshPin();
+    const kek = new KekManager();
+    await kek.createKek(pin);
+    kek.clearCachedPassphrase();
+    const { setPinScryptDeriveForTests } = await import("@/lib/crypto/pin-scrypt");
+    const { AppAuthError } = await import("@/lib/auth/app-auth-error");
+    setPinScryptDeriveForTests(async () => {
+      throw new AppAuthError("NATIVE_SCRYPT_UNAVAILABLE");
+    });
+    try {
+      await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "NATIVE_SCRYPT_UNAVAILABLE" });
+    } finally {
+      setPinScryptDeriveForTests(null);
+    }
+    expect((await lockout())?.failedCount ?? 0).toBe(0);
+    expect(await kek.getPassphraseForDb({ pin })).toBeTruthy();
   });
 });

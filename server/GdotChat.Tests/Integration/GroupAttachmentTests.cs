@@ -35,7 +35,7 @@ public sealed class GroupAttachmentTests
         const int plainSize = 32;
         var create = await adminClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(admin.UserId, admin.DeviceId, plainSize, group.Id));
+            new CreateAttachmentRequest(admin.UserId, plainSize, group.Id));
         create.EnsureSuccessStatusCode();
         var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
         Assert.NotNull(created);
@@ -70,7 +70,7 @@ public sealed class GroupAttachmentTests
 
         var outsiderCreate = await outsiderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(outsider.UserId, outsider.DeviceId, 32, group.Id));
+            new CreateAttachmentRequest(outsider.UserId, 32, group.Id));
         Assert.Equal(HttpStatusCode.Forbidden, outsiderCreate.StatusCode);
     }
 }

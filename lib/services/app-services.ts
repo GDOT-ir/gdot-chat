@@ -1,4 +1,5 @@
 import { ApiClient } from "@/lib/api/api-client";
+import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
 import { ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN } from "@/lib/config";
@@ -228,6 +229,8 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   groupsApi,
   localUserId: "",
   localDeviceId: "",
+  // BUG-08: app open only shares / requests the sender keys that are still missing.
+  shareLog: keyValueSenderKeyShareLog(),
   listMemberDevices: async (userId) =>
     (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
   distribute: async ({ recipientUserId, recipientDeviceId, plaintext }) => {

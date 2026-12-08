@@ -194,9 +194,13 @@ Observers can infer that two devices exchanged a file of a given size at a given
 
 After decrypt, the playable file lives in app-private storage (`document/gdot-media/{attachmentId}.ext`). SQLCipher encrypts the media key and descriptor, not the media file itself. An unlocked or rooted device can read decrypted media.
 
-## 17. Multi-device limitation
+## 17. Multi-device media (BUG-04)
 
-Attachments are uploaded for a single `recipientDeviceId`. There is no fan-out. Additional devices will not receive the media key or ciphertext in this MVP.
+One ciphertext upload serves every device. `POST /attachments` names the contact (`recipientUserId`) for 1:1 media or the group (`groupId`) for group media, never one device. The Signal descriptor (with the media key) is fanned out like any 1:1 / group message.
+
+- **1:1:** every deliverable device of the contact and every other deliverable device of the sender may download. The sending device and other users get 403.
+- **Group:** every deliverable device of an active member, except the sending device.
+- **Deletion:** the server snapshots the devices that must download at create time (1:1: the contact's devices; group: the members' devices). The blob is deleted once all of them called `download-complete`, or at the TTL. Devices linked later, and the sender's own other devices (they do not show sent messages yet), may download but do not keep the blob alive.
 
 ## 18. Offline recipient
 

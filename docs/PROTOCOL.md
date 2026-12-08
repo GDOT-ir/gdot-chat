@@ -75,13 +75,12 @@ server `UsernameRules.cs`).
 ### Messaging
 
 - `GET /users/search?q=`, `/users/{userId}`, `/users/{userId}/devices`
-- `GET /users/search?q=`, `/users/{userId}`, `/users/{userId}/devices`
 - `GET /users/{userId}/devices/{deviceId}/prekey-bundle` (428 when OTK exhausted)
 - `PUT /devices/{deviceId}/prekeys`
 - `POST /messages` → `{ envelopeId }`
 - `GET /messages/pending?limit=50`
 - `POST /messages/{envelopeId}/ack`
-- `POST /attachments` → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`
+- `POST /attachments` `{ recipientUserId, sizeBytes }` (1:1) or `{ groupId, sizeBytes }` (group) → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`. Not tied to one device: all of the contact's devices / members' devices (and the sender's other devices for 1:1) may download; see [e2ee-media.md §17](./e2ee-media.md).
 - `PUT /attachments/{id}/chunks/{index}` (raw `application/octet-stream`)
 - `GET /attachments/{id}`
 - `POST /attachments/{id}/complete`
@@ -106,6 +105,10 @@ Reactions are **not** stored or pushed in plaintext by the server. They are ordi
 ```
 
 Clients resolve `targetServerEnvelopeId` to a local message and update the local `message_reactions` SQLCipher table. There is no `/v1/messages/reactions` REST endpoint and no SignalR `ReceiveReaction` / hub `SendReaction`.
+
+### Groups on app open (BUG-08)
+
+On every start the client (1) pulls membership for every group from the server, (2) pulls its inbox (group messages, sender keys and key requests are ordinary envelopes that wait on the server while the phone is offline), then (3) for each group only does what is still missing for sender keys: creates its own key if it has none, posts its current key to member devices that have not received that key yet (new member, newly linked device, a post that failed), and asks member devices it holds no key from (at most once a day per device). What was posted / asked is kept per device and group in AsyncStorage (`gdot.sk.share.*`: device ids, key id, times; no secrets). A new own key (rotation) starts a fresh list. A group message that arrives with a key we do not have still triggers an immediate key request (decrypt path). A newly activated linked device still runs the full catch-up once.
 
 ## SignalR (server → client)
 

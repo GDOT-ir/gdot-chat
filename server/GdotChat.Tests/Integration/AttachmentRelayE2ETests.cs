@@ -36,7 +36,7 @@ public sealed class AttachmentRelayE2ETests
 
         var create = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, plaintext.Length));
+            new CreateAttachmentRequest(recipient.UserId, plaintext.Length));
         create.EnsureSuccessStatusCode();
         var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
@@ -74,7 +74,7 @@ public sealed class AttachmentRelayE2ETests
             {
                 Id = expiredId,
                 SenderDeviceId = sender.DeviceId,
-                RecipientDeviceId = recipient.DeviceId,
+                RecipientUserId = recipient.UserId,
                 PlainSizeBytes = 8,
                 ChunkSizeBytes = 4 * 1024 * 1024,
                 ChunkCount = 1,

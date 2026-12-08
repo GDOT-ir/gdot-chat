@@ -8,6 +8,12 @@ export const ENVELOPE_MAX_ATTEMPTS = 5;
 /** Transient → permanent after this age from first attempt (ms). */
 export const ENVELOPE_MAX_ATTEMPT_AGE_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * A group envelope whose sender key never arrives (sender gone, forged, or we were never meant to
+ * read it) is dropped after this long instead of being re-fetched on every pull. Phase 2 round 0.
+ */
+export const GROUP_MISSING_KEY_MAX_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** Message-request quarantine TTL. */
 export const MESSAGE_REQUEST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 

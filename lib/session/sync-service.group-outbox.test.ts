@@ -104,6 +104,7 @@ describe("Group sends use durable outbox", () => {
           encryptAndSendGroupText,
           encryptAndSendGroupPlaintext,
           catchUpForLinkedDevice: async () => undefined,
+          catchUpMissing: async () => ({ shared: 0, requested: 0 }),
           handleMembershipChanged: async () => undefined,
           tryDecryptGroupCiphertext: async () => "failed" as const,
         } as never,

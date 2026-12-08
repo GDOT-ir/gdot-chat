@@ -16,6 +16,7 @@ import {
   type ControlPlaintextContext,
 } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
+import type { SenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 
 export type HarnessDevice = {
   name: string;
@@ -50,10 +51,12 @@ export class FakeGroupServer {
    */
   autoDeliver = false;
   readonly pendingDirect: { from: HarnessDevice; toDeviceId: string; plaintext: string }[] = [];
+  /** Devices whose 1:1 posts fail (relay unreachable from that phone). */
+  readonly directDown = new Set<string>();
 
   clock = () => this.now;
 
-  addDevice(name: string, userId?: string): HarnessDevice {
+  addDevice(name: string, userId?: string, opts?: { shareLog?: SenderKeyShareLog }): HarnessDevice {
     const uid = userId ?? crypto.randomUUID();
     const deviceId = crypto.randomUUID();
     const groupStore = new MemoryGroupStore();
@@ -77,10 +80,12 @@ export class FakeGroupServer {
       listMemberDevices: async (u) =>
         (this.devicesByUser.get(u) ?? []).map((d) => ({ deviceId: d })),
       distribute: async ({ recipientDeviceId, plaintext }) => {
+        if (this.directDown.has(deviceId)) throw new Error("network down");
         if (this.autoDeliver) await this.deliverDirect(dev, recipientDeviceId, plaintext);
         else this.pendingDirect.push({ from: dev, toDeviceId: recipientDeviceId, plaintext });
       },
       resolveUsername: async () => name,
+      ...(opts?.shareLog ? { shareLog: opts.shareLog } : {}),
     });
     const sync = new GroupSyncService({
       groupsApi: this.apiFor(dev),

@@ -11,6 +11,8 @@
 import { describe, expect, it } from "vitest";
 
 import { ensureConversation } from "@/lib/auth/start-conversation";
+import { composerBlock } from "@/lib/identity/composer-block";
+import { isSendBlocked } from "@/lib/identity/send-block";
 import { DSK_ALIAS, HardwareKeys, IDENTITY_WRAP_ALIAS } from "@/lib/identity/hardware-keys";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
@@ -128,6 +130,8 @@ describe("hardware-key warnings (server E2E)", () => {
       expect(native.aliases).toEqual([]);
 
       // Step 11: sending is blocked on this phone — 1:1, group and reactions — until it is set up again.
+      // Phase 2 round 0: the same hardware facade the rooms read greys out the composer (1:1 and group).
+      expect(composerBlock({ softwareFallback: isSendBlocked(updated.hardwareKeys) })?.reason).toBe("software_fallback");
       const blockedGroup = await groupOf(bob.stack, [softStack]);
       const blocked1 = `blocked ${crypto.randomUUID()}`;
       const conv = await softStack.conversationStore.getByPeer(bob.stack.userId);

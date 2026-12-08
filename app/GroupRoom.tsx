@@ -58,7 +58,7 @@ import {
   MAX_MESSAGE_TEXT_CHARS,
   MESSAGE_TOO_LONG_ERROR,
 } from "@/lib/protocol/message-limits";
-import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
+import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import {
   useInputStore,
@@ -81,6 +81,11 @@ export default function GroupRoomScreen() {
   const title = name || "Group";
 
   const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys } = useAppServices();
+  // Phase 2 round 0: this phone may not send (app gate, software-key fallback) → send + record are
+  // greyed out and disabled. A member whose identity changed does not block the group (the
+  // sender-key fan-out skips them), so no peer block here.
+  const composerBlocked = useComposerBlock(hardwareKeys);
+  const sendBlockMessage = composerBlocked?.message ?? null;
   const router = useRouter();
   const colors = useColors();
 
@@ -176,6 +181,10 @@ export default function GroupRoomScreen() {
   const sendVoiceResult = useCallback(
     async (result: { uri: string; durationMs: number }) => {
       if (!groupId) return;
+      if (sendBlockMessage) {
+        setComposerError(sendBlockMessage);
+        return;
+      }
       try {
         await syncService.sendGroupOutgoingMedia(groupId, {
           uri: result.uri,
@@ -193,7 +202,7 @@ export default function GroupRoomScreen() {
         );
       }
     },
-    [groupId, syncService, clearDraft, setComposerMode, reloadMessages],
+    [groupId, syncService, clearDraft, setComposerMode, reloadMessages, sendBlockMessage],
   );
 
   const voice = useVoiceRecorder({
@@ -210,6 +219,10 @@ export default function GroupRoomScreen() {
   const sendVideoResult = useCallback(
     async (result: { uri: string; durationMs: number }) => {
       if (!groupId) return;
+      if (sendBlockMessage) {
+        setComposerError(sendBlockMessage);
+        return;
+      }
       try {
         await syncService.sendGroupOutgoingMedia(groupId, {
           uri: result.uri,
@@ -231,7 +244,7 @@ export default function GroupRoomScreen() {
         );
       }
     },
-    [groupId, syncService, setComposerMode, reloadMessages],
+    [groupId, syncService, setComposerMode, reloadMessages, sendBlockMessage],
   );
 
   const video = useVideoRecorder({
@@ -394,6 +407,10 @@ export default function GroupRoomScreen() {
     void (async () => {
       setIsSending(true);
       try {
+        if (sendBlockMessage) {
+          setComposerError(sendBlockMessage);
+          return;
+        }
         try {
           assertMessageTextWithinLimit(trimmed);
         } catch {
@@ -421,6 +438,7 @@ export default function GroupRoomScreen() {
     resetComposerAfterSend,
     reloadMessages,
     groupStore,
+    sendBlockMessage,
   ]);
 
   const finishAndSendVoice = useCallback(async () => {
@@ -662,12 +680,16 @@ export default function GroupRoomScreen() {
 
   const handleReactionPress = useCallback(
     (messageId: string, emoji: string) => {
+      if (sendBlockMessage) {
+        setComposerError(sendBlockMessage);
+        return;
+      }
       const msg = messages.find((m) => m.id === messageId);
       setHighlightEmoji(emoji);
       void sendReaction(messageId, emoji, "group", msg?.serverEnvelopeId);
       setTimeout(() => setHighlightEmoji(null), 500);
     },
-    [messages, sendReaction],
+    [messages, sendReaction, sendBlockMessage],
   );
 
   const onActivatePlayback = useCallback(
@@ -871,6 +893,11 @@ export default function GroupRoomScreen() {
                 anchorY={pickerAnchor.y}
                 onClose={() => setPickerVisible(false)}
                 onSelect={(emoji) => {
+                  if (sendBlockMessage) {
+                    setPickerVisible(false);
+                    setComposerError(sendBlockMessage);
+                    return;
+                  }
                   if (pickerMessageId) {
                     const msg = messages.find((m) => m.id === pickerMessageId);
                     setHighlightEmoji(emoji);
@@ -885,7 +912,7 @@ export default function GroupRoomScreen() {
                 }}
               />
 
-              <SendBlockedBanner source={hardwareKeys} />
+              <SendBlockedBanner source={hardwareKeys} block={composerBlocked} />
               <View
                 style={[
                   styles.composerShell,
@@ -951,7 +978,9 @@ export default function GroupRoomScreen() {
                     )}
                   </View>
                   <View style={styles.actionSlot} testID="group-composer-actions">
-                    {!isSendOnly &&
+                    {/* A recording already under way finishes normally (its send is then refused with the message). */}
+                    {(!sendBlockMessage || voice.isRecording || videoRecordingActive) &&
+                    !isSendOnly &&
                     (composerMode === "voice" || composerMode === "video") ? (
                       <View testID="group-voice-controls">
                         <HoldRecordControls
@@ -999,6 +1028,9 @@ export default function GroupRoomScreen() {
                           onCycleSendEmpty={() => cycleComposerMode(groupId)}
                           fabColor={colors.primary}
                           iconColor={colors.onPrimary}
+                          disabled={!!sendBlockMessage}
+                          disabledReason={sendBlockMessage ?? undefined}
+                          testID="group-composer-send-button"
                         />
                       </View>
                     )}

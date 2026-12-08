@@ -40,7 +40,7 @@ public sealed class AttachmentRelayTests
 
         var create = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, plaintext.Length));
+            new CreateAttachmentRequest(recipient.UserId, plaintext.Length));
         create.EnsureSuccessStatusCode();
         var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
         Assert.NotNull(created);
@@ -122,17 +122,17 @@ public sealed class AttachmentRelayTests
 
         var oversize = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, 2L * 1024 * 1024 * 1024));
+            new CreateAttachmentRequest(recipient.UserId, 2L * 1024 * 1024 * 1024));
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversize.StatusCode);
 
         var invalid = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, 0));
+            new CreateAttachmentRequest(recipient.UserId, 0));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         var create = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, 32));
+            new CreateAttachmentRequest(recipient.UserId, 32));
         create.EnsureSuccessStatusCode();
         var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
         Assert.NotNull(created);
@@ -157,7 +157,7 @@ public sealed class AttachmentRelayTests
             {
                 Id = attachmentId,
                 SenderDeviceId = sender.DeviceId,
-                RecipientDeviceId = recipient.DeviceId,
+                RecipientUserId = recipient.UserId,
                 PlainSizeBytes = 8,
                 ChunkSizeBytes = 4 * 1024 * 1024,
                 ChunkCount = 1,
@@ -194,7 +194,7 @@ public sealed class AttachmentRelayTests
 
         var create = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, 8));
+            new CreateAttachmentRequest(recipient.UserId, 8));
         create.EnsureSuccessStatusCode();
         var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
         Assert.NotNull(created);
@@ -226,7 +226,7 @@ public sealed class AttachmentRelayTests
             {
                 Id = expiredId,
                 SenderDeviceId = sender.DeviceId,
-                RecipientDeviceId = recipient.DeviceId,
+                RecipientUserId = recipient.UserId,
                 PlainSizeBytes = 8,
                 ChunkSizeBytes = 4 * 1024 * 1024,
                 ChunkCount = 1,
@@ -255,7 +255,7 @@ public sealed class AttachmentRelayTests
             {
                 Id = attachmentId,
                 SenderDeviceId = sender.DeviceId,
-                RecipientDeviceId = recipient.DeviceId,
+                RecipientUserId = recipient.UserId,
                 PlainSizeBytes = 8,
                 ChunkSizeBytes = 4 * 1024 * 1024,
                 ChunkCount = 1,

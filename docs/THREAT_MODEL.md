@@ -4,7 +4,7 @@
 
 - **1:1 text** is end-to-end encrypted with the Signal Protocol (Double Ratchet).
 - The **relay server** stores only opaque ciphertext envelopes and public key material.
-- **Local data** is protected with SQLCipher (file encryption) and app lock (Strong biometric when available; otherwise an app PIN).
+- **Local data** is protected with SQLCipher (file encryption) and app lock: an app PIN is required on every install; a Strong biometric (fingerprint) is an optional shortcut on top.
 
 ## In scope
 
@@ -16,13 +16,14 @@
 | Message history on device | SQLCipher `gdot.db`; plaintext columns inside DB after unlock |
 | Identity / session keys | SQLCipher tables + `crypto_prekeys`; identity private key in `local_identity` |
 | JWT / refresh tokens | `expo-secure-store` with `keychainAccessible: WHEN_UNLOCKED_THIS_DEVICE_ONLY` (device-bound; unavailable while phone locked). Not biometric-gated / not KEK-wrapped so background sync can still refresh. |
-| DB encryption key (KEK) | **Biometric mode:** `expo-secure-store` with `requireAuthentication` (Strong / Class 3). **PIN mode** (only when Strong biometrics are unavailable): KEK wrapped with scrypt (`N=2^15`, `r=8`, `p=1`) + AES-256-GCM; wrapped blob in SecureStore without biometric gate. |
+| DB encryption key (KEK) | **PIN (always):** KEK wrapped with scrypt (`N=2^17`, `r=8`, `p=1`; per-blob params, so older `N=2^15` blobs still unlock) + AES-256-GCM; wrapped blob in SecureStore without biometric gate. **Fingerprint shortcut (optional):** a second copy of the same KEK in `expo-secure-store` with `requireAuthentication` (Strong / Class 3). |
 
 ## App lock modes
 
-- Lock mode is chosen **once** at first KEK creation and is not migrated (no bio↔PIN switch without a full local wipe).
-- **PIN mode** is offered only when Strong biometrics are unavailable. Min app PIN length is 8; letters, digits, and symbols are allowed.
-- PIN mode is **weaker** against a local attacker who can extract the wrapped blob and offline-guess the PIN. Prefer Strong biometrics when the device supports them.
+- The app PIN is **required** for everyone (`lib/db/kek-manager.ts`, modes `pin` and `pin_biometric`) and always unwraps the KEK. Min length 8, max 128; letters, digits, and symbols are allowed (`lib/crypto/pin-kek.ts`).
+- Fingerprint is an **optional shortcut** that can be turned on or off in Settings; it is never the only factor. Legacy fingerprint-only installs (`biometric_only`, before Phase 1 round 5) must set a PIN right after their next fingerprint unlock, with the same KEK.
+- Wrong PINs are slowed down by `lib/crypto/pin-lockout.ts` (failure 2 → 1 s, 3 → 2 s, 4 → 5 s, 5 → 15 s, 6 → 60 s, 7 and later → 5 min; no wipe). Each attempt is stored as failed before the KDF runs, so killing the app mid-attempt does not skip it. The delay uses the wall clock (Phase 2 hardens this).
+- The PIN-wrapped blob can be guessed offline by an attacker who extracts it from SecureStore; scrypt `N=2^17` makes each guess expensive, so a long PIN matters.
 
 ## Out of scope (MVP)
 
@@ -42,10 +43,10 @@ The server is an **honest relay**:
 
 ## Client assumptions
 
-- User keeps the device locked when unattended (60s background → lock screen, DB closed).
+- User keeps the device locked when unattended (the app locks as soon as it goes to the background: lock screen, DB closed).
 - Unlocked device: plaintext is readable in memory and inside the open SQLCipher DB.
 - Compromised OS/kernel can read memory while unlocked.
-- Devices without Strong biometrics rely on the app PIN; a short or guessable PIN weakens local confidentiality.
+- The app PIN protects the local DB on every device; a short or guessable PIN weakens local confidentiality.
 
 ## Account identity (Phase 1)
 

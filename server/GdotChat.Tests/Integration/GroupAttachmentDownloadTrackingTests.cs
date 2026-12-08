@@ -12,7 +12,8 @@ namespace GdotChat.Tests.Integration;
 
 /// <summary>
 /// BUG-03 option B: a group attachment survives until every recipient device present
-/// at send time has called download-complete (or TTL). 1:1 behaviour is unchanged.
+/// at send time has called download-complete (or TTL). BUG-04: 1:1 media is tracked the same way
+/// (every device of the contact and the sender's other devices).
 /// Every test builds its own users/devices/groups.
 /// </summary>
 [Collection("Integration")]
@@ -50,7 +51,7 @@ public sealed class GroupAttachmentDownloadTrackingTests
     {
         var create = await sender.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(auth.UserId, auth.DeviceId, PlainSize, groupId));
+            new CreateAttachmentRequest(auth.UserId, PlainSize, groupId));
         create.EnsureSuccessStatusCode();
         var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
         var cipher = new byte[PlainSize + AttachmentOptions.GcmTagBytes];
@@ -187,25 +188,69 @@ public sealed class GroupAttachmentDownloadTrackingTests
         Assert.False(await ExistsAsync(id));
     }
 
+    /// <summary>
+    /// BUG-04: 1:1 media is not tied to one device. Every device of the contact and every other
+    /// device of the sender may download; the blob is deleted once every device of the contact
+    /// present at send time is done. The sender's other devices, a device linked after the send,
+    /// the sending device and a stranger cannot keep it alive.
+    /// </summary>
     [Fact]
-    public async Task OneToOne_DeletedOnFirstDownloadComplete_Unchanged()
+    public async Task OneToOne_AllRecipientAndOwnDevicesDownload_DeletedWhenAllDone()
     {
         var (sender, senderClient) = await NewUserAsync();
+        var (_, senderTabletClient) = await LinkDeviceAsync(sender);
         var (recipient, recipientClient) = await NewUserAsync();
+        var (_, recipientTabletClient) = await LinkDeviceAsync(recipient);
+        var (_, strangerClient) = await NewUserAsync();
+
         var create = await senderClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, recipient.DeviceId, PlainSize, null));
+            new CreateAttachmentRequest(recipient.UserId, PlainSize, null));
         create.EnsureSuccessStatusCode();
         var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
         var cipher = new byte[PlainSize + AttachmentOptions.GcmTagBytes];
         RandomNumberGenerator.Fill(cipher);
         await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", new ByteArrayContent(cipher));
         await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null);
+        var id = created.AttachmentId;
 
-        Assert.Empty(await TrackedAsync(created.AttachmentId));
-        await DownloadAndCompleteAsync(recipientClient, created.AttachmentId);
-        Assert.False(await ExistsAsync(created.AttachmentId));
-        _ = sender;
+        // Tracked: the contact's phone + tablet (not the sender's devices).
+        Assert.Equal(2, (await TrackedAsync(id)).Count);
+        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await senderClient.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
+
+        // The sender's own tablet may fetch it (sent-message sync) but does not hold it alive.
+        (await senderTabletClient.GetAsync($"/v1/attachments/{id}/chunks/0")).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await senderTabletClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
+        Assert.True(await ExistsAsync(id));
+
+        // A device of the contact linked after the send may fetch it but does not hold it alive.
+        var (_, lateClient) = await LinkDeviceAsync(recipient);
+        (await lateClient.GetAsync($"/v1/attachments/{id}/chunks/0")).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, (await lateClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
+        Assert.True(await ExistsAsync(id));
+
+        foreach (var c in new[] { recipientClient, recipientTabletClient })
+        {
+            var dl = await c.GetAsync($"/v1/attachments/{id}/chunks/0");
+            dl.EnsureSuccessStatusCode();
+            Assert.Equal(cipher, await dl.Content.ReadAsByteArrayAsync());
+            Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
+        }
+        Assert.False(await ExistsAsync(id));
+    }
+
+    [Fact]
+    public async Task OneToOne_RequiresAnotherUserWithADevice()
+    {
+        var (sender, senderClient) = await NewUserAsync();
+        var self = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(sender.UserId, PlainSize, null));
+        Assert.Equal(HttpStatusCode.BadRequest, self.StatusCode);
+        var none = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(null, PlainSize, null));
+        Assert.Equal(HttpStatusCode.BadRequest, none.StatusCode);
+        var ghost = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(Guid.NewGuid(), PlainSize, null));
+        Assert.Equal(HttpStatusCode.NotFound, ghost.StatusCode);
     }
 
     [Fact]

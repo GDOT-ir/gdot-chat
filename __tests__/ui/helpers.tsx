@@ -41,6 +41,7 @@ export function trustStatus(userId: string, over: Partial<ContactTrustStatus> = 
     verified: false,
     strict: false,
     mikChanged: false,
+    sendBlocked: null,
     deviceCount: 1,
     withheldCount: 0,
     unseenAlerts: [],

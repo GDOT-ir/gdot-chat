@@ -1,4 +1,5 @@
 import type { GroupsApi } from "@/lib/api/groups-api";
+import { shareLogDeviceRef, type SenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import {
   advanceChainKey,
   bytesEqual,
@@ -121,10 +122,27 @@ export type GroupSenderKeyServiceDeps = {
    */
   refreshMembership?: (groupId: string) => Promise<void>;
   logSecurityEvent?: SecurityEventLogFn;
+  /**
+   * BUG-08: what this device already shared / requested per group, so app open only does the
+   * missing part ({@link GroupSenderKeyService.catchUpMissing}). Absent → app open re-shares all.
+   */
+  shareLog?: SenderKeyShareLog;
 };
+
+/**
+ * BUG-08: app open asks a member device for its key again (when we still hold none from it) at
+ * most this often. A device that sends us a group message we cannot open is asked right away by
+ * the decrypt path, independent of this.
+ */
+export const SK_CATCHUP_REQUEST_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 /** Min gap between replies to the same (group, requester device). SEC-06. */
 export const SK_REQUEST_REPLY_MIN_INTERVAL_MS = 30_000;
+/**
+ * Min gap between automatic "send me your key" requests to the same (group, sender device) from the
+ * decrypt path. Phase 2 round 0: every held envelope used to send its own request on every pull.
+ */
+export const SK_AUTO_REQUEST_MIN_INTERVAL_MS = 30_000;
 /** Min gap between on-demand membership refreshes for one group. */
 export const MEMBERSHIP_REFRESH_MIN_INTERVAL_MS = 30_000;
 /** Max chain steps we will walk to prove two distributions are the same key. */
@@ -138,6 +156,7 @@ export class GroupSenderKeyService {
   private readonly clock: Clock;
   private deps: GroupSenderKeyServiceDeps;
   private readonly lastReplyAt = new Map<string, number>();
+  private readonly lastAutoRequestAt = new Map<string, number>();
   private readonly lastRefreshAt = new Map<string, number>();
 
   constructor(deps: GroupSenderKeyServiceDeps) {
@@ -153,6 +172,7 @@ export class GroupSenderKeyService {
   /** SEC-04 account switch: forget identity and per-peer throttles held in memory. */
   resetLocalState(): void {
     this.lastReplyAt.clear();
+    this.lastAutoRequestAt.clear();
     this.lastRefreshAt.clear();
     this.deps = { ...this.deps, localUserId: "", localDeviceId: "" };
   }
@@ -266,22 +286,102 @@ export class GroupSenderKeyService {
       ),
     );
     const members = await this.deps.groupStore.listMembers(groupId, true);
-    for (const m of members) {
-      const devices = await this.memberDevicesOrNone(m.userId);
-      for (const d of devices) {
-        if (
-          m.userId === this.deps.localUserId &&
-          d.deviceId === this.deps.localDeviceId
-        ) {
-          continue;
+    const posted: string[] = [];
+    try {
+      for (const m of members) {
+        const devices = await this.memberDevicesOrNone(m.userId);
+        for (const d of devices) {
+          if (
+            m.userId === this.deps.localUserId &&
+            d.deviceId === this.deps.localDeviceId
+          ) {
+            continue;
+          }
+          const ok = await this.distributeUnlessUnverified({
+            recipientUserId: m.userId,
+            recipientDeviceId: d.deviceId,
+            plaintext: dist,
+          });
+          if (ok) posted.push(shareLogDeviceRef(m.userId, d.deviceId));
         }
-        await this.distributeUnlessUnverified({
-          recipientUserId: m.userId,
-          recipientDeviceId: d.deviceId,
-          plaintext: dist,
-        });
+      }
+    } finally {
+      await this.recordShared(groupId, own.keyId, posted);
+    }
+  }
+
+  private async recordShared(groupId: string, keyId: number, refs: string[]): Promise<void> {
+    if (!this.deps.shareLog || refs.length === 0) return;
+    await this.deps.shareLog.recordShared(this.deps.localDeviceId, groupId, keyId, refs).catch(() => undefined);
+  }
+
+  /**
+   * BUG-08 — app open. Only what is missing, never less than needed:
+   * - no own sender key yet → create it (creating distributes it to every member device);
+   * - own key not yet posted to a current member device (new member, new device, a post that
+   *   failed) → post it to that device only;
+   * - no key held from a member device → ask it (at most every SK_CATCHUP_REQUEST_MIN_INTERVAL_MS).
+   * Group messages and membership are not handled here: messages come from the inbox pull and
+   * membership from GroupSyncService.syncAll (both unchanged, every open).
+   */
+  async catchUpMissing(groupId: string): Promise<{ shared: number; requested: number }> {
+    const log = this.deps.shareLog;
+    let shared = 0;
+    let requested = 0;
+    if (!log) {
+      // No log (legacy wiring): previous behaviour, share with and ask every member device.
+      await this.catchUpForLinkedDevice(groupId);
+      return { shared, requested };
+    }
+    if (!(await this.hasOwnSendingKey(groupId))) {
+      // Creating the key distributes it to every member device.
+      await this.distributeOwnKey(groupId);
+    } else {
+      const own = await this.ensureOwnSendingKey(groupId);
+      const done = await log.sharedWith(this.deps.localDeviceId, groupId, own.keyId);
+      const members = await this.deps.groupStore.listMembers(groupId, true);
+      const posted: string[] = [];
+      try {
+        for (const m of members) {
+          for (const d of await this.memberDevicesOrNone(m.userId)) {
+            if (m.userId === this.deps.localUserId && d.deviceId === this.deps.localDeviceId) continue;
+            const ref = shareLogDeviceRef(m.userId, d.deviceId);
+            if (done.has(ref)) continue;
+            const ok = await this.distributeUnlessUnverified({
+              recipientUserId: m.userId,
+              recipientDeviceId: d.deviceId,
+              plaintext: serializeDistribution(
+                toDistribution(groupId, this.deps.localUserId, this.deps.localDeviceId, own),
+              ),
+            });
+            if (ok) {
+              posted.push(ref);
+              shared++;
+            }
+          }
+        }
+      } finally {
+        await this.recordShared(groupId, own.keyId, posted);
       }
     }
+
+    const askedAt = await log.requestedAt(this.deps.localDeviceId, groupId);
+    const now = this.clock();
+    for (const m of await this.deps.groupStore.listMembers(groupId, true)) {
+      for (const d of await this.memberDevicesOrNone(m.userId)) {
+        if (m.userId === this.deps.localUserId && d.deviceId === this.deps.localDeviceId) continue;
+        if (await this.deps.store.get(groupId, m.userId, d.deviceId)) continue;
+        const last = askedAt.get(shareLogDeviceRef(m.userId, d.deviceId));
+        if (last !== undefined && now - last < SK_CATCHUP_REQUEST_MIN_INTERVAL_MS) continue;
+        try {
+          await this.requestSenderKeyFrom(groupId, m.userId, d.deviceId);
+          requested++;
+        } catch (e) {
+          if (!isUnverifiedDevice(e)) throw e;
+        }
+      }
+    }
+    return { shared, requested };
   }
 
   /**
@@ -299,11 +399,14 @@ export class GroupSenderKeyService {
     }
   }
 
-  private async distributeUnlessUnverified(args: Parameters<DistributeFn>[0]): Promise<void> {
+  /** True when posted; false when the gate skipped this device. */
+  private async distributeUnlessUnverified(args: Parameters<DistributeFn>[0]): Promise<boolean> {
     try {
       await this.deps.distribute(args);
+      return true;
     } catch (e) {
       if (!isUnverifiedDevice(e)) throw e;
+      return false;
     }
   }
 
@@ -366,6 +469,17 @@ export class GroupSenderKeyService {
       recipientDeviceId,
       plaintext: dist,
     });
+    await this.recordShared(groupId, own.keyId, [shareLogDeviceRef(recipientUserId, recipientDeviceId)]);
+  }
+
+  /** Decrypt-path request: at most one per (group, sender device) every SK_AUTO_REQUEST_MIN_INTERVAL_MS. */
+  private autoRequestSenderKey(groupId: string, senderUserId: string, senderDeviceId: string): void {
+    const key = `${groupId}|${senderUserId}|${senderDeviceId}`;
+    const now = this.clock();
+    const last = this.lastAutoRequestAt.get(key);
+    if (last !== undefined && now - last < SK_AUTO_REQUEST_MIN_INTERVAL_MS) return;
+    this.lastAutoRequestAt.set(key, now);
+    void this.requestSenderKeyFrom(groupId, senderUserId, senderDeviceId).catch(() => undefined);
   }
 
   async requestSenderKeyFrom(
@@ -383,6 +497,9 @@ export class GroupSenderKeyService {
       recipientDeviceId: senderDeviceId,
       plaintext,
     });
+    await this.deps.shareLog
+      ?.recordRequested(this.deps.localDeviceId, groupId, [shareLogDeviceRef(senderUserId, senderDeviceId)], this.clock())
+      .catch(() => undefined);
   }
 
   /**
@@ -660,12 +777,8 @@ export class GroupSenderKeyService {
       wire.keyId,
     );
     if (!stored) {
-      // Best-effort request; caller leaves envelope on server for retry.
-      void this.requestSenderKeyFrom(
-        args.groupId,
-        args.senderUserId,
-        args.senderDeviceId,
-      ).catch(() => undefined);
+      // Best-effort request (throttled); caller leaves envelope on server for retry.
+      this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);
       return "missing_key";
     }
 
@@ -689,11 +802,7 @@ export class GroupSenderKeyService {
       return { text: bytesToText(plaintext) };
     } catch (e) {
       if (e instanceof SenderKeyError && e.code === "UNKNOWN_KEY_ID") {
-        void this.requestSenderKeyFrom(
-          args.groupId,
-          args.senderUserId,
-          args.senderDeviceId,
-        ).catch(() => undefined);
+        this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);
         return "missing_key";
       }
       if (e instanceof SenderKeyError && e.code === "BAD_SIGNATURE") {

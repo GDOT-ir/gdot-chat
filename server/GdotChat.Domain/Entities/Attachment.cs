@@ -7,9 +7,13 @@ public class Attachment
     public Guid Id { get; set; }
     public Guid SenderDeviceId { get; set; }
     public Device SenderDevice { get; set; } = null!;
-    public Guid RecipientDeviceId { get; set; }
-    public Device RecipientDevice { get; set; } = null!;
-    /// <summary>When set, any current group member may download; recipient device is a sentinel.</summary>
+    /// <summary>
+    /// 1:1 attachments: the contact. Every device of this user, and every other device of the
+    /// sender's user, may download (BUG-04: not tied to one device). Null for group attachments.
+    /// </summary>
+    public Guid? RecipientUserId { get; set; }
+    public User? RecipientUser { get; set; }
+    /// <summary>When set, any current group member may download.</summary>
     public Guid? GroupId { get; set; }
     public ChatGroup? Group { get; set; }
     public long PlainSizeBytes { get; set; }

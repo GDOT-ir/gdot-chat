@@ -42,26 +42,25 @@ public class AttachmentService : IAttachmentService
         if (request.SizeBytes > _options.MaxSizeBytes)
             throw new AttachmentTooLargeException();
 
-        Guid recipientDeviceId;
         Guid? groupId = request.GroupId;
-        List<(Guid DeviceId, Guid UserId)>? groupRecipients = null;
+        Guid? recipientUserId = null;
+        var senderUserId = await _db.Set<Device>()
+            .Where(d => d.Id == senderDeviceId)
+            .Select(d => d.UserId)
+            .FirstAsync(ct);
+        var deliverable = DeviceDelivery.Deliverable(_identityClock.UtcNow);
+        List<(Guid DeviceId, Guid UserId)> recipients;
 
         if (groupId is Guid gid)
         {
-            var senderUserId = await _db.Set<Device>()
-                .Where(d => d.Id == senderDeviceId)
-                .Select(d => d.UserId)
-                .FirstAsync(ct);
             var member = await _db.Set<GroupMember>()
                 .AnyAsync(m => m.GroupId == gid && m.UserId == senderUserId && m.LeftAt == null, ct);
             if (!member)
                 throw new ForbiddenDeviceException();
-            // Sentinel recipient = sender device (FK); access gated by GroupId membership.
-            recipientDeviceId = senderDeviceId;
             // BUG-03 option B: snapshot the same recipient set GroupService.SendAsync fans
             // out to (active devices of active members, minus the sending device).
-            groupRecipients = (await _db.Set<Device>()
-                    .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            recipients = (await _db.Set<Device>()
+                    .Where(deliverable)
                     .Where(d => d.Id != senderDeviceId
                                 && _db.Set<GroupMember>().Any(m =>
                                     m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
@@ -72,14 +71,23 @@ public class AttachmentService : IAttachmentService
         }
         else
         {
-            var recipient = await _db.Set<Device>()
-                .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
-                .FirstOrDefaultAsync(
-                    d => d.Id == request.RecipientDeviceId
-                         && d.UserId == request.RecipientUserId,
-                    ct)
-                ?? throw new DeviceNotFoundException();
-            recipientDeviceId = recipient.Id;
+            // BUG-04: 1:1 media may be fetched by every device of the contact AND the sender's
+            // other devices (same fan-out as 1:1 messages), not by one recipient device. Only the
+            // contact's devices are tracked (hold the blob until done): our own other devices do
+            // not show sent messages yet, so tracking them would keep every blob until the TTL.
+            var peer = request.RecipientUserId ?? throw new InvalidAttachmentRequestException("recipientUserId is required");
+            if (peer == senderUserId)
+                throw new InvalidAttachmentRequestException("recipientUserId must be another user");
+            recipients = (await _db.Set<Device>()
+                    .Where(deliverable)
+                    .Where(d => d.UserId == peer)
+                    .Select(d => new { d.Id, d.UserId })
+                    .ToListAsync(ct))
+                .Select(d => (d.Id, d.UserId))
+                .ToList();
+            if (!recipients.Any(r => r.UserId == peer))
+                throw new DeviceNotFoundException();
+            recipientUserId = peer;
         }
 
         var activeCount = await _db.Set<Attachment>().CountAsync(
@@ -97,7 +105,7 @@ public class AttachmentService : IAttachmentService
         {
             Id = Guid.NewGuid(),
             SenderDeviceId = senderDeviceId,
-            RecipientDeviceId = recipientDeviceId,
+            RecipientUserId = recipientUserId,
             GroupId = groupId,
             PlainSizeBytes = request.SizeBytes,
             ChunkSizeBytes = chunkSize,
@@ -107,9 +115,8 @@ public class AttachmentService : IAttachmentService
             ExpiresAt = now.AddDays(_options.TtlDays),
         };
         _db.Set<Attachment>().Add(attachment);
-        if (groupRecipients is not null)
         {
-            foreach (var (deviceId, userId) in groupRecipients)
+            foreach (var (deviceId, userId) in recipients)
             {
                 _db.Set<AttachmentDownload>().Add(new AttachmentDownload
                 {
@@ -237,26 +244,18 @@ public class AttachmentService : IAttachmentService
         if (attachment is null)
             return;
         await AssertCanDownloadAsync(attachment, recipientDeviceId, ct);
-
-        if (attachment.GroupId is null)
-        {
-            // 1:1 unchanged: the single recipient finished → delete now.
-            await DeleteStorageAndRowAsync(attachment, ct);
-            return;
-        }
-
-        await GroupDownloadCompleteAsync(attachment, recipientDeviceId, ct);
+        await TrackedDownloadCompleteAsync(attachment, recipientDeviceId, ct);
     }
 
     /// <summary>
-    /// BUG-03 option B: mark this device done; delete the blob only when no tracked
-    /// recipient device that is still eligible (device active, owner still an active
-    /// member) is outstanding. Serialised per attachment with a row lock so two
-    /// concurrent last-completions can't both miss each other.
+    /// BUG-03 option B (group) and BUG-04 (1:1): mark this device done; delete the blob only
+    /// when no tracked recipient device that is still eligible (device active/pending; for
+    /// groups the owner is still an active member) is outstanding. Serialised per attachment
+    /// with a row lock so two concurrent last-completions can't both miss each other.
     /// </summary>
-    private async Task GroupDownloadCompleteAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
+    private async Task TrackedDownloadCompleteAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
     {
-        var gid = attachment.GroupId!.Value;
+        var gid = attachment.GroupId;
         bool shouldDelete;
         await using (var tx = await _db.Database.BeginTransactionAsync(ct))
         {
@@ -267,8 +266,8 @@ public class AttachmentService : IAttachmentService
                 .FirstOrDefaultAsync(d => d.AttachmentId == attachment.Id && d.DeviceId == deviceId, ct);
             if (row is null)
             {
-                // Device joined after send: allowed to download, but not tracked and
-                // must not trigger deletion for others.
+                // Device linked / joined after send: allowed to download, but not tracked
+                // and must not trigger deletion for others.
                 await tx.CommitAsync(ct);
                 return;
             }
@@ -281,7 +280,7 @@ public class AttachmentService : IAttachmentService
             var outstanding = await _db.Set<AttachmentDownload>()
                 .Where(d => d.AttachmentId == attachment.Id && d.CompletedAt == null)
                 .Where(d => _db.Set<Device>().Any(dev => dev.Id == d.DeviceId && (dev.State == GdotChat.Domain.Enums.DeviceState.Active || dev.State == GdotChat.Domain.Enums.DeviceState.Pending)))
-                .Where(d => _db.Set<GroupMember>().Any(m =>
+                .Where(d => gid == null || _db.Set<GroupMember>().Any(m =>
                     m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
                 .AnyAsync(ct);
             shouldDelete = !outstanding;
@@ -362,14 +361,6 @@ public class AttachmentService : IAttachmentService
             throw new ForbiddenDeviceException();
     }
 
-    private static void AssertParty(Attachment attachment, Guid deviceId)
-    {
-        if (attachment.GroupId is not null)
-            return; // refined in AssertPartyAsync for group attachments
-        if (attachment.SenderDeviceId != deviceId && attachment.RecipientDeviceId != deviceId)
-            throw new ForbiddenDeviceException();
-    }
-
     private async Task AssertPartyAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
     {
         if (attachment.GroupId is Guid gid)
@@ -385,7 +376,9 @@ public class AttachmentService : IAttachmentService
                 throw new ForbiddenDeviceException();
             return;
         }
-        AssertParty(attachment, deviceId);
+        if (attachment.SenderDeviceId == deviceId)
+            return;
+        await AssertCanDownloadAsync(attachment, deviceId, ct);
     }
 
     private async Task AssertCanDownloadAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
@@ -403,8 +396,19 @@ public class AttachmentService : IAttachmentService
                 throw new ForbiddenDeviceException();
             return;
         }
-        // 1:1: only the designated recipient may download / complete.
-        if (attachment.RecipientDeviceId != deviceId)
+        // 1:1 (BUG-04): any active/pending device of the contact or of the sender's user
+        // (except the sending device itself, which already has the plaintext).
+        if (attachment.SenderDeviceId == deviceId)
+            throw new ForbiddenDeviceException();
+        var senderUserId = await _db.Set<Device>()
+            .Where(d => d.Id == attachment.SenderDeviceId)
+            .Select(d => (Guid?)d.UserId)
+            .FirstOrDefaultAsync(ct);
+        var allowed = await _db.Set<Device>()
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            .AnyAsync(d => d.Id == deviceId
+                           && (d.UserId == attachment.RecipientUserId || d.UserId == senderUserId), ct);
+        if (!allowed)
             throw new ForbiddenDeviceException();
     }
 

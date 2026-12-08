@@ -55,7 +55,7 @@ public sealed class AttachmentStorageApiTests
         {
             Id = attachmentId,
             SenderDeviceId = sender.DeviceId,
-            RecipientDeviceId = recipient.DeviceId,
+            RecipientUserId = recipient.UserId,
             PlainSizeBytes = plainSize,
             ChunkSizeBytes = 4 * 1024 * 1024,
             ChunkCount = 1,
