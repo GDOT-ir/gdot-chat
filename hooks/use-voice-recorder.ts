@@ -1,4 +1,5 @@
 import {
+  getRecordingPermissionsAsync,
   RecordingPresets,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
@@ -14,6 +15,7 @@ import {
   VoiceCaptureSession,
   type VoiceCaptureResult,
 } from "@/lib/media/voice-capture";
+import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
 import { useRecordingStore } from "@/stores/recording-store";
 
 export type UseVoiceRecorderOptions = {
@@ -121,7 +123,10 @@ export function useVoiceRecorder(
     }
     const session = sessionRef.current!;
     const res = await session.start({
-      request: () => requestRecordingPermissionsAsync(),
+      // Ask the OS only when the permission is not granted yet: the prompt sends the app to the
+      // background, and the dialog is then exempt from the app lock for that one round trip.
+      getStatus: () => getRecordingPermissionsAsync(),
+      request: () => withExternalActivityLockExemption(() => requestRecordingPermissionsAsync()),
       setAudioMode: () =>
         setAudioModeAsync({
           allowsRecording: true,

@@ -13,6 +13,7 @@ import { PrivacyCover } from "@/components/privacy-cover";
 import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
 import { screenCapture } from "@/lib/identity/app-hardware-keys";
 import { AutoLockController } from "@/lib/session/auto-lock";
+import { clearExternalActivityHost, setExternalActivityHost } from "@/lib/session/external-activity-lock-exemption";
 import { defaultLockPrefs, loadLockPrefs, saveLockPrefs, type LockPrefs } from "@/lib/session/lock-prefs";
 import { userActivity } from "@/lib/session/user-activity";
 
@@ -72,6 +73,12 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     });
   }
   const controller = controllerRef.current;
+
+  // The app's own system prompts (permission dialogs, pickers) may use the bounded exemption.
+  useEffect(() => {
+    setExternalActivityHost(controller);
+    return () => clearExternalActivityHost(controller);
+  }, [controller]);
   const pathnameRef = useRef(pathname);
   const routerRef = useRef(router);
   pathnameRef.current = pathname;

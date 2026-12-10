@@ -1,4 +1,5 @@
 import {
+  Camera,
   CameraView,
   useCameraPermissions,
   useMicrophonePermissions,
@@ -16,6 +17,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { CircularProgressRing } from "@/components/circular-progress-ring";
 import { VIDEO_RECORD_MAX_MS } from "@/lib/config";
+import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
 import { useColors } from "@/stores/theme-store";
 /** Visible camera disc */
 const CIRCLE = 212;
@@ -35,6 +37,14 @@ type VideoMessageProps = {
 };
 
 type CameraViewRef = React.ComponentRef<typeof CameraView>;
+
+async function isGranted(read: () => Promise<{ granted: boolean }>): Promise<boolean> {
+  try {
+    return (await read()).granted === true;
+  } catch {
+    return false;
+  }
+}
 
 function formatDuration(ms: number) {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -94,12 +104,21 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
       }
       let cam = cameraPermission?.granted === true;
       let mic = micPermission?.granted === true;
+      // Re-read the real state first (the hook value can be null while loading), and only then
+      // open the OS dialog: it sends the app to the background, which is exempt from the app
+      // lock for that one round trip.
       if (!cam) {
-        const r = await requestCameraPermission();
+        cam = await isGranted(() => Camera.getCameraPermissionsAsync());
+      }
+      if (!cam) {
+        const r = await withExternalActivityLockExemption(() => requestCameraPermission());
         cam = r.granted;
       }
       if (!mic) {
-        const r = await requestMicPermission();
+        mic = await isGranted(() => Camera.getMicrophonePermissionsAsync());
+      }
+      if (!mic) {
+        const r = await withExternalActivityLockExemption(() => requestMicPermission());
         mic = r.granted;
       }
       return cam && mic;

@@ -76,6 +76,7 @@ jest.mock("expo-audio", () => {
   };
   return {
     RecordingPresets: { HIGH_QUALITY: {} },
+    getRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })),
     requestRecordingPermissionsAsync: jest.fn(async () => ({ granted: true })),
     setAudioModeAsync: jest.fn(async () => undefined),
     useAudioRecorder: () => recorder,

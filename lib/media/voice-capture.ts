@@ -16,6 +16,12 @@ export type VoiceCaptureResult = {
 };
 
 export type VoiceCapturePermissions = {
+  /**
+   * Current microphone permission, WITHOUT any prompt. When given, `request` (which opens the
+   * system permission dialog and sends the app to the background) runs only if this is not
+   * granted. If it throws, `request` is the fallback: recording still needs an explicit grant.
+   */
+  getStatus?: () => Promise<{ granted: boolean }>;
   request: () => Promise<{ granted: boolean }>;
   setAudioMode: () => Promise<void>;
 };
@@ -68,7 +74,15 @@ export class VoiceCaptureSession {
 
   async start(permissions: VoiceCapturePermissions): Promise<{ ok: true } | { ok: false; error: string }> {
     const gen = ++this.gen;
-    const { granted } = await permissions.request();
+    let granted = false;
+    if (permissions.getStatus) {
+      try {
+        granted = (await permissions.getStatus()).granted === true;
+      } catch {
+        granted = false;
+      }
+    }
+    if (!granted) granted = (await permissions.request()).granted === true;
     if (gen !== this.gen) return { ok: false, error: "cancelled" };
     if (!granted) {
       return { ok: false, error: "Microphone permission is required for voice messages." };

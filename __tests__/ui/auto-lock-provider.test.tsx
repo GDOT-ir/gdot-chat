@@ -14,6 +14,7 @@ import { AppLockStore } from "@/lib/session/app-lock-store";
 import { loadLockPrefs, defaultLockPrefs } from "@/lib/session/lock-prefs";
 import { AppLockProvider, useAppLock } from "@/lib/providers/app-lock-provider";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
+import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
 import { mockAppServices } from "./helpers";
 
 jest.mock("@/lib/providers/app-lock-provider", () => jest.requireActual("@/lib/providers/app-lock-provider"));
@@ -239,5 +240,103 @@ describe("real AppLockProvider: privacy cover and settings", () => {
       expect(await loadLockPrefs(defaultLockPrefs("android"))).toEqual({ timeoutMs: 300_000, idleMs: 120_000, hideInSwitcher: false, screenSecurity: false }),
     );
     expect(screen.getByTestId("auto-lock-timeout-300000").props.accessibilityState).toMatchObject({ selected: true });
+  });
+});
+
+describe("real AppLockProvider: the app's own system prompt (external-activity exemption)", () => {
+  /** What Android does for a permission dialog: pause (background), then resume (active). */
+  const promptRoundTrip = async () => {
+    appStateHandler.current("background");
+    appStateHandler.current("active");
+  };
+
+  it("Immediately: the same prompt round trip does NOT lock when wrapped", async () => {
+    const wrapped = await unlockedApp();
+    await act(async () => {
+      await withExternalActivityLockExemption(promptRoundTrip);
+    });
+    expect(wrapped.store.isUnlocked).toBe(true);
+    expect(wrapped.api.isUnlocked).toBe(true);
+    expect(wrapped.store.isSuppressingBackgroundLock()).toBe(false); // separate from the counter
+    act(() => wrapped.store.lock()); // ends the exemption's timers
+  });
+
+  it("the unwrapped round trip locks (the original bug)", async () => {
+    const m = await unlockedApp();
+    await act(async () => {
+      await promptRoundTrip();
+    });
+    expect(m.store.isUnlocked).toBe(false);
+  });
+
+  it("a real background right after the exempted round trip locks", async () => {
+    const m = await unlockedApp();
+    await act(async () => {
+      await withExternalActivityLockExemption(promptRoundTrip);
+    });
+    expect(m.store.isUnlocked).toBe(true);
+    await send("background"); // the user goes home: not part of the prompt
+    expect(m.store.isUnlocked).toBe(false);
+  });
+
+  it("leaving from the dialog and coming back after the cap locks; within the cap it does not", async () => {
+    const within = await unlockedApp();
+    await act(async () => {
+      await withExternalActivityLockExemption(async () => {
+        appStateHandler.current("background");
+        now += 20_000;
+        appStateHandler.current("active");
+      });
+    });
+    expect(within.store.isUnlocked).toBe(true);
+    act(() => within.store.lock());
+
+    const late = await unlockedApp();
+    await act(async () => {
+      await withExternalActivityLockExemption(async () => {
+        appStateHandler.current("background");
+        now += 31_000;
+        appStateHandler.current("active");
+      });
+    });
+    expect(late.store.isUnlocked).toBe(false);
+  });
+
+  it("a prompt started while the app is locked gives no exemption", async () => {
+    const m = await mount(); // locked
+    expect(m.store.isUnlocked).toBe(false);
+    let ran = false;
+    await act(async () => {
+      await withExternalActivityLockExemption(async () => {
+        ran = true;
+        await promptRoundTrip();
+      });
+    });
+    expect(ran).toBe(true);
+    expect(m.store.isUnlocked).toBe(false);
+  });
+
+  it("a cancelled prompt (fn rejects) still ends the exemption: the next background locks", async () => {
+    const m = await unlockedApp();
+    await act(async () => {
+      await withExternalActivityLockExemption(async () => {
+        await promptRoundTrip();
+        throw new Error("cancelled");
+      }).catch(() => undefined);
+    });
+    expect(m.store.isUnlocked).toBe(true);
+    await send("background");
+    expect(m.store.isUnlocked).toBe(false);
+  });
+
+  it("the biometric-style suppression counter keeps working next to it", async () => {
+    const m = await unlockedApp();
+    act(() => m.api.beginSuppressBackgroundLock());
+    await send("background");
+    await send("active");
+    expect(m.store.isUnlocked).toBe(true);
+    act(() => m.api.endSuppressBackgroundLock());
+    await send("background");
+    expect(m.store.isUnlocked).toBe(false);
   });
 });
