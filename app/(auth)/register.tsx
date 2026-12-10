@@ -6,9 +6,10 @@
  */
 import { type Href, Link, useRouter } from "expo-router";
 import React, { useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TextInput } from "@/components/ui/activity-text-input";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { MAX_USERNAME_LENGTH } from "@/lib/auth/account-flows";

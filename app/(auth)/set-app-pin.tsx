@@ -5,11 +5,11 @@ import {
   Alert,
   StyleSheet,
   Switch,
-  TextInput,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { TextInput } from "@/components/ui/activity-text-input";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { AppAuthError } from "@/lib/auth/app-auth-error";
