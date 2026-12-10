@@ -15,4 +15,10 @@ export type GdotHardwareKeysNative = {
   deleteKey(alias: string): Promise<void>;
   /** Android: toggles FLAG_SECURE on the current window (no screenshots / recents preview). iOS: no-op. */
   setScreenCaptureBlocked(blocked: boolean): Promise<void>;
+  /**
+   * Phase 2 round 3 (SEC-23): monotonic ms since boot that include deep sleep and ignore clock
+   * changes (Android elapsedRealtime, iOS mach_continuous_time), plus an id of this boot.
+   * Optional: absent on builds made before round 3.
+   */
+  monotonicClock?(): { elapsedMs: number; bootId: string };
 };

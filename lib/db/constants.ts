@@ -18,3 +18,5 @@ export const SECURE_STORE_PIN_LOCKOUT_KEY = "gdot.db.pin.lockout";
 export const SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY = "gdot.db.key.env";
 /** Non-auth marker of the fingerprint copy's format: "p1" = it holds P (never the DB key). */
 export const SECURE_STORE_KEK_BIO_FORMAT_KEY = "gdot.db.kek.bio.fmt";
+/** Phase 2 round 3: wipe after this many wrong PINs ("5" | "10" | "20"; default 10, D4). */
+export const SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY = "gdot.db.pin.limit";

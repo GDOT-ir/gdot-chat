@@ -16,7 +16,8 @@ import {
   messageForAppAuthCode,
 } from "@/lib/auth/app-auth-error";
 import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
-import type { LockMode } from "@/lib/db/kek-manager";
+import { formatWait } from "@/lib/crypto/pin-lockout";
+import type { LockMode, PinAttemptStatus } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 
@@ -49,6 +50,30 @@ export default function LockScreen() {
   /** Legacy fingerprint-only install: unlocked by fingerprint, PIN still to be set. */
   const [mustSetPin, setMustSetPin] = useState(false);
   const unlockInFlightRef = useRef(false);
+  /** Round 3: wrong-PIN count, attempts left before the wipe, and the current delay. */
+  const [attempts, setAttempts] = useState<PinAttemptStatus | null>(null);
+  const [waitLeftMs, setWaitLeftMs] = useState(0);
+
+  const refreshAttempts = useCallback(async () => {
+    const status = (await kekManager.getPinAttemptStatus?.().catch(() => null)) ?? null;
+    setAttempts(status);
+    setWaitLeftMs(status?.waitMs ?? 0);
+  }, [kekManager]);
+
+  useEffect(() => {
+    void refreshAttempts();
+  }, [refreshAttempts]);
+
+  // Countdown for the display only; the real delay is enforced by KekManager (monotonic clock).
+  useEffect(() => {
+    if (waitLeftMs <= 0) return;
+    const t = setTimeout(() => {
+      const next = Math.max(0, waitLeftMs - 1000);
+      setWaitLeftMs(next);
+      if (next === 0) void refreshAttempts();
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [waitLeftMs, refreshAttempts]);
 
   useEffect(() => {
     if (isUnlocked && dbReady && !mustSetPin) {
@@ -69,6 +94,13 @@ export default function LockScreen() {
           return;
         }
         if (result.code === "USER_CANCEL") return;
+        if (result.code === "ATTEMPTS_EXHAUSTED") {
+          // The phone was wiped: back to the first-launch screen, as after a fresh install.
+          Alert.alert("Data erased", messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
+          router.replace("/(auth)/login" as Href);
+          return;
+        }
+        if (appPin) await refreshAttempts();
         // Round 2: the fingerprint shortcut may have been reset / need one PIN unlock first.
         if (result.code === "BIOMETRIC_RESET" || result.code === "PIN_UPGRADE_REQUIRED") {
           setLockMode(await kekManager.getLockMode());
@@ -79,7 +111,7 @@ export default function LockScreen() {
         setBusy(false);
       }
     },
-    [unlock, router, kekManager],
+    [unlock, router, kekManager, refreshAttempts],
   );
 
   /** Legacy install: fingerprint unwraps the KEK (cached), the app stays locked until a PIN is set. */
@@ -251,6 +283,18 @@ export default function LockScreen() {
           ? "Use your fingerprint, or enter your app PIN, to open your encrypted database."
           : "Enter your app PIN to open your encrypted database."}
       </ThemedText>
+      {waitLeftMs > 0 ? (
+        <ThemedText style={styles.warning} testID="pin-lockout-countdown">
+          {`Too many wrong PINs. Try again in ${formatWait(waitLeftMs)}.`}
+        </ThemedText>
+      ) : null}
+      {attempts && attempts.failedCount > 0 && attempts.attemptsLeft > 0 ? (
+        <ThemedText style={styles.warning} testID="pin-attempts-left">
+          {attempts.attemptsLeft === 1
+            ? "Last attempt: one more wrong PIN erases all Gdot Chat data on this phone."
+            : `${attempts.attemptsLeft} attempts left before all Gdot Chat data on this phone is erased.`}
+        </ThemedText>
+      ) : null}
       <TextInput
         style={styles.input}
         placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
@@ -263,7 +307,8 @@ export default function LockScreen() {
       />
       <ScalePressable
         style={styles.button}
-        disabled={busy}
+        disabled={busy || waitLeftMs > 0}
+        testID="pin-unlock-button"
         onPress={onPinUnlock}
       >
         {busy ? (
@@ -318,6 +363,7 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   sub: { opacity: 0.7, textAlign: "center" },
+  warning: { color: "#DC2626", textAlign: "center", fontWeight: "600" },
   input: {
     alignSelf: "stretch",
     borderWidth: 1,

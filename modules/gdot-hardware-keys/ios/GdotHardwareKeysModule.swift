@@ -1,5 +1,23 @@
+import Darwin
 import ExpoModulesCore
 import Foundation
+
+/// Phase 2 round 3 (SEC-23): ms since boot including sleep, unaffected by clock changes.
+private func continuousMs() -> Double {
+  var info = mach_timebase_info_data_t()
+  mach_timebase_info(&info)
+  let ns = Double(mach_continuous_time()) * Double(info.numer) / Double(info.denom)
+  return ns / 1_000_000
+}
+
+/// A new value on every boot (kern.bootsessionuuid).
+private func bootSessionId() -> String {
+  var size = 0
+  guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 0 else { return "unknown" }
+  var buf = [CChar](repeating: 0, count: size)
+  guard sysctlbyname("kern.bootsessionuuid", &buf, &size, nil, 0) == 0 else { return "unknown" }
+  return String(cString: buf)
+}
 
 /// Expo bridge for `HardwareKeyStore` (all bytes as base64).
 public class GdotHardwareKeysModule: Module {
@@ -21,6 +39,10 @@ public class GdotHardwareKeysModule: Module {
     Name("GdotHardwareKeys")
 
     AsyncFunction("bestAvailableLevel") { () -> String in self.store.bestAvailableLevel }
+
+    Function("monotonicClock") { () -> [String: Any] in
+      ["elapsedMs": continuousMs(), "bootId": bootSessionId()]
+    }
 
     AsyncFunction("generateSigningKey") { (alias: String) -> [String: Any] in
       let r = try self.run { try self.store.generateSigningKey(alias) }

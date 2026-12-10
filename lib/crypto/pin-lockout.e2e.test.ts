@@ -1,23 +1,30 @@
+/** Phase 2 round 3 — E2E of the lockout state across "app restarts" and a reboot (serialized state). */
 import { describe, expect, it } from "vitest";
-
-import { AppAuthError } from "@/lib/auth/app-auth-error";
 
 import {
   assertPinUnlockAllowed,
   emptyPinLockoutState,
+  normalizePinLockoutState,
+  parsePinLockoutState,
   registerPinFailure,
-  registerPinSuccess,
+  serializePinLockoutState,
+  type LockoutTime,
 } from "./pin-lockout";
 
 describe("pin-lockout E2E", () => {
-  it("blocks then allows after lockout window using injected clock", () => {
-    let now = 42_000;
-    let state = emptyPinLockoutState();
-    for (let i = 0; i < 5; i++) state = registerPinFailure(state, now);
-    expect(() => assertPinUnlockAllowed(state, now)).toThrow(AppAuthError);
-    now = state.lockedUntil + 1;
-    expect(() => assertPinUnlockAllowed(state, now)).not.toThrow();
-    state = registerPinSuccess();
-    expect(state.failedCount).toBe(0);
+  it("a delay survives restarts (stored), restarts from the remaining value after a reboot, then allows", () => {
+    const bootA = `a-${crypto.randomUUID()}`;
+    const bootB = `b-${crypto.randomUUID()}`;
+    let stored = serializePinLockoutState(emptyPinLockoutState());
+    const t = (mono: number, bootId: string): LockoutTime => ({ mono, bootId });
+    for (let i = 0; i < 6; i++) stored = serializePinLockoutState(registerPinFailure(parsePinLockoutState(stored), t(1_000, bootA)));
+    // App restart in the same boot, 20 s later: still 40 s to wait.
+    let s = normalizePinLockoutState(parsePinLockoutState(stored), t(21_000, bootA));
+    expect(s.delayMs).toBe(40_000);
+    stored = serializePinLockoutState(s);
+    // Reboot: monotonic time restarts near 0; the remaining 40 s apply again from now.
+    s = normalizePinLockoutState(parsePinLockoutState(stored), t(500, bootB));
+    expect(() => assertPinUnlockAllowed(s, t(500, bootB))).toThrow(/40s/);
+    expect(() => assertPinUnlockAllowed(s, t(40_500, bootB))).not.toThrow();
   });
 });

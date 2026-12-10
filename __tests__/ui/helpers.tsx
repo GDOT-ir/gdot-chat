@@ -89,6 +89,10 @@ export function mockAppServices(
       canUseBiometric: jest.fn(async () => false),
       changePin: jest.fn(async () => ({ biometricEnabled: false })),
       getLocalKeyProtection: jest.fn(async () => "hardware" as const),
+      getPinAttemptStatus: jest.fn(async () => ({ failedCount: 0, limit: 10, attemptsLeft: 10, waitMs: 0 })),
+      getPinAttemptLimit: jest.fn(async () => 10),
+      setPinAttemptLimit: jest.fn(async () => undefined),
+      setAttemptLimitHandler: jest.fn(),
       wipeKek: jest.fn(async () => undefined),
     },
     db: {

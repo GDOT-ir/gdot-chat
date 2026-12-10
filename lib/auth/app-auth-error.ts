@@ -13,6 +13,7 @@ export type AppAuthErrorCode =
   | "DEVICE_KEY_GONE"
   | "PIN_UPGRADE_REQUIRED"
   | "BIOMETRIC_RESET"
+  | "ATTEMPTS_EXHAUSTED"
   | "UNKNOWN";
 
 const MESSAGES: Record<AppAuthErrorCode, string> = {
@@ -42,6 +43,8 @@ const MESSAGES: Record<AppAuthErrorCode, string> = {
     "Enter your app PIN once to finish a security upgrade. The fingerprint shortcut works again after that.",
   BIOMETRIC_RESET:
     "The fingerprint shortcut was reset (fingerprints changed on this phone). Unlock with your app PIN; you can turn the shortcut on again in Settings.",
+  ATTEMPTS_EXHAUSTED:
+    "Too many wrong PINs. All Gdot Chat data on this phone has been erased. Set this phone up again with your recovery code or by linking it from another device.",
   UNKNOWN: "Could not authenticate. Try again.",
 };
 

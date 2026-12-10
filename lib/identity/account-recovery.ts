@@ -133,7 +133,8 @@ export type SelfRemovalOutcome =
  * does the server logout whatever this returns.
  */
 export async function signSelfRemoval(d: {
-  own: OwnIdentity;
+  /** Only these fields are needed (round 3: also available while the DB is locked). */
+  own: Pick<OwnIdentity, "userId" | "deviceId" | "mikPublic" | "dskAlias">;
   accountsApi: Pick<AccountsApi, "getDeviceLists" | "submitDeviceList">;
   hardwareKeys: HardwareKeys;
   deviceListStore?: Pick<IDeviceListStore, "save">;

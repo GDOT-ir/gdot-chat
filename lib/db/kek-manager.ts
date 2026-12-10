@@ -10,12 +10,21 @@ import {
 import { parsePinWrappedKek, unwrapKekWithPin, validateAppPin } from "@/lib/crypto/pin-kek";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { LOCAL_KEY_WRAP_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
+import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
 import {
   assertPinUnlockAllowed,
+  attemptsLeft,
+  normalizePinLockoutState,
+  parsePinAttemptLimit,
   parsePinLockoutState,
+  PIN_ATTEMPT_LIMITS,
   registerPinFailure,
   registerPinSuccess,
+  remainingLockoutMs,
   serializePinLockoutState,
+  type LockoutClock,
+  type LockoutTime,
+  type PinAttemptLimit,
   type Clock,
 } from "@/lib/crypto/pin-lockout";
 import {
@@ -23,6 +32,7 @@ import {
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
   SECURE_STORE_KEK_PRESENT_KEY,
+  SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY,
   SECURE_STORE_PIN_LOCKOUT_KEY,
   SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY,
   SECURE_STORE_PIN_WRAPPED_KEK_KEY,
@@ -102,10 +112,29 @@ export interface IKekManager {
   /** True when an unwrapped passphrase is held in memory (warm session). */
   hasCachedPassphrase(): boolean;
   wipeKek(): Promise<void>;
+  /** Wrong-PIN attempts so far, the limit, attempts left and the current wait (lock screen). */
+  getPinAttemptStatus(): Promise<PinAttemptStatus>;
+  /** Wipe after this many wrong PINs (5 / 10 / 20; D4). */
+  getPinAttemptLimit(): Promise<PinAttemptLimit>;
+  setPinAttemptLimit(limit: PinAttemptLimit): Promise<void>;
+  /**
+   * Called once when the attempt limit is reached, after the local key is already destroyed:
+   * the full wipe (signed self-removal when online, then the destructive sign-out).
+   */
+  setAttemptLimitHandler(handler: (() => Promise<unknown>) | null): void;
 }
 
+export type PinAttemptStatus = {
+  failedCount: number;
+  limit: PinAttemptLimit;
+  attemptsLeft: number;
+  waitMs: number;
+};
+
 export type KekManagerDeps = {
-  clock?: Clock;
+  /** Monotonic lockout clock (default: native elapsedRealtime / mach_continuous_time). A plain
+   *  `() => number` is read as monotonic ms in one fixed boot (tests). */
+  clock?: Clock | LockoutClock;
   /** Hardware keys holding H (default: the app's, native module or software fallback). */
   hardwareKeys?: HardwareKeys;
 };
@@ -116,15 +145,23 @@ function isInvalidatedBiometricError(error: unknown): boolean {
 }
 
 export class KekManager implements IKekManager {
-  private readonly clock: Clock;
+  private readonly clock: LockoutClock;
   private readonly keys: HardwareKeys;
+  private attemptLimitHandler: (() => Promise<unknown>) | null = null;
+  private attemptWipe: Promise<void> | null = null;
   private cachedPassphrase: string | null = null;
   /** P while unlocked (lets Settings add the fingerprint shortcut without asking for the PIN). */
   private cachedPinKey: Uint8Array | null = null;
   private inflight: Promise<string> | null = null;
 
   constructor(deps: KekManagerDeps = {}) {
-    this.clock = deps.clock ?? (() => Date.now());
+    const c = deps.clock;
+    this.clock = c
+      ? (): LockoutTime => {
+          const v = (c as () => number | LockoutTime)();
+          return typeof v === "number" ? { mono: v, bootId: "fixed" } : v;
+        }
+      : appLockoutClock;
     this.keys = deps.hardwareKeys ?? appHardwareKeys;
   }
 
@@ -368,8 +405,13 @@ export class KekManager implements IKekManager {
   private async unwrapWithPin(pin: string): Promise<string> {
     const now = this.clock();
     const lockRaw = await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
-    const lockState = parsePinLockoutState(lockRaw);
+    // Re-anchored at this boot's monotonic time (a reboot restarts the remaining delay).
+    const lockState = normalizePinLockoutState(parsePinLockoutState(lockRaw), now);
+    if (lockState.failedCount > 0) {
+      await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+    }
     assertPinUnlockAllowed(lockState, now);
+    const limit = await this.getPinAttemptLimit();
 
     const env = await this.readEnvelope();
     const legacyRaw = env ? null : await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
@@ -390,6 +432,10 @@ export class KekManager implements IKekManager {
       await this.resetLockout();
     } catch (e) {
       if (e instanceof AppAuthError && e.code === "AUTH_FAILED") {
+        if (attemptsLeft(failed, limit) === 0) {
+          await this.wipeAfterAttemptLimit();
+          throw new AppAuthError("ATTEMPTS_EXHAUSTED");
+        }
         assertPinUnlockAllowed(failed, now);
       } else {
         // Not a wrong PIN (native KDF unavailable, this phone's secure key gone…): does not count.
@@ -494,6 +540,56 @@ export class KekManager implements IKekManager {
     return this.setCache(hex, null);
   }
 
+  async getPinAttemptLimit(): Promise<PinAttemptLimit> {
+    return parsePinAttemptLimit(await SecureStore.getItemAsync(SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY));
+  }
+
+  async setPinAttemptLimit(limit: PinAttemptLimit): Promise<void> {
+    if (!(PIN_ATTEMPT_LIMITS as readonly number[]).includes(limit)) throw new AppAuthError("UNKNOWN", "Unsupported attempt limit");
+    this.requireUnlocked();
+    await SecureStore.setItemAsync(SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY, String(limit));
+  }
+
+  async getPinAttemptStatus(): Promise<PinAttemptStatus> {
+    const state = parsePinLockoutState(await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY));
+    const limit = await this.getPinAttemptLimit();
+    return {
+      failedCount: state.failedCount,
+      limit,
+      attemptsLeft: attemptsLeft(state, limit),
+      waitMs: remainingLockoutMs(state, this.clock()),
+    };
+  }
+
+  setAttemptLimitHandler(handler: (() => Promise<unknown>) | null): void {
+    this.attemptLimitHandler = handler;
+  }
+
+  /**
+   * The Nth wrong PIN. First (fast, offline, before anything else can be interrupted) the local
+   * DB key is destroyed — envelope, fingerprint copy, the hardware key holding H — so the data is
+   * unreadable even if the app is killed right now. Then the wired handler runs the full wipe
+   * (self-removal + destructive sign-out) exactly once.
+   */
+  private wipeAfterAttemptLimit(): Promise<void> {
+    if (!this.attemptWipe) {
+      this.attemptWipe = (async () => {
+        await this.wipeKek();
+        const handler = this.attemptLimitHandler;
+        if (handler) {
+          try {
+            await handler();
+          } catch {
+            /* the key is already gone; the rest is best effort */
+          }
+        }
+      })().finally(() => {
+        this.attemptWipe = null;
+      });
+    }
+    return this.attemptWipe;
+  }
+
   async wipeKek(): Promise<void> {
     this.clearCachedPassphrase();
     this.inflight = null;
@@ -504,6 +600,7 @@ export class KekManager implements IKekManager {
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_PRESENT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY);
     // The hardware key holding H (destructive sign-out also deletes every app key).
     await this.keys.deleteKey(LOCAL_KEY_WRAP_ALIAS).catch(() => undefined);
   }

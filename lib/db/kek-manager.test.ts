@@ -341,9 +341,10 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
     __setBiometricStub({ hasHardware: false, enrolled: false, level: SecurityLevel.NONE });
   });
 
-  const lockout = async () => JSON.parse((await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY)) ?? "null") as { failedCount: number; lockedUntil: number } | null;
+  const lockout = async () =>
+    JSON.parse((await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY)) ?? "null") as { failedCount: number; delayMs: number } | null;
 
-  it("the failure is already stored while the KDF runs (app killed mid-scrypt still counts)", async () => {
+  it("the failure is already stored while the KDF runs (app killed mid-KDF still counts)", async () => {
     let now = 50_000_000 + Math.floor(Math.random() * 1_000_000);
     const pin = freshPin();
     const kek = new KekManager({ clock: () => now });
@@ -364,17 +365,19 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
       expect(seenDuringKdf).toMatchObject({ failedCount: 1 });
       release();
       expect(await attempt).toMatchObject({ code: "AUTH_FAILED" });
-      // Second wrong PIN → 1 s delay; the next try inside it is refused without running the KDF.
-      const second = await kek.getPassphraseForDb({ pin: freshPin() }).catch((e) => e);
-      expect(second).toMatchObject({ code: "LOCKOUT" });
-      expect(await lockout()).toMatchObject({ failedCount: 2, lockedUntil: now + 1_000 });
+      // Wrong PINs 2–4 have no delay; the 5th starts a 30 s delay and the next try inside it is
+      // refused without running the KDF.
+      for (let i = 2; i <= 4; i++) await expect(kek.getPassphraseForDb({ pin: freshPin() })).rejects.toMatchObject({ code: "AUTH_FAILED" });
+      await expect(kek.getPassphraseForDb({ pin: freshPin() })).rejects.toMatchObject({ code: "LOCKOUT" });
+      expect(await lockout()).toMatchObject({ failedCount: 5, delayMs: 30_000 });
       await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "LOCKOUT" });
+      expect(await lockout()).toMatchObject({ failedCount: 5 });
     } finally {
       setPinArgon2DeriveForTests(null);
     }
-    now += 1_000;
+    now += 30_000;
     await kek.getPassphraseForDb({ pin });
-    expect(await lockout()).toMatchObject({ failedCount: 0, lockedUntil: 0 });
+    expect(await lockout()).toMatchObject({ failedCount: 0, delayMs: 0 });
   });
 
   it("a KDF error that is not a wrong PIN does not count", async () => {

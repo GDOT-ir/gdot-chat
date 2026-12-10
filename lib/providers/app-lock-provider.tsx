@@ -18,6 +18,7 @@ import { mapSecureStoreAuthError } from "@/lib/auth/biometric-capability";
 import { isPublicRoute } from "@/lib/auth/public-routes";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { rememberRemovalIdentity } from "@/lib/session/attempt-wipe";
 import { shouldLockOnAppStateChange } from "@/lib/session/app-lock-store";
 import { runLockShutdown } from "@/lib/session/lock-shutdown";
 
@@ -40,7 +41,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, kekManager, db, syncService, mediaVault } = useAppServices();
+  const { appLockStore, kekManager, db, syncService, mediaVault, ownIdentityStore } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -62,9 +63,14 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         const passphrase = await kekManager.getPassphraseForDb({ pin });
         await db.open(passphrase);
       }
+      // Round 3: what a wrong-PIN wipe needs to sign this device's removal while the DB is locked.
+      void ownIdentityStore
+        ?.get()
+        .then((own) => rememberRemovalIdentity(own))
+        .catch(() => undefined);
       setDbReady(true);
     },
-    [db, kekManager],
+    [db, kekManager, ownIdentityStore],
   );
 
   const lock = useCallback(() => {

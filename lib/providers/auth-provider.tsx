@@ -13,8 +13,10 @@ import { clearLegacyAsyncStorage } from "@/lib/db/clear-legacy-storage";
 import { wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
 import type { AppServices } from "@/lib/services/app-services";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { forgetRemovalIdentity, resolveRemovalIdentity, wipeAfterFailedPins } from "@/lib/session/attempt-wipe";
 import {
   destructiveSignOut,
+  type DestructiveSignOutDeps,
   type DestructiveSignOutResult,
 } from "@/lib/session/destructive-sign-out";
 import { flushPendingRevokes } from "@/lib/session/pending-revoke-store";
@@ -33,12 +35,13 @@ type AuthContextValue = {
   signOut: () => Promise<DestructiveSignOutResult>;
 };
 
-/** Wire the destructive logout to the real app services. */
-export function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
-  return destructiveSignOut({
+/** The destructive logout wired to the real app services (also used by the attempt-limit wipe). */
+function signOutDeps(services: AppServices): DestructiveSignOutDeps {
+  return {
     authApi: services.authApi,
     signSelfRemoval: async () => {
-      const own = await services.ownIdentityStore.get();
+      // Works while locked too (wrong-PIN wipe): falls back to the copy remembered at unlock.
+      const own = await resolveRemovalIdentity({ isDbOpen: () => services.db.isOpen(), ownIdentityStore: services.ownIdentityStore });
       if (!own) return "not-listed";
       return signSelfRemoval({
         own,
@@ -47,7 +50,13 @@ export function signOutApp(services: AppServices): Promise<DestructiveSignOutRes
         deviceListStore: services.deviceListStore,
       });
     },
-    authStore: services.authStore,
+    authStore: {
+      getRefreshToken: () => services.authStore.getRefreshToken(),
+      clear: async () => {
+        await services.authStore.clear();
+        await forgetRemovalIdentity();
+      },
+    },
     pendingRevokes: services.pendingRevokes,
     stopSync: () => services.syncService.stop(),
     db: services.db,
@@ -68,7 +77,17 @@ export function signOutApp(services: AppServices): Promise<DestructiveSignOutRes
       clearPendingAppPinAuth();
     },
     lockApp: () => services.appLockStore.lock(),
-  });
+  };
+}
+
+/** Wire the destructive logout to the real app services. */
+export function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
+  return destructiveSignOut(signOutDeps(services));
+}
+
+/** Round 3: the wipe after the Nth wrong app PIN (KekManager already destroyed the DB key). */
+export function wipeAppAfterFailedPins(services: AppServices): Promise<DestructiveSignOutResult> {
+  return wipeAfterFailedPins(signOutDeps(services));
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -100,6 +119,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void refresh().finally(() => setIsLoading(false));
   }, [refresh]);
+
+  // Round 3: the Nth wrong app PIN wipes the phone; afterwards it shows the first-launch screen.
+  useEffect(() => {
+    const kek = services.kekManager;
+    kek.setAttemptLimitHandler?.(async () => {
+      try {
+        return await wipeAppAfterFailedPins(services);
+      } finally {
+        setIsLoggedIn(false);
+      }
+    });
+    return () => kek.setAttemptLimitHandler?.(null);
+  }, [services]);
 
   useEffect(() => {
     return authStore.onSessionExpired(() => {

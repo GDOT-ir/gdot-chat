@@ -8,6 +8,7 @@ import { Alert, StyleSheet, Switch, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
+import { PIN_ATTEMPT_LIMITS, type PinAttemptLimit } from "@/lib/crypto/pin-lockout";
 import type { LocalKeyProtection, LockMode } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -22,11 +23,13 @@ export function AppLockCard() {
   const [canBio, setCanBio] = useState(false);
   const [busy, setBusy] = useState(false);
   const [protection, setProtection] = useState<LocalKeyProtection | null>(null);
+  const [limit, setLimit] = useState<PinAttemptLimit | null>(null);
 
   const load = useCallback(async () => {
     setMode(await kekManager.getLockMode());
     setCanBio(await kekManager.canUseBiometric().catch(() => false));
     setProtection((await kekManager.getLocalKeyProtection?.().catch(() => null)) ?? null);
+    setLimit((await kekManager.getPinAttemptLimit?.().catch(() => null)) ?? null);
   }, [kekManager]);
 
   useEffect(() => {
@@ -43,6 +46,18 @@ export function AppLockCard() {
       Alert.alert("Fingerprint", e instanceof Error ? e.message : "Could not change the fingerprint setting.");
     } finally {
       endSuppressBackgroundLock();
+      await load();
+      setBusy(false);
+    }
+  };
+
+  const onLimit = async (n: PinAttemptLimit) => {
+    setBusy(true);
+    try {
+      await kekManager.setPinAttemptLimit(n);
+    } catch (e) {
+      Alert.alert("Wrong-PIN limit", e instanceof Error ? e.message : "Could not change the limit.");
+    } finally {
       await load();
       setBusy(false);
     }
@@ -67,6 +82,30 @@ export function AppLockCard() {
           <Switch testID="app-lock-biometric-switch" value={bioOn} disabled={busy || mode === null || mode === "none"} onValueChange={(v) => void onToggle(v)} />
         </View>
       ) : null}
+      {limit !== null ? (
+        <View style={styles.limitBlock}>
+          <View style={styles.row}>
+            <ThemedText style={styles.label}>Erase data after wrong PINs</ThemedText>
+            <View style={styles.chips}>
+              {PIN_ATTEMPT_LIMITS.map((n) => (
+                <ScalePressable
+                  key={n}
+                  testID={`app-lock-limit-${n}`}
+                  accessibilityState={{ selected: limit === n }}
+                  disabled={busy}
+                  style={[styles.chip, { borderColor: colors.surfaceBorder }, limit === n && styles.chipOn]}
+                  onPress={() => void onLimit(n)}
+                >
+                  <ThemedText style={limit === n ? styles.chipOnText : undefined}>{String(n)}</ThemedText>
+                </ScalePressable>
+              ))}
+            </View>
+          </View>
+          <ThemedText style={styles.muted} testID="app-lock-limit-note">
+            {`After ${limit} wrong app PINs in a row, everything Gdot Chat stores on this phone is erased (delays start at the 5th). You can get your account back with your recovery code.`}
+          </ThemedText>
+        </View>
+      ) : null}
       <ScalePressable testID="settings-devices-row" style={styles.row} onPress={() => router.push("/devices" as Href)}>
         <ThemedText style={styles.label}>Your devices</ThemedText>
         <ThemedText style={styles.muted}>›</ThemedText>
@@ -85,4 +124,9 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 36 },
   label: { flex: 1 },
   muted: { opacity: 0.65 },
+  limitBlock: { gap: 4 },
+  chips: { flexDirection: "row", gap: 6 },
+  chip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  chipOn: { backgroundColor: "#3B82F6", borderColor: "#3B82F6" },
+  chipOnText: { color: "#fff", fontWeight: "600" },
 });

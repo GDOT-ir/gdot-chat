@@ -1,5 +1,7 @@
 package expo.modules.gdothardwarekeys
 
+import android.os.SystemClock
+import android.provider.Settings
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Base64
 import java.security.UnrecoverableKeyException
@@ -58,6 +60,22 @@ class GdotHardwareKeysModule : Module() {
     AsyncFunction("securityLevel") { alias: String -> run { store.securityLevel(alias) } }
 
     AsyncFunction("deleteKey") { alias: String -> run { store.deleteKey(alias) } }
+
+    // Phase 2 round 3 (SEC-23): monotonic time for the PIN lockout. elapsedRealtime counts deep
+    // sleep and ignores wall-clock changes; BOOT_COUNT identifies the boot it belongs to.
+    Function("monotonicClock") {
+      val ctx = appContext.reactContext
+      val bootCount = try {
+        if (ctx != null) Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, -1) else -1
+      } catch (_: Exception) {
+        -1
+      }
+      val elapsed = SystemClock.elapsedRealtime()
+      // Without BOOT_COUNT: boot time to the minute (only changes on reboot or a clock change,
+      // and a change only ever restarts a delay).
+      val bootId = if (bootCount >= 0) "c$bootCount" else "t${(System.currentTimeMillis() - elapsed) / 60_000}"
+      mapOf("elapsedMs" to elapsed.toDouble(), "bootId" to bootId)
+    }
 
     AsyncFunction("setScreenCaptureBlocked") { blocked: Boolean ->
       val activity = appContext.currentActivity ?: return@AsyncFunction null
