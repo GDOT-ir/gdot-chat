@@ -69,13 +69,17 @@ export default function LockScreen() {
           return;
         }
         if (result.code === "USER_CANCEL") return;
+        // Round 2: the fingerprint shortcut may have been reset / need one PIN unlock first.
+        if (result.code === "BIOMETRIC_RESET" || result.code === "PIN_UPGRADE_REQUIRED") {
+          setLockMode(await kekManager.getLockMode());
+        }
         showUnlockAlert(result.code);
       } finally {
         unlockInFlightRef.current = false;
         setBusy(false);
       }
     },
-    [unlock, router],
+    [unlock, router, kekManager],
   );
 
   /** Legacy install: fingerprint unwraps the KEK (cached), the app stays locked until a PIN is set. */
@@ -295,7 +299,13 @@ function showUnlockAlert(code: AppAuthErrorCode) {
           ? "App PIN required"
           : code === "NATIVE_SCRYPT_UNAVAILABLE" || code === "NATIVE_ARGON2_UNAVAILABLE"
             ? "Native crypto unavailable"
-            : "Unlock failed";
+            : code === "DEVICE_KEY_GONE"
+              ? "This phone's secure key is gone"
+              : code === "PIN_UPGRADE_REQUIRED"
+                ? "Enter your app PIN"
+                : code === "BIOMETRIC_RESET"
+                  ? "Fingerprint shortcut reset"
+                  : "Unlock failed";
   Alert.alert(title, messageForAppAuthCode(code));
 }
 

@@ -29,7 +29,10 @@ import type { HwLevel } from "./types";
 export const DSK_ALIAS = "gdot.dsk.v1";
 export const IDENTITY_WRAP_ALIAS = "gdot.idwrap.v1";
 /** Every alias this app creates — deleted on destructive sign-out / wipe. */
-export const ALL_KEY_ALIASES = [DSK_ALIAS, IDENTITY_WRAP_ALIAS] as const;
+/** Phase 2 round 2: wraps H, the hardware half of the local DB key envelope (lib/db/local-key-envelope). */
+export const LOCAL_KEY_WRAP_ALIAS = "gdot.localkey.v1";
+
+export const ALL_KEY_ALIASES = [DSK_ALIAS, IDENTITY_WRAP_ALIAS, LOCAL_KEY_WRAP_ALIAS] as const;
 
 export type BackendKind = "native" | "software";
 

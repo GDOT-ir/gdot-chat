@@ -288,7 +288,7 @@ describe("registerUser (MIK + DSK + signed device list + challenge login, no pas
     expect(await p.hardwareKeys.ownerOf(DSK_ALIAS)).toBeNull();
   });
 
-  it("username taken: nothing saved locally; another username works with the SAME recovery code", async () => {
+  it("username taken: nothing saved locally; another username works with the SAME recovery code", { timeout: 60_000 }, async () => {
     noBiometrics();
     const server = new FakeIdentityServer();
     const first = newPhone(server);

@@ -11,3 +11,10 @@ export const SECURE_STORE_KEK_PRESENT_KEY = "gdot.db.kek.present";
 export const SECURE_STORE_PIN_WRAPPED_KEK_KEY = "gdot.db.kek.pin";
 export const MIGRATIONS_TABLE = "schema_migrations";
 export const SECURE_STORE_PIN_LOCKOUT_KEY = "gdot.db.pin.lockout";
+/**
+ * Phase 2 round 2: JSON LocalKeyEnvelope — the DB key wrapped by HKDF(H ‖ Argon2id(PIN)), H held
+ * by this phone's hardware key. Replaces SECURE_STORE_PIN_WRAPPED_KEK_KEY (read once to upgrade).
+ */
+export const SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY = "gdot.db.key.env";
+/** Non-auth marker of the fingerprint copy's format: "p1" = it holds P (never the DB key). */
+export const SECURE_STORE_KEK_BIO_FORMAT_KEY = "gdot.db.kek.bio.fmt";

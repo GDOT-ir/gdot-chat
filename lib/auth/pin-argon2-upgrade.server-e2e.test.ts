@@ -1,7 +1,8 @@
 /**
- * Phase 2 round 1 (server E2E, real API): a PIN registration now stores an Argon2id v3 blob; a
- * phone that still has a scrypt v2 blob (older build) unlocks with its PIN, is upgraded to v3 on
- * that unlock, and then chats 1:1 and in a group as before. Fresh accounts and phones per test.
+ * Phase 2 rounds 1+2 (server E2E, real API): a PIN registration stores the hardware+PIN envelope
+ * with an Argon2id P; a phone that still has a scrypt v2 PIN blob (older build) unlocks with its
+ * PIN, is upgraded to the envelope on that unlock (same DB key), and then chats 1:1 and in a
+ * group as before. Fresh accounts and phones per test.
  * Run with: npm run test:server-e2e
  */
 import { beforeEach, describe, expect, it } from "vitest";
@@ -17,15 +18,14 @@ import { ensureConversation } from "@/lib/auth/start-conversation";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import {
-  parsePinWrappedKek,
   PIN_SCRYPT,
   resetPinKdfStateForTests,
   setPinKdfCalibrationClockForTests,
   serializePinWrappedKek,
-  unwrapKekWithPin,
   wrapKekWithPin,
 } from "@/lib/crypto/pin-kek";
-import { SECURE_STORE_PIN_WRAPPED_KEK_KEY } from "@/lib/db/constants";
+import { SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, SECURE_STORE_PIN_WRAPPED_KEK_KEY } from "@/lib/db/constants";
+import { parseLocalKeyEnvelope } from "@/lib/db/local-key-envelope";
 import { KekManager } from "@/lib/db/kek-manager";
 import { HardwareKeys } from "@/lib/identity/hardware-keys";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
@@ -42,7 +42,8 @@ const stub = SecureStore as typeof SecureStore & {
   __resetSecureStoreStub(): void;
   __setCanUseBiometricAuthentication(v: boolean): void;
 };
-const blob = async () => parsePinWrappedKek((await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY))!);
+const envelopeRaw = () => SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+const legacyRaw = () => SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
 
 async function registeredPinPhone(label: string) {
   const phone = createMemoryPhone();
@@ -53,7 +54,7 @@ async function registeredPinPhone(label: string) {
   });
   const cryptoKeyStore = new HardwareWrappedCryptoKeyStore(phone.stores.cryptoKeyStore, new IdentityKeyProtector(hardwareKeys));
   const client = new ApiClient(authStore);
-  const kekManager = new KekManager();
+  const kekManager = new KekManager({ hardwareKeys });
   const username = uniqueUsername(label);
   const pin = `pin-${crypto.randomUUID().slice(0, 10)}!`;
   await registerUser({
@@ -85,7 +86,7 @@ async function registeredPinPhone(label: string) {
     existing: { stores: phone.stores, authStore, auth, username },
     hardwareKeys,
   });
-  return { stack, kekManager, pin };
+  return { stack, kekManager, pin, hardwareKeys };
 }
 
 const incoming = (s: ClientStack) => [...s.messageStore.messages.values()].filter((m) => m.direction === "incoming").map((m) => m.plaintext);
@@ -105,23 +106,22 @@ beforeEach(() => setPinKdfCalibrationClockForTests(() => 0));
 
 describe("server-e2e: Argon2id app PIN (round 1)", () => {
   it(
-    "registration writes v3; an old scrypt blob unlocks, upgrades to v3, and the phone chats 1:1 and in a group",
+    "registration writes the Argon2id envelope; an old scrypt blob unlocks, is upgraded, and the phone chats 1:1 and in a group",
     async () => {
-      const { stack: me, kekManager, pin } = await registeredPinPhone("argon-me");
-      const fresh = await blob();
-      expect(fresh.v).toBe(3);
-      expect(fresh.kdf).toEqual({ alg: "argon2id", m: 65536, t: 3, p: 1, dkLen: 32 });
+      const { stack: me, kekManager, pin, hardwareKeys } = await registeredPinPhone("argon-me");
+      expect(await legacyRaw()).toBeNull();
+      expect(parseLocalKeyEnvelope((await envelopeRaw())!).kdf).toEqual({ alg: "argon2id", m: 65536, t: 3, p: 1, dkLen: 32 });
       const passphrase = await kekManager.getPassphraseForDb();
 
-      // The same phone as an older build left it: native scrypt v2 around the same KEK.
-      const kekHex = await unwrapKekWithPin(fresh, pin);
-      await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(await wrapKekWithPin(kekHex, pin, PIN_SCRYPT)));
+      // The same phone as an older build left it: only a native scrypt v2 PIN blob around the same key.
+      await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(await wrapKekWithPin(passphrase, pin, PIN_SCRYPT)));
+      await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
       kekManager.clearCachedPassphrase();
-      expect((await blob()).v).toBe(2);
 
-      // App opens: unlock with the PIN → same database passphrase, blob now Argon2id.
-      expect(await new KekManager().getPassphraseForDb({ pin })).toBe(passphrase);
-      expect((await blob()).v).toBe(3);
+      // App opens: unlock with the PIN → same database passphrase, now sealed in the envelope.
+      expect(await new KekManager({ hardwareKeys }).getPassphraseForDb({ pin })).toBe(passphrase);
+      expect(await legacyRaw()).toBeNull();
+      expect(parseLocalKeyEnvelope((await envelopeRaw())!).kdf).toMatchObject({ alg: "argon2id" });
 
       // The phone works as before: 1:1 both ways and a group.
       const friend = await createClientStack("argon-friend");
@@ -154,7 +154,7 @@ describe("server-e2e: Argon2id app PIN (round 1)", () => {
       expect(me.groupTexts(group.id)).toContain(g2);
 
       // A wrong PIN is still refused on the upgraded blob.
-      await expect(new KekManager().getPassphraseForDb({ pin: `${pin}?` })).rejects.toMatchObject({ code: "AUTH_FAILED" });
+      await expect(new KekManager({ hardwareKeys }).getPassphraseForDb({ pin: `${pin}?` })).rejects.toMatchObject({ code: "AUTH_FAILED" });
     },
     T,
   );

@@ -8,7 +8,7 @@ import { Alert, StyleSheet, Switch, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import type { LockMode } from "@/lib/db/kek-manager";
+import type { LocalKeyProtection, LockMode } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
@@ -21,10 +21,12 @@ export function AppLockCard() {
   const [mode, setMode] = useState<LockMode | null>(null);
   const [canBio, setCanBio] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [protection, setProtection] = useState<LocalKeyProtection | null>(null);
 
   const load = useCallback(async () => {
     setMode(await kekManager.getLockMode());
     setCanBio(await kekManager.canUseBiometric().catch(() => false));
+    setProtection((await kekManager.getLocalKeyProtection?.().catch(() => null)) ?? null);
   }, [kekManager]);
 
   useEffect(() => {
@@ -54,6 +56,11 @@ export function AppLockCard() {
         <ThemedText style={styles.label}>App PIN</ThemedText>
         <ThemedText style={styles.muted} testID="app-lock-pin-state">{mode === "pin" || mode === "pin_biometric" ? "On (required)" : "Not set"}</ThemedText>
       </View>
+      {protection === "software" ? (
+        <ThemedText style={styles.muted} testID="app-lock-weak-protection">
+          This phone has no secure hardware for keys, so your local chats are protected by your app PIN only (weaker protection). Use a long PIN.
+        </ThemedText>
+      ) : null}
       {canBio ? (
         <View style={styles.row}>
           <ThemedText style={styles.label}>Unlock with fingerprint</ThemedText>

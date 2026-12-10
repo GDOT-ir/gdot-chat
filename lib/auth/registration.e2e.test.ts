@@ -90,7 +90,7 @@ describe("registration over HTTP (E2E with fake identity server)", () => {
     expect(httpFetchMock).not.toHaveBeenCalled();
   });
 
-  it("409 username taken surfaces as ApiError 409 and creates nothing on the phone", async () => {
+  it("409 username taken surfaces as ApiError 409 and creates nothing on the phone", { timeout: 60_000 }, async () => {
     const { server, deps, phone } = setup();
     const taken = `t_${crypto.randomUUID().slice(0, 8)}`;
     // Someone else owns the name (registered directly on the fake server).

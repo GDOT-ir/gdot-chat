@@ -87,6 +87,8 @@ export function mockAppServices(
       enableBiometric: jest.fn(async () => undefined),
       disableBiometric: jest.fn(async () => undefined),
       canUseBiometric: jest.fn(async () => false),
+      changePin: jest.fn(async () => ({ biometricEnabled: false })),
+      getLocalKeyProtection: jest.fn(async () => "hardware" as const),
       wipeKek: jest.fn(async () => undefined),
     },
     db: {

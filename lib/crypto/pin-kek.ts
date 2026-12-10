@@ -183,22 +183,18 @@ export type WrapKekOptions = {
  * (old build), falls back to native scrypt v2 (never JS Argon2 on a phone). Passing scrypt params
  * writes a scrypt blob (tests / legacy).
  */
-export async function wrapKekWithPin(
-  kekHex: string,
+/**
+ * PIN → 32-byte key for a NEW wrap (shared by the v3 PIN blob and the round-2 local key
+ * envelope): Argon2id at `params`, dropped to the 32 MiB floor when this phone is slow
+ * (> PIN_ARGON2_SLOW_MS), or native scrypt (PIN_SCRYPT) when native Argon2 is missing.
+ */
+export async function derivePinKeyCalibrated(
   pin: string,
-  params: PinScryptParams | PinArgon2Params = PIN_ARGON2,
+  salt: Uint8Array,
+  params: PinArgon2Params = PIN_ARGON2,
   opts: WrapKekOptions = {},
-): Promise<PinWrappedKek> {
-  validateAppPin(pin);
-  const plaintext = hexToBytes(kekHex);
-  if (plaintext.length !== 32) {
-    throw new AppAuthError("UNKNOWN", "KEK must be 32 bytes");
-  }
-  if (!("alg" in params)) return wrapWithScrypt(plaintext, pin, params);
-
+): Promise<{ key: Uint8Array; kdf: PinKdf }> {
   const argon = validatePinArgon2Params(params);
-  const salt = getSecureRandomBytes(PIN_SALT_BYTES);
-  const nonce = getSecureRandomBytes(PIN_NONCE_BYTES);
   const now = opts.now ?? calibrationClock;
   let used: PinArgon2Params = argon;
   let key: Uint8Array;
@@ -212,12 +208,50 @@ export async function wrapKekWithPin(
   } catch (e) {
     if (e instanceof AppAuthError && e.code === "NATIVE_ARGON2_UNAVAILABLE") {
       argon2KnownUnavailable = true;
-      return wrapWithScrypt(plaintext, pin, PIN_SCRYPT);
+      const scrypt = { ...PIN_SCRYPT };
+      return { key: await derivePinScryptKey(textToBytes(pin), salt, scrypt), kdf: { kind: "scrypt", params: scrypt } };
     }
     throw e;
   }
   argon2KnownUnavailable = false;
-  const ciphertext = gcm(key, nonce, argon2Aad(used)).encrypt(plaintext);
+  return { key, kdf: { kind: "argon2id", params: { ...used } } };
+}
+
+/** PIN → key with stored settings (unlock of an existing wrap). */
+export async function derivePinKeyForKdf(pin: string, salt: Uint8Array, kdf: PinKdf): Promise<Uint8Array> {
+  return kdf.kind === "argon2id"
+    ? derivePinArgon2Key(textToBytes(pin), salt, kdf.params)
+    : derivePinScryptKey(textToBytes(pin), salt, kdf.params);
+}
+
+export async function wrapKekWithPin(
+  kekHex: string,
+  pin: string,
+  params: PinScryptParams | PinArgon2Params = PIN_ARGON2,
+  opts: WrapKekOptions = {},
+): Promise<PinWrappedKek> {
+  validateAppPin(pin);
+  const plaintext = hexToBytes(kekHex);
+  if (plaintext.length !== 32) {
+    throw new AppAuthError("UNKNOWN", "KEK must be 32 bytes");
+  }
+  if (!("alg" in params)) return wrapWithScrypt(plaintext, pin, params);
+
+  const salt = getSecureRandomBytes(PIN_SALT_BYTES);
+  const nonce = getSecureRandomBytes(PIN_NONCE_BYTES);
+  const derived = await derivePinKeyCalibrated(pin, salt, params, opts);
+  if (derived.kdf.kind === "scrypt") {
+    // Native Argon2 missing (old build): the scrypt key derived above is used as is.
+    return {
+      saltB64: bytesToBase64(salt),
+      nonceB64: bytesToBase64(nonce),
+      ciphertextB64: bytesToBase64(gcm(derived.key, nonce, PIN_AAD).encrypt(plaintext)),
+      kdf: { ...derived.kdf.params },
+      v: PIN_KEK_SCRYPT_BLOB_VERSION,
+    };
+  }
+  const used = derived.kdf.params;
+  const ciphertext = gcm(derived.key, nonce, argon2Aad(used)).encrypt(plaintext);
   return {
     saltB64: bytesToBase64(salt),
     nonceB64: bytesToBase64(nonce),

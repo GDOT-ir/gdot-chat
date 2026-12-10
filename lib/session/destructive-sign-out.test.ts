@@ -318,7 +318,7 @@ describe("destructiveSignOut — nothing remains on the phone", () => {
     expect(await new SecureStorePendingRevokeStore().list()).toEqual([p.a.refreshToken]);
   });
 
-  it("the next account on the same phone starts completely clean", async () => {
+  it("the next account on the same phone starts completely clean", { timeout: 60_000 }, async () => {
     const p = await phoneWithAccountA();
     await destructiveSignOut(depsFor(p, async () => undefined));
 

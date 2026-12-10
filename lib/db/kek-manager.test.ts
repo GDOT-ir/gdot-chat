@@ -12,6 +12,7 @@ import {
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
   SECURE_STORE_KEK_PRESENT_KEY,
+  SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY,
   SECURE_STORE_PIN_LOCKOUT_KEY,
   SECURE_STORE_PIN_WRAPPED_KEK_KEY,
 } from "@/lib/db/constants";
@@ -209,7 +210,7 @@ describe("KekManager pin path cache", () => {
     // create already cached passphrase — first get should be cache hit with zero gets
     expect(first).toHaveLength(64);
     expect(
-      getsAfterFirst.filter((c) => c.key === SECURE_STORE_PIN_WRAPPED_KEK_KEY),
+      getsAfterFirst.filter((c) => c.key === SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY || c.key === SECURE_STORE_PIN_WRAPPED_KEK_KEY),
     ).toHaveLength(0);
 
     kek.clearCachedPassphrase();
@@ -228,12 +229,13 @@ describe("KekManager round 5: PIN required, fingerprint optional", () => {
     __setBiometricStub({ hasHardware: true, enrolled: true, level: SecurityLevel.BIOMETRIC_STRONG });
   });
 
-  it("createKek always writes the PIN-wrapped KEK; without the fingerprint option the mode is pin", async () => {
+  it("createKek always writes the hardware+PIN envelope; without the fingerprint option the mode is pin", async () => {
     const pin = freshPin();
     const kek = new KekManager();
     expect(await kek.createKek(pin)).toEqual({ biometricEnabled: false });
     expect(await kek.getLockMode()).toBe("pin");
-    expect(await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).not.toBeNull();
+    expect(await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).not.toBeNull();
+    expect(await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).toBeNull();
     expect(await SecureStore.getItemAsync(SECURE_STORE_KEK_PRESENT_KEY)).toBeNull();
     kek.clearCachedPassphrase();
     await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "PIN_REQUIRED" });

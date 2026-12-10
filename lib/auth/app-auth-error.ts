@@ -10,6 +10,9 @@ export type AppAuthErrorCode =
   | "KEK_MISSING"
   | "NATIVE_SCRYPT_UNAVAILABLE"
   | "NATIVE_ARGON2_UNAVAILABLE"
+  | "DEVICE_KEY_GONE"
+  | "PIN_UPGRADE_REQUIRED"
+  | "BIOMETRIC_RESET"
   | "UNKNOWN";
 
 const MESSAGES: Record<AppAuthErrorCode, string> = {
@@ -33,11 +36,22 @@ const MESSAGES: Record<AppAuthErrorCode, string> = {
     "Secure PIN unlock needs the native crypto module. Reinstall the app or update to the latest build, then try again.",
   NATIVE_ARGON2_UNAVAILABLE:
     "Secure PIN unlock needs the native crypto module (Argon2). Reinstall the app or update to the latest build, then try again.",
+  DEVICE_KEY_GONE:
+    "This phone's secure key is gone (the screen lock was changed or removed, or the app data was copied from another phone), so the local chats on this phone cannot be opened. Sign out and set this phone up again with your recovery code or by linking it from another device.",
+  PIN_UPGRADE_REQUIRED:
+    "Enter your app PIN once to finish a security upgrade. The fingerprint shortcut works again after that.",
+  BIOMETRIC_RESET:
+    "The fingerprint shortcut was reset (fingerprints changed on this phone). Unlock with your app PIN; you can turn the shortcut on again in Settings.",
   UNKNOWN: "Could not authenticate. Try again.",
 };
 
 export class AppAuthError extends Error {
-  constructor(public readonly code: AppAuthErrorCode, message?: string) {
+  constructor(
+    public readonly code: AppAuthErrorCode,
+    message?: string,
+    /** Optional machine detail (e.g. the hardware key error code behind DEVICE_KEY_GONE). */
+    public readonly detail?: string,
+  ) {
     super(message ?? MESSAGES[code]);
     this.name = "AppAuthError";
   }

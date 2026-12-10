@@ -7,14 +7,9 @@ import {
   getBiometricCapability,
   mapSecureStoreAuthError,
 } from "@/lib/auth/biometric-capability";
-import {
-  needsPinKdfUpgrade,
-  parsePinWrappedKek,
-  serializePinWrappedKek,
-  unwrapKekWithPin,
-  validateAppPin,
-  wrapKekWithPin,
-} from "@/lib/crypto/pin-kek";
+import { parsePinWrappedKek, unwrapKekWithPin, validateAppPin } from "@/lib/crypto/pin-kek";
+import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
+import { LOCAL_KEY_WRAP_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
 import {
   assertPinUnlockAllowed,
   parsePinLockoutState,
@@ -24,25 +19,45 @@ import {
   type Clock,
 } from "@/lib/crypto/pin-lockout";
 import {
+  SECURE_STORE_KEK_BIO_FORMAT_KEY,
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
   SECURE_STORE_KEK_PRESENT_KEY,
   SECURE_STORE_PIN_LOCKOUT_KEY,
+  SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY,
   SECURE_STORE_PIN_WRAPPED_KEK_KEY,
 } from "./constants";
-import { bytesToHex } from "./sql-utils";
+import {
+  localKeyBackend,
+  localKeyNeedsKdfUpgrade,
+  openLocalKeyWithPin,
+  openLocalKeyWithPinKey,
+  parseLocalKeyEnvelope,
+  rewrapLocalKey,
+  sealLocalKey,
+  serializeLocalKeyEnvelope,
+  type LocalKeyEnvelope,
+} from "./local-key-envelope";
+import { bytesToHex, hexToBytes } from "./sql-utils";
 
 const AUTH_PROMPT = "Unlock Gdot Chat";
 
 /**
- * App lock (round 5): the app PIN is REQUIRED for everyone and always unwraps the DB KEK.
- * Fingerprint is an optional shortcut on top — a second copy of the same KEK behind a Strong
- * biometric (SecureStore requireAuthentication) — so it can never be the only factor.
+ * App lock. The app PIN is REQUIRED for everyone. Phase 2 round 2 (D3): the DB key K is stored
+ * only as a LocalKeyEnvelope = AES-GCM(HKDF(H ‖ Argon2id(PIN)), K), where H is held by this
+ * phone's hardware key — see lib/db/local-key-envelope.ts. Fingerprint is an optional shortcut:
+ * a Strong-biometric SecureStore copy of P (the Argon2id output, never K), which still needs H.
  *  - "pin":            PIN only.
  *  - "pin_biometric":  PIN + fingerprint shortcut (either unlocks).
  *  - "biometric_only": legacy install from before round 5 (fingerprint only, no PIN). It must
  *                      set a PIN right after its next biometric unlock (setRequiredPin), with
- *                      the same KEK, so no data is lost.
+ *                      the same K, so no data is lost.
+ *
+ * Old blobs (D3 option B, upgrade in place, no PRAGMA rekey): a PIN-only blob
+ * (SECURE_STORE_PIN_WRAPPED_KEK_KEY, scrypt/Argon2id) is opened once more on the next PIN unlock
+ * and replaced by an envelope around the SAME K. An old fingerprint copy that holds K itself is
+ * never read again in "pin_biometric" mode (PIN_UPGRADE_REQUIRED); that PIN unlock replaces it
+ * with a P copy (one fingerprint prompt) or turns the shortcut off if that fails.
  */
 export type LockMode = "none" | "pin" | "pin_biometric" | "biometric_only";
 
@@ -50,25 +65,39 @@ export type LockMode = "none" | "pin" | "pin_biometric" | "biometric_only";
 const STORED_PIN = "pin";
 const STORED_PIN_BIOMETRIC = "pin_biometric";
 const STORED_LEGACY_BIOMETRIC = "biometric";
+/** Fingerprint copy format: "p1:" + hex(P). Anything else in that slot is a legacy copy of K. */
+const BIO_FORMAT = "p1";
+const BIO_PREFIX = "p1:";
+
+export type LocalKeyProtection = "hardware" | "software";
 
 export interface IKekManager {
   hasKek(): Promise<boolean>;
   getLockMode(): Promise<LockMode>;
   /**
-   * New KEK, always wrapped by `pin`. With `biometric: true` and a usable Strong biometric the
-   * fingerprint shortcut is added as well (one prompt); if that fails the PIN-only KEK stays.
+   * New DB key, sealed by this phone's hardware key + `pin`. With `biometric: true` and a usable
+   * Strong biometric the fingerprint shortcut is added as well (one prompt); if that fails the
+   * PIN-only lock stays.
    */
   createKek(pin: string, opts?: { biometric?: boolean }): Promise<{ biometricEnabled: boolean }>;
   /** Unwrap with the PIN when given; without it, use the fingerprint shortcut if enabled. */
   getPassphraseForDb(opts?: { pin?: string }): Promise<string>;
-  /** Legacy fingerprint-only install: add the required PIN. The KEK must be unlocked (cached). */
+  /** Legacy fingerprint-only install: add the required PIN. The key must be unlocked (cached). */
   setRequiredPin(pin: string): Promise<void>;
-  /** Add the fingerprint shortcut (KEK must be unlocked; one biometric prompt). */
+  /**
+   * Change the app PIN: checks `oldPin` (counts toward the PIN lockout), then re-wraps only the
+   * DB key (same K, same hardware secret). The fingerprint copy is renewed (one prompt) or
+   * turned off when that fails.
+   */
+  changePin(oldPin: string, newPin: string): Promise<{ biometricEnabled: boolean }>;
+  /** Add the fingerprint shortcut (must be unlocked; one biometric prompt). */
   enableBiometric(): Promise<void>;
   /** Remove the fingerprint shortcut; the PIN keeps working. Refused without a PIN. */
   disableBiometric(): Promise<void>;
   /** Is a Strong biometric usable on this phone right now? */
   canUseBiometric(): Promise<boolean>;
+  /** Where the hardware half of the DB key lives (null = not sealed yet / legacy blob). */
+  getLocalKeyProtection(): Promise<LocalKeyProtection | null>;
   clearCachedPassphrase(): void;
   /** True when an unwrapped passphrase is held in memory (warm session). */
   hasCachedPassphrase(): boolean;
@@ -77,22 +106,41 @@ export interface IKekManager {
 
 export type KekManagerDeps = {
   clock?: Clock;
+  /** Hardware keys holding H (default: the app's, native module or software fallback). */
+  hardwareKeys?: HardwareKeys;
 };
+
+function isInvalidatedBiometricError(error: unknown): boolean {
+  const m = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return m.includes("invalidat") || m.includes("biometry changed") || m.includes("new biometric");
+}
 
 export class KekManager implements IKekManager {
   private readonly clock: Clock;
+  private readonly keys: HardwareKeys;
   private cachedPassphrase: string | null = null;
+  /** P while unlocked (lets Settings add the fingerprint shortcut without asking for the PIN). */
+  private cachedPinKey: Uint8Array | null = null;
   private inflight: Promise<string> | null = null;
 
   constructor(deps: KekManagerDeps = {}) {
     this.clock = deps.clock ?? (() => Date.now());
+    this.keys = deps.hardwareKeys ?? appHardwareKeys;
+  }
+
+  private async readEnvelope(): Promise<LocalKeyEnvelope | null> {
+    const raw = await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+    return raw === null ? null : parseLocalKeyEnvelope(raw);
   }
 
   private async hasPinBlob(): Promise<boolean> {
-    return (await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY)) !== null;
+    return (
+      (await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)) !== null ||
+      (await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY)) !== null
+    );
   }
 
-  /** Presence only — never decrypts the auth-bound biometric KEK. */
+  /** Presence only — never decrypts the auth-bound biometric copy. */
   async hasKek(): Promise<boolean> {
     const mode = await this.getLockMode();
     if (mode === "none") return false;
@@ -101,7 +149,7 @@ export class KekManager implements IKekManager {
   }
 
   /**
-   * Resolves the lock mode without decrypting the auth-bound KEK.
+   * Resolves the lock mode without decrypting the auth-bound copy.
    * Migrates legacy installs that only have a pin-wrapped blob or a present marker.
    */
   async getLockMode(): Promise<LockMode> {
@@ -114,7 +162,7 @@ export class KekManager implements IKekManager {
       await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
       return "pin";
     }
-    // Legacy biometric: non-auth present marker only (never probe the KEK key).
+    // Legacy biometric: non-auth present marker only (never probe the auth-bound copy).
     if ((await SecureStore.getItemAsync(SECURE_STORE_KEK_PRESENT_KEY)) === "1") {
       await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_LEGACY_BIOMETRIC);
       return "biometric_only";
@@ -126,17 +174,36 @@ export class KekManager implements IKekManager {
     return (await getBiometricCapability()).canUseStrongForSecureStore;
   }
 
-  private async writePinBlob(hex: string, pin: string): Promise<void> {
-    const blob = await wrapKekWithPin(hex, pin);
-    await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(blob));
+  async getLocalKeyProtection(): Promise<LocalKeyProtection | null> {
+    const env = await this.readEnvelope().catch(() => null);
+    if (!env) return null;
+    const backend = localKeyBackend(env);
+    return backend === "native" ? "hardware" : backend === "software" ? "software" : null;
+  }
+
+  private async writeEnvelope(env: LocalKeyEnvelope): Promise<void> {
+    await SecureStore.setItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, serializeLocalKeyEnvelope(env));
+    // The PIN-only blob (no hardware binding) is gone as soon as the envelope exists.
+    await SecureStore.deleteItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
+  }
+
+  private async resetLockout(): Promise<void> {
     await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(registerPinSuccess()));
   }
 
-  /** Store the biometric copy of `hex` (single prompt on write). */
-  private async writeBiometricCopy(hex: string): Promise<void> {
+  private setCache(k: Uint8Array | string, pinKey: Uint8Array | null): string {
+    const hex = typeof k === "string" ? k : bytesToHex(k);
+    this.cachedPassphrase = hex;
+    this.cachedPinKey?.fill(0);
+    this.cachedPinKey = pinKey ? new Uint8Array(pinKey) : null;
+    return hex;
+  }
+
+  /** Store P behind a Strong biometric (single prompt on write). */
+  private async writeBiometricCopy(pinKey: Uint8Array): Promise<void> {
     await assertStrongBiometricForSecureStore();
     try {
-      await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, hex, {
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, BIO_PREFIX + bytesToHex(pinKey), {
         requireAuthentication: true,
         authenticationPrompt: AUTH_PROMPT,
       });
@@ -144,24 +211,62 @@ export class KekManager implements IKekManager {
       throw mapSecureStoreAuthError(error);
     }
     await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY, BIO_FORMAT);
+  }
+
+  private async dropBiometricCopy(): Promise<void> {
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_PRESENT_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
+  }
+
+  /** Shortcut off, PIN only (fingerprint copy unusable or could not be renewed). */
+  private async fallBackToPinOnly(): Promise<void> {
+    await this.dropBiometricCopy();
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
+  }
+
+  /** P changed (PIN change, KDF upgrade, legacy copy of K): renew the fingerprint copy if it is on. */
+  private async renewBiometricCopy(pinKey: Uint8Array): Promise<boolean> {
+    const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
+    if (mode !== STORED_PIN_BIOMETRIC && mode !== STORED_LEGACY_BIOMETRIC) return false;
+    try {
+      await this.writeBiometricCopy(pinKey);
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
+      return true;
+    } catch {
+      await this.fallBackToPinOnly();
+      return false;
+    }
+  }
+
+  private async hasCurrentBiometricCopy(): Promise<boolean> {
+    return (await SecureStore.getItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY)) === BIO_FORMAT;
   }
 
   async createKek(pin: string, opts?: { biometric?: boolean }): Promise<{ biometricEnabled: boolean }> {
     validateAppPin(pin);
-    const hex = bytesToHex(getRandomBytes(32));
-    await this.writePinBlob(hex, pin);
-    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
-    this.cachedPassphrase = hex;
-    if (!opts?.biometric) return { biometricEnabled: false };
+    const k = getRandomBytes(32);
+    const sealed = await sealLocalKey(this.keys, k, pin);
     try {
-      await this.writeBiometricCopy(hex);
-      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
-      return { biometricEnabled: true };
-    } catch {
-      // The PIN-only KEK stays; fingerprint can be turned on later in Settings.
-      await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY);
-      await SecureStore.deleteItemAsync(SECURE_STORE_KEK_PRESENT_KEY);
-      return { biometricEnabled: false };
+      await this.writeEnvelope(sealed.envelope);
+      await this.resetLockout();
+      await this.dropBiometricCopy();
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
+      this.setCache(k, sealed.pinKey);
+      if (!opts?.biometric) return { biometricEnabled: false };
+      try {
+        await this.writeBiometricCopy(sealed.pinKey);
+        await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
+        return { biometricEnabled: true };
+      } catch {
+        // The PIN-only lock stays; fingerprint can be turned on later in Settings.
+        await this.dropBiometricCopy();
+        return { biometricEnabled: false };
+      }
+    } finally {
+      sealed.pinKey.fill(0);
+      k.fill(0);
     }
   }
 
@@ -173,31 +278,61 @@ export class KekManager implements IKekManager {
   async setRequiredPin(pin: string): Promise<void> {
     validateAppPin(pin);
     const hex = this.requireUnlocked();
-    await this.writePinBlob(hex, pin);
-    const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
-    // A legacy biometric install keeps its fingerprint as the optional shortcut.
-    await SecureStore.setItemAsync(
-      SECURE_STORE_KEK_MODE_KEY,
-      mode === STORED_LEGACY_BIOMETRIC || mode === STORED_PIN_BIOMETRIC ? STORED_PIN_BIOMETRIC : STORED_PIN,
-    );
+    const sealed = await sealLocalKey(this.keys, hexToBytes(hex), pin);
+    try {
+      await this.writeEnvelope(sealed.envelope);
+      await this.resetLockout();
+      this.setCache(hex, sealed.pinKey);
+      const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
+      if (mode === STORED_LEGACY_BIOMETRIC || mode === STORED_PIN_BIOMETRIC) {
+        // A legacy install keeps its fingerprint as the shortcut, but the old copy held K
+        // itself: it is replaced by a copy of P (one prompt), or dropped if that fails.
+        await this.renewBiometricCopy(sealed.pinKey);
+      } else {
+        await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
+      }
+    } finally {
+      sealed.pinKey.fill(0);
+    }
+  }
+
+  async changePin(oldPin: string, newPin: string): Promise<{ biometricEnabled: boolean }> {
+    validateAppPin(newPin);
+    // Verifies the old PIN with the lockout (and upgrades an old blob to an envelope first).
+    // A wrong old PIN leaves the unlocked session as it is.
+    const hex = await this.unwrapWithPin(oldPin);
+    const env = await this.readEnvelope();
+    if (!env) throw new AppAuthError("KEK_MISSING");
+    const sealed = await rewrapLocalKey(this.keys, env, hexToBytes(hex), newPin);
+    try {
+      await this.writeEnvelope(sealed.envelope);
+      await this.resetLockout();
+      this.setCache(hex, sealed.pinKey);
+      const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
+      if (mode !== STORED_PIN_BIOMETRIC) return { biometricEnabled: false };
+      return { biometricEnabled: await this.renewBiometricCopy(sealed.pinKey) };
+    } finally {
+      sealed.pinKey.fill(0);
+    }
   }
 
   async enableBiometric(): Promise<void> {
-    const hex = this.requireUnlocked();
+    this.requireUnlocked();
     if (!(await this.hasPinBlob())) throw new AppAuthError("PIN_REQUIRED");
-    await this.writeBiometricCopy(hex);
+    if (!this.cachedPinKey || !(await this.readEnvelope())) throw new AppAuthError("PIN_REQUIRED");
+    await this.writeBiometricCopy(this.cachedPinKey);
     await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
   }
 
   async disableBiometric(): Promise<void> {
     if (!(await this.hasPinBlob())) throw new AppAuthError("PIN_REQUIRED");
-    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY);
-    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_PRESENT_KEY);
-    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
+    await this.fallBackToPinOnly();
   }
 
   clearCachedPassphrase(): void {
     this.cachedPassphrase = null;
+    this.cachedPinKey?.fill(0);
+    this.cachedPinKey = null;
   }
 
   hasCachedPassphrase(): boolean {
@@ -208,10 +343,7 @@ export class KekManager implements IKekManager {
     if (this.cachedPassphrase) return this.cachedPassphrase;
     if (this.inflight) return this.inflight;
 
-    const run = this.loadPassphrase(opts).then((hex) => {
-      this.cachedPassphrase = hex;
-      return hex;
-    });
+    const run = this.loadPassphrase(opts);
     this.inflight = run.finally(() => {
       this.inflight = null;
     });
@@ -227,6 +359,9 @@ export class KekManager implements IKekManager {
 
     if (opts?.pin && mode !== "biometric_only") return this.unwrapWithPin(opts.pin);
     if (mode === "pin") throw new AppAuthError("PIN_REQUIRED");
+    if (mode === "biometric_only") return this.unwrapLegacyBiometric();
+    // An old fingerprint copy holds K itself: never read it again; one PIN unlock upgrades it.
+    if (!(await this.hasCurrentBiometricCopy())) throw new AppAuthError("PIN_UPGRADE_REQUIRED");
     return this.unwrapWithBiometric();
   }
 
@@ -236,37 +371,111 @@ export class KekManager implements IKekManager {
     const lockState = parsePinLockoutState(lockRaw);
     assertPinUnlockAllowed(lockState, now);
 
-    const raw = await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
-    if (!raw) throw new AppAuthError("KEK_MISSING");
-    const blob = parsePinWrappedKek(raw);
+    const env = await this.readEnvelope();
+    const legacyRaw = env ? null : await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
+    if (!env && !legacyRaw) throw new AppAuthError("KEK_MISSING");
+    const legacy = legacyRaw ? parsePinWrappedKek(legacyRaw) : null;
     // Phase 2 round 0: count the attempt as failed BEFORE the slow KDF, so killing the app while
-    // scrypt runs (0.5–2 s) cannot skip the failure and its delay. Success resets it below.
+    // it runs cannot skip the failure and its delay. Success resets it below.
     const failed = registerPinFailure(lockState, now);
     await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(failed));
+    let key: Uint8Array;
+    let pinKey: Uint8Array | null = null;
     try {
-      const kekHex = await unwrapKekWithPin(blob, pin);
-      await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(registerPinSuccess()));
-      if (needsPinKdfUpgrade(blob)) {
-        const upgraded = await wrapKekWithPin(kekHex, pin);
-        await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(upgraded));
+      if (env) {
+        ({ key, pinKey } = await openLocalKeyWithPin(this.keys, env, pin));
+      } else {
+        key = hexToBytes(await unwrapKekWithPin(legacy!, pin));
       }
-      return kekHex;
+      await this.resetLockout();
     } catch (e) {
       if (e instanceof AppAuthError && e.code === "AUTH_FAILED") {
         assertPinUnlockAllowed(failed, now);
       } else {
-        // Not a wrong PIN (e.g. native scrypt unavailable): the attempt does not count.
+        // Not a wrong PIN (native KDF unavailable, this phone's secure key gone…): does not count.
         await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
       }
       throw e;
     }
+
+    try {
+      // Upgrades after a verified PIN. Best effort: a failure keeps the current blob (retried on
+      // the next unlock) and never blocks the unlock itself.
+      try {
+        if (!env) {
+          const sealed = await sealLocalKey(this.keys, key, pin);
+          await this.writeEnvelope(sealed.envelope);
+          pinKey = sealed.pinKey;
+          if (!(await this.hasCurrentBiometricCopy())) await this.renewBiometricCopy(pinKey);
+        } else if (localKeyNeedsKdfUpgrade(env)) {
+          const sealed = await rewrapLocalKey(this.keys, env, key, pin);
+          await this.writeEnvelope(sealed.envelope);
+          pinKey?.fill(0);
+          pinKey = sealed.pinKey;
+          await this.renewBiometricCopy(pinKey);
+        } else if (!(await this.hasCurrentBiometricCopy())) {
+          // Envelope already there but the fingerprint copy is still an old copy of K.
+          await this.renewBiometricCopy(pinKey!);
+        }
+      } catch {
+        /* keep the current blob */
+      }
+      return this.setCache(key, pinKey);
+    } finally {
+      key.fill(0);
+      pinKey?.fill(0);
+    }
   }
 
+  /** Fingerprint shortcut: P from the Strong-biometric copy, then H from this phone's hardware. */
   private async unwrapWithBiometric(): Promise<string> {
     await assertStrongBiometricForSecureStore();
 
     // Single biometric prompt: SecureStore requireAuthentication on read.
     // Do not also call LocalAuthentication.authenticateAsync.
+    let stored: string | null;
+    try {
+      stored = await SecureStore.getItemAsync(SECURE_STORE_KEK_KEY, {
+        requireAuthentication: true,
+        authenticationPrompt: AUTH_PROMPT,
+      });
+    } catch (error) {
+      if (isInvalidatedBiometricError(error)) {
+        // The OS dropped the biometric key (fingerprints changed): PIN only from now on.
+        await this.fallBackToPinOnly();
+        throw new AppAuthError("BIOMETRIC_RESET");
+      }
+      throw mapSecureStoreAuthError(error);
+    }
+    if (!stored || !stored.startsWith(BIO_PREFIX) || !/^[0-9a-f]{64,}$/i.test(stored.slice(BIO_PREFIX.length))) {
+      await this.fallBackToPinOnly();
+      throw new AppAuthError("BIOMETRIC_RESET");
+    }
+    const env = await this.readEnvelope();
+    if (!env) throw new AppAuthError("KEK_MISSING");
+    const pinKey = hexToBytes(stored.slice(BIO_PREFIX.length));
+    try {
+      const key = await openLocalKeyWithPinKey(this.keys, env, pinKey);
+      try {
+        return this.setCache(key, pinKey);
+      } finally {
+        key.fill(0);
+      }
+    } catch (e) {
+      if (e instanceof AppAuthError && e.code === "AUTH_FAILED") {
+        // Stale copy (P from an older PIN): drop it; the PIN still works.
+        await this.fallBackToPinOnly();
+        throw new AppAuthError("BIOMETRIC_RESET");
+      }
+      throw e;
+    } finally {
+      pinKey.fill(0);
+    }
+  }
+
+  /** Legacy fingerprint-only install (no PIN yet): the copy holds K; setRequiredPin follows. */
+  private async unwrapLegacyBiometric(): Promise<string> {
+    await assertStrongBiometricForSecureStore();
     let hex: string | null;
     try {
       hex = await SecureStore.getItemAsync(SECURE_STORE_KEK_KEY, {
@@ -276,28 +485,27 @@ export class KekManager implements IKekManager {
     } catch (error) {
       throw mapSecureStoreAuthError(error);
     }
-
-    if (!hex) throw new AppAuthError("KEK_MISSING");
+    if (!hex || !/^[0-9a-f]{64}$/i.test(hex)) throw new AppAuthError("KEK_MISSING");
 
     // Backfill present marker for installs that only had the mode key.
-    const present = await SecureStore.getItemAsync(
-      SECURE_STORE_KEK_PRESENT_KEY,
-    );
-    if (present !== "1") {
+    if ((await SecureStore.getItemAsync(SECURE_STORE_KEK_PRESENT_KEY)) !== "1") {
       await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
     }
-
-    return hex;
+    return this.setCache(hex, null);
   }
 
   async wipeKek(): Promise<void> {
-    this.cachedPassphrase = null;
+    this.clearCachedPassphrase();
     this.inflight = null;
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_MODE_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_PRESENT_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
+    // The hardware key holding H (destructive sign-out also deletes every app key).
+    await this.keys.deleteKey(LOCAL_KEY_WRAP_ALIAS).catch(() => undefined);
   }
 }
 

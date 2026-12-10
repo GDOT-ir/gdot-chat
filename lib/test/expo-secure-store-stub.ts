@@ -3,6 +3,8 @@ const lastOptions = new Map<string, SecureStoreOptions | undefined>();
 const getCalls: { key: string; options?: SecureStoreOptions }[] = [];
 const setCalls: { key: string; options?: SecureStoreOptions }[] = [];
 let canUseBiometric = false;
+/** One-shot read failures (e.g. an invalidated biometric key): key → error. */
+const failNextGet = new Map<string, Error>();
 
 export const WHEN_UNLOCKED = 1;
 export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 2;
@@ -34,6 +36,11 @@ export async function getItemAsync(
   options?: SecureStoreOptions,
 ): Promise<string | null> {
   getCalls.push({ key, options });
+  const fail = failNextGet.get(key);
+  if (fail) {
+    failNextGet.delete(key);
+    throw fail;
+  }
   return store.has(key) ? store.get(key)! : null;
 }
 
@@ -62,6 +69,12 @@ export function __resetSecureStoreStub(): void {
   getCalls.length = 0;
   setCalls.length = 0;
   canUseBiometric = false;
+  failNextGet.clear();
+}
+
+/** Test-only: the next read of `key` throws `error` (like the OS rejecting an invalidated key). */
+export function __failNextGet(key: string, error: Error): void {
+  failNextGet.set(key, error);
 }
 
 export function __getLastOptions(
