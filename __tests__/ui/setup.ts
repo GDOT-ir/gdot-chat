@@ -145,6 +145,19 @@ jest.mock("expo-router", () => {
   };
 });
 
+// Official library mock (View-based KeyboardAvoidingView/KeyboardProvider, no native module),
+// with a controllable keyboard state so tests can drive useKeyboardState.
+jest.mock("react-native-keyboard-controller", () => {
+  const base = require("react-native-keyboard-controller/jest");
+  const keyboardTestState = { isVisible: false, height: 0 };
+  return {
+    ...base,
+    __keyboardTestState: keyboardTestState,
+    useKeyboardState: (selector?: (s: typeof keyboardTestState) => unknown) =>
+      selector ? selector(keyboardTestState) : keyboardTestState,
+  };
+});
+
 jest.mock("@react-navigation/native", () => {
   const actual = jest.requireActual("@react-navigation/native");
   return {
@@ -178,7 +191,9 @@ jest.mock("react-native-reanimated", () => {
 jest.mock("react-native-safe-area-context", () => {
   const React = require("react");
   const inset = { top: 0, right: 0, bottom: 0, left: 0 };
+  // Controllable copy so tests can simulate a device with a gesture bar.
   return {
+    __safeAreaTestInsets: inset,
     SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children,
     SafeAreaView: ({ children, ...props }: { children: React.ReactNode }) =>
       React.createElement("SafeAreaView", props, children),

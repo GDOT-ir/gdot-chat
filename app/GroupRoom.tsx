@@ -10,7 +10,6 @@ import React, {
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   LayoutChangeEvent,
   PanResponder,
   Platform,
@@ -20,7 +19,12 @@ import {
 
 import { TextInput } from "@/components/ui/activity-text-input";
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
+import { useKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import { GestureDetector } from "react-native-gesture-handler";
+import {
+  KeyboardAvoidingView,
+  useKeyboardState,
+} from "react-native-keyboard-controller";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -29,7 +33,7 @@ import Animated, {
   withTiming,
   cancelAnimation,
 } from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { ComposerFab } from "@/components/composer-fab";
@@ -72,7 +76,6 @@ import { useColors } from "@/stores/theme-store";
 
 const HOLD_MS = 320;
 const TAP_MAX_MS = 260;
-const KEYBOARD_EXTRA_OFFSET = 100;
 const FAB_CANCEL_DRAG_PX = 100;
 
 type ComposerMode = StoreComposerMode;
@@ -90,6 +93,10 @@ export default function GroupRoomScreen() {
   const sendBlockMessage = composerBlocked?.message ?? null;
   const router = useRouter();
   const colors = useColors();
+  const insets = useSafeAreaInsets();
+  // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
+  const keyboardVisible = useKeyboardState((state) => state.isVisible);
+  const keyboardOffset = useKeyboardVerticalOffset();
 
   const [composerError, setComposerError] = useState<string | null>(null);
   const [isSending, setIsSending] = useState(false);
@@ -721,20 +728,27 @@ export default function GroupRoomScreen() {
   }, [hasMore, loadingOlder, loadOlder]);
 
   return (
-    <SafeAreaView
-      style={[styles.safeArea, { backgroundColor: colors.background }]}
-      edges={["bottom"]}
+    <View
+      testID="group-bottom-inset"
+      style={[
+        styles.safeArea,
+        {
+          backgroundColor: colors.background,
+          paddingBottom: keyboardVisible ? 0 : insets.bottom,
+        },
+      ]}
     >
       <GestureDetector gesture={swipeBackGesture}>
         <View style={styles.gestureFill} testID="group-swipe-root">
           <ScreenTopAccent />
           <KeyboardAvoidingView
+            ref={keyboardOffset.ref}
+            onLayout={keyboardOffset.onLayout}
             testID="group-keyboard-avoid"
             style={styles.keyboardRoot}
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            keyboardVerticalOffset={
-              Platform.OS === "ios" ? 100 : KEYBOARD_EXTRA_OFFSET
-            }
+            behavior="padding"
+            // Measured distance from the window top to this view (native header + status bar).
+            keyboardVerticalOffset={keyboardOffset.offset}
           >
             <View style={styles.container}>
               <Stack.Screen
@@ -1047,7 +1061,7 @@ export default function GroupRoomScreen() {
           </KeyboardAvoidingView>
         </View>
       </GestureDetector>
-    </SafeAreaView>
+    </View>
   );
 }
 

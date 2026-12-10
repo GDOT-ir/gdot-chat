@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { KeyboardProvider } from "react-native-keyboard-controller";
 import "react-native-reanimated";
 
 import { AppGate } from "@/components/app-gate";
@@ -73,9 +74,15 @@ function RootNavigation() {
         />
         <Stack.Screen name="profile-themes" options={{ title: "Themes" }} />
         <Stack.Screen name="devices" options={{ title: "Your devices" }} />
-        <Stack.Screen name="device-policy" options={{ title: "Device approval rules" }} />
+        <Stack.Screen
+          name="device-policy"
+          options={{ title: "Device approval rules" }}
+        />
         <Stack.Screen name="duress-pin" options={{ title: "Duress PIN" }} />
-        <Stack.Screen name="link-approve" options={{ title: "Link a new device" }} />
+        <Stack.Screen
+          name="link-approve"
+          options={{ title: "Link a new device" }}
+        />
         <Stack.Screen
           name="modal"
           options={{
@@ -95,20 +102,22 @@ function RootNavigation() {
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeInitializer>
-        {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
-        <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
-          <AppServicesProvider>
-            <AuthProvider>
-              <AppLockProvider>
-                <SyncProvider>
-                  <RootNavigation />
-                </SyncProvider>
-              </AppLockProvider>
-            </AuthProvider>
-          </AppServicesProvider>
-        </AppGate>
-      </ThemeInitializer>
+      <KeyboardProvider>
+        <ThemeInitializer>
+          {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
+          <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
+            <AppServicesProvider>
+              <AuthProvider>
+                <AppLockProvider>
+                  <SyncProvider>
+                    <RootNavigation />
+                  </SyncProvider>
+                </AppLockProvider>
+              </AuthProvider>
+            </AppServicesProvider>
+          </AppGate>
+        </ThemeInitializer>
+      </KeyboardProvider>
     </GestureHandlerRootView>
   );
 }
