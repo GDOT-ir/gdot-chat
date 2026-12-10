@@ -7,7 +7,7 @@ import type { ISessionStore } from "@/lib/db/session-store";
 
 import { base64ToBytes, bytesToBase64 } from "./encoding";
 import type { ICryptoEngine } from "./libsignal-adapter";
-import type { PreKeyManager } from "./pre-key-manager";
+import { LocalIdentityUnusableError, type PreKeyManager } from "./pre-key-manager";
 import {
   protocolAddressId,
   sessionStoreKey,
@@ -326,6 +326,8 @@ export class SignalService {
       await run();
     } catch (first) {
       if (isQuietDbCancel(first)) return;
+      // GC-17: no identity key — a retry fails the same way; the unlock self-check handles it.
+      if (first instanceof LocalIdentityUnusableError) throw first;
       console.warn(
         "[SignalService] pre-key replenish failed; retrying once",
         first instanceof Error ? first.message : first,

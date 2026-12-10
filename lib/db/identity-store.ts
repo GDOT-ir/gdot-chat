@@ -49,10 +49,19 @@ export class IdentityStore implements IIdentityStore {
   }
 
   async saveLocalIdentity(identity: LocalIdentity): Promise<void> {
+    // GC-17: an upsert, not INSERT OR REPLACE — REPLACE deletes the row and with it the
+    // identity_key_private column (written by CryptoKeyStore), which is never in this statement.
     await this.db.run(
-      `INSERT OR REPLACE INTO local_identity
+      `INSERT INTO local_identity
        (id, user_id, device_id, username, registration_id, identity_key_public, created_at)
-       VALUES (1,?,?,?,?,?,?)`,
+       VALUES (1,?,?,?,?,?,?)
+       ON CONFLICT(id) DO UPDATE SET
+         user_id = excluded.user_id,
+         device_id = excluded.device_id,
+         username = excluded.username,
+         registration_id = excluded.registration_id,
+         identity_key_public = excluded.identity_key_public,
+         created_at = excluded.created_at`,
       [
         identity.userId,
         identity.deviceId,

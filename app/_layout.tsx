@@ -61,6 +61,7 @@ function RootNavigation() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
         <Stack.Screen name="lock" options={{ headerShown: false }} />
+        <Stack.Screen name="setup-again" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="ChatRoom" options={{ title: "Chat" }} />
         <Stack.Screen name="add-contact" options={{ title: "Add contact" }} />

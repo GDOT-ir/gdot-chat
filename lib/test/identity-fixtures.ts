@@ -138,10 +138,7 @@ export async function linkTestIdentity(
     signedDeviceListBase64: bytesToBase64(next.wire),
     addedDevices: [device.bundle],
   });
-  await deps.cryptoKeyStore.saveIdentityPrivateKey(device.identity.privateKey);
-  await deps.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
-  await deps.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
-  await deps.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  // Same order as the app (GC-17): the local_identity row before the key stored in it.
   await deps.identityStore.saveLocalIdentity({
     userId,
     deviceId: device.deviceId,
@@ -149,6 +146,10 @@ export async function linkTestIdentity(
     registrationId: device.registrationId,
     identityKeyPublic: device.identity.publicKey,
   });
+  await deps.cryptoKeyStore.saveIdentityPrivateKey(device.identity.privateKey);
+  await deps.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
+  await deps.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
+  await deps.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
   const own: OwnIdentity = {
     userId,
     deviceId: device.deviceId,

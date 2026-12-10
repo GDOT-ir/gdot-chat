@@ -8,6 +8,16 @@ import type { ICryptoEngine } from "./libsignal-adapter";
 
 const REPLENISH_COUNT = 50;
 
+/** The phone has no usable local identity / identity key (GC-17): retrying cannot help. */
+export class LocalIdentityUnusableError extends Error {
+  readonly code = "LOCAL_IDENTITY_UNUSABLE" as const;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "LocalIdentityUnusableError";
+  }
+}
+
 export class PreKeyManager {
   constructor(
     private readonly crypto: ICryptoEngine,
@@ -22,10 +32,10 @@ export class PreKeyManager {
    */
   async replenishOneTimePreKeys(): Promise<void> {
     const local = await this.identityStore.getLocalIdentity();
-    if (!local) throw new Error("Local identity missing");
+    if (!local) throw new LocalIdentityUnusableError("Local identity missing");
 
     const identityPrivate = await this.cryptoKeyStore.getIdentityPrivateKey();
-    if (!identityPrivate) throw new Error("Identity private key missing");
+    if (!identityPrivate) throw new LocalIdentityUnusableError("Identity private key missing");
 
     const identityPair = {
       publicKey: local.identityKeyPublic,

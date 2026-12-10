@@ -17,6 +17,16 @@ export interface ICryptoKeyStore {
   getNextSignedPreKeyId(): Promise<number>;
 }
 
+/** saveIdentityPrivateKey stored nothing (no local_identity row yet). */
+export class IdentityKeyNotSavedError extends Error {
+  readonly code = "IDENTITY_KEY_NOT_SAVED" as const;
+
+  constructor(readonly changes: number) {
+    super(`Identity private key was not saved (rows changed: ${changes}); save the local identity first.`);
+    this.name = "IdentityKeyNotSavedError";
+  }
+}
+
 type PreKeyRow = {
   key_id: number;
   key_type: string;
@@ -35,11 +45,18 @@ export class CryptoKeyStore implements ICryptoKeyStore {
     return row?.identity_key_private ?? null;
   }
 
+  /**
+   * The key lives in the local_identity row, so that row must exist first (saveLocalIdentity).
+   * GC-17: an UPDATE that hits no row used to "succeed" silently and the key was never stored.
+   */
   async saveIdentityPrivateKey(privateKey: Uint8Array): Promise<void> {
-    await this.db.run(
+    const { changes } = await this.db.run(
       `UPDATE local_identity SET identity_key_private = ? WHERE id = 1`,
       [privateKey],
     );
+    if (changes !== 1) {
+      throw new IdentityKeyNotSavedError(changes);
+    }
   }
 
   async getSignedPreKey(keyId: number): Promise<SignedPreKey | null> {

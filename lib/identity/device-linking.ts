@@ -359,10 +359,7 @@ export async function completeLink(opts: {
     }
   }
 
-  await opts.cryptoKeyStore.saveIdentityPrivateKey(identityPrivate);
-  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
-  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
-  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  // GC-17: the row first — the private key is a column of it, and saving it throws without one.
   await opts.identityStore.saveLocalIdentity({
     userId: payload.userId,
     deviceId: device.deviceId,
@@ -370,6 +367,10 @@ export async function completeLink(opts: {
     registrationId: device.registrationId,
     identityKeyPublic: device.identity.publicKey,
   });
+  await opts.cryptoKeyStore.saveIdentityPrivateKey(identityPrivate);
+  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
+  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
+  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
   const own: OwnIdentity = {
     userId: payload.userId,
     deviceId: device.deviceId,

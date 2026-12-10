@@ -150,10 +150,7 @@ export async function persistNewAccount(opts: {
   const now = opts.now ?? Date.now;
   const { device, account } = opts;
   const userId = account.result.userId;
-  await opts.cryptoKeyStore.saveIdentityPrivateKey(device.identity.privateKey);
-  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
-  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
-  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  // GC-17: the row first — the private key is a column of it, and saving it throws without one.
   await opts.identityStore.saveLocalIdentity({
     userId,
     deviceId: account.result.deviceId,
@@ -161,6 +158,10 @@ export async function persistNewAccount(opts: {
     registrationId: device.registrationId,
     identityKeyPublic: device.identity.publicKey,
   });
+  await opts.cryptoKeyStore.saveIdentityPrivateKey(device.identity.privateKey);
+  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
+  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
+  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
   let uskPrivateWrapped: Uint8Array;
   try {
     uskPrivateWrapped = await opts.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, account.uskSeed, USK_PRIVATE_AAD);
