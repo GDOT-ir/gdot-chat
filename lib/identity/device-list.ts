@@ -16,6 +16,7 @@ import { encodeDeviceList, encodeSignedDeviceList, decodeSignedDeviceList } from
 import { DSK_ALIAS, type HardwareKeys } from "./hardware-keys";
 import { dskCertMessage, dskEndorseMessage, listHash, listSigMessage, type DskCertFields } from "./hash";
 import type { Mik } from "./mik";
+import { certifyUsk, type Usk } from "./usk";
 import { isActiveAt } from "./signatures";
 import { PENDING_WINDOW_MS, validateChain, type TransitionErrorCode } from "./transition";
 import type { DeviceEntry, DeviceList, HwLevel, ListSigner, RemovalReason, RemovedEntry, SignedDeviceList } from "./types";
@@ -192,9 +193,27 @@ export function recertifyOrphans(mik: Mik, accountId: string, devices: DeviceEnt
 }
 
 /**
+ * Phase 2 round 8: re-seal every device name under a new USK seed. Names the old seed cannot open
+ * (or when this device has no current USK) are cleared rather than copied, so nothing stays
+ * readable with the old seed.
+ */
+export function resealDeviceNames(devices: DeviceEntry[], oldSeed: Uint8Array | null, newSeed: Uint8Array): DeviceEntry[] {
+  return devices.map((d) => {
+    if (d.encName.length === 0) return d;
+    const name = oldSeed ? openDeviceName(oldSeed, d.deviceId, d.encName) : null;
+    return { ...d, encName: name !== null ? sealDeviceName(newSeed, d.deviceId, name) : new Uint8Array(0) };
+  });
+}
+
+/** New USK for a removal: the fresh key pair and the seed the current names are sealed with (if known). */
+export type UskRotation = { newUsk: Usk; oldSeed: Uint8Array | null };
+
+/**
  * MIK removal of one or more devices (revoke with the recovery code, account recovery):
  * pending devices are vetoed, active ones revoked, devices they endorsed are re-certified by the
  * MIK. `add` may append new entries (recovery adds the new phone); `account` may rotate the USK.
+ * `rotateUsk` (round 8): in the same version, a new MIK-certified USK and every remaining
+ * device's name re-sealed under it.
  */
 export function mikRemoveDevices(opts: {
   mik: Mik;
@@ -203,6 +222,7 @@ export function mikRemoveDevices(opts: {
   issuedAt: number;
   add?: DeviceEntry[];
   account?: AccountKeys;
+  rotateUsk?: UskRotation;
 }) {
   const p = opts.prev.list;
   if (!bytesEqual(opts.mik.publicKey, p.mikPublic)) throw new Error("recovery code does not belong to this account");
@@ -210,16 +230,20 @@ export function mikRemoveDevices(opts: {
   for (const id of ids) if (!p.devices.some((d) => d.deviceId === id)) throw new Error(`device ${id} is not in the list`);
   const t = Math.max(opts.issuedAt, p.issuedAt + 1);
   const removed: RemovedEntry[] = p.devices.filter((d) => ids.has(d.deviceId)).map((d) => ({ deviceId: d.deviceId, reason: removalReasonAt(d, t) }));
-  const kept = recertifyOrphans(opts.mik, p.accountId, p.devices.filter((d) => !ids.has(d.deviceId)), ids);
-  return signListWithMik(
-    opts.mik,
-    buildDeviceList({ prev: opts.prev, account: opts.account ?? accountKeysOf(p), devices: [...kept, ...(opts.add ?? [])], removed, issuedAt: t }),
-  );
+  let kept = recertifyOrphans(opts.mik, p.accountId, p.devices.filter((d) => !ids.has(d.deviceId)), ids);
+  let account = opts.account ?? accountKeysOf(p);
+  if (opts.rotateUsk) {
+    const { newUsk, oldSeed } = opts.rotateUsk;
+    kept = resealDeviceNames(kept, oldSeed, newUsk.seed);
+    // (An explicit `account` still wins — only tests use that, to build refused transitions.)
+    account = opts.account ?? { accountId: p.accountId, mikPublic: p.mikPublic, uskPublic: newUsk.publicKey, uskCertSig: certifyUsk(opts.mik, p.accountId, newUsk.publicKey) };
+  }
+  return signListWithMik(opts.mik, buildDeviceList({ prev: opts.prev, account, devices: [...kept, ...(opts.add ?? [])], removed, issuedAt: t }));
 }
 
-/** MIK revocation of a device (vetoes it while still pending; re-certifies what it endorsed). */
-export function mikRevokeDevice(opts: { mik: Mik; prev: SignedDeviceList; deviceId: string; issuedAt: number }) {
-  return mikRemoveDevices({ mik: opts.mik, prev: opts.prev, deviceIds: [opts.deviceId], issuedAt: opts.issuedAt });
+/** MIK revocation of a device (vetoes it while still pending; re-certifies what it endorsed; optionally replaces the USK). */
+export function mikRevokeDevice(opts: { mik: Mik; prev: SignedDeviceList; deviceId: string; issuedAt: number; rotateUsk?: UskRotation }) {
+  return mikRemoveDevices({ mik: opts.mik, prev: opts.prev, deviceIds: [opts.deviceId], issuedAt: opts.issuedAt, rotateUsk: opts.rotateUsk });
 }
 
 /**

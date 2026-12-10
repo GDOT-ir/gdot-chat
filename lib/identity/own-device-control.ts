@@ -3,6 +3,13 @@
  * approval. Once it is ACTIVE it asks its other own devices over the end-to-end encrypted Signal
  * session; an active own device answers with the USK seed only after checking — against the
  * verified, MIK-pinned device list — that the requester is an ACTIVE device of the same account.
+ *
+ * Phase 2 round 8: removing a device with the recovery code replaces the USK. The removing device
+ * pushes the new seed (`usk_update`) to every remaining active own device; a device that was
+ * offline, or missed it, sees that its USK no longer matches the verified list ("stale") and asks
+ * again. A seed is only ever adopted when its public key is the one the MIK certified in the
+ * freshly fetched, verified list and it came from an active own device — an old or forged seed is
+ * refused. Only a device holding the CURRENT USK answers requests.
  */
 import type { AccountsApi } from "@/lib/api/accounts-api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
@@ -10,12 +17,15 @@ import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-ser
 import { USK_PRIVATE_AAD, revealUskSeed } from "./account-setup";
 import { bytesEqual, zeroize } from "./bytes";
 import { verifiedOwnChain } from "./device-linking";
+import { holdsCurrentUsk } from "./usk";
 import { IDENTITY_WRAP_ALIAS, type HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
 import { ed25519PublicFromSeed } from "./signatures";
 
 export const USK_REQUEST_TYPE = "gdot.own.usk_request.v1";
 export const USK_SHARE_TYPE = "gdot.own.usk_share.v1";
+/** Round 8: "the USK was replaced, here is the new one" (pushed by the device that rotated it). */
+export const USK_UPDATE_TYPE = "gdot.own.usk_update.v1";
 
 export type OwnDeviceControlDeps = {
   ownIdentityStore: IOwnIdentityStore;
@@ -27,15 +37,20 @@ export type OwnDeviceControlDeps = {
   onUskReceived?: () => void;
   /** After the USK went to a newly active own device (step 9: send it our cross-signatures too). */
   onUskShared?: (deviceId: string) => Promise<unknown> | void;
+  /**
+   * Round 8: this device just stored a USK. `oldUskPublic` is the key it replaced (null when it
+   * had none) — used to re-sign contact cross-signatures made with the old key.
+   */
+  onUskAdopted?: (e: { oldUskPublic: Uint8Array | null }) => Promise<unknown> | void;
 };
 
-type Msg = { t: string; uskSeedBase64?: string };
+type Msg = { t: string; uskSeedBase64?: string; listVersion?: number };
 
 function parse(plaintext: string): Msg | null {
   if (!plaintext.startsWith("{") || !plaintext.includes("gdot.own.")) return null;
   try {
     const m = JSON.parse(plaintext) as Msg;
-    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE) ? m : null;
+    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE || m.t === USK_UPDATE_TYPE) ? m : null;
   } catch {
     return null;
   }
@@ -53,7 +68,7 @@ export class OwnDeviceControl {
     if (!own || ctx.channel !== "direct" || ctx.senderUserId !== own.userId || ctx.senderDeviceId === own.deviceId) return true;
     try {
       if (msg.t === USK_REQUEST_TYPE) await this.answerRequest(own, ctx.senderDeviceId);
-      else await this.acceptShare(own, ctx.senderDeviceId, msg.uskSeedBase64);
+      else await this.acceptShare(own, ctx.senderDeviceId, msg.uskSeedBase64); // share or update: same checks
     } catch {
       // Unverifiable chain / transient errors: the requester asks again later.
     }
@@ -63,6 +78,7 @@ export class OwnDeviceControl {
   private async answerRequest(own: NonNullable<Awaited<ReturnType<IOwnIdentityStore["get"]>>>, requesterDeviceId: string) {
     if (own.uskPrivateWrapped.length === 0) return;
     const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now });
+    if (!holdsCurrentUsk(own, state.list)) return; // our copy was replaced: never hand out a stale USK
     const requester = state.active.find((x) => x.deviceId === requesterDeviceId);
     if (!requester) return; // pending, vetoed, revoked or unknown → never
     const seed = await revealUskSeed(this.d.hardwareKeys, own);
@@ -87,28 +103,66 @@ export class OwnDeviceControl {
     senderDeviceId: string,
     seedB64: string | undefined,
   ) {
-    if (own.uskPrivateWrapped.length > 0 || !seedB64) return;
+    if (!seedB64) return;
     const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now });
+    // Accept only when we have no USK or ours was replaced (stale) — never overwrite a current one.
+    if (holdsCurrentUsk(own, state.list)) return;
     if (!state.active.some((x) => x.deviceId === senderDeviceId)) return;
     const seed = base64ToBytes(seedB64);
     try {
+      // Must be the USK the MIK certified in the verified latest list (old / forged seeds refused).
       if (!bytesEqual(ed25519PublicFromSeed(seed), state.list.uskPublic)) return;
       const wrapped = await this.d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, seed, USK_PRIVATE_AAD);
       await this.d.ownIdentityStore.save({ ...own, uskPublic: state.list.uskPublic, uskPrivateWrapped: wrapped });
     } finally {
       zeroize(seed);
     }
+    try {
+      await this.d.onUskAdopted?.({ oldUskPublic: own.uskPrivateWrapped.length > 0 ? own.uskPublic : null });
+    } catch {
+      // best effort
+    }
     this.d.onUskReceived?.();
   }
 
   /**
-   * Linked device: once ACTIVE and still without the USK, ask every other active own device.
+   * Round 8, after this device replaced the USK: send the new seed to every other ACTIVE own
+   * device in the verified list (the removed device is no longer in it). Returns how many got it.
+   */
+  async pushUskUpdate(): Promise<number> {
+    const own = await this.d.ownIdentityStore.get();
+    if (!own) return 0;
+    const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now }, { requireActive: false });
+    if (!holdsCurrentUsk(own, state.list)) return 0;
+    const seed = await revealUskSeed(this.d.hardwareKeys, own);
+    let sent = 0;
+    try {
+      const plaintext = JSON.stringify({ t: USK_UPDATE_TYPE, uskSeedBase64: bytesToBase64(seed), listVersion: state.version });
+      for (const dev of state.active) {
+        if (dev.deviceId === own.deviceId) continue;
+        try {
+          await this.d.distribute({ recipientUserId: own.userId, recipientDeviceId: dev.deviceId, plaintext });
+          sent++;
+        } catch {
+          // Offline / no session: that device asks for it itself once it sees its USK is stale.
+        }
+      }
+    } finally {
+      zeroize(seed);
+    }
+    return sent;
+  }
+
+  /**
+   * Linked device: once ACTIVE and without the current USK (none yet, or ours was replaced by a
+   * recovery-code removal), ask every other active own device.
    * Returns how many devices were asked (0 = nothing to do yet).
    */
   async requestUskIfMissing(): Promise<number> {
     const own = await this.d.ownIdentityStore.get();
-    if (!own || own.uskPrivateWrapped.length > 0) return 0;
+    if (!own) return 0;
     const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now }, { requireActive: false });
+    if (holdsCurrentUsk(own, state.list)) return 0;
     if (!state.active.some((x) => x.deviceId === own.deviceId)) return 0;
     let asked = 0;
     for (const dev of state.active) {

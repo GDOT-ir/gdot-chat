@@ -37,6 +37,7 @@ export const TRANSITION_ERROR_CODES = [
   "INSTANT_ADD_NEEDS_MIK_OR_TWO_DEVICES",
   "BAD_PENDING_WINDOW",
   "BAD_CERT",
+  "USK_ROTATION_NAMES_NOT_RESEALED",
 ] as const;
 export type TransitionErrorCode = (typeof TRANSITION_ERROR_CODES)[number];
 
@@ -97,6 +98,17 @@ export function validateTransition(prev: SignedDeviceList | null, next: SignedDe
 
   if (!bytesEqual(n.uskPublic, p.uskPublic) || !bytesEqual(n.uskCertSig, p.uskCertSig)) {
     if (!byMik) return fail("USK_CHANGE_NEEDS_MIK", "only the MIK may rotate the USK");
+  }
+  // Phase 2 round 8: a new USK must come with every carried-over device name re-sealed under the
+  // new seed (or cleared), so a removed device that kept the old seed cannot read them. The
+  // validator cannot decrypt names; it refuses names copied byte-for-byte from the old version.
+  if (!bytesEqual(n.uskPublic, p.uskPublic)) {
+    for (const d of n.devices) {
+      const old = prevById.get(d.deviceId);
+      if (old && old.encName.length > 0 && d.encName.length > 0 && bytesEqual(d.encName, old.encName)) {
+        return fail("USK_ROTATION_NAMES_NOT_RESEALED", `device ${d.deviceId} name is still sealed under the old USK`);
+      }
+    }
   }
 
   const nextIds = new Set(n.devices.map((d) => d.deviceId));

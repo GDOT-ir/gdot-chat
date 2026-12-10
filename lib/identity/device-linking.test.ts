@@ -317,7 +317,7 @@ describe("veto and removal", () => {
     const server = new FakeIdentityServer();
     const a = await registered(server);
     const a2 = await secondActive(server, a);
-    const d = { ...a.approver, submit: server.accountsApi };
+    const d = { ...a.approver, submit: server.accountsApi, ownIdentityStore: a.stores.ownIdentityStore };
     await expect(revokeDeviceWithMik(d, a.id.own.deviceId, { entropy: a.id.recoveryEntropy })).rejects.toMatchObject({ code: "NOT_IN_LIST" });
     await expect(revokeDeviceWithMik(d, a2.id.own.deviceId, { entropy: rnd(32) })).rejects.toThrow();
     await revokeDeviceWithMik(d, a2.id.own.deviceId, { entropy: a.id.recoveryEntropy });

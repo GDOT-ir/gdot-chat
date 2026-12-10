@@ -92,6 +92,28 @@
   re-encoded. It must be checked on real phones (Android and iPhone recordings inspected with
   exiftool/ffprobe after receiving). ICC profiles are dropped entirely (shown as sRGB).
 
+## USK replaced on removal (Phase 2 round 8)
+
+- **What it protects against:** a removed (lost, stolen, sold) device keeping the account's user
+  signing key (USK). With the old USK it could read the sealed device names in every later list
+  and sign "verified contact" cross-signatures our other devices would trust.
+- **How:** removing a device with the recovery code (Devices → Remove) publishes, in the same
+  MIK-signed list, a new USK certified by the MIK, with every remaining device name re-sealed
+  under it. The server's and the client's list validator (shared test vectors) refuse a USK
+  change that is not MIK-signed, whose certificate is not by the account's MIK, or that keeps a
+  name sealed under the old USK. The removing phone stores the new USK, re-signs its contact
+  cross-signatures and sends the new USK end-to-end encrypted to the remaining active devices.
+- **Offline devices (D12):** the removal never waits. A device that was away sees that its USK
+  no longer matches the verified list, shows names as "hidden until synced", and asks its other
+  devices; it accepts a seed only if it matches the MIK-certified key in the verified list and
+  comes from an active own device of the account. It never hands out or seals names with its old
+  USK. Once it has the new key it re-signs its own cross-signatures and asks for any it missed.
+- **What stays the same:** messages (Signal sessions and group sender keys are not tied to the
+  USK; group sender keys already rotate on every removal); safety numbers (based on the MIK).
+- **Limits:** see the round-8 entry in the TODO list (removal from a device that is itself stale
+  clears names; a crash between submit and the local save leaves this phone stale until another
+  device shares the key; a removed device keeps the names it already knew).
+
 ## Out of scope (MVP)
 
 - Live calls, sealed sender
@@ -134,8 +156,7 @@ The server is an **honest relay**:
 - **Software-key fallback** (secure hardware present but keys ended up in software) blocks sending
   until the phone is set up again.
 - **Old clients** (no `X-Gdot-Client` or below `Client:MinVersion`) are refused with 426.
-- **Phase 2:** removing a device does not yet rotate the USK (the removed device could still open
-  device *names*, which are low-value metadata); multi-party approval policies.
+- **Phase 2:** multi-party approval policies.
 
 ## Known limitations
 

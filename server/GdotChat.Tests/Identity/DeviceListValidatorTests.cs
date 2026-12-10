@@ -37,7 +37,7 @@ public class DeviceListValidatorTests
         Assert.Equal(DeviceListValidator.PendingWindowMs, root.GetProperty("pendingWindowMs").GetInt64());
         var seen = root.GetProperty("cases").EnumerateArray().Select(c => c.GetProperty("expect").GetString()).ToHashSet();
         var codes = typeof(TransitionErrorCodes).GetFields().Select(f => (string)f.GetValue(null)!).ToList();
-        Assert.Equal(21, codes.Count);
+        Assert.Equal(22, codes.Count);
         foreach (var code in codes) Assert.Contains(code, seen);
     }
 }

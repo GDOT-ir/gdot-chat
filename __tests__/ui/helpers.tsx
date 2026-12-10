@@ -20,6 +20,7 @@ export const EMPTY_DEVICE_LINK_STATE: DeviceLinkState = {
   pendingOthers: [],
   cosignRequests: [],
   hasUsk: true,
+    uskStale: false,
   error: null,
 };
 

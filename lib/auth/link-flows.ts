@@ -8,6 +8,7 @@ import {
   DeviceLinkError,
   completeLink,
   pollLink,
+  revokeDeviceWithMik,
   startLink,
   type ApproverDeps,
   type ContactTrustEntry,
@@ -15,6 +16,7 @@ import {
   type StartedLink,
 } from "@/lib/identity/device-linking";
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
+import { afterLocalUskRotation } from "@/lib/identity/usk-rotation";
 import type { AppServices } from "@/lib/services/app-services";
 
 /** Step 8 (new phone): app lock + DB, then fresh keys and a link session (QR). */
@@ -85,4 +87,26 @@ export async function approverDepsFromServices(services: AppServices): Promise<A
     deviceListStore: services.deviceListStore,
     contacts,
   };
+}
+
+/**
+ * Remove another own device with the recovery code (Phase 2 round 8: also replaces the USK,
+ * re-signs our contact cross-signatures and pushes the new USK to our other devices).
+ */
+export async function revokeDeviceFromServices(services: AppServices, deviceId: string, recovery: { entropy: Uint8Array; passphrase?: string }) {
+  const deps = await approverDepsFromServices(services);
+  return revokeDeviceWithMik(
+    {
+      ...deps,
+      submit: services.accountsApi,
+      ownIdentityStore: services.ownIdentityStore,
+      onUskRotated: afterLocalUskRotation({
+        contactTrust: services.contactTrust,
+        ownDeviceControl: services.ownDeviceControl,
+        refresh: () => services.deviceLinkService.refresh(),
+      }),
+    },
+    deviceId,
+    recovery,
+  );
 }

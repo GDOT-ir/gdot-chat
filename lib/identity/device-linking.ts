@@ -53,7 +53,8 @@ import { listHash, listSigMessage } from "./hash";
 import { withMik } from "./mik";
 import type { IOwnIdentityStore, OwnIdentity } from "./own-identity-store";
 import { ed25519PublicFromSeed, verifyP256 } from "./signatures";
-import { HW_LEVEL_CODES, type DeviceEntry, type HwLevel, type SignedDeviceList } from "./types";
+import { HW_LEVEL_CODES, type DeviceEntry, type DeviceList, type HwLevel, type SignedDeviceList } from "./types";
+import { generateUsk, holdsCurrentUsk } from "./usk";
 import type { ContactTrustEntry } from "./device-linking-types";
 
 export const LINK_QR_PREFIX = "gdot-link:v1:";
@@ -444,9 +445,10 @@ export async function verifiedOwnChain(
   return { chain, state };
 }
 
-async function payloadFor(d: ApproverDeps, mode: ApprovalPayload["mode"]): Promise<ApprovalPayload> {
+async function payloadFor(d: ApproverDeps, mode: ApprovalPayload["mode"], list: DeviceList): Promise<ApprovalPayload> {
   let uskSeedBase64: string | null = null;
-  if (mode === "instant" && d.own.uskPrivateWrapped.length > 0) {
+  // Round 8: never hand out a replaced (stale) USK — the new device asks for the current one.
+  if (mode === "instant" && holdsCurrentUsk(d.own, list)) {
     const seed = await revealUskSeed(d.hardwareKeys, d.own);
     uskSeedBase64 = bytesToBase64(seed);
     zeroize(seed);
@@ -463,8 +465,8 @@ async function payloadFor(d: ApproverDeps, mode: ApprovalPayload["mode"]): Promi
   };
 }
 
-async function sealedName(d: ApproverDeps, deviceId: string, name: string): Promise<Uint8Array> {
-  if (d.own.uskPrivateWrapped.length === 0) return new Uint8Array(0);
+async function sealedName(d: ApproverDeps, list: DeviceList, deviceId: string, name: string): Promise<Uint8Array> {
+  if (!holdsCurrentUsk(d.own, list)) return new Uint8Array(0);
   const seed = await revealUskSeed(d.hardwareKeys, d.own);
   try {
     return sealDeviceName(seed, deviceId, name);
@@ -490,7 +492,7 @@ export async function approveLinkPending(d: ApproverDeps, scanned: ScannedLink, 
     device: scanned.keys,
     addedInVersion: prev.list.version + 1,
     issuedAt,
-    encName: await sealedName(d, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME),
+    encName: await sealedName(d, prev.list, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME),
   });
   const next = await signListWithDsk(
     d.hardwareKeys,
@@ -498,7 +500,7 @@ export async function approveLinkPending(d: ApproverDeps, scanned: ScannedLink, 
     buildDeviceList({ prev, account: accountKeysOf(prev.list), devices: [...prev.list.devices, entry], issuedAt }),
     d.own.dskAlias,
   );
-  const sealed = sealApproval(scanned.qr, await payloadFor(d, "pending"));
+  const sealed = sealApproval(scanned.qr, await payloadFor(d, "pending", prev.list));
   const res = await d.linkApi.approve(scanned.qr.linkId, {
     secretBase64: bytesToBase64(scanned.qr.secret),
     signedDeviceListBase64: bytesToBase64(next.wire),
@@ -517,11 +519,11 @@ export async function approveLinkWithMik(
 ) {
   const { chain } = await verifiedOwnChain(d);
   const prev = chain[chain.length - 1]!;
-  const encName = await sealedName(d, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME);
+  const encName = await sealedName(d, prev.list, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME);
   const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) =>
     mikAddDevice({ mik, prev, device: scanned.keys, encName, issuedAt: (d.now ?? Date.now)() }),
   );
-  const sealed = sealApproval(scanned.qr, await payloadFor(d, "instant"));
+  const sealed = sealApproval(scanned.qr, await payloadFor(d, "instant", prev.list));
   const res = await d.linkApi.approve(scanned.qr.linkId, {
     secretBase64: bytesToBase64(scanned.qr.secret),
     signedDeviceListBase64: bytesToBase64(next.wire),
@@ -546,12 +548,12 @@ export async function startCosign(d: ApproverDeps, scanned: ScannedLink, name?: 
     device: scanned.keys,
     addedInVersion: prev.list.version + 1,
     issuedAt,
-    encName: await sealedName(d, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME),
+    encName: await sealedName(d, prev.list, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME),
   });
   const entry: DeviceEntry = { ...pendingShape, state: "ACTIVE", activatesAt: null };
   const draft = buildDeviceList({ prev, account: accountKeysOf(prev.list), devices: [...prev.list.devices, entry], issuedAt });
   const sig = await d.hardwareKeys.sign(d.own.dskAlias, listSigMessage(draft.body));
-  const sealed = sealApproval(scanned.qr, await payloadFor(d, "instant"));
+  const sealed = sealApproval(scanned.qr, await payloadFor(d, "instant", prev.list));
   await d.linkApi.cosignDraft(scanned.qr.linkId, {
     secretBase64: bytesToBase64(scanned.qr.secret),
     draftBodyBase64: bytesToBase64(draft.body),
@@ -647,22 +649,55 @@ export async function vetoDevice(d: Pick<ApproverDeps, "accountsApi" | "own" | "
   return res;
 }
 
-/** Remove any other own device (ACTIVE or PENDING) with the 24-word recovery code (MIK). */
+export type UskRotatedEvent = { oldUskPublic: Uint8Array | null; newUskPublic: Uint8Array; listVersion: number };
+
+/**
+ * Remove any other own device (ACTIVE or PENDING) with the 24-word recovery code (MIK).
+ *
+ * Phase 2 round 8: the removal also replaces the USK in the same list version — a new key pair,
+ * certified by the MIK, with every remaining device name re-sealed under it — so the removed
+ * device's copy of the USK no longer signs anything we trust and cannot read the new names.
+ * Order: wrap the new seed first (a failure there changes nothing), submit, then store it locally.
+ * `onUskRotated` then re-signs contact cross-signatures and pushes the new USK to our other
+ * devices; it never blocks or undoes the removal (offline devices catch up when they come online).
+ */
 export async function revokeDeviceWithMik(
-  d: Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now"> & { submit: Pick<AccountsApi, "submitDeviceList"> },
+  d: Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now" | "hardwareKeys"> & {
+    submit: Pick<AccountsApi, "submitDeviceList">;
+    ownIdentityStore: IOwnIdentityStore;
+    onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>;
+  },
   deviceId: string,
   recovery: { entropy: Uint8Array; passphrase?: string },
 ) {
-  const { chain, state } = await verifiedOwnChain(d, { requireActive: false });
+  const own = (await d.ownIdentityStore.get()) ?? d.own;
+  const { chain, state } = await verifiedOwnChain({ ...d, own }, { requireActive: false });
   const id = deviceId.toLowerCase();
-  if (id === d.own.deviceId) throw new DeviceLinkError("NOT_IN_LIST", "Use Log out to remove this phone.");
+  if (id === own.deviceId) throw new DeviceLinkError("NOT_IN_LIST", "Use Log out to remove this phone.");
   if (!state.devices.some((x) => x.deviceId === id)) throw new DeviceLinkError("NOT_IN_LIST", "That device is not in your list.");
   const prev = chain[chain.length - 1]!;
   const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
-  const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) => mikRevokeDevice({ mik, prev, deviceId: id, issuedAt }));
-  const res = await d.submit.submitDeviceList(d.own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
-  await d.deviceListStore?.save(d.own.userId, next.signed, (d.now ?? Date.now)());
-  return res;
+  const hadCurrent = holdsCurrentUsk(own, prev.list);
+  const oldSeed = hadCurrent ? await revealUskSeed(d.hardwareKeys, own) : null;
+  const newUsk = generateUsk();
+  try {
+    const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) =>
+      mikRevokeDevice({ mik, prev, deviceId: id, issuedAt, rotateUsk: { newUsk, oldSeed } }),
+    );
+    const wrapped = await d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, newUsk.seed, USK_PRIVATE_AAD);
+    const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
+    await d.ownIdentityStore.save({ ...own, uskPublic: newUsk.publicKey, uskPrivateWrapped: wrapped });
+    await d.deviceListStore?.save(own.userId, next.signed, (d.now ?? Date.now)());
+    try {
+      await d.onUskRotated?.({ oldUskPublic: hadCurrent ? own.uskPublic : null, newUskPublic: newUsk.publicKey, listVersion: next.signed.list.version });
+    } catch {
+      // best effort: other devices also ask for the new USK themselves
+    }
+    return res;
+  } finally {
+    if (oldSeed) zeroize(oldSeed);
+    zeroize(newUsk.seed);
+  }
 }
 
 export type { DeviceBundlePayload };

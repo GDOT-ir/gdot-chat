@@ -15,11 +15,12 @@ import type { IdentityEvent } from "@/lib/api/signalr-client";
 import { openDeviceName } from "./device-list";
 import type { IDeviceListStore } from "./device-list-store";
 import { revealUskSeed } from "./account-setup";
-import { zeroize } from "./bytes";
+import { bytesEqual, zeroize } from "./bytes";
 import { verifiedOwnChain } from "./device-linking";
 import type { HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
 import type { HwLevel } from "./types";
+import { holdsCurrentUsk } from "./usk";
 
 export type OwnDeviceView = {
   deviceId: string;
@@ -37,8 +38,13 @@ export type DeviceLinkState = {
   /** Other own devices still pending (the veto banner). */
   pendingOthers: OwnDeviceView[];
   cosignRequests: CosignRequestDto[];
-  /** True when this device holds the account's USK (device names readable). */
+  /** True when this device holds the account's CURRENT USK (device names readable). */
   hasUsk: boolean;
+  /**
+   * Phase 2 round 8: this device holds a USK that was replaced (a device was removed with the
+   * recovery code while it was away). Names stay hidden until it gets the new one.
+   */
+  uskStale: boolean;
   error: string | null;
 };
 
@@ -49,6 +55,7 @@ const INITIAL: DeviceLinkState = {
   pendingOthers: [],
   cosignRequests: [],
   hasUsk: false,
+  uskStale: false,
   error: null,
 };
 
@@ -85,6 +92,8 @@ export class DeviceLinkService {
   private wasPending = false;
   private refreshing: Promise<void> | null = null;
   private lastUskRequestAt = -Infinity;
+  /** USK public key of the list we last asked for (a newly replaced USK is asked for at once). */
+  private lastUskRequestFor: Uint8Array | null = null;
   private readonly caughtUpMemory = new Set<string>();
 
   constructor(private readonly d: DeviceLinkServiceDeps) {}
@@ -107,6 +116,7 @@ export class DeviceLinkService {
     this.cancelTimer();
     this.wasPending = false;
     this.lastUskRequestAt = -Infinity;
+    this.lastUskRequestFor = null;
     this.store.setState(INITIAL, true);
   }
 
@@ -152,8 +162,10 @@ export class DeviceLinkService {
     for (const s of chain) {
       if (!latest || s.list.version > latest.signed.list.version) await this.d.deviceListStore.save(own.userId, s, this.now());
     }
+    const current = holdsCurrentUsk(own, state.list);
     let seed: Uint8Array | null = null;
-    if (own.uskPrivateWrapped.length > 0) {
+    // A replaced (stale) USK cannot open the re-sealed names — don't try.
+    if (current) {
       try {
         seed = await revealUskSeed(this.d.hardwareKeys, own);
       } catch {
@@ -180,7 +192,8 @@ export class DeviceLinkService {
       devices,
       pendingOthers: devices.filter((x) => !x.isThisDevice && x.state === "PENDING"),
       cosignRequests,
-      hasUsk: own.uskPrivateWrapped.length > 0,
+      hasUsk: current,
+      uskStale: !current && own.uskPrivateWrapped.length > 0,
       error: null,
     });
 
@@ -205,8 +218,10 @@ export class DeviceLinkService {
           // Retried on the next refresh.
         }
       }
-      if (own.uskPrivateWrapped.length === 0 && this.now() - this.lastUskRequestAt >= USK_REQUEST_INTERVAL_MS) {
+      const newKey = !this.lastUskRequestFor || !bytesEqual(this.lastUskRequestFor, state.list.uskPublic);
+      if (!current && (newKey || this.now() - this.lastUskRequestAt >= USK_REQUEST_INTERVAL_MS)) {
         this.lastUskRequestAt = this.now();
+        this.lastUskRequestFor = state.list.uskPublic;
         await this.d.requestUsk().catch(() => 0);
       }
     }

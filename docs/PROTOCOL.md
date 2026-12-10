@@ -60,7 +60,16 @@ server `UsernameRules.cs`).
   that removes every old device and adds this phone (USK rotated). Old phones get 401 and wipe
   themselves once they see a verified list without them.
 - **Remove a device with the recovery code:** PENDING → veto, ACTIVE → revoke; devices it endorsed
-  are re-certified in the same list. The USK is not replaced (Phase 2).
+  are re-certified in the same list. Since Phase 2 round 8 the same list also replaces the USK:
+  a new key pair certified by the MIK, with every remaining device name re-sealed under it (names
+  the removing device cannot read are cleared). Servers and clients refuse a USK change that
+  keeps a name ciphertext from the old list (`USK_ROTATION_NAMES_NOT_RESEALED`). The removing
+  device sends the new seed to every remaining active own device over Signal
+  (`gdot.own.usk_update.v1`); a device that missed it sees its USK no longer matches the verified
+  list ("stale") and asks again (`gdot.own.usk_request.v1`). A seed is adopted only when its
+  public key equals the MIK-certified `uskPublic` of the freshly fetched verified list and the
+  sender is an active own device; only devices holding the current USK answer requests. Contact
+  cross-signatures made with the old USK are re-signed with the new one (same time).
 - **Logout** signs the device's own removal (DSK) when it is not the only device; the only device
   does a server-only logout.
 - **Contacts** see `contact_device_removed`; their own group sender keys rotate for every group

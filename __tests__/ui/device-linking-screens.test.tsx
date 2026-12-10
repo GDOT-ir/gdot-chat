@@ -26,12 +26,14 @@ const mockFlows = {
   pollLinkWithServices: jest.fn(),
   completeLinkWithServices: jest.fn(),
   approverDepsFromServices: jest.fn(async (..._a: unknown[]) => ({ deps: "approver" })),
+  revokeDeviceFromServices: jest.fn(async (..._a: unknown[]) => ({})),
 };
 jest.mock("@/lib/auth/link-flows", () => ({
   startLinkWithServices: (...a: unknown[]) => mockFlows.startLinkWithServices(...a),
   pollLinkWithServices: (...a: unknown[]) => mockFlows.pollLinkWithServices(...a),
   completeLinkWithServices: (...a: unknown[]) => mockFlows.completeLinkWithServices(...a),
   approverDepsFromServices: (...a: unknown[]) => mockFlows.approverDepsFromServices(...a),
+  revokeDeviceFromServices: (...a: unknown[]) => mockFlows.revokeDeviceFromServices(...a),
 }));
 
 const mockLinking = {
@@ -278,24 +280,52 @@ describe("Your devices", () => {
     const me = dev({ isThisDevice: true });
     const other = dev({ name: "Old phone" });
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
-    mockLinking.revokeDeviceWithMik.mockResolvedValue({});
+    mockFlows.revokeDeviceFromServices.mockClear();
     const user = userEvent.setup();
     renderWithServices(<DevicesScreen />, services);
     expect(screen.queryByTestId(`remove-${me.deviceId}`)).toBeNull();
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    // Round 8: the dialog says the account's signing key is replaced too.
+    expect(screen.getByText(/signing key is replaced/)).toBeTruthy();
     await user.type(screen.getByTestId("remove-recovery-words"), "wrong words");
     await user.press(screen.getByTestId("remove-confirm"));
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
     const words = entropyToWords(generateRecoveryEntropy()).join(" ");
     fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
     await user.press(screen.getByTestId("remove-confirm"));
+    // The app flow (link-flows revokeDeviceFromServices) rotates the USK and pushes it to our devices.
     await waitFor(() =>
-      expect(mockLinking.revokeDeviceWithMik).toHaveBeenCalledWith(
-        { deps: "approver", submit: services.accountsApi },
-        other.deviceId,
-        expect.objectContaining({ passphrase: "" }),
-      ),
+      expect(mockFlows.revokeDeviceFromServices).toHaveBeenCalledWith(services, other.deviceId, expect.objectContaining({ passphrase: "" })),
     );
+    expect(mockLinking.revokeDeviceWithMik).not.toHaveBeenCalled();
+  });
+
+  it("a failed recovery-code removal shows the reason and keeps the dialog open", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Old laptop" });
+    const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
+    mockFlows.revokeDeviceFromServices.mockRejectedValueOnce(new Error("Network down"));
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await user.press(screen.getByTestId("remove-confirm"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not remove", expect.stringMatching(/Network down/)));
+    expect(screen.getByTestId("remove-confirm")).toBeTruthy();
+  });
+
+  it("USK replaced while this phone was away: names hidden until synced, shown once it has the new key", async () => {
+    const me = dev({ isThisDevice: true, name: null });
+    const other = dev({ name: null });
+    const { services, deviceLinkService } = servicesWith({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true });
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.getAllByText(/Device \(name hidden until synced\)/)).toHaveLength(2);
+    expect(screen.queryByText(/hidden until active/)).toBeNull();
+    const named = [{ ...me, name: "My phone" }, { ...other, name: "Laptop" }];
+    act(() => deviceLinkService.store.setState({ devices: named, thisDevice: named[0]!, hasUsk: true, uskStale: false }));
+    expect(screen.getByText("My phone · this phone")).toBeTruthy();
+    expect(screen.getByText("Laptop")).toBeTruthy();
+    expect(screen.queryByText(/hidden until synced/)).toBeNull();
   });
 
   it("rotating this phone's key needs the recovery code and tells the user what contacts see", async () => {

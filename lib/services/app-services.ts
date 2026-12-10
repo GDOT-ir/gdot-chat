@@ -16,6 +16,7 @@ import { AuthApi } from "@/lib/api/auth-api";
 import { AccountsApi } from "@/lib/api/accounts-api";
 import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
+import { afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
 import { createChallengeReauthenticator } from "@/lib/auth/registration";
 import { DeviceListStore } from "@/lib/identity/device-list-store";
@@ -266,6 +267,9 @@ const ownDeviceControl = new OwnDeviceControl({
   accountsApi,
   distribute: sendSignal,
   onUskShared: (deviceId) => contactTrust.shareAllWith(deviceId),
+  // Round 8: adopted a replaced USK → re-sign cross-signatures, refresh device names.
+  onUskAdopted: afterUskAdopted(contactTrust),
+  onUskReceived: () => void deviceLinkService.refresh(),
 });
 const groupSyncService = new GroupSyncService({
   groupsApi,

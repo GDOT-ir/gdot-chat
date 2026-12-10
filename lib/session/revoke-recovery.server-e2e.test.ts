@@ -9,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import type { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
 import { composerBlock } from "@/lib/identity/composer-block";
-import { revokeDeviceWithMik } from "@/lib/identity/device-linking";
 import { UNDISPLAYABLE_MESSAGE_PLACEHOLDER } from "@/lib/session/inbound/constants";
 import { rotateIdentityKeyWithServices, type RotationServices } from "@/lib/identity/identity-rotation-flow";
 import { memoryRecordRepo } from "@/lib/identity/record-protection";
@@ -87,11 +86,7 @@ describe("revoked device reads nothing new (server E2E)", () => {
       const aliceKey1 = await ownKeyId(alice, groupId);
 
       // Alice removes the tablet with her recovery code.
-      await revokeDeviceWithMik(
-        { accountsApi: alice.accountsApi, own: alice.identity!.own, deviceListStore: alice.stores.deviceListStore, submit: alice.accountsApi },
-        tablet.deviceId,
-        { entropy: alice.identity!.recoveryEntropy.slice() },
-      );
+      await alice.removeOwnDeviceWithRecovery(tablet.deviceId);
       expect(await alice.verifiedDeviceIds(alice.userId)).toEqual([alice.deviceId]);
 
       const after1 = `after-1to1-${crypto.randomUUID()}`;

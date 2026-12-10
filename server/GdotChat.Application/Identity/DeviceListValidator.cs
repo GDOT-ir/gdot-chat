@@ -24,6 +24,7 @@ public static class TransitionErrorCodes
     public const string InstantAddNeedsMikOrTwoDevices = "INSTANT_ADD_NEEDS_MIK_OR_TWO_DEVICES";
     public const string BadPendingWindow = "BAD_PENDING_WINDOW";
     public const string BadCert = "BAD_CERT";
+    public const string UskRotationNamesNotResealed = "USK_ROTATION_NAMES_NOT_RESEALED";
 }
 
 public sealed record TransitionResult(bool Ok, string? Code, string? Detail)
@@ -101,6 +102,17 @@ public static class DeviceListValidator
 
         if ((!Eq(n.UskPublic, p.UskPublic) || !Eq(n.UskCertSig, p.UskCertSig)) && !byMik)
             return TransitionResult.Fail(TransitionErrorCodes.UskChangeNeedsMik, "only the MIK may rotate the USK");
+
+        // Phase 2 round 8: a new USK must come with every carried-over device name re-sealed
+        // under the new seed (or cleared); names copied byte-for-byte from the old version are refused.
+        if (!Eq(n.UskPublic, p.UskPublic))
+        {
+            foreach (var d in n.Devices)
+            {
+                if (prevById.TryGetValue(d.DeviceId, out var old) && old.EncName.Length > 0 && d.EncName.Length > 0 && Eq(d.EncName, old.EncName))
+                    return TransitionResult.Fail(TransitionErrorCodes.UskRotationNamesNotResealed, $"device {d.DeviceId} name is still sealed under the old USK");
+            }
+        }
 
         var nextIds = n.Devices.Select(d => d.DeviceId).ToHashSet();
         var vanished = p.Devices.Where(d => !nextIds.Contains(d.DeviceId)).Select(d => d.DeviceId).ToList();

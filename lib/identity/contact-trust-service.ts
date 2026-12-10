@@ -199,6 +199,33 @@ export class ContactTrustService {
     return n;
   }
 
+  /**
+   * Phase 2 round 8: our USK was replaced (a device was removed with the recovery code). Every
+   * cross-signature we hold that checks under the OLD key is re-signed with the new one, keeping
+   * its time, so verified contacts stay verified; anything still signed with the old key (e.g.
+   * sent later by the removed device) no longer checks. Returns how many were re-signed.
+   */
+  async resignAfterUskRotation(oldUskPublic: Uint8Array | null): Promise<number> {
+    const own = await this.d.ownIdentityStore.get();
+    if (!own || !oldUskPublic || own.uskPrivateWrapped.length === 0 || bytesEqual(oldUskPublic, own.uskPublic)) return 0;
+    const seed = await revealUskSeed(this.d.hardwareKeys, own);
+    let n = 0;
+    try {
+      for (const t of await this.d.trustStore.list()) {
+        if (!t.crossSig || t.crossSignedAt === null) continue;
+        if (!checkContactSig(oldUskPublic, own.userId, t.userId, t.mikPublic, t.crossSignedAt, t.crossSig)) continue;
+        const sig = signContact(seed, own.userId, t.userId, t.mikPublic, t.crossSignedAt);
+        // Read-modify-write: keep anything else that changed meanwhile.
+        const cur = (await this.d.trustStore.get(t.userId)) ?? t;
+        await this.d.trustStore.save({ ...cur, crossSig: sig, crossSignedAt: t.crossSignedAt });
+        n++;
+      }
+    } finally {
+      zeroize(seed);
+    }
+    return n;
+  }
+
   /** Own-device control: a cross-signature (or its removal) from another of our devices. */
   async handleControl(plaintext: string, ctx: ControlPlaintextContext): Promise<boolean> {
     const msg = parse(plaintext);

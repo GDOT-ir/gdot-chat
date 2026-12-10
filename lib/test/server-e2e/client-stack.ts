@@ -61,6 +61,7 @@ import {
   cosignLink,
   inspectLink,
   pollLink,
+  revokeDeviceWithMik,
   startCosign,
   startLink,
   type ApproverDeps,
@@ -68,6 +69,7 @@ import {
 } from "@/lib/identity/device-linking";
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { PeerDirectory } from "@/lib/identity/peer-directory";
@@ -392,6 +394,9 @@ export async function createClientStack(
     accountsApi,
     distribute: sendSignal,
     onUskShared: (deviceId) => contactTrust.shareAllWith(deviceId),
+    // Round 8: same wiring as the app (lib/services/app-services.ts).
+    onUskAdopted: afterUskAdopted(contactTrust),
+    onUskReceived: () => void deviceLinkService.refresh(),
     now: e2eClock.now,
   });
 
@@ -547,6 +552,29 @@ export async function createClientStack(
     identityAlerts,
     peerDirectory,
     contactTrust,
+    /**
+     * Remove another own device with the recovery code — the same flow as the app's devices
+     * screen (lib/auth/link-flows.ts revokeDeviceFromServices): also replaces the USK, re-signs
+     * cross-signatures and pushes the new USK to our other devices.
+     */
+    async removeOwnDeviceWithRecovery(deviceId: string, entropy?: Uint8Array) {
+      const own = await stores.ownIdentityStore.get();
+      if (!own || !signingKeys || !identity) throw new Error(`${label} has no own identity`);
+      return revokeDeviceWithMik(
+        {
+          accountsApi,
+          own,
+          hardwareKeys: signingKeys,
+          deviceListStore: stores.deviceListStore,
+          ownIdentityStore: stores.ownIdentityStore,
+          submit: accountsApi,
+          now: e2eClock.now,
+          onUskRotated: afterLocalUskRotation({ contactTrust, ownDeviceControl, refresh: () => deviceLinkService.refresh() }),
+        },
+        deviceId,
+        { entropy: (entropy ?? identity.recoveryEntropy).slice() },
+      );
+    },
     /** Device ids of `userId` in its verified device list that may receive messages now. */
     async verifiedDeviceIds(userId: string): Promise<string[]> {
       return (await peerDirectory.verifiedDevices(userId, { force: true })).devices.map((d) => d.deviceId).sort();

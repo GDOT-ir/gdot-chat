@@ -241,7 +241,7 @@ describe("logout signs the device's own removal (server E2E)", () => {
 
       const { revokeDeviceWithMik } = await import("@/lib/identity/device-linking");
       await revokeDeviceWithMik(
-        { accountsApi: other.deps.accountsApi, own: linked.own, deviceListStore: other.deps.deviceListStore, submit: other.deps.accountsApi },
+        { accountsApi: other.deps.accountsApi, own: linked.own, hardwareKeys: other.deps.hardwareKeys, ownIdentityStore: other.deps.ownIdentityStore, deviceListStore: other.deps.deviceListStore, submit: other.deps.accountsApi },
         reg.auth.deviceId,
         { entropy: reg.recoveryEntropy.slice() },
       );

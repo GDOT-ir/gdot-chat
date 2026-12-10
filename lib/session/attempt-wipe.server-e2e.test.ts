@@ -225,7 +225,7 @@ describe("wipe after too many wrong PINs (server E2E)", () => {
       expect(await status(ghost.getDeviceLists(s.auth.userId, 1))).toBe(200);
       const { revokeDeviceWithMik } = await import("@/lib/identity/device-linking");
       await revokeDeviceWithMik(
-        { accountsApi: s.home.deps.accountsApi, own: s.homeOwn, deviceListStore: s.home.deps.deviceListStore, submit: s.home.deps.accountsApi },
+        { accountsApi: s.home.deps.accountsApi, own: s.homeOwn, hardwareKeys: s.home.deps.hardwareKeys, ownIdentityStore: s.home.deps.ownIdentityStore, deviceListStore: s.home.deps.deviceListStore, submit: s.home.deps.accountsApi },
         s.linked.own.deviceId,
         { entropy: s.recoveryEntropy.slice() },
       );

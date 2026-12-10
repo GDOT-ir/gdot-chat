@@ -14,8 +14,8 @@ import { useStore } from "zustand";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { approverDepsFromServices } from "@/lib/auth/link-flows";
-import { checkCosignRequest, cosignLink, revokeDeviceWithMik, vetoDevice } from "@/lib/identity/device-linking";
+import { approverDepsFromServices, revokeDeviceFromServices } from "@/lib/auth/link-flows";
+import { checkCosignRequest, cosignLink, vetoDevice } from "@/lib/identity/device-linking";
 import type { OwnDeviceView } from "@/lib/identity/device-link-service";
 import { rotateIdentityKeyWithServices } from "@/lib/identity/identity-rotation-flow";
 import { formatActivation, formatCountdown } from "@/lib/identity/device-name";
@@ -106,8 +106,7 @@ export default function DevicesScreen() {
     }
     const ok = await run(async () => {
       try {
-        const deps = await approverDepsFromServices(services);
-        await revokeDeviceWithMik({ ...deps, submit: services.accountsApi }, removeTarget.deviceId, { entropy, passphrase });
+        await revokeDeviceFromServices(services, removeTarget.deviceId, { entropy, passphrase });
       } finally {
         entropy.fill(0);
       }
@@ -174,7 +173,7 @@ export default function DevicesScreen() {
       {state.devices.map((d) => (
         <View key={d.deviceId} style={styles.row} testID={`device-row-${d.deviceId}`}>
           <View style={styles.rowText}>
-            <ThemedText type="defaultSemiBold">{`${d.name ?? (state.hasUsk ? "Unnamed device" : "Device (name hidden until active)")}${d.isThisDevice ? " · this phone" : ""}`}</ThemedText>
+            <ThemedText type="defaultSemiBold">{`${d.name ?? (state.hasUsk ? "Unnamed device" : state.uskStale ? "Device (name hidden until synced)" : "Device (name hidden until active)")}${d.isThisDevice ? " · this phone" : ""}`}</ThemedText>
             <ThemedText style={styles.sub}>
               {d.state === "PENDING" && d.activatesAt ? `Pending · active in ${formatCountdown(d.activatesAt, now)}` : "Active"}
             </ThemedText>
@@ -211,7 +210,7 @@ export default function DevicesScreen() {
             <ThemedText style={styles.sub}>
               {rotating
                 ? "Enter your 24 recovery words. This phone gets a new identity key; contacts must accept the new safety number before messages continue."
-                : "Enter your 24 recovery words. The device stops receiving messages right away."}
+                : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
             </ThemedText>
             <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
             <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />

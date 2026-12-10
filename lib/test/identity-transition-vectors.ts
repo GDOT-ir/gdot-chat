@@ -108,7 +108,27 @@ export function generateTransitionVectors() {
   const usk2 = ed25519PublicFromSeed(K.seed("usk-2"));
   const usk2Cert = signEd25519(K.mikSeed, uskCertMessage(L1.accountId, usk2));
   add("usk-rotation-by-dsk", v1, sign(next(v1, { uskPublic: usk2, uskCertSig: usk2Cert }), { kind: "DSK", deviceId: ID.A }), "USK_CHANGE_NEEDS_MIK");
-  add("usk-rotation-by-mik", v1, sign(next(v1, { uskPublic: usk2, uskCertSig: usk2Cert }), { kind: "MIK" }), "OK");
+  // Phase 2 round 8: a USK rotation must re-seal (or clear) every carried-over device name.
+  const resealedAll = (l: DeviceList, tag: string) =>
+    l.devices.map((d) => (d.encName.length > 0 ? { ...d, encName: K.seed(`resealed-${tag}-${d.deviceId}`).slice(0, d.encName.length) } : d));
+  add("usk-rotation-by-mik", v1, sign(next(v1, { uskPublic: usk2, uskCertSig: usk2Cert, devices: resealedAll(L1, "v1") }), { kind: "MIK" }), "OK");
+  add("usk-rotation-by-mik-names-not-resealed", v1, sign(next(v1, { uskPublic: usk2, uskCertSig: usk2Cert }), { kind: "MIK" }), "USK_ROTATION_NAMES_NOT_RESEALED");
+  add(
+    "usk-rotation-by-mik-names-cleared",
+    v1,
+    sign(next(v1, { uskPublic: usk2, uskCertSig: usk2Cert, devices: L1.devices.map((d) => ({ ...d, encName: new Uint8Array(0) })) }), { kind: "MIK" }),
+    "OK",
+  );
+  const badUsk2Cert = new Uint8Array(usk2Cert);
+  badUsk2Cert[5] ^= 1;
+  add("usk-rotation-bad-cert", v1, sign(next(v1, { uskPublic: usk2, uskCertSig: badUsk2Cert, devices: resealedAll(L1, "bad") }), { kind: "MIK" }), "BAD_CERT");
+  const usk2ByAttacker = signEd25519(K.attackerMikSeed, uskCertMessage(L1.accountId, usk2));
+  add(
+    "usk-rotation-cert-by-other-mik",
+    v1,
+    sign(next(v1, { uskPublic: usk2, uskCertSig: usk2ByAttacker, devices: resealedAll(L1, "att") }), { kind: "MIK" }),
+    "BAD_CERT",
+  );
 
   // ── Removal (v3 = A, B, C all ACTIVE; C endorsed by A) ──
   const without = (l: DeviceList, ...labels: Label[]) => l.devices.filter((d) => !labels.some((x) => ID[x] === d.deviceId));
@@ -164,6 +184,42 @@ export function generateTransitionVectors() {
     v3,
     sign(next(v3, { devices: without(L3, "B"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "MIK" }),
     "OK",
+  );
+  // Phase 2 round 8: revoke with the recovery code + new USK + re-sealed names in ONE version.
+  const usk3 = ed25519PublicFromSeed(K.seed("usk-3"));
+  const usk3Cert = signEd25519(K.mikSeed, uskCertMessage(L3.accountId, usk3));
+  const keptAfterB = { ...L3, devices: without(L3, "B") };
+  add(
+    "mik-revokes-with-usk-rotation-and-resealed-names",
+    v3,
+    sign(next(v3, { uskPublic: usk3, uskCertSig: usk3Cert, devices: resealedAll(keptAfterB, "v4"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "MIK" }),
+    "OK",
+  );
+  add(
+    "mik-revokes-with-usk-rotation-keeping-old-names",
+    v3,
+    sign(next(v3, { uskPublic: usk3, uskCertSig: usk3Cert, devices: without(L3, "B"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "MIK" }),
+    "USK_ROTATION_NAMES_NOT_RESEALED",
+  );
+  add(
+    "mik-revokes-with-usk-rotation-one-name-not-resealed",
+    v3,
+    sign(
+      next(v3, {
+        uskPublic: usk3,
+        uskCertSig: usk3Cert,
+        devices: resealedAll(keptAfterB, "half").map((d) => (d.deviceId === ID.C ? dev(L3, "C") : d)),
+        removed: [{ deviceId: ID.B, reason: "REVOKE" }],
+      }),
+      { kind: "MIK" },
+    ),
+    "USK_ROTATION_NAMES_NOT_RESEALED",
+  );
+  add(
+    "dsk-revokes-with-usk-rotation",
+    v3,
+    sign(next(v3, { uskPublic: usk3, uskCertSig: usk3Cert, devices: resealedAll(keptAfterB, "dsk"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "DSK", deviceId: ID.A }),
+    "USK_CHANGE_NEEDS_MIK",
   );
   // Decision (1): revoking the endorser A requires re-certifying C with the MIK in the same version.
   add(
