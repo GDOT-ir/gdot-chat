@@ -7,7 +7,14 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { AppState, type AppStateStatus } from "react-native";
+import { AppState, type AppStateStatus, Keyboard, Platform, View } from "react-native";
+
+import { PrivacyCover } from "@/components/privacy-cover";
+import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
+import { screenCapture } from "@/lib/identity/app-hardware-keys";
+import { AutoLockController } from "@/lib/session/auto-lock";
+import { defaultLockPrefs, loadLockPrefs, saveLockPrefs, type LockPrefs } from "@/lib/session/lock-prefs";
+import { userActivity } from "@/lib/session/user-activity";
 
 import {
   AppAuthError,
@@ -19,7 +26,6 @@ import { isPublicRoute } from "@/lib/auth/public-routes";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { rememberRemovalIdentity } from "@/lib/session/attempt-wipe";
-import { shouldLockOnAppStateChange } from "@/lib/session/app-lock-store";
 import { runLockShutdown } from "@/lib/session/lock-shutdown";
 
 export type UnlockResult =
@@ -35,6 +41,9 @@ type AppLockContextValue = {
   /** Suppress immediate background lock (OS dialogs, biometric UI). */
   beginSuppressBackgroundLock: () => void;
   endSuppressBackgroundLock: () => void;
+  /** Round 5: auto-lock / privacy settings (Settings reads and changes them). */
+  lockPrefs: LockPrefs;
+  setLockPrefs: (change: Partial<LockPrefs>) => Promise<void>;
 };
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
@@ -48,6 +57,21 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const [dbReady, setDbReady] = useState(false);
   const [lockEpoch, setLockEpoch] = useState(0);
   const unlockInProgressRef = useRef(false);
+  /** Bumped by every lock: an unlock that started before it is discarded (SEC-15). */
+  const lockGenerationRef = useRef(0);
+  const [lockPrefs, setLockPrefsState] = useState<LockPrefs>(() => defaultLockPrefs(Platform.OS));
+  const lockPrefsRef = useRef(lockPrefs);
+  const [covered, setCovered] = useState(false);
+  const controllerRef = useRef<AutoLockController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new AutoLockController({
+      clock: appLockoutClock,
+      lock: () => appLockStore.lock(),
+      isUnlocked: () => appLockStore.isUnlocked,
+      isSuppressed: () => appLockStore.isSuppressingBackgroundLock(),
+    });
+  }
+  const controller = controllerRef.current;
   const pathnameRef = useRef(pathname);
   const routerRef = useRef(router);
   pathnameRef.current = pathname;
@@ -56,6 +80,47 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     void ensureSignalInitialized();
   }, []);
+
+  const applyPrefs = useCallback(
+    (p: LockPrefs) => {
+      lockPrefsRef.current = p;
+      setLockPrefsState(p);
+      controller.setPrefs({ timeoutMs: p.timeoutMs, idleMs: p.idleMs });
+      void screenCapture.set({ setting: Platform.OS === "android" && p.screenSecurity });
+    },
+    [controller],
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void loadLockPrefs(defaultLockPrefs(Platform.OS)).then((p) => {
+      if (alive) applyPrefs(p);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [applyPrefs]);
+
+  const setLockPrefs = useCallback(
+    async (change: Partial<LockPrefs>) => {
+      const next = { ...lockPrefsRef.current, ...change };
+      applyPrefs(next); // synchronously, so quick successive changes build on each other
+      await saveLockPrefs(next);
+    },
+    [applyPrefs],
+  );
+
+  // Typing on the soft keyboard is not a touch on the app: showing it, and every (throttled)
+  // text change in the app's inputs, count as activity.
+  useEffect(() => {
+    const sub = Keyboard.addListener("keyboardDidShow", () => controller.onTouch());
+    // Typing in the app's text inputs (throttled in lib/session/user-activity.ts).
+    const off = userActivity.subscribe(() => controller.onTouch());
+    return () => {
+      sub.remove();
+      off();
+    };
+  }, [controller]);
 
   const openDatabase = useCallback(
     async (pin?: string) => {
@@ -88,16 +153,31 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const unlock = useCallback(
     async (pin?: string): Promise<UnlockResult> => {
       unlockInProgressRef.current = true;
-      appLockStore.beginSuppressBackgroundLock();
+      const generation = lockGenerationRef.current;
+      // Only the fingerprint prompt (an OS sheet that may background the app) is suppressed; a
+      // PIN unlock has no sheet, so leaving the app during it is remembered and judged after.
+      const suppress = pin === undefined;
+      if (suppress) appLockStore.beginSuppressBackgroundLock();
+      else controller.beginUnlock();
       try {
         // Biometric: SecureStore requireAuthentication only (one prompt).
         // PIN mode: unwrap KEK with app PIN (no SecureStore biometric gate).
         // If DB is already open (e.g. right after login/register), skip unwrap.
         await openDatabase(pin);
+        if (generation !== lockGenerationRef.current) {
+          // Locked while this unlock was running: the result is thrown away.
+          kekManager.clearCachedPassphrase();
+          await db.close().catch(() => undefined);
+          setDbReady(false);
+          return { ok: false, code: "USER_CANCEL" };
+        }
         appLockStore.unlock();
         setIsUnlocked(true);
+        controller.onUnlocked();
+        if (!appLockStore.isUnlocked) return { ok: false, code: "USER_CANCEL" };
         return { ok: true };
       } catch (error) {
+        controller.endUnlock();
         if (isUserCancelAuth(error)) {
           return { ok: false, code: "USER_CANCEL" };
         }
@@ -108,14 +188,16 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, code: mapped.code };
       } finally {
         unlockInProgressRef.current = false;
-        appLockStore.endSuppressBackgroundLock();
+        if (suppress) appLockStore.endSuppressBackgroundLock();
       }
     },
-    [openDatabase, appLockStore],
+    [openDatabase, appLockStore, controller, kekManager, db],
   );
 
   useEffect(() => {
     return appLockStore.onLock(() => {
+      lockGenerationRef.current += 1;
+      controller.onLocked();
       // Clear cache first (sync) so /lock warm-path cannot auto-unlock
       // against the async DB close.
       kekManager.clearCachedPassphrase();
@@ -135,37 +217,32 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         closeDb: () => db.close(),
       });
     });
-  }, [appLockStore, kekManager, db, syncService, mediaVault]);
+  }, [appLockStore, kekManager, db, syncService, mediaVault, controller]);
 
   // Stable subscription — pathname/router read via refs so we never flip the listener.
   useEffect(() => {
     const onChange = (state: AppStateStatus) => {
-      const unlockInProgress = unlockInProgressRef.current;
+      const prefs = lockPrefsRef.current;
+      // Privacy cover: in-app view (iOS app switcher) and, on Android, the FLAG_SECURE hiding.
+      const away = state !== "active";
+      setCovered(prefs.hideInSwitcher && away);
+      void screenCapture.set({ switcherCover: Platform.OS === "android" && prefs.hideInSwitcher && away });
+      controller.onAppState(state);
       const suppressing = appLockStore.isSuppressingBackgroundLock();
-      const path = pathnameRef.current;
-      if (
-        shouldLockOnAppStateChange(state, {
-          unlockInProgress,
-          suppressingBackgroundLock: suppressing,
-        })
-      ) {
-        appLockStore.lock();
-        return;
-      }
       // Resume while locked: ensure /lock even if a background replace was dropped.
       if (
         state === "active" &&
-        !unlockInProgress &&
+        !unlockInProgressRef.current &&
         !suppressing &&
         !appLockStore.isUnlocked &&
-        !isPublicRoute(path)
+        !isPublicRoute(pathnameRef.current)
       ) {
         routerRef.current.replace(LOCK_ROUTE as Href);
       }
     };
     const sub = AppState.addEventListener("change", onChange);
     return () => sub.remove();
-  }, [appLockStore]);
+  }, [appLockStore, controller]);
 
   useEffect(() => {
     if (!dbReady && !isPublicRoute(pathname)) {
@@ -183,9 +260,14 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         lock,
         beginSuppressBackgroundLock,
         endSuppressBackgroundLock,
+        lockPrefs,
+        setLockPrefs,
       }}
     >
-      {children}
+      <View style={{ flex: 1 }} onStartShouldSetResponderCapture={() => (controller.onTouch(), false)}>
+        {children}
+        {covered ? <PrivacyCover /> : null}
+      </View>
     </AppLockContext.Provider>
   );
 }

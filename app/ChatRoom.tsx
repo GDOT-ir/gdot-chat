@@ -16,9 +16,10 @@ import {
   PanResponder,
   Platform,
   StyleSheet,
-  TextInput,
   View,
 } from "react-native";
+
+import { TextInput } from "@/components/ui/activity-text-input";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,

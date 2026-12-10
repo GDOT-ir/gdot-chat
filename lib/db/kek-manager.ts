@@ -31,6 +31,7 @@ import {
   SECURE_STORE_DURESS_KEY,
   SECURE_STORE_KEK_BIO_FORMAT_KEY,
   SECURE_STORE_KEK_KEY,
+  SECURE_STORE_LOCK_PREFS_KEY,
   SECURE_STORE_KEK_MODE_KEY,
   SECURE_STORE_KEK_PRESENT_KEY,
   SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY,
@@ -169,6 +170,8 @@ export class KekManager implements IKekManager {
   /** P while unlocked (lets Settings add the fingerprint shortcut without asking for the PIN). */
   private cachedPinKey: Uint8Array | null = null;
   private inflight: Promise<string> | null = null;
+  /** Bumped by every lock / cache clear: an unwrap that was started before it is discarded (SEC-15). */
+  private lockGeneration = 0;
 
   constructor(deps: KekManagerDeps = {}) {
     const c = deps.clock;
@@ -407,6 +410,7 @@ export class KekManager implements IKekManager {
   }
 
   clearCachedPassphrase(): void {
+    this.lockGeneration++;
     this.cachedPassphrase = null;
     this.cachedPinKey?.fill(0);
     this.cachedPinKey = null;
@@ -420,7 +424,15 @@ export class KekManager implements IKekManager {
     if (this.cachedPassphrase) return this.cachedPassphrase;
     if (this.inflight) return this.inflight;
 
-    const run = this.loadPassphrase(opts);
+    const generation = this.lockGeneration;
+    const run = this.loadPassphrase(opts).then((hex) => {
+      if (generation !== this.lockGeneration) {
+        // The app was locked while this unlock was running: nobody gets the key.
+        this.clearCachedPassphrase();
+        throw new AppAuthError("USER_CANCEL");
+      }
+      return hex;
+    });
     this.inflight = run.finally(() => {
       this.inflight = null;
     });
@@ -671,6 +683,7 @@ export class KekManager implements IKekManager {
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_DURESS_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_LOCK_PREFS_KEY);
     // The hardware key holding H (destructive sign-out also deletes every app key).
     await this.keys.deleteKey(LOCAL_KEY_WRAP_ALIAS).catch(() => undefined);
   }

@@ -2,11 +2,12 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   StyleSheet,
-  TextInput,
   View,
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+
+import { TextInput } from "@/components/ui/activity-text-input";
 import Animated, {
   cancelAnimation,
   interpolate,

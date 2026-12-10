@@ -3,6 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import nativeModule from "gdot-hardware-keys";
 
 import { HardwareKeys } from "./hardware-keys";
+import { ScreenCapture } from "./screen-capture";
 import { NativeKeyBackend } from "./native-key-backend";
 import { SoftwareKeyBackend, type SecretStorage } from "./software-keys";
 
@@ -23,11 +24,10 @@ export const appHardwareKeys = new HardwareKeys({
   minLevel: "SOFTWARE",
 });
 
+/** The shared FLAG_SECURE owner (recovery screens, "Block screenshots", app-switcher cover). */
+export const screenCapture = new ScreenCapture(async (blocked) => nativeModule?.setScreenCaptureBlocked(blocked));
+
 /** Android FLAG_SECURE for secret screens (recovery code). No-op on iOS / without the module. */
-export async function setScreenCaptureBlocked(blocked: boolean): Promise<void> {
-  try {
-    await nativeModule?.setScreenCaptureBlocked(blocked);
-  } catch {
-    /* best effort */
-  }
+export function setScreenCaptureBlocked(blocked: boolean): Promise<void> {
+  return screenCapture.set({ forced: blocked });
 }

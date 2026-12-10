@@ -11,13 +11,19 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { PIN_ATTEMPT_LIMITS, type PinAttemptLimit } from "@/lib/crypto/pin-lockout";
 import type { LocalKeyProtection, LockMode } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
+import {
+  idleLockLabel,
+  IDLE_LOCK_OPTIONS_MS,
+  LOCK_TIMEOUT_OPTIONS_MS,
+  lockTimeoutLabel,
+} from "@/lib/session/lock-prefs";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
 export function AppLockCard() {
   const router = useRouter();
   const { kekManager } = useAppServices();
-  const { beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
+  const { beginSuppressBackgroundLock, endSuppressBackgroundLock, lockPrefs, setLockPrefs } = useAppLock();
   const colors = useColors();
   const [mode, setMode] = useState<LockMode | null>(null);
   const [canBio, setCanBio] = useState(false);
@@ -103,6 +109,52 @@ export function AppLockCard() {
           </View>
           <ThemedText style={styles.muted} testID="app-lock-limit-note">
             {`After ${limit} wrong app PINs in a row, everything Gdot Chat stores on this phone is erased (delays start at the 5th). You can get your account back with your recovery code.`}
+          </ThemedText>
+        </View>
+      ) : null}
+      {lockPrefs ? (
+        <View style={styles.limitBlock} testID="auto-lock-settings">
+          <ThemedText style={styles.label}>Lock when I leave the app</ThemedText>
+          <View style={styles.chips}>
+            {LOCK_TIMEOUT_OPTIONS_MS.map((ms) => (
+              <ScalePressable
+                key={ms}
+                testID={`auto-lock-timeout-${ms}`}
+                accessibilityState={{ selected: lockPrefs.timeoutMs === ms }}
+                style={[styles.chip, { borderColor: colors.surfaceBorder }, lockPrefs.timeoutMs === ms && styles.chipOn]}
+                onPress={() => void setLockPrefs({ timeoutMs: ms })}
+              >
+                <ThemedText style={lockPrefs.timeoutMs === ms ? styles.chipOnText : undefined}>{lockTimeoutLabel(ms)}</ThemedText>
+              </ScalePressable>
+            ))}
+          </View>
+          <ThemedText style={styles.muted}>
+            While the app is in the background the chats stay open in memory until this time passes. Immediately is the safest.
+          </ThemedText>
+          <ThemedText style={styles.label}>Lock when idle</ThemedText>
+          <View style={styles.chips}>
+            {IDLE_LOCK_OPTIONS_MS.map((ms) => (
+              <ScalePressable
+                key={ms}
+                testID={`auto-lock-idle-${ms}`}
+                accessibilityState={{ selected: lockPrefs.idleMs === ms }}
+                style={[styles.chip, { borderColor: colors.surfaceBorder }, lockPrefs.idleMs === ms && styles.chipOn]}
+                onPress={() => void setLockPrefs({ idleMs: ms })}
+              >
+                <ThemedText style={lockPrefs.idleMs === ms ? styles.chipOnText : undefined}>{idleLockLabel(ms)}</ThemedText>
+              </ScalePressable>
+            ))}
+          </View>
+          <View style={styles.row}>
+            <ThemedText style={styles.label}>Hide content in app switcher</ThemedText>
+            <Switch testID="privacy-switcher-switch" value={lockPrefs.hideInSwitcher} onValueChange={(v) => void setLockPrefs({ hideInSwitcher: v })} />
+          </View>
+          <View style={styles.row}>
+            <ThemedText style={styles.label}>Block screenshots</ThemedText>
+            <Switch testID="privacy-screenshots-switch" value={lockPrefs.screenSecurity} onValueChange={(v) => void setLockPrefs({ screenSecurity: v })} />
+          </View>
+          <ThemedText style={styles.muted}>
+            Screenshot blocking works on Android. On iPhone the system does not allow apps to block screenshots; the app switcher cover still applies.
           </ThemedText>
         </View>
       ) : null}

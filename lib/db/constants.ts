@@ -23,3 +23,6 @@ export const SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY = "gdot.db.pin.limit";
 
 /** Phase 2 round 4: duress PIN verifier (always present once a PIN is set; random when unused). */
 export const SECURE_STORE_DURESS_KEY = "gdot.db.duress";
+
+/** Phase 2 round 5: auto-lock / privacy-screen settings (not secret; reset by every wipe). */
+export const SECURE_STORE_LOCK_PREFS_KEY = "gdot.lock.prefs";

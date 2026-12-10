@@ -4,8 +4,9 @@ import {
   ActivityIndicator,
   FlatList,
   StyleSheet,
-  TextInput,
 } from "react-native";
+
+import { TextInput } from "@/components/ui/activity-text-input";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ScreenTopAccent } from "@/components/screen-top-accent";
