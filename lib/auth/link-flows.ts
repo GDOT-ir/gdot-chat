@@ -6,15 +6,18 @@ import { LOGIN_ORIGIN } from "@/lib/config";
 import type { SignalKeyGenerator } from "@/lib/identity/account-setup";
 import {
   DeviceLinkError,
+  changePolicyWithMik,
   completeLink,
   pollLink,
   revokeDeviceWithMik,
   startLink,
+  strengthenPolicyWithDsk,
   type ApproverDeps,
   type ContactTrustEntry,
   type PollOutcome,
   type StartedLink,
 } from "@/lib/identity/device-linking";
+import type { DevicePolicy } from "@/lib/identity/types";
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
 import { afterLocalUskRotation } from "@/lib/identity/usk-rotation";
 import type { AppServices } from "@/lib/services/app-services";
@@ -87,6 +90,22 @@ export async function approverDepsFromServices(services: AppServices): Promise<A
     deviceListStore: services.deviceListStore,
     contacts,
   };
+}
+
+/** Round 9: make the account stricter with this one device (no recovery code). */
+export async function strengthenPolicyFromServices(services: AppServices, policy: DevicePolicy) {
+  const deps = await approverDepsFromServices(services);
+  const res = await strengthenPolicyWithDsk({ ...deps, submit: services.accountsApi }, policy);
+  await services.deviceLinkService.refresh();
+  return res;
+}
+
+/** Round 9: any policy change — the only way to make the account less strict — with the recovery code. */
+export async function changePolicyFromServices(services: AppServices, policy: DevicePolicy, recovery: { entropy: Uint8Array; passphrase?: string }) {
+  const deps = await approverDepsFromServices(services);
+  const res = await changePolicyWithMik({ ...deps, submit: services.accountsApi }, policy, recovery);
+  await services.deviceLinkService.refresh();
+  return res;
 }
 
 /**

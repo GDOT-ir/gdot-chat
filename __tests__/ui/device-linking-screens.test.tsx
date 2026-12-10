@@ -14,7 +14,7 @@ import LinkApproveScreen from "@/app/link-approve";
 import { AppLockCard } from "@/components/identity/app-lock-card";
 import { DevicePendingBanner, devicePendingBannerText } from "@/components/identity/device-pending-banner";
 import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
-import { EMPTY_DEVICE_LINK_STATE, mockAppServices, mockDeviceLinkService, randomId, renderWithServices } from "./helpers";
+import { EMPTY_DEVICE_LINK_STATE, mockAppServices, mockDeviceLinkService, mockRemovalCosignService, randomId, renderWithServices } from "./helpers";
 
 const mockRefreshAuth = jest.fn(async () => undefined);
 jest.mock("@/lib/providers/auth-provider", () => ({
@@ -143,6 +143,18 @@ describe("Link this phone (new phone)", () => {
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
     expect(mockRefreshAuth).toHaveBeenCalled();
+  });
+
+  it("the pending notice tells the real waiting time of the account (72 hours)", async () => {
+    mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt: Date.now() + 72 * 3600_000, contacts: [] });
+    await toQr();
+    await act(async () => {
+      jest.advanceTimersByTime(2100);
+    });
+    const notice = await screen.findByTestId("link-pending-notice");
+    expect(notice.props.children).toMatch(/\(after 72 hours\)/);
+    expect(notice.props.children).not.toMatch(/48/);
   });
 
   it("instant approval: active right away", async () => {
@@ -398,6 +410,131 @@ describe("Your devices", () => {
     expect(screen.queryByTestId(`veto-${other.deviceId}`)).toBeNull();
     expect(screen.queryByTestId("devices-link-new")).toBeNull();
     expect(screen.queryByTestId("rotate-key")).toBeNull();
+  });
+});
+
+describe("Device approval rules in Devices and Link (round 9)", () => {
+  const dev = (o: Partial<{ deviceId: string; name: string | null; state: "ACTIVE" | "PENDING"; activatesAt: number | null; isThisDevice: boolean }>) => ({
+    deviceId: randomId("dev"),
+    name: "Phone",
+    hwLevel: "STRONGBOX" as const,
+    state: "ACTIVE" as const,
+    activatesAt: null,
+    isThisDevice: false,
+    ...o,
+  });
+  const STRICT = { pendingWindowHours: 72, addMode: "cosign" as const, removeByDevices: "cosign" as const };
+
+  it("Devices shows the account's rules and opens the rules screen", async () => {
+    const me = dev({ isThisDevice: true });
+    const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }) } as never);
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, services);
+    expect(screen.getByText("Device approval rules · two devices to add · two devices to remove")).toBeTruthy();
+    await user.press(screen.getByTestId("devices-policy"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/device-policy");
+  });
+
+  it("Devices shows the default wait when nothing was changed", () => {
+    const me = dev({ isThisDevice: true });
+    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me] }) } as never));
+    expect(screen.getByText("Device approval rules · 48 h wait")).toBeTruthy();
+  });
+
+  it("removing an active device offers 'remove with another device' only when the rules allow it", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Tablet" });
+    const removal = mockRemovalCosignService();
+    const user = userEvent.setup();
+    const on = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: { ...STRICT, addMode: "pending" } }), removalCosignService: removal } as never);
+    renderWithServices(<DevicesScreen />, on);
+    await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    await user.press(screen.getByTestId("remove-with-devices"));
+    await waitFor(() => expect(removal.request).toHaveBeenCalledWith(other.deviceId));
+    expect(alertSpy).toHaveBeenCalledWith("Waiting for another device", expect.stringMatching(/asked 1 other device/));
+    expect(screen.queryByTestId("remove-confirm")).toBeNull(); // dialog closed
+  });
+
+  it("no 'remove with another device' when the rules are off or the device is still pending", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Tablet" });
+    const waiting = dev({ name: "New", state: "PENDING", activatesAt: Date.now() + H48 });
+    const user = userEvent.setup();
+    const off = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, waiting] }) } as never);
+    renderWithServices(<DevicesScreen />, off);
+    await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    expect(screen.queryByTestId("remove-with-devices")).toBeNull();
+  });
+
+  it("a failed request shows the reason and keeps the dialog open", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Tablet" });
+    const removal = mockRemovalCosignService();
+    removal.request.mockRejectedValueOnce(new Error("You need a third active device to remove this one without the recovery code."));
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: STRICT }), removalCosignService: removal } as never));
+    await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+    await user.press(screen.getByTestId("remove-with-devices"));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not ask", expect.stringMatching(/third active device/)));
+    expect(screen.getByTestId("remove-confirm")).toBeTruthy();
+  });
+
+  it("a removal request from another device is reviewed and approved or dismissed", async () => {
+    const me = dev({ isThisDevice: true });
+    const other = dev({ name: "Old tablet" });
+    const incoming = { requestId: randomId("r"), targetDeviceId: other.deviceId, firstDeviceId: randomId("d"), receivedAt: Date.now() };
+    const removal = mockRemovalCosignService([incoming]);
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: STRICT }), removalCosignService: removal } as never));
+    expect(screen.getByTestId("removal-request-0")).toBeTruthy();
+    await user.press(screen.getByTestId("removal-review-0"));
+    expect(alertSpy).toHaveBeenLastCalledWith("Remove “Old tablet”?", expect.stringMatching(/Only approve if you started this/), expect.any(Array));
+    pressAlertButton("Not now");
+    expect(removal.dismiss).toHaveBeenCalledWith(incoming.requestId);
+    expect(removal.approve).not.toHaveBeenCalled();
+    await user.press(screen.getByTestId("removal-review-0"));
+    pressAlertButton("Approve removal");
+    await waitFor(() => expect(removal.approve).toHaveBeenCalledWith(incoming.requestId));
+  });
+
+  it("a request that fails on approval shows the reason", async () => {
+    const me = dev({ isThisDevice: true });
+    const incoming = { requestId: randomId("r"), targetDeviceId: randomId("d"), firstDeviceId: randomId("d"), receivedAt: Date.now() };
+    const removal = mockRemovalCosignService([incoming]);
+    removal.approve.mockRejectedValueOnce(new Error("This request expired. Ask again from the other device."));
+    const user = userEvent.setup();
+    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }), removalCosignService: removal } as never));
+    await user.press(screen.getByTestId("removal-review-0"));
+    pressAlertButton("Approve removal");
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not remove", expect.stringMatching(/expired/)));
+  });
+
+  it("Link a new device: under 'two devices to add' there is no waiting-time option and 'second device' is selected", async () => {
+    mockLinking.startCosign.mockResolvedValue({});
+    const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ policy: STRICT }) } as never);
+    const sc = { qr: { linkId: randomId("l"), name: "Pixel 9" }, safetyCode: "8765 4321", keys: {}, session: {} };
+    mockLinking.inspectLink.mockResolvedValue(sc);
+    const user = userEvent.setup();
+    renderWithServices(<LinkApproveScreen />, services);
+    await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
+    await user.press(screen.getByText("Continue"));
+    expect(await screen.findByTestId("approve-safety-code")).toBeTruthy();
+    expect(screen.queryByTestId("link-mode-pending")).toBeNull();
+    expect(screen.getByTestId("link-mode-cosign").props.accessibilityState).toEqual({ selected: true });
+    await user.press(screen.getByTestId("link-approve-button"));
+    await waitFor(() => expect(mockLinking.startCosign).toHaveBeenCalledWith({ deps: "approver" }, sc));
+    expect(mockLinking.approveLinkPending).not.toHaveBeenCalled();
+  });
+
+  it("Link a new device: the wait shown is the account's (72 hours)", async () => {
+    const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ policy: { pendingWindowHours: 72, addMode: "pending", removeByDevices: "off" } }) } as never);
+    mockLinking.inspectLink.mockResolvedValue({ qr: { linkId: randomId("l"), name: "Pixel 9" }, safetyCode: "1111 2222", keys: {}, session: {} });
+    const user = userEvent.setup();
+    renderWithServices(<LinkApproveScreen />, services);
+    await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
+    await user.press(screen.getByText("Continue"));
+    expect(await screen.findByText(/Add with 72-hour wait \(recommended\)/)).toBeTruthy();
+    expect(screen.getByTestId("link-mode-pending").props.accessibilityState).toEqual({ selected: true });
   });
 });
 

@@ -127,10 +127,17 @@ describe("Group sends use durable outbox", () => {
     await messageStore.updateStatus(local!.id, "failed");
     encryptAndSendGroupPlaintext.mockClear();
     await sync.flushGroupOutbox();
-    expect(encryptAndSendGroupPlaintext).toHaveBeenCalledWith(
-      groupId,
-      "hello group outbox",
-    );
+    // Round 9 flake fix: a group text on the wire is a v1 text payload carrying the sender's
+    // stable client id, so every device can match the message (each device gets its own envelope id).
+    expect(encryptAndSendGroupPlaintext).toHaveBeenCalledTimes(1);
+    const [resentGroupId, resentBody]: unknown[] = encryptAndSendGroupPlaintext.mock.calls[0] ?? [];
+    expect(resentGroupId).toBe(groupId);
+    expect(JSON.parse(String(resentBody))).toMatchObject({
+      v: 1,
+      t: "text",
+      text: "hello group outbox",
+      clientMessageId: entry.clientMessageId,
+    });
     const after = await messageStore.getById(local!.id);
     expect(after?.status).toBe("sent");
   });

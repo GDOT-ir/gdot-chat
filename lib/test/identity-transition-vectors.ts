@@ -1,5 +1,5 @@
 /**
- * Deterministic generator for test-vectors/identity/device-list-transitions-v1.json: pairs of
+ * Deterministic generator for test-vectors/identity/device-list-transitions-v2.json: pairs of
  * (accepted previous version, candidate next version) with the verdict of the transition
  * rules — "OK" or the exact error code. Consumed by lib/identity/transition.test.ts and
  * server/GdotChat.Tests/Identity/DeviceListValidatorTests.cs, so the client and the server
@@ -11,8 +11,8 @@ import { decodeSignedDeviceList, encodeDeviceList, encodeDeviceListUnchecked, en
 import { dskCertMessage, dskEndorseMessage, listHash, listSigMessage, uskCertMessage } from "@/lib/identity/hash";
 import { ed25519PublicFromSeed, signEd25519, signP256Software } from "@/lib/identity/signatures";
 import { PENDING_WINDOW_MS, type TransitionErrorCode } from "@/lib/identity/transition";
-import type { DeviceEntry, DeviceList, ListSigner, SignedDeviceList } from "@/lib/identity/types";
-import { vectorKit } from "@/lib/test/identity-vectors";
+import { DEFAULT_POLICY, type DeviceEntry, type DeviceList, type DevicePolicy, type ListSigner, type SignedDeviceList } from "@/lib/identity/types";
+import { STRICT_POLICY, vectorKit } from "@/lib/test/identity-vectors";
 
 const K = vectorKit;
 const ID = K.DEVICE_IDS;
@@ -336,9 +336,83 @@ export function generateTransitionVectors() {
   const eByPendingB = K.device("E", { state: "PENDING", addedInVersion: 3, activatesAt: t2 + PENDING_WINDOW_MS, endorser: "B" });
   add("add-endorsed-by-pending-device", v2, sign(next(v2, { devices: [...L2.devices, eByPendingB] }), { kind: "DSK", deviceId: ID.A }), "BAD_CERT");
 
+  // ── Round 9: approval policies ──
+  // A prev version carrying `policy` (the validator trusts prev; only the rules for next are tested).
+  const withPolicy = (v: SignedDeviceList, policy: DevicePolicy): SignedDeviceList =>
+    decodeSignedDeviceList(sign({ ...v.list, policy }, { kind: "MIK" }));
+  const P = (over: Partial<DevicePolicy>): DevicePolicy => ({ ...DEFAULT_POLICY, ...over });
+  const strict = STRICT_POLICY; // 72 h, cosign adds, no removal by devices
+  const strictV3 = withPolicy(v3, strict);
+  const strictV1 = withPolicy(v1, strict);
+
+  // Genesis must carry the default policy.
+  add("genesis-with-custom-policy", null, sign({ ...L1, policy: P({ pendingWindowHours: 24 }) }, { kind: "MIK" }), "GENESIS_INVALID");
+
+  // Making it stricter: any one active device (or two, or the MIK).
+  add("policy-strengthen-by-dsk", v3, sign(next(v3, { policy: strict }), { kind: "DSK", deviceId: ID.A }), "OK");
+  add("policy-strengthen-by-dsk2", v3, sign(next(v3, { policy: strict }), dsk2("B", "C")), "OK");
+  add("policy-strengthen-by-mik", v3, sign(next(v3, { policy: strict }), { kind: "MIK" }), "OK");
+  add("policy-strengthen-window-only-by-dsk", v3, sign(next(v3, { policy: P({ pendingWindowHours: 168 }) }), { kind: "DSK", deviceId: ID.B }), "OK");
+  add("policy-strengthen-by-pending-device", v2, sign(next(v2, { policy: strict }), { kind: "DSK", deviceId: ID.B }), "SIGNER_NOT_ACTIVE");
+  const strictOffRemoval = P({ pendingWindowHours: 72, addMode: "cosign", removeByDevices: "cosign" });
+  const cosignRemoval = withPolicy(v3, P({ removeByDevices: "cosign" }));
+  add("policy-strengthen-removal-off-by-dsk", cosignRemoval, sign(next(cosignRemoval, { policy: P({ removeByDevices: "off" }) }), { kind: "DSK", deviceId: ID.A }), "OK");
+
+  // Making it weaker: the recovery code only.
+  add("policy-weaken-window-by-dsk", strictV3, sign(next(strictV3, { policy: P({ pendingWindowHours: 48, addMode: "cosign" }) }), { kind: "DSK", deviceId: ID.A }), "POLICY_WEAKEN_NEEDS_MIK");
+  add("policy-weaken-window-by-dsk2", strictV3, sign(next(strictV3, { policy: P({ pendingWindowHours: 24, addMode: "cosign" }) }), dsk2("A", "B")), "POLICY_WEAKEN_NEEDS_MIK");
+  add("policy-weaken-add-mode-by-dsk", strictV3, sign(next(strictV3, { policy: P({ pendingWindowHours: 72, addMode: "pending" }) }), { kind: "DSK", deviceId: ID.A }), "POLICY_WEAKEN_NEEDS_MIK");
+  add("policy-weaken-removal-by-devices-by-dsk", strictV3, sign(next(strictV3, { policy: strictOffRemoval }), { kind: "DSK", deviceId: ID.A }), "POLICY_WEAKEN_NEEDS_MIK");
+  add("policy-weaken-and-strengthen-in-one-by-dsk", strictV3, sign(next(strictV3, { policy: P({ pendingWindowHours: 168, addMode: "pending" }) }), { kind: "DSK", deviceId: ID.A }), "POLICY_WEAKEN_NEEDS_MIK");
+  add("policy-weaken-by-mik", strictV3, sign(next(strictV3, { policy: DEFAULT_POLICY }), { kind: "MIK" }), "OK");
+  add("policy-unchanged-by-dsk", strictV3, sign(next(strictV3, { devices: renamed(strictV3.list, "A") }), { kind: "DSK", deviceId: ID.A }), "OK");
+
+  // Pending window comes from the previous list's policy.
+  const bPend = (hoursMs: number, at: number) => bNew({ state: "PENDING", addedInVersion: 2, activatesAt: at + hoursMs, endorser: "A" });
+  const p72Pending = withPolicy(v1, P({ pendingWindowHours: 72 }));
+  const t72 = p72Pending.list.issuedAt + 60_000;
+  add("pending-add-72h-policy-window", p72Pending, sign(next(p72Pending, { devices: [A, bPend(72 * 3_600_000, t72)] }), { kind: "DSK", deviceId: ID.A }), "OK");
+  add("pending-add-default-window-under-72h-policy", p72Pending, sign(next(p72Pending, { devices: [A, bPend(PENDING_WINDOW_MS, t72)] }), { kind: "DSK", deviceId: ID.A }), "BAD_PENDING_WINDOW");
+  const p24Pending = withPolicy(v1, P({ pendingWindowHours: 24 }));
+  const t24 = p24Pending.list.issuedAt + 60_000;
+  add("pending-add-24h-policy-window", p24Pending, sign(next(p24Pending, { devices: [A, bPend(24 * 3_600_000, t24)] }), { kind: "DSK", deviceId: ID.A }), "OK");
+  // The window of the NEW policy does not apply to the version that introduces it.
+  add(
+    "pending-add-uses-previous-window-when-policy-changes-too",
+    v1,
+    sign(next(v1, { policy: P({ pendingWindowHours: 168 }), devices: [A, bPend(PENDING_WINDOW_MS, t)] }), { kind: "DSK", deviceId: ID.A }),
+    "OK",
+  );
+
+  // addMode = cosign: no pending path; instant adds need two devices or the recovery code.
+  add("cosign-mode-pending-add-by-dsk", strictV1, sign(next(strictV1, { devices: [A, bPend(72 * 3_600_000, t)] }), { kind: "DSK", deviceId: ID.A }), "PENDING_ADD_FORBIDDEN_BY_POLICY");
+  add("cosign-mode-pending-add-by-mik", strictV1, sign(next(strictV1, { devices: [A, bPend(72 * 3_600_000, t)] }), { kind: "MIK" }), "PENDING_ADD_FORBIDDEN_BY_POLICY");
+  add("cosign-mode-instant-add-by-single-dsk", strictV1, sign(next(strictV1, { devices: [A, bNew({ state: "ACTIVE", addedInVersion: 2, endorser: "A" })] }), { kind: "DSK", deviceId: ID.A }), "INSTANT_ADD_NEEDS_MIK_OR_TWO_DEVICES");
+  add("cosign-mode-instant-add-by-mik", strictV1, sign(next(strictV1, { devices: [A, bNew({ state: "ACTIVE", addedInVersion: 2 })] }), { kind: "MIK" }), "OK");
+  const dActive = K.device("D", { state: "ACTIVE", addedInVersion: 4, endorser: "A" });
+  add("cosign-mode-instant-add-by-two-devices", strictV3, sign(next(strictV3, { devices: [...L3.devices, { ...dActive, addedInVersion: 4 }] }), dsk2("A", "B")), "OK");
+
+  // removeByDevices = cosign: two OTHER active devices may remove a third (never a signer).
+  const rm3 = withPolicy(v3, P({ removeByDevices: "cosign" }));
+  const dropC = { devices: without(L3, "C"), removed: [{ deviceId: ID.C, reason: "REVOKE" as const }] };
+  add("removal-by-two-devices-allowed", rm3, sign(next(rm3, dropC), dsk2("A", "B")), "OK");
+  add("removal-by-two-devices-with-policy-off", v3, sign(next(v3, dropC), dsk2("A", "B")), "DSK_CANNOT_REVOKE");
+  add("removal-by-one-device-with-policy-on", rm3, sign(next(rm3, dropC), { kind: "DSK", deviceId: ID.A }), "DSK_CANNOT_REVOKE");
+  add("removal-by-two-devices-removes-a-signer", rm3, sign(next(rm3, { devices: without(L3, "B"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), dsk2("A", "B")), "REMOVAL_REMOVES_SIGNER");
+  add("removal-by-two-devices-removes-both-signers", rm3, sign(next(rm3, { devices: without(L3, "A", "B"), removed: [{ deviceId: ID.A, reason: "REVOKE" }, { deviceId: ID.B, reason: "REVOKE" }] }), dsk2("A", "B")), "REMOVAL_REMOVES_SIGNER");
+  add("removal-by-two-devices-endorser-left-hanging", rm3, sign(next(rm3, { devices: without(L3, "A"), removed: [{ deviceId: ID.A, reason: "REVOKE" }] }), dsk2("B", "C")), "ENDORSER_REMOVED_NOT_RECERTIFIED");
+  add("removal-by-two-devices-with-usk-rotation", rm3, sign(next(rm3, { ...dropC, uskPublic: usk3, uskCertSig: usk3Cert, devices: resealedAll({ ...L3, devices: dropC.devices }, "r9") }), dsk2("A", "B")), "USK_CHANGE_NEEDS_MIK");
+  add("removal-by-two-devices-with-pending-signer", withPolicy(v2, P({ removeByDevices: "cosign" })), sign(next(withPolicy(v2, P({ removeByDevices: "cosign" })), { devices: without(L2, "A"), removed: [{ deviceId: ID.A, reason: "REVOKE" }] }), dsk2("A", "B")), "SIGNER_NOT_ACTIVE");
+  // Turning removal-by-devices on and using it in the same version: judged under the OLD policy.
+  add("removal-by-two-devices-policy-enabled-in-same-version", v3, sign(next(v3, { ...dropC, policy: P({ removeByDevices: "cosign" }) }), dsk2("A", "B")), "POLICY_WEAKEN_NEEDS_MIK");
+  // The recovery code still removes anything, whatever the policy says.
+  add("mik-revokes-under-strict-policy", strictV3, sign(next(strictV3, { devices: without(L3, "B"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "MIK" }), "OK");
+  // A device may still remove itself (signed logout) under every policy.
+  add("dsk-removes-itself-under-strict-policy", strictV3, sign(next(strictV3, { devices: without(L3, "B"), removed: [{ deviceId: ID.B, reason: "REVOKE" }] }), { kind: "DSK", deviceId: ID.B }), "OK");
+
   return {
     description:
-      "gdot device list v1 — transition rules (prev accepted version → candidate next version). Generated by lib/test/identity-transition-vectors.ts; consumed by vitest (lib/identity/transition.test.ts) and xUnit (server/GdotChat.Tests/Identity/DeviceListValidatorTests.cs). Do not edit by hand.",
+      "gdot device list v2 — transition rules (prev accepted version → candidate next version). Generated by lib/test/identity-transition-vectors.ts; consumed by vitest (lib/identity/transition.test.ts) and xUnit (server/GdotChat.Tests/Identity/DeviceListValidatorTests.cs). Do not edit by hand.",
     pendingWindowMs: PENDING_WINDOW_MS,
     cases,
   };

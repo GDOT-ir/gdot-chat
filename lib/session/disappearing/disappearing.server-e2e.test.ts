@@ -150,6 +150,8 @@ describe.each([
       await readerPhone.syncService.sendReaction({
         conversationId: idOf(readerPhone),
         targetServerEnvelopeId: readerText.serverEnvelopeId!,
+        // Like the app: the reacted message's stable client id, which (unlike the envelope id) is the same on every device.
+        targetClientMessageId: readerText.clientId,
         emoji: "🔥",
         op: "add",
         ...(x.isGroup ? { groupId: idOf(readerPhone) } : {}),

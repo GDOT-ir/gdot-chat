@@ -12,7 +12,7 @@
  *     checks the keys the server hands it against the QR, so a server cannot swap in its own keys.
  *
  * Approval modes (all enforced again by the server's device-list validator):
- *   - pending: this device's DSK endorses the new device → PENDING for exactly 48 h. Every
+ *   - pending: this device's DSK endorses the new device → PENDING for exactly the account's window (48 h unless the policy says otherwise; refused when the policy says two devices must approve). Every
  *     other own device is alerted and can veto. No USK in the payload (delivered after
  *     activation over the own-device Signal session, see usk-transfer.ts).
  *   - mik: the 24-word recovery code signs → ACTIVE now (payload carries the USK).
@@ -37,11 +37,16 @@ import { bytesEqual, compareBytes, concatBytes, utf8, uuidToBytes, zeroize } fro
 import { decodeDeviceList, decodeSignedDeviceList, encodeSignedDeviceList } from "./codec";
 import {
   accountKeysOf,
+  assertValidPolicy,
   buildDeviceList,
+  buildRemovalDraft,
   deriveDeviceListState,
   endorsedPendingEntry,
+  dskStrengthenPolicy,
   mikAddDevice,
   mikRevokeDevice,
+  mikSetPolicy,
+  removalByDevicesBlocker,
   sealDeviceName,
   signListWithDsk,
   type DeviceKeys,
@@ -53,7 +58,8 @@ import { listHash, listSigMessage } from "./hash";
 import { withMik } from "./mik";
 import type { IOwnIdentityStore, OwnIdentity } from "./own-identity-store";
 import { ed25519PublicFromSeed, verifyP256 } from "./signatures";
-import { HW_LEVEL_CODES, type DeviceEntry, type DeviceList, type HwLevel, type SignedDeviceList } from "./types";
+import { HW_LEVEL_CODES, type DeviceEntry, type DeviceList, type DevicePolicy, type HwLevel, type SignedDeviceList } from "./types";
+import { classifyPolicyChange, samePolicy } from "./transition";
 import { generateUsk, holdsCurrentUsk } from "./usk";
 import type { ContactTrustEntry } from "./device-linking-types";
 
@@ -81,6 +87,7 @@ export class DeviceLinkError extends Error {
       | "NOT_IN_LIST"
       | "NOT_ACTIVE"
       | "BAD_DRAFT"
+      | "POLICY_REFUSES"
       | "NO_ACCOUNT",
     message: string,
   ) {
@@ -479,10 +486,13 @@ async function remember(d: ApproverDeps, s: SignedDeviceList) {
   await d.deviceListStore?.save(d.own.userId, s, (d.now ?? Date.now)());
 }
 
-/** Pending add (48 h, vetoable) endorsed and signed by THIS device's DSK. */
+/** Pending add (the account's window — 48 h by default; vetoable) endorsed and signed by THIS device's DSK. */
 export async function approveLinkPending(d: ApproverDeps, scanned: ScannedLink, name?: string) {
   const { chain } = await verifiedOwnChain(d);
   const prev = chain[chain.length - 1]!;
+  // Round 9: an account that asked for two devices (or the recovery code) never accepts a waiting-time add.
+  if (prev.list.policy.addMode === "cosign")
+    throw new DeviceLinkError("POLICY_REFUSES", "This account only adds a device when two of your devices approve it, or with your recovery code.");
   const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
   const entry = await endorsedPendingEntry({
     hardwareKeys: d.hardwareKeys,
@@ -492,6 +502,7 @@ export async function approveLinkPending(d: ApproverDeps, scanned: ScannedLink, 
     device: scanned.keys,
     addedInVersion: prev.list.version + 1,
     issuedAt,
+    windowMs: prev.list.policy.pendingWindowHours * 3600 * 1000,
     encName: await sealedName(d, prev.list, scanned.keys.deviceId, name ?? scanned.qr.name ?? FALLBACK_LINKED_DEVICE_NAME),
   });
   const next = await signListWithDsk(
@@ -701,3 +712,145 @@ export async function revokeDeviceWithMik(
 }
 
 export type { DeviceBundlePayload };
+
+// ---------- round 9: approval policy ----------
+
+type PolicyDeps = Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now" | "hardwareKeys"> & { submit: Pick<AccountsApi, "submitDeviceList"> };
+
+/** Make the account stricter (longer wait, two devices to add, no removal by devices) with this one device. */
+export async function strengthenPolicyWithDsk(d: PolicyDeps, policy: DevicePolicy) {
+  const { chain } = await verifiedOwnChain(d);
+  const prev = chain[chain.length - 1]!;
+  const next = await dskStrengthenPolicy({ hardwareKeys: d.hardwareKeys, prev, deviceId: d.own.deviceId, policy, issuedAt: (d.now ?? Date.now)(), alias: d.own.dskAlias });
+  const res = await d.submit.submitDeviceList(d.own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
+  await d.deviceListStore?.save(d.own.userId, next.signed, (d.now ?? Date.now)());
+  return res;
+}
+
+/** Any policy change — the only way to make the account less strict — signed with the recovery code. */
+export async function changePolicyWithMik(d: PolicyDeps, policy: DevicePolicy, recovery: { entropy: Uint8Array; passphrase?: string }) {
+  const { chain } = await verifiedOwnChain(d, { requireActive: false });
+  const prev = chain[chain.length - 1]!;
+  const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) => mikSetPolicy({ mik, prev, policy, issuedAt: (d.now ?? Date.now)() }));
+  const res = await d.submit.submitDeviceList(d.own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
+  await d.deviceListStore?.save(d.own.userId, next.signed, (d.now ?? Date.now)());
+  return res;
+}
+
+/** True when `to` can be applied by one device (it only makes the account stricter). */
+export function policyNeedsRecoveryCode(from: DevicePolicy, to: DevicePolicy): boolean {
+  assertValidPolicy(to);
+  return classifyPolicyChange(from, to).weakens;
+}
+
+export { samePolicy };
+
+// ---------- round 9: removing a device with two other devices ----------
+
+/** What the first device sends the others over the own-device Signal channel (never the server). */
+export type RemovalCosignRequest = {
+  requestId: string;
+  targetDeviceId: string;
+  firstDeviceId: string;
+  draftBodyBase64: string;
+  firstSignatureBase64: string;
+};
+
+/** Registered and seen by a device before it shows a removal request. */
+export type RemovalCosignCheck = { request: RemovalCosignRequest; targetDeviceId: string; firstDeviceId: string; draft: DeviceList; prev: SignedDeviceList };
+
+type RemovalDeps = Pick<ApproverDeps, "accountsApi" | "own" | "hardwareKeys" | "now">;
+
+/**
+ * Step 1 (first device): the account's policy must allow removal by devices; the target must be
+ * another ACTIVE device that endorsed nobody still listed; at least one more active device must be
+ * able to co-sign. Returns the request for the co-signing candidates (every other active device).
+ */
+export async function startRemovalCosign(d: RemovalDeps, deviceId: string): Promise<{ request: RemovalCosignRequest; candidates: string[] }> {
+  const { chain, state } = await verifiedOwnChain(d);
+  const prev = chain[chain.length - 1]!;
+  const id = deviceId.toLowerCase();
+  if (prev.list.policy.removeByDevices !== "cosign") throw new DeviceLinkError("POLICY_REFUSES", "Removing a device with two other devices is turned off for this account.");
+  if (id === d.own.deviceId) throw new DeviceLinkError("NOT_IN_LIST", "Use Log out to remove this phone.");
+  const target = state.devices.find((x) => x.deviceId === id);
+  if (!target) throw new DeviceLinkError("NOT_IN_LIST", "That device is not in your list.");
+  if (target.effectiveState !== "ACTIVE") throw new DeviceLinkError("NOT_ACTIVE", "A device that is still waiting can be cancelled by any one of your devices.");
+  if (removalByDevicesBlocker(prev.list, id) === "ENDORSED_OTHERS")
+    throw new DeviceLinkError("POLICY_REFUSES", "This device approved another device that is still in your list. Remove that one first, or use your recovery code.");
+  const candidates = state.active.map((x) => x.deviceId).filter((x) => x !== d.own.deviceId && x !== id);
+  if (candidates.length === 0) throw new DeviceLinkError("NOT_ACTIVE", "You need a third active device to remove this one without the recovery code.");
+  const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
+  const draft = buildRemovalDraft(prev, id, issuedAt);
+  const sig = await d.hardwareKeys.sign(d.own.dskAlias, listSigMessage(draft.body));
+  return {
+    request: {
+      requestId: bytesToBase64Url(randomBytes(12)),
+      targetDeviceId: id,
+      firstDeviceId: d.own.deviceId,
+      draftBodyBase64: bytesToBase64(draft.body),
+      firstSignatureBase64: bytesToBase64(sig),
+    },
+    candidates,
+  };
+}
+
+/**
+ * Step 2 (second device): trust nothing in the request. It must extend OUR verified latest list,
+ * remove exactly the named active device (REVOKE) and change nothing else (same policy, same USK,
+ * every other entry byte for byte), the first signer must be another active device, and its
+ * signature must verify.
+ */
+export async function checkRemovalCosign(d: RemovalDeps, request: RemovalCosignRequest): Promise<RemovalCosignCheck> {
+  const { chain, state } = await verifiedOwnChain(d);
+  const prev = chain[chain.length - 1]!;
+  const fail = (why: string) => new DeviceLinkError("BAD_DRAFT", why);
+  if (prev.list.policy.removeByDevices !== "cosign") throw new DeviceLinkError("POLICY_REFUSES", "Removing a device with two other devices is turned off for this account.");
+  const body = base64ToBytes(request.draftBodyBase64);
+  let list: DeviceList;
+  try {
+    list = decodeDeviceList(body);
+  } catch {
+    throw fail("The request is malformed.");
+  }
+  if (list.accountId !== prev.list.accountId || list.version !== prev.list.version + 1 || !bytesEqual(list.prevHash, listHash(prev.body)))
+    throw fail("The request does not extend your current device list.");
+  const target = request.targetDeviceId.toLowerCase();
+  const first = request.firstDeviceId.toLowerCase();
+  const tEntry = state.devices.find((x) => x.deviceId === target);
+  if (!tEntry || tEntry.effectiveState !== "ACTIVE") throw fail("The device to remove is not an active device of yours.");
+  if (target === d.own.deviceId || target === first) throw fail("A device cannot take part in its own removal.");
+  if (list.removed.length !== 1 || list.removed[0]!.deviceId !== target || list.removed[0]!.reason !== "REVOKE") throw fail("The request removes something else.");
+  if (!samePolicy(list.policy, prev.list.policy) || !bytesEqual(list.uskPublic, prev.list.uskPublic) || !bytesEqual(list.uskCertSig, prev.list.uskCertSig))
+    throw fail("The request changes more than one device.");
+  const keep = prev.list.devices.filter((x) => x.deviceId !== target);
+  if (list.devices.length !== keep.length) throw fail("The request changes other devices.");
+  for (const p of keep) {
+    const same = list.devices.find((x) => x.deviceId === p.deviceId);
+    const certSame = same && same.dskCert.kind === p.dskCert.kind && bytesEqual(same.dskCert.sig, p.dskCert.sig) &&
+      (p.dskCert.kind === "MIK" || (same.dskCert.kind === "ENDORSED" && same.dskCert.endorserDeviceId === p.dskCert.endorserDeviceId));
+    if (!same || !certSame || !bytesEqual(encodeEntryKey(same), encodeEntryKey(p)) || same.addedInVersion !== p.addedInVersion)
+      throw fail("The request changes other devices.");
+  }
+  if (removalByDevicesBlocker(prev.list, target) !== null) throw fail("That device approved another device that is still listed.");
+  const firstEntry = state.active.find((x) => x.deviceId === first);
+  if (!firstEntry || first === d.own.deviceId) throw fail("The first approval is not from another active device.");
+  if (!verifyP256(firstEntry.dskPublic, listSigMessage(body), base64ToBytes(request.firstSignatureBase64)))
+    throw fail("The first approval's signature is invalid.");
+  return { request, targetDeviceId: target, firstDeviceId: first, draft: list, prev };
+}
+
+/** Step 3 (second device): co-sign a checked request and submit the two-device list. */
+export async function cosignRemoval(
+  d: RemovalDeps & { submit: Pick<AccountsApi, "submitDeviceList">; deviceListStore?: IDeviceListStore },
+  check: RemovalCosignCheck,
+) {
+  const body = base64ToBytes(check.request.draftBodyBase64);
+  const mySig = await d.hardwareKeys.sign(d.own.dskAlias, listSigMessage(body));
+  const firstSig = base64ToBytes(check.request.firstSignatureBase64);
+  const [a, b] = [check.firstDeviceId, d.own.deviceId].sort((x, y) => compareBytes(uuidToBytes(x), uuidToBytes(y)));
+  const sigs = a === d.own.deviceId ? [mySig, firstSig] : [firstSig, mySig];
+  const wire = encodeSignedDeviceList(body, { kind: "DSK2", deviceIdA: a!, deviceIdB: b! }, sigs);
+  const res = await d.submit.submitDeviceList(d.own.userId, { signedDeviceListBase64: bytesToBase64(wire) });
+  await d.deviceListStore?.save(d.own.userId, decodeSignedDeviceList(wire), (d.now ?? Date.now)());
+  return res;
+}

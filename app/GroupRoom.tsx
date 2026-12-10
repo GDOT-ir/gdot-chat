@@ -689,7 +689,7 @@ export default function GroupRoomScreen() {
       }
       const msg = messages.find((m) => m.id === messageId);
       setHighlightEmoji(emoji);
-      void sendReaction(messageId, emoji, "group", msg?.serverEnvelopeId);
+      void sendReaction(messageId, emoji, "group", msg?.serverEnvelopeId, msg?.clientId);
       setTimeout(() => setHighlightEmoji(null), 500);
     },
     [messages, sendReaction, sendBlockMessage],
@@ -911,6 +911,7 @@ export default function GroupRoomScreen() {
                       emoji,
                       "group",
                       msg?.serverEnvelopeId,
+                      msg?.clientId,
                     );
                     setTimeout(() => setHighlightEmoji(null), 500);
                   }

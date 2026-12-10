@@ -126,7 +126,7 @@ export class ContactTrustService {
     }
     const version = (await this.d.directory.state(userId).catch(() => null))?.version ?? trust.ackVersion;
     await this.d.trustStore.save({ ...trust, crossSig: sig, crossSignedAt: at, ackVersion: Math.max(trust.ackVersion, version), legacyChecked: true });
-    this.d.alerts.markSeenFor(userId, ["contact_device_added", "contact_device_removed", "unknown_sender_device"]);
+    this.d.alerts.markSeenFor(userId, ["contact_device_added", "contact_device_removed", "unknown_sender_device", "contact_policy_changed"]);
     await this.broadcast(own, { t: CONTACT_VERIFIED_TYPE, peerUserId: userId, mikBase64: bytesToBase64(trust.mikPublic), at, sigBase64: bytesToBase64(sig) });
   }
 

@@ -5,6 +5,7 @@ import { createStore } from "zustand/vanilla";
 
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import type { DeviceLinkState } from "@/lib/identity/device-link-service";
+import { DEFAULT_POLICY } from "@/lib/identity/types";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
 import type { AppServices } from "@/lib/services/app-services";
@@ -20,9 +21,23 @@ export const EMPTY_DEVICE_LINK_STATE: DeviceLinkState = {
   pendingOthers: [],
   cosignRequests: [],
   hasUsk: true,
-    uskStale: false,
+  uskStale: false,
+  policy: DEFAULT_POLICY,
   error: null,
 };
+
+/** A RemovalCosignService stand-in (round 9): a real zustand store + jest fns. */
+export function mockRemovalCosignService(incoming: { requestId: string; targetDeviceId: string; firstDeviceId: string; receivedAt: number }[] = []) {
+  return {
+    store: createStore<{ incoming: typeof incoming }>(() => ({ incoming })),
+    request: jest.fn(async () => 1),
+    receive: jest.fn(async () => undefined),
+    incoming: jest.fn(() => incoming),
+    dismiss: jest.fn(),
+    approve: jest.fn(async () => undefined),
+    reset: jest.fn(),
+  };
+}
 
 /** A DeviceLinkService stand-in: a real zustand store (tests set state) + jest fns. */
 export function mockDeviceLinkService(state: Partial<DeviceLinkState> = {}) {
@@ -184,6 +199,7 @@ export function mockAppServices(
       cosign: jest.fn(),
     },
     deviceLinkService: mockDeviceLinkService(),
+    removalCosignService: mockRemovalCosignService(),
     contactTrust: mockContactTrust(),
     identityAlerts: mockIdentityAlerts(),
     peerDirectory: { subscribe: jest.fn(() => () => undefined) },

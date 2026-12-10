@@ -3,7 +3,7 @@
  * the existing phone scans it (Settings → Link a new device). Steps:
  *   1. app lock — the required app PIN (+ optional fingerprint shortcut);
  *   2. QR + an 8-digit check code both phones show; we poll for the approval;
- *   3. done — ACTIVE now (instant approval) or PENDING until a time shown here (48 h; any of your
+ *   3. done — ACTIVE now (instant approval) or PENDING until a time shown here (the account's waiting time, 48 h by default; any of your
  *      other devices can cancel it meanwhile).
  */
 import { type Href, useRouter } from "expo-router";
@@ -203,7 +203,7 @@ export default function LinkDeviceScreen() {
       <ThemedText type="title">{done?.state === "PENDING" ? "Linked — pending" : "Linked"}</ThemedText>
       {done?.state === "PENDING" && done.activatesAt ? (
         <ThemedText style={styles.sub} testID="link-pending-notice">
-          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (48 hours). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
+          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${Math.max(1, Math.round((done.activatesAt - Date.now()) / 3_600_000))} hours). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
         </ThemedText>
       ) : (
         <ThemedText style={styles.sub}>This phone is active and will receive your new messages.</ThemedText>

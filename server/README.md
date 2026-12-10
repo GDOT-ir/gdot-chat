@@ -112,7 +112,7 @@ Do not expose MinIO ports on `0.0.0.0`.
 | Key | Notes |
 |-----|-------|
 | `Kt:SigningKey` | base64 32-byte Ed25519 seed, env `Kt__SigningKey` or user-secrets. Required outside Development/Testing. The public key is logged at startup; build the app with it as `EXPO_PUBLIC_KT_PUBLIC_KEY` (release builds refuse to start without it). |
-| `Client:MinVersion` | default `0.2.0`. Requests without `X-Gdot-Client` or below this get 426. Raise it to force an app update. |
+| `Client:MinVersion` | default `0.3.0`. Requests without `X-Gdot-Client` or below this get 426. Raise it to force an app update. |
 
 Passwords and `/auth/register`, `/auth/login` are removed; accounts are MIK accounts only.
 

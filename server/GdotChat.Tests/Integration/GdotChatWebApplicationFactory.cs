@@ -40,7 +40,7 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
         client.DefaultRequestHeaders.Add(GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName, CurrentClientVersion);
     }
 
-    public const string CurrentClientVersion = "0.2.0";
+    public const string CurrentClientVersion = "0.3.0";
 
     public async Task InitializeAsync()
     {

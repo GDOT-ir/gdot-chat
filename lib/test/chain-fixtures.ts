@@ -11,13 +11,13 @@ import { randomBytes } from "@noble/hashes/utils";
 import type { StoredDeviceListDto } from "@/lib/api/accounts-api";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { encodeSignedDeviceList } from "@/lib/identity/codec";
-import { genesisDeviceList, mikAddDevice, mikRekeyDevice, mikRevokeDevice, sealDeviceName, type DeviceKeys } from "@/lib/identity/device-list";
+import { genesisDeviceList, mikAddDevice, mikRekeyDevice, mikRevokeDevice, mikSetPolicy, sealDeviceName, type DeviceKeys } from "@/lib/identity/device-list";
 import { listHash } from "@/lib/identity/hash";
 import { deriveMik, type Mik } from "@/lib/identity/mik";
 import type { OwnIdentity } from "@/lib/identity/own-identity-store";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { p256PublicFromPrivate } from "@/lib/identity/signatures";
-import type { SignedDeviceList } from "@/lib/identity/types";
+import type { DevicePolicy, SignedDeviceList } from "@/lib/identity/types";
 import { certifyUsk, generateUsk, type Usk } from "@/lib/identity/usk";
 
 export function fakeDevice(): DeviceKeys {
@@ -37,6 +37,8 @@ export type FakeAccount = {
   devices: DeviceKeys[];
   addDevice(d?: DeviceKeys): DeviceKeys;
   revoke(deviceId: string): void;
+  /** Round 9: MIK-signed policy change. */
+  setPolicy(policy: DevicePolicy): void;
   /** MIK identity-key rotation of one device (step 10); returns the new identity key. */
   rekey(deviceId: string): Uint8Array;
   latest(): SignedDeviceList;
@@ -69,6 +71,9 @@ export async function fakeAccount(n = 1, opts: { userId?: string } = {}): Promis
     revoke(deviceId: string) {
       this.chain.push(mikRevokeDevice({ mik, prev: this.latest(), deviceId, issuedAt: tick() }).signed);
       this.devices = this.devices.filter((x) => x.deviceId !== deviceId);
+    },
+    setPolicy(policy: DevicePolicy) {
+      this.chain.push(mikSetPolicy({ mik, prev: this.latest(), policy, issuedAt: tick() }).signed);
     },
     rekey(deviceId: string) {
       const identityKey = new Uint8Array([0x05, ...randomBytes(32)]);

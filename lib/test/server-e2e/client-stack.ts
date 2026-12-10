@@ -69,6 +69,9 @@ import {
 } from "@/lib/identity/device-linking";
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
+import { changePolicyWithMik, strengthenPolicyWithDsk } from "@/lib/identity/device-linking";
+import type { DevicePolicy } from "@/lib/identity/types";
 import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
@@ -388,7 +391,7 @@ export async function createClientStack(
     await groupSyncService.syncGroup(groupId);
   });
 
-  const ownDeviceControl = new OwnDeviceControl({
+  const ownDeviceControl: OwnDeviceControl = new OwnDeviceControl({
     ownIdentityStore: stores.ownIdentityStore,
     hardwareKeys: signingKeys!,
     accountsApi,
@@ -397,7 +400,17 @@ export async function createClientStack(
     // Round 8: same wiring as the app (lib/services/app-services.ts).
     onUskAdopted: afterUskAdopted(contactTrust),
     onUskReceived: () => void deviceLinkService.refresh(),
+    onRemovalCosign: (request, senderDeviceId) => removalCosign.receive(request, senderDeviceId),
     now: e2eClock.now,
+  });
+  const removalCosign: RemovalCosignService = new RemovalCosignService({
+    accountsApi,
+    ownIdentityStore: stores.ownIdentityStore,
+    hardwareKeys: signingKeys!,
+    deviceListStore: stores.deviceListStore,
+    distribute: sendSignal,
+    now: e2eClock.now,
+    onRemoved: () => deviceLinkService.refresh(),
   });
 
   const syncService = new SyncService(
@@ -505,7 +518,7 @@ export async function createClientStack(
     mediaTransfer.setDisappearing(disappearing);
   }
   const caughtUp = new Set<string>();
-  const deviceLinkService = new DeviceLinkService({
+  const deviceLinkService: DeviceLinkService = new DeviceLinkService({
     accountsApi,
     linkApi: linkSessionsApi,
     ownIdentityStore: stores.ownIdentityStore,
@@ -544,6 +557,7 @@ export async function createClientStack(
     accountsApi,
     linkSessionsApi,
     ownDeviceControl,
+    removalCosign,
     deviceLinkService,
     /** Step 8: the QR link result when this stack was linked by QR (else null). */
     linked,
@@ -574,6 +588,29 @@ export async function createClientStack(
         deviceId,
         { entropy: (entropy ?? identity.recoveryEntropy).slice() },
       );
+    },
+    /** Round 9: stricter policy by this one device (same flow as the policy screen). */
+    async strengthenPolicy(policy: DevicePolicy) {
+      const own = await stores.ownIdentityStore.get();
+      if (!own || !signingKeys) throw new Error(`${label} has no own identity`);
+      const r = await strengthenPolicyWithDsk(
+        { accountsApi, own, hardwareKeys: signingKeys, deviceListStore: stores.deviceListStore, submit: accountsApi, now: e2eClock.now },
+        policy,
+      );
+      await deviceLinkService.refresh();
+      return r;
+    },
+    /** Round 9: any policy change with the recovery code. */
+    async changePolicyWithRecovery(policy: DevicePolicy, entropy?: Uint8Array) {
+      const own = await stores.ownIdentityStore.get();
+      if (!own || !signingKeys || !identity) throw new Error(`${label} has no own identity`);
+      const r = await changePolicyWithMik(
+        { accountsApi, own, hardwareKeys: signingKeys, deviceListStore: stores.deviceListStore, submit: accountsApi, now: e2eClock.now },
+        policy,
+        { entropy: (entropy ?? identity.recoveryEntropy).slice() },
+      );
+      await deviceLinkService.refresh();
+      return r;
     },
     /** Device ids of `userId` in its verified device list that may receive messages now. */
     async verifiedDeviceIds(userId: string): Promise<string[]> {

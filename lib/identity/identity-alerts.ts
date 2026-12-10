@@ -28,7 +28,9 @@ export type IdentityAlertKind =
   /** A contact's device-list chain did not verify; the last verified devices stay in use. */
   | "contact_chain_invalid"
   /** A message came from a device that is not an active device in the sender's verified list. */
-  | "unknown_sender_device";
+  | "unknown_sender_device"
+  /** Round 9: a contact changed how new devices are approved (stricter = info, weaker = warning). */
+  | "contact_policy_changed";
 
 export const IDENTITY_ALERT_TITLES: Record<IdentityAlertKind, string> = {
   kt_fork: "transparency log fork",
@@ -40,6 +42,7 @@ export const IDENTITY_ALERT_TITLES: Record<IdentityAlertKind, string> = {
   contact_identity_key_changed: "device key rotated by owner",
   contact_chain_invalid: "device list could not be verified",
   unknown_sender_device: "message from an unknown device",
+  contact_policy_changed: "device approval rules changed",
 };
 
 export type IdentityAlertSeverity = "info" | "warning" | "critical";
@@ -86,6 +89,7 @@ const DEFAULT_SEVERITY: Record<IdentityAlertKind, IdentityAlertSeverity> = {
   contact_identity_key_changed: "critical",
   contact_chain_invalid: "critical",
   unknown_sender_device: "warning",
+  contact_policy_changed: "info",
 };
 
 export class IdentityAlertStore {

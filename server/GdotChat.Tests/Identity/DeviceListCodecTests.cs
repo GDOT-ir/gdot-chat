@@ -6,7 +6,7 @@ namespace GdotChat.Tests.Identity;
 
 /// <summary>
 /// Phase 1 step 1: the C# codec agrees byte-for-byte with the TS codec on the shared vectors
-/// (test-vectors/identity/device-list-v1.json) — encodings, hashes, signature verdicts and error
+/// (test-vectors/identity/device-list-v2.json) — encodings, hashes, signature verdicts and error
 /// codes — plus fuzz and limit tests on fresh random fixtures.
 /// </summary>
 public sealed class DeviceListCodecTests

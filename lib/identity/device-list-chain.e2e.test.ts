@@ -18,7 +18,7 @@ import type { SignedDeviceList } from "@/lib/identity/types";
 import type { DeviceListVectors } from "@/lib/test/identity-vectors";
 
 const v = JSON.parse(
-  readFileSync(path.resolve(__dirname, "../../test-vectors/identity/device-list-v1.json"), "utf8"),
+  readFileSync(path.resolve(__dirname, "../../test-vectors/identity/device-list-v2.json"), "utf8"),
 ) as DeviceListVectors;
 
 function walk(signedHex: string[]): { ok: true } | { ok: false; at: number; why: string } {

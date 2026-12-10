@@ -43,6 +43,7 @@ export function localMessageToUi(
     isMine,
     reactions,
     serverEnvelopeId: m.serverEnvelopeId,
+    clientId: m.clientId,
     attachmentId: m.attachmentId,
     transferState: attachment?.transferState ?? m.status,
     deliveryStatus: isMine && kind === "text" && m.kind !== "system" ? m.status : undefined,

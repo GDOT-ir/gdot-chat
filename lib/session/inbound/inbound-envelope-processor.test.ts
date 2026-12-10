@@ -13,6 +13,7 @@ import {
 import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import { MemoryOutboxStore } from "@/lib/db/outbox-store";
 import {
+  serializeReactionPayload,
   serializeReceiptPayload,
   serializeTextPayload,
 } from "@/lib/protocol/payload";
@@ -549,5 +550,75 @@ describe("InboundEnvelopeProcessor own-device control (step 8)", () => {
     await s.ctx.processor.processEnvelope(env);
     expect(s.own).not.toHaveBeenCalled();
     expect(await s.ctx.processor.listMessageRequests()).toHaveLength(1);
+  });
+});
+
+describe("reactions on group messages (round 9 flake fix)", () => {
+  // In a group the relay makes one envelope per recipient device, so the sender's stored server
+  // envelope id is only one of them. The sender's stable client id is what every device shares.
+  function groupEnv(groupId: string, senderUserId: string, senderDeviceId: string) {
+    return {
+      id: crypto.randomUUID(),
+      senderDeviceId,
+      senderUserId,
+      messageType: 4,
+      ciphertextBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
+      createdAt: new Date().toISOString(),
+      groupId,
+    };
+  }
+
+  async function scenario(reaction: { targetServerEnvelopeId: string; targetClientMessageId?: string }, local: { serverEnvelopeId: string; clientId: string }) {
+    const groupId = crypto.randomUUID();
+    const senderUser = crypto.randomUUID();
+    const senderDevice = crypto.randomUUID();
+    const reactionStore = new MemoryReactionStore();
+    const ctx = makeProcessor({
+      extra: {
+        reactionStore,
+        decryptGroupCiphertext: async () => ({
+          text: serializeReactionPayload({ op: "add", emoji: "🔥", ...reaction }),
+        }),
+      },
+    });
+    const localId = crypto.randomUUID();
+    await ctx.messageStore.insert({
+      id: localId,
+      clientId: local.clientId,
+      conversationId: groupId,
+      direction: "outgoing",
+      kind: "text",
+      plaintext: "hello group",
+      status: "sent",
+      senderDeviceId: "me",
+      createdAt: 1,
+      serverEnvelopeId: local.serverEnvelopeId,
+    });
+    await ctx.processor.processEnvelope(groupEnv(groupId, senderUser, senderDevice));
+    return { reactions: await reactionStore.listForMessage(localId) };
+  }
+
+  const E1 = "11111111-1111-4111-8111-111111111111"; // envelope id the sender recorded
+  const E2 = "22222222-2222-4222-8222-222222222222"; // envelope id the reacting device received
+  const CID = "client-stable-id-0001";
+
+  it("finds the message by the sender's client id when the envelope ids differ", async () => {
+    const r = await scenario({ targetServerEnvelopeId: E2, targetClientMessageId: CID }, { serverEnvelopeId: E1, clientId: CID });
+    expect(r.reactions).toHaveLength(1);
+  });
+
+  it("still finds the message by the server envelope id (older apps send only that)", async () => {
+    const r = await scenario({ targetServerEnvelopeId: E1 }, { serverEnvelopeId: E1, clientId: CID });
+    expect(r.reactions).toHaveLength(1);
+  });
+
+  it("accepts a client id sent in the legacy envelope-id field", async () => {
+    const r = await scenario({ targetServerEnvelopeId: CID }, { serverEnvelopeId: E1, clientId: CID });
+    expect(r.reactions).toHaveLength(1);
+  });
+
+  it("ignores a reaction whose ids match no message", async () => {
+    const r = await scenario({ targetServerEnvelopeId: E2, targetClientMessageId: "some-other-client-id" }, { serverEnvelopeId: E1, clientId: CID });
+    expect(r.reactions).toHaveLength(0);
   });
 });

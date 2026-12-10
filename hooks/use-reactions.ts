@@ -59,9 +59,10 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
       emoji: string,
       _recipientDeviceId: string,
       serverEnvelopeId?: string,
+      clientMessageId?: string,
     ) => {
       if (!conversationId || !currentUserId) return;
-      if (!serverEnvelopeId) {
+      if (!serverEnvelopeId && !clientMessageId) {
         if (__DEV__) {
           console.warn(
             "[useReactions] cannot send E2EE reaction without serverEnvelopeId",
@@ -97,7 +98,9 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
 
         await syncService.sendReaction({
           conversationId,
-          targetServerEnvelopeId: serverEnvelopeId,
+          // Legacy field stays filled (older apps look it up as a server envelope id).
+          targetServerEnvelopeId: serverEnvelopeId ?? clientMessageId!,
+          targetClientMessageId: clientMessageId,
           emoji,
           op,
           ...(groupId ? { groupId } : {}),

@@ -1,12 +1,13 @@
 /**
  * Existing phone: approve a new device (Phase 1 step 8). Scan the QR the NEW phone shows (or paste
  * its text), compare the 8-digit check code, then choose how to add it:
- *   - Pending (default): active after 48 h; your other devices are told and can cancel it;
+ *   - Pending (default): active after the account's waiting time (48 h unless changed in Device approval rules); your other devices are told and can cancel it. Hidden when the account requires two devices;
  *   - With a second device: active as soon as another of your devices also approves;
  *   - With your recovery code: active at once (24 words, + passphrase if you set one).
  */
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
+import { useStore } from "zustand";
 import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 
@@ -34,7 +35,11 @@ export default function LinkApproveScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [manual, setManual] = useState("");
   const [scanned, setScanned] = useState<ScannedLink | null>(null);
-  const [mode, setMode] = useState<Mode>("pending");
+  const policy = useStore(services.deviceLinkService.store, (s) => s.policy);
+  const cosignOnly = policy.addMode === "cosign";
+  const [chosen, setMode] = useState<Mode>("pending");
+  // An account that requires two devices has no waiting-time option (the server and contacts would refuse it).
+  const mode: Mode = cosignOnly && chosen === "pending" ? "cosign" : chosen;
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,8 +144,8 @@ export default function LinkApproveScreen() {
       <ThemedText type="title" style={styles.code} testID="approve-safety-code">
         {scanned.safetyCode}
       </ThemedText>
-      {option("pending", "Add with 48-hour wait (recommended)", "Active after 48 hours. Your other devices are told and can cancel it.")}
-      {option("cosign", "Approve with a second device", "Active as soon as another of your devices also approves.")}
+      {cosignOnly ? null : option("pending", `Add with ${policy.pendingWindowHours}-hour wait (recommended)`, `Active after ${policy.pendingWindowHours} hours. Your other devices are told and can cancel it.`)}
+      {option("cosign", "Approve with a second device", cosignOnly ? "Your account asks for two devices: active as soon as another of your devices also approves." : "Active as soon as another of your devices also approves.")}
       {option("mik", "Approve now with recovery code", "Active at once. Needs your 24 recovery words.")}
       {mode === "mik" ? (
         <>

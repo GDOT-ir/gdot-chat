@@ -5,7 +5,7 @@
  * server/GdotChat.Application/Identity/DeviceListCodec.cs):
  *
  *   DeviceList body
- *     u8   formatVersion = 1
+ *     u8   formatVersion = 2
  *     16   accountId (UUID, string order)
  *     u64  version            1..2^53-1
  *     32   prevHash           all zero iff version == 1
@@ -13,6 +13,9 @@
  *     32   mikPublic (Ed25519)
  *     32   uskPublic (Ed25519)
  *     64   uskCertSig
+ *     u16  pendingWindowHours  24..168
+ *     u8   addMode             1 pending, 2 cosign
+ *     u8   removeByDevices     1 off, 2 cosign
  *     u16  deviceCount        1..64, devices strictly ascending by deviceId bytes
  *       16  deviceId
  *       33  identityKey       0x05 || 32
@@ -45,6 +48,7 @@
  */
 import { ByteReader, ByteWriter, bytesToUuid, compareBytes, uuidToBytes } from "./bytes";
 import {
+  ADD_MODE_CODES,
   DEVICE_LIST_FORMAT_VERSION,
   DEVICE_STATE_CODES,
   DSK_CERT_KIND_CODES,
@@ -57,17 +61,22 @@ import {
   MAX_BODY_BYTES,
   MAX_DEVICES,
   MAX_ENC_NAME,
+  MAX_PENDING_WINDOW_HOURS,
   MAX_REMOVED,
+  MIN_PENDING_WINDOW_HOURS,
+  REMOVE_BY_DEVICES_CODES,
   MAX_SAFE,
   REMOVAL_REASON_CODES,
   SIGNED_DEVICE_LIST_FORMAT_VERSION,
   SIGNER_KIND_CODES,
   SIG_LEN,
   type DeviceEntry,
+  type AddMode,
   type DeviceList,
   type DeviceState,
   type HwLevel,
   type ListSigner,
+  type RemoveByDevices,
   type RemovalReason,
   type RemovedEntry,
   type SignedDeviceList,
@@ -81,6 +90,8 @@ const HW_BY_CODE = reverse<HwLevel>(HW_LEVEL_CODES);
 const STATE_BY_CODE = reverse<DeviceState>(DEVICE_STATE_CODES);
 const REASON_BY_CODE = reverse<RemovalReason>(REMOVAL_REASON_CODES);
 const SIGNER_BY_CODE = reverse<SignerKind>(SIGNER_KIND_CODES);
+const ADD_MODE_BY_CODE = reverse<AddMode>(ADD_MODE_CODES);
+const REMOVE_BY_DEVICES_BY_CODE = reverse<RemoveByDevices>(REMOVE_BY_DEVICES_CODES);
 
 function fixed(b: Uint8Array, len: number, what: string): Uint8Array {
   if (!(b instanceof Uint8Array) || b.length !== len) {
@@ -114,7 +125,10 @@ export function encodeDeviceListUnchecked(list: DeviceList): Uint8Array {
     .i64(safeInt(list.issuedAt, "issuedAt"))
     .bytes(fixed(list.mikPublic, ED25519_PUBLIC_LEN, "mikPublic"))
     .bytes(fixed(list.uskPublic, ED25519_PUBLIC_LEN, "uskPublic"))
-    .bytes(fixed(list.uskCertSig, SIG_LEN, "uskCertSig"));
+    .bytes(fixed(list.uskCertSig, SIG_LEN, "uskCertSig"))
+    .u16(safeInt(list.policy.pendingWindowHours, "pendingWindowHours"))
+    .u8(ADD_MODE_CODES[list.policy.addMode])
+    .u8(REMOVE_BY_DEVICES_CODES[list.policy.removeByDevices]);
   if (list.devices.length > 0xffff) throw new DeviceListFormatError("TOO_MANY", "devices");
   w.u16(list.devices.length);
   for (const d of list.devices) {
@@ -202,6 +216,12 @@ export function decodeDeviceList(body: Uint8Array): DeviceList {
   const mikPublic = r.bytes(ED25519_PUBLIC_LEN, "mikPublic");
   const uskPublic = r.bytes(ED25519_PUBLIC_LEN, "uskPublic");
   const uskCertSig = r.bytes(SIG_LEN, "uskCertSig");
+  const pendingWindowHours = r.u16("pendingWindowHours");
+  if (pendingWindowHours < MIN_PENDING_WINDOW_HOURS || pendingWindowHours > MAX_PENDING_WINDOW_HOURS) {
+    throw new DeviceListFormatError("BAD_VALUE", `pendingWindowHours ${pendingWindowHours} outside ${MIN_PENDING_WINDOW_HOURS}..${MAX_PENDING_WINDOW_HOURS}`);
+  }
+  const addMode = enumOf(ADD_MODE_BY_CODE, r.u8("addMode"), "addMode");
+  const removeByDevices = enumOf(REMOVE_BY_DEVICES_BY_CODE, r.u8("removeByDevices"), "removeByDevices");
 
   const deviceCount = r.u16("deviceCount");
   if (deviceCount === 0) throw new DeviceListFormatError("BAD_VALUE", "a list needs at least one device");
@@ -270,7 +290,7 @@ export function decodeDeviceList(body: Uint8Array): DeviceList {
   }
   r.end();
 
-  return { accountId, version, prevHash, issuedAt, mikPublic, uskPublic, uskCertSig, devices, removed };
+  return { accountId, version, prevHash, issuedAt, mikPublic, uskPublic, uskCertSig, policy: { pendingWindowHours, addMode, removeByDevices }, devices, removed };
 }
 
 /** Assemble the signed envelope (no signature verification here — see signatures.ts). */

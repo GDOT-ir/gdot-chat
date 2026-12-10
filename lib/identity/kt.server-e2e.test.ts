@@ -18,7 +18,7 @@ import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { encodeDeviceList, encodeSignedDeviceList } from "@/lib/identity/codec";
 import { dskCertMessage, listHash, listSigMessage, uskCertMessage } from "@/lib/identity/hash";
 import { ed25519PublicFromSeed, signEd25519, signP256Software, p256PublicFromPrivate } from "@/lib/identity/signatures";
-import type { DeviceEntry, DeviceList } from "@/lib/identity/types";
+import { DEFAULT_POLICY, type DeviceEntry, type DeviceList } from "@/lib/identity/types";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { createClientStack, pumpAll, type ClientStack } from "@/lib/test/server-e2e/client-stack";
 import { createPhoneStores } from "@/lib/test/memory-phone";
@@ -83,6 +83,7 @@ function newAccount() {
         mikPublic: ed25519PublicFromSeed(mik),
         uskPublic: ed25519PublicFromSeed(usk),
         uskCertSig: signEd25519(mik, uskCertMessage(accountId, ed25519PublicFromSeed(usk))),
+        policy: DEFAULT_POLICY,
         devices,
         removed: [],
       };
@@ -104,6 +105,7 @@ function newAccount() {
         mikPublic: ed25519PublicFromSeed(mik),
         uskPublic: ed25519PublicFromSeed(usk),
         uskCertSig: signEd25519(mik, uskCertMessage(accountId, ed25519PublicFromSeed(usk))),
+        policy: DEFAULT_POLICY,
         devices,
         removed: [],
       };

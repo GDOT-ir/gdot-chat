@@ -2,7 +2,8 @@
  * Your devices (Phase 1 step 8): every device on the account with its state; PENDING devices show
  * when they become active and can be cancelled (veto) from any active device; co-sign requests
  * from another of your devices are reviewed here; any other device can be removed with the
- * recovery code. This phone's Signal identity key can be rotated with the recovery code (step 10):
+ * recovery code — or, when the account's approval rules allow it, by two other devices (one asks,
+ * the other approves here). "Device approval rules" opens the policy screen (round 9). This phone's Signal identity key can be rotated with the recovery code (step 10):
  * contacts see "device key rotated by owner" and resume after accepting the new safety number.
  */
 import { type Href, useRouter } from "expo-router";
@@ -31,6 +32,8 @@ export default function DevicesScreen() {
   const svc = services.deviceLinkService;
   const colors = useColors();
   const state = useStore(svc.store);
+  const removalSvc = services.removalCosignService;
+  const removalRequests = useStore(removalSvc.store, (s) => s.incoming);
   const [now, setNow] = useState(Date.now());
   const [busy, setBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<OwnDeviceView | null>(null);
@@ -118,6 +121,28 @@ export default function DevicesScreen() {
     }
   };
 
+  const onAskTwoDevices = async () => {
+    if (!removeTarget) return;
+    const target = removeTarget;
+    const ok = await run(async () => {
+      const asked = await removalSvc.request(target.deviceId);
+      Alert.alert("Waiting for another device", `We asked ${asked === 1 ? "1 other device" : `${asked} other devices`}. Open Devices on one of them and approve the removal there.`);
+    }, "Could not ask");
+    if (ok) closeModal();
+  };
+
+  const onReviewRemoval = (r: { requestId: string; targetDeviceId: string }) => {
+    const target = state.devices.find((x) => x.deviceId === r.targetDeviceId);
+    Alert.alert(
+      `Remove “${target?.name ?? "a device"}”?`,
+      "Another of your devices asked to remove it. Only approve if you started this. Your recovery code is not needed.",
+      [
+        { text: "Not now", style: "cancel", onPress: () => removalSvc.dismiss(r.requestId) },
+        { text: "Approve removal", style: "destructive", onPress: () => void run(() => removalSvc.approve(r.requestId), "Could not remove") },
+      ],
+    );
+  };
+
   const closeModal = () => {
     setRemoveTarget(null);
     setRotating(false);
@@ -161,6 +186,15 @@ export default function DevicesScreen() {
         </View>
       ) : null}
 
+      {removalRequests.map((r, i) => (
+        <View key={r.requestId} style={styles.notice} testID={`removal-request-${i}`}>
+          <ThemedText type="defaultSemiBold">Another device asks to remove a device</ThemedText>
+          <ScalePressable testID={`removal-review-${i}`} style={styles.smallButton} disabled={busy} onPress={() => onReviewRemoval(r)}>
+            <ThemedText style={styles.buttonText}>Review</ThemedText>
+          </ScalePressable>
+        </View>
+      ))}
+
       {state.cosignRequests.map((r, i) => (
         <View key={r.linkId} style={styles.notice} testID={`cosign-request-${i}`}>
           <ThemedText type="defaultSemiBold">A device is waiting for your approval</ThemedText>
@@ -201,6 +235,11 @@ export default function DevicesScreen() {
           <ThemedText style={styles.buttonText}>Link a new device</ThemedText>
         </ScalePressable>
       ) : null}
+      {thisActive || state.loaded ? (
+        <ScalePressable testID="devices-policy" style={styles.secondaryButton} onPress={() => router.push("/device-policy" as Href)}>
+          <ThemedText>{`Device approval rules · ${state.policy.addMode === "cosign" ? "two devices to add" : `${state.policy.pendingWindowHours} h wait`}${state.policy.removeByDevices === "cosign" ? " · two devices to remove" : ""}`}</ThemedText>
+        </ScalePressable>
+      ) : null}
       {busy ? <ActivityIndicator /> : null}
 
       <Modal visible={removeTarget !== null || rotating} transparent animationType="fade" onRequestClose={closeModal}>
@@ -212,6 +251,11 @@ export default function DevicesScreen() {
                 ? "Enter your 24 recovery words. This phone gets a new identity key; contacts must accept the new safety number before messages continue."
                 : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
             </ThemedText>
+            {!rotating && removeTarget?.state === "ACTIVE" && state.policy.removeByDevices === "cosign" && thisActive ? (
+              <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
+                <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
+              </ScalePressable>
+            ) : null}
             <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
             <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
             {rotating ? (

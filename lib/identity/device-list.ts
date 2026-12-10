@@ -18,8 +18,8 @@ import { dskCertMessage, dskEndorseMessage, listHash, listSigMessage, type DskCe
 import type { Mik } from "./mik";
 import { certifyUsk, type Usk } from "./usk";
 import { isActiveAt } from "./signatures";
-import { PENDING_WINDOW_MS, validateChain, type TransitionErrorCode } from "./transition";
-import type { DeviceEntry, DeviceList, HwLevel, ListSigner, RemovalReason, RemovedEntry, SignedDeviceList } from "./types";
+import { PENDING_WINDOW_MS, classifyPolicyChange, validateChain, type TransitionErrorCode } from "./transition";
+import { DEFAULT_POLICY, MAX_PENDING_WINDOW_HOURS, MIN_PENDING_WINDOW_HOURS, type DeviceEntry, type DeviceList, type DevicePolicy, type HwLevel, type ListSigner, type RemovalReason, type RemovedEntry, type SignedDeviceList } from "./types";
 
 /** The public parts of a device that go into its list entry. */
 export type DeviceKeys = {
@@ -87,7 +87,7 @@ export function mikCertifiedEntry(mik: Mik, accountId: string, d: DeviceKeys, ad
   };
 }
 
-/** Entry endorsed by an active device's hardware DSK → PENDING for exactly 48 h (QR link, step 8). */
+/** Entry endorsed by an active device's hardware DSK → PENDING for exactly the account's window (48 h by default; round 9: the policy's), QR link step 8. */
 export async function endorsedPendingEntry(opts: {
   hardwareKeys: HardwareKeys;
   endorserDeviceId: string;
@@ -97,6 +97,8 @@ export async function endorsedPendingEntry(opts: {
   issuedAt: number;
   encName: Uint8Array;
   endorserAlias?: string;
+  /** Round 9: the previous list's pending window in ms (default 48 h). */
+  windowMs?: number;
 }): Promise<DeviceEntry> {
   const sig = await opts.hardwareKeys.sign(
     opts.endorserAlias ?? DSK_ALIAS,
@@ -110,7 +112,7 @@ export async function endorsedPendingEntry(opts: {
     hwLevel: opts.device.hwLevel,
     state: "PENDING",
     addedInVersion: opts.addedInVersion,
-    activatesAt: opts.issuedAt + PENDING_WINDOW_MS,
+    activatesAt: opts.issuedAt + (opts.windowMs ?? PENDING_WINDOW_MS),
     encName: opts.encName,
   };
 }
@@ -124,6 +126,8 @@ export function buildDeviceList(opts: {
   devices: DeviceEntry[];
   removed?: RemovedEntry[];
   issuedAt: number;
+  /** Round 9: defaults to the previous version's policy (DEFAULT_POLICY for v1). */
+  policy?: DevicePolicy;
 }): { list: DeviceList; body: Uint8Array } {
   const prev = opts.prev;
   const issuedAt = prev ? Math.max(opts.issuedAt, prev.list.issuedAt + 1) : opts.issuedAt;
@@ -135,6 +139,7 @@ export function buildDeviceList(opts: {
     mikPublic: opts.account.mikPublic,
     uskPublic: opts.account.uskPublic,
     uskCertSig: opts.account.uskCertSig,
+    policy: { ...(opts.policy ?? prev?.list.policy ?? DEFAULT_POLICY) },
     devices: opts.devices,
     removed: opts.removed ?? [],
   };
@@ -172,6 +177,66 @@ export function mikAddDevice(opts: { mik: Mik; prev: SignedDeviceList; device: D
     opts.mik,
     buildDeviceList({ prev: opts.prev, account: accountKeysOf(opts.prev.list), devices: [...opts.prev.list.devices, entry], issuedAt: opts.issuedAt }),
   );
+}
+
+// ---------- round 9: approval policy ----------
+
+export class PolicyError extends Error {
+  constructor(
+    readonly code: "BAD_POLICY" | "UNCHANGED" | "NEEDS_RECOVERY_CODE",
+    message: string,
+  ) {
+    super(message);
+    this.name = "PolicyError";
+  }
+}
+
+export function assertValidPolicy(p: DevicePolicy): void {
+  if (!Number.isInteger(p.pendingWindowHours) || p.pendingWindowHours < MIN_PENDING_WINDOW_HOURS || p.pendingWindowHours > MAX_PENDING_WINDOW_HOURS)
+    throw new PolicyError("BAD_POLICY", `The waiting time must be between ${MIN_PENDING_WINDOW_HOURS} and ${MAX_PENDING_WINDOW_HOURS} hours.`);
+  if (p.addMode !== "pending" && p.addMode !== "cosign") throw new PolicyError("BAD_POLICY", "Unknown add mode.");
+  if (p.removeByDevices !== "off" && p.removeByDevices !== "cosign") throw new PolicyError("BAD_POLICY", "Unknown removal mode.");
+}
+
+/** The next list with `policy` replacing the old one (devices unchanged). */
+function policyList(prev: SignedDeviceList, policy: DevicePolicy, issuedAt: number) {
+  assertValidPolicy(policy);
+  if (!classifyPolicyChange(prev.list.policy, policy).changed) throw new PolicyError("UNCHANGED", "That is already your policy.");
+  return buildDeviceList({ prev, account: accountKeysOf(prev.list), devices: prev.list.devices, issuedAt, policy });
+}
+
+/** Any policy change, signed with the recovery code (the only way to make the account weaker). */
+export function mikSetPolicy(opts: { mik: Mik; prev: SignedDeviceList; policy: DevicePolicy; issuedAt: number }) {
+  if (!bytesEqual(opts.mik.publicKey, opts.prev.list.mikPublic)) throw new Error("recovery code does not belong to this account");
+  return signListWithMik(opts.mik, policyList(opts.prev, opts.policy, opts.issuedAt));
+}
+
+/** A change that only makes the account stricter, signed by this one active device. */
+export async function dskStrengthenPolicy(opts: { hardwareKeys: HardwareKeys; prev: SignedDeviceList; deviceId: string; policy: DevicePolicy; issuedAt: number; alias?: string }) {
+  const c = classifyPolicyChange(opts.prev.list.policy, opts.policy);
+  if (c.weakens) throw new PolicyError("NEEDS_RECOVERY_CODE", "Making your account less strict needs your recovery code.");
+  return signListWithDsk(opts.hardwareKeys, opts.deviceId, policyList(opts.prev, opts.policy, opts.issuedAt), opts.alias);
+}
+
+/** Why a device cannot be removed by two other devices (null = it can). */
+export function removalByDevicesBlocker(list: DeviceList, deviceId: string): "NOT_IN_LIST" | "ENDORSED_OTHERS" | null {
+  const target = list.devices.find((d) => d.deviceId === deviceId);
+  if (!target) return "NOT_IN_LIST";
+  if (list.devices.some((d) => d.deviceId !== deviceId && d.dskCert.kind === "ENDORSED" && d.dskCert.endorserDeviceId === deviceId)) return "ENDORSED_OTHERS";
+  return null;
+}
+
+/** Unsigned next version that removes one device (REVOKE) and changes nothing else — the two-device removal draft. */
+export function buildRemovalDraft(prev: SignedDeviceList, deviceId: string, issuedAt: number) {
+  const target = prev.list.devices.find((d) => d.deviceId === deviceId);
+  if (!target) throw new Error(`device ${deviceId} is not in the list`);
+  return buildDeviceList({
+    prev,
+    account: accountKeysOf(prev.list),
+    devices: prev.list.devices.filter((d) => d.deviceId !== deviceId),
+    removed: [{ deviceId, reason: removalReasonAt(target, issuedAt) }],
+    issuedAt,
+  });
 }
 
 /** The removal reason the transition rules accept at `atMs`: VETO while pending, REVOKE once active. */

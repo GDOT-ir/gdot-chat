@@ -9,7 +9,7 @@ export const API_BASE_URL = resolveApiBaseUrl();
  * Step 11: sent as `X-Gdot-Client` on every request; the server answers 426 below its
  * Client:MinVersion. Keep equal to package.json / app.json "version" (a unit test checks).
  */
-export const CLIENT_VERSION = "0.2.0";
+export const CLIENT_VERSION = "0.3.0";
 export const CLIENT_VERSION_HEADER = "X-Gdot-Client";
 
 export const SIGNALR_HUB_URL =

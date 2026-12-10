@@ -73,6 +73,7 @@ function RootNavigation() {
         />
         <Stack.Screen name="profile-themes" options={{ title: "Themes" }} />
         <Stack.Screen name="devices" options={{ title: "Your devices" }} />
+        <Stack.Screen name="device-policy" options={{ title: "Device approval rules" }} />
         <Stack.Screen name="duress-pin" options={{ title: "Duress PIN" }} />
         <Stack.Screen name="link-approve" options={{ title: "Link a new device" }} />
         <Stack.Screen

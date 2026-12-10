@@ -2,7 +2,7 @@
   "name": "smash",
   "type": "module",
   "main": "index.ts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "scripts": {
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",

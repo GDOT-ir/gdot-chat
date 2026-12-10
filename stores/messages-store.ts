@@ -19,6 +19,8 @@ export type Message = {
   isMine?: boolean;
   reactions?: Reaction[];
   serverEnvelopeId?: string;
+  /** Round 9 flake fix: the stable client id of the message (same on every device in a group). */
+  clientId?: string;
   attachmentId?: string;
   transferState?: string;
   /** Outgoing delivery: pending/sent/delivered/failed (text). */

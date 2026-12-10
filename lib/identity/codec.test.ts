@@ -5,7 +5,7 @@ import { bytesToUuid, concatBytes, uuidToBytes } from "@/lib/identity/bytes";
 import { decodeDeviceList, decodeSignedDeviceList, encodeDeviceList, encodeSignedDeviceList } from "@/lib/identity/codec";
 import { listHash } from "@/lib/identity/hash";
 import { p256PublicFromPrivate } from "@/lib/identity/signatures";
-import { DeviceListFormatError, MAX_BODY_BYTES, type DeviceEntry, type DeviceList } from "@/lib/identity/types";
+import { DEFAULT_POLICY, DeviceListFormatError, MAX_BODY_BYTES, type DeviceEntry, type DeviceList } from "@/lib/identity/types";
 import { p256 } from "@noble/curves/nist.js";
 
 const rand = (n: number) => crypto.getRandomValues(new Uint8Array(n));
@@ -35,6 +35,7 @@ function freshList(o: Partial<DeviceList> = {}): DeviceList {
     mikPublic: rand(32),
     uskPublic: rand(32),
     uskCertSig: rand(64),
+    policy: { ...DEFAULT_POLICY },
     devices: [freshDevice()],
     removed: [],
     ...o,

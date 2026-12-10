@@ -3,12 +3,12 @@ using GdotChat.Application.Identity;
 
 namespace GdotChat.Tests.Identity;
 
-/// <summary>Loads test-vectors/identity/device-list-v1.json (copied next to the test assembly).</summary>
+/// <summary>Loads test-vectors/identity/device-list-v2.json (copied next to the test assembly).</summary>
 internal static class DeviceListVectors
 {
     private static readonly Lazy<JsonDocument> Doc = new(() =>
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "test-vectors", "identity", "device-list-v1.json");
+        var path = Path.Combine(AppContext.BaseDirectory, "test-vectors", "identity", "device-list-v2.json");
         return JsonDocument.Parse(File.ReadAllText(path));
     });
 
@@ -52,6 +52,10 @@ internal static class DeviceListVectors
         Assert.Equal(j.GetProperty("mikPublic").GetString(), ToHex(l.MikPublic));
         Assert.Equal(j.GetProperty("uskPublic").GetString(), ToHex(l.UskPublic));
         Assert.Equal(j.GetProperty("uskCertSig").GetString(), ToHex(l.UskCertSig));
+        var pj = j.GetProperty("policy");
+        Assert.Equal(pj.GetProperty("pendingWindowHours").GetInt32(), l.Policy.PendingWindowHours);
+        Assert.Equal(pj.GetProperty("addMode").GetString(), l.Policy.AddMode.ToString().ToLowerInvariant());
+        Assert.Equal(pj.GetProperty("removeByDevices").GetString(), l.Policy.RemoveByDevices.ToString().ToLowerInvariant());
         var devs = j.GetProperty("devices").EnumerateArray().ToList();
         Assert.Equal(devs.Count, l.Devices.Count);
         for (var i = 0; i < devs.Count; i++)
@@ -83,7 +87,12 @@ internal static class DeviceListVectors
     }
 
     /// <summary>Build the C# model from the JSON form (to test the encoder independently of the decoder).</summary>
-    public static DeviceList ListFromJson(JsonElement j) => new(
+    public static DeviceListPolicy PolicyFromJson(JsonElement p) => new(
+        p.GetProperty("pendingWindowHours").GetInt32(),
+        Enum.Parse<AddMode>(p.GetProperty("addMode").GetString()!, ignoreCase: true),
+        Enum.Parse<RemoveByDevices>(p.GetProperty("removeByDevices").GetString()!, ignoreCase: true));
+
+    public static DeviceList ListFromJson(JsonElement j) => new DeviceList(
         Guid.Parse(j.GetProperty("accountId").GetString()!),
         j.GetProperty("version").GetInt64(),
         Hex(j.GetProperty("prevHash")),
@@ -110,7 +119,10 @@ internal static class DeviceListVectors
         }).ToList(),
         j.GetProperty("removed").EnumerateArray().Select(r => new RemovedDevice(
             Guid.Parse(r.GetProperty("deviceId").GetString()!),
-            Enum.Parse<RemovalReason>(r.GetProperty("reason").GetString()!))).ToList());
+            Enum.Parse<RemovalReason>(r.GetProperty("reason").GetString()!))).ToList())
+    {
+        Policy = PolicyFromJson(j.GetProperty("policy")),
+    };
 
     public static ListSigner SignerFromJson(JsonElement s) => s.GetProperty("kind").GetString() switch
     {

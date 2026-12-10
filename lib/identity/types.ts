@@ -1,10 +1,10 @@
 /**
- * Device list v1 — the signed, hash-chained list of an account's devices
+ * Device list v2 — the signed, hash-chained list of an account's devices
  * (Phase 1 identity design, docs on the architecture Page / phase-1 plan §1).
  *
  * The canonical byte format lives in `codec.ts` (TS) and
  * `server/GdotChat.Application/Identity/DeviceListCodec.cs` (C#); both are locked by
- * `test-vectors/identity/device-list-v1.json`.
+ * `test-vectors/identity/device-list-v2.json`.
  */
 
 /** Where a device's DSK (P-256 device-signing key) lives. Wire values are fixed forever. */
@@ -12,11 +12,16 @@ export type HwLevel = "SE" | "STRONGBOX" | "TEE" | "SOFTWARE";
 export type DeviceState = "PENDING" | "ACTIVE";
 export type RemovalReason = "VETO" | "REVOKE";
 export type SignerKind = "MIK" | "DSK" | "DSK2";
+/** Phase 2 round 9 — approval policies live inside the signed list (list format 2). */
+export type AddMode = "pending" | "cosign";
+export type RemoveByDevices = "off" | "cosign";
 
 export const HW_LEVEL_CODES: Record<HwLevel, number> = { SE: 1, STRONGBOX: 2, TEE: 3, SOFTWARE: 4 };
 export const DEVICE_STATE_CODES: Record<DeviceState, number> = { PENDING: 1, ACTIVE: 2 };
 export const REMOVAL_REASON_CODES: Record<RemovalReason, number> = { VETO: 1, REVOKE: 2 };
 export const SIGNER_KIND_CODES: Record<SignerKind, number> = { MIK: 1, DSK: 2, DSK2: 3 };
+export const ADD_MODE_CODES: Record<AddMode, number> = { pending: 1, cosign: 2 };
+export const REMOVE_BY_DEVICES_CODES: Record<RemoveByDevices, number> = { off: 1, cosign: 2 };
 export const DSK_CERT_KIND_CODES = { MIK: 1, ENDORSED: 2 } as const;
 
 /**
@@ -48,6 +53,19 @@ export type DeviceEntry = {
 
 export type RemovedEntry = { deviceId: string; reason: RemovalReason };
 
+/**
+ * Who may add and remove devices (round 9). Enforced by the server's and every client's list
+ * validator, so contacts and the server hold a list to the policy it carried before the change.
+ *  - pendingWindowHours 24..168: wait before a new device linked by ONE device becomes active.
+ *  - addMode "cosign": every add needs two active devices (or the recovery code); no pending path.
+ *  - removeByDevices "cosign": two other active devices may remove a third (never a signer).
+ * Making it stricter takes one active device; making it weaker takes the recovery code (MIK).
+ */
+export type DevicePolicy = { pendingWindowHours: number; addMode: AddMode; removeByDevices: RemoveByDevices };
+export const MIN_PENDING_WINDOW_HOURS = 24;
+export const MAX_PENDING_WINDOW_HOURS = 168;
+export const DEFAULT_POLICY: DevicePolicy = { pendingWindowHours: 48, addMode: "pending", removeByDevices: "off" };
+
 export type DeviceList = {
   accountId: string;
   version: number;
@@ -58,6 +76,7 @@ export type DeviceList = {
   mikPublic: Uint8Array;
   uskPublic: Uint8Array;
   uskCertSig: Uint8Array;
+  policy: DevicePolicy;
   devices: DeviceEntry[];
   removed: RemovedEntry[];
 };
@@ -78,7 +97,8 @@ export type SignedDeviceList = {
 };
 
 /** Codec limits — identical in C#. */
-export const DEVICE_LIST_FORMAT_VERSION = 1;
+/** 2 = list v2 with the policy block (Phase 2 round 9); v1 lists are no longer accepted. */
+export const DEVICE_LIST_FORMAT_VERSION = 2;
 export const SIGNED_DEVICE_LIST_FORMAT_VERSION = 1;
 export const MAX_DEVICES = 64;
 export const MAX_REMOVED = 64;

@@ -4,13 +4,13 @@ namespace GdotChat.Api.Middleware;
 
 /// <summary>
 /// Step 11 cutover: every API call (<c>/v1/*</c>) must carry <c>X-Gdot-Client: &lt;semver&gt;</c> at or above
-/// <c>Client:MinVersion</c> (default 0.2.0). Older apps — which predate the header — get 426 Upgrade Required
+/// <c>Client:MinVersion</c> (default 0.3.0). Older apps — which predate the header — get 426 Upgrade Required
 /// with <c>{ "error": "UPGRADE_REQUIRED", "minVersion": "…" }</c> so they can show an update screen.
 /// </summary>
 public sealed class ClientVersionGateMiddleware
 {
     public const string HeaderName = "X-Gdot-Client";
-    public const string DefaultMinVersion = "0.2.0";
+    public const string DefaultMinVersion = "0.3.0";
 
     private readonly RequestDelegate _next;
     private readonly Version _min;

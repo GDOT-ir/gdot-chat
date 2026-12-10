@@ -25,7 +25,7 @@ import {
 } from "./recovery-code";
 import { MemorySecretStorage, SoftwareKeyBackend } from "./software-keys";
 import { verifyAllCerts, verifyDskCertChain, verifyListSignatures, verifyUskCert } from "./signatures";
-import type { DeviceEntry, DeviceList, HwLevel } from "./types";
+import { DEFAULT_POLICY, type DeviceEntry, type DeviceList, type HwLevel } from "./types";
 import { certifyUsk, checkUskCert, generateUsk } from "./usk";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 
@@ -70,6 +70,7 @@ describe("identity root E2E (recovery code → MIK → certs → device list)", 
         mikPublic: mik.publicKey,
         uskPublic: usk.publicKey,
         uskCertSig: certifyUsk(mik, accountId, usk.publicKey),
+        policy: DEFAULT_POLICY,
         devices: [device(idA, dskA.publicKey, idKeyA, dskA.level, { kind: "MIK", sig: certifyDsk(mik, fieldsA) })],
         removed: [],
       } satisfies DeviceList;

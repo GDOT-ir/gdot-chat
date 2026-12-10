@@ -244,6 +244,7 @@ export default function ChatRoomScreen() {
         emoji,
         peerDeviceId,
         msg?.serverEnvelopeId,
+        msg?.clientId,
       );
       setTimeout(() => setHighlightEmoji(null), 500);
     },
@@ -894,6 +895,7 @@ export default function ChatRoomScreen() {
                       emoji,
                       peerDeviceId,
                       msg?.serverEnvelopeId,
+                      msg?.clientId,
                     );
                     setTimeout(() => setHighlightEmoji(null), 500);
                   }

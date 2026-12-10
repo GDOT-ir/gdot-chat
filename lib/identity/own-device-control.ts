@@ -16,7 +16,7 @@ import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-service";
 import { USK_PRIVATE_AAD, revealUskSeed } from "./account-setup";
 import { bytesEqual, zeroize } from "./bytes";
-import { verifiedOwnChain } from "./device-linking";
+import { verifiedOwnChain, type RemovalCosignRequest } from "./device-linking";
 import { holdsCurrentUsk } from "./usk";
 import { IDENTITY_WRAP_ALIAS, type HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
@@ -26,6 +26,13 @@ export const USK_REQUEST_TYPE = "gdot.own.usk_request.v1";
 export const USK_SHARE_TYPE = "gdot.own.usk_share.v1";
 /** Round 8: "the USK was replaced, here is the new one" (pushed by the device that rotated it). */
 export const USK_UPDATE_TYPE = "gdot.own.usk_update.v1";
+
+/**
+ * Phase 2 round 9: one device asks another to co-sign the removal of a third (account policy
+ * `removeByDevices: "cosign"`). The request is a draft device list plus the first signature; the
+ * receiver re-checks everything against its own verified chain before showing it.
+ */
+export const REMOVAL_COSIGN_TYPE = "gdot.own.remove_cosign.v1";
 
 export type OwnDeviceControlDeps = {
   ownIdentityStore: IOwnIdentityStore;
@@ -42,15 +49,17 @@ export type OwnDeviceControlDeps = {
    * had none) — used to re-sign contact cross-signatures made with the old key.
    */
   onUskAdopted?: (e: { oldUskPublic: Uint8Array | null }) => Promise<unknown> | void;
+  /** Round 9: a removal co-sign request from another own device (already known to come from that device's Signal session). */
+  onRemovalCosign?: (request: RemovalCosignRequest, senderDeviceId: string) => Promise<unknown> | void;
 };
 
-type Msg = { t: string; uskSeedBase64?: string; listVersion?: number };
+type Msg = { t: string; uskSeedBase64?: string; listVersion?: number; request?: RemovalCosignRequest };
 
 function parse(plaintext: string): Msg | null {
   if (!plaintext.startsWith("{") || !plaintext.includes("gdot.own.")) return null;
   try {
     const m = JSON.parse(plaintext) as Msg;
-    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE || m.t === USK_UPDATE_TYPE) ? m : null;
+    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE || m.t === USK_UPDATE_TYPE || m.t === REMOVAL_COSIGN_TYPE) ? m : null;
   } catch {
     return null;
   }
@@ -68,6 +77,9 @@ export class OwnDeviceControl {
     if (!own || ctx.channel !== "direct" || ctx.senderUserId !== own.userId || ctx.senderDeviceId === own.deviceId) return true;
     try {
       if (msg.t === USK_REQUEST_TYPE) await this.answerRequest(own, ctx.senderDeviceId);
+      else if (msg.t === REMOVAL_COSIGN_TYPE) {
+        if (msg.request) await this.d.onRemovalCosign?.(msg.request, ctx.senderDeviceId);
+      }
       else await this.acceptShare(own, ctx.senderDeviceId, msg.uskSeedBase64); // share or update: same checks
     } catch {
       // Unverifiable chain / transient errors: the requester asks again later.

@@ -16,7 +16,7 @@ import { verifyDskCertChain, verifyListSignatures, verifyUskCert } from "@/lib/i
 import { DeviceListFormatError } from "@/lib/identity/types";
 import { generateDeviceListVectors, serializeVectors, type DeviceListVectors } from "@/lib/test/identity-vectors";
 
-const FILE = path.resolve(__dirname, "../../test-vectors/identity/device-list-v1.json");
+const FILE = path.resolve(__dirname, "../../test-vectors/identity/device-list-v2.json");
 
 function load(): DeviceListVectors {
   return JSON.parse(readFileSync(FILE, "utf8")) as DeviceListVectors;

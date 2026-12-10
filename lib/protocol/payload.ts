@@ -80,6 +80,12 @@ export interface ReactionPayload {
   op: ReactionOp;
   /** Stable cross-device id of the reacted message (server envelope id). */
   targetServerEnvelopeId: string;
+  /**
+   * Round 9 flake fix: the sender's stable client id of the reacted message. In a group every
+   * recipient device gets its own server envelope id, so this is what identifies the message
+   * on every device. Optional: older apps do not send it.
+   */
+  targetClientMessageId?: string;
   emoji: string;
   exp?: MessageExpiry;
 }
@@ -199,6 +205,7 @@ export function serializeMediaPayload(payload: MediaPayload): string {
 export function serializeReactionPayload(input: {
   op: ReactionOp;
   targetServerEnvelopeId: string;
+  targetClientMessageId?: string;
   emoji: string;
 }): string {
   const payload: ReactionPayload = {
@@ -208,6 +215,7 @@ export function serializeReactionPayload(input: {
     targetServerEnvelopeId: input.targetServerEnvelopeId,
     emoji: input.emoji,
   };
+  if (input.targetClientMessageId) payload.targetClientMessageId = input.targetClientMessageId;
   return JSON.stringify(payload);
 }
 
@@ -333,6 +341,9 @@ export function parseReactionPayload(
     targetServerEnvelopeId: raw.targetServerEnvelopeId,
     emoji: raw.emoji,
   };
+  if (typeof raw.targetClientMessageId === "string" && raw.targetClientMessageId.length > 0 && raw.targetClientMessageId.length <= 128) {
+    out.targetClientMessageId = raw.targetClientMessageId;
+  }
   const exp = parseExpiry(raw.exp);
   if (exp) out.exp = exp;
   return out;

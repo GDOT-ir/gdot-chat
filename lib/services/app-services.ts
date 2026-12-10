@@ -18,6 +18,7 @@ import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
 import { afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
 import { createChallengeReauthenticator } from "@/lib/auth/registration";
 import { DeviceListStore } from "@/lib/identity/device-list-store";
 import { OwnIdentityStore } from "@/lib/identity/own-identity-store";
@@ -261,7 +262,7 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
 groupKeysRef.current = groupSenderKeyService;
 
 // Step 8: USK request / share between this account's own devices (Signal-encrypted).
-const ownDeviceControl = new OwnDeviceControl({
+const ownDeviceControl: OwnDeviceControl = new OwnDeviceControl({
   ownIdentityStore,
   hardwareKeys: appHardwareKeys,
   accountsApi,
@@ -270,6 +271,16 @@ const ownDeviceControl = new OwnDeviceControl({
   // Round 8: adopted a replaced USK → re-sign cross-signatures, refresh device names.
   onUskAdopted: afterUskAdopted(contactTrust),
   onUskReceived: () => void deviceLinkService.refresh(),
+  // Round 9: another own device asks us to co-sign removing a third.
+  onRemovalCosign: (request, senderDeviceId) => removalCosignService.receive(request, senderDeviceId),
+});
+const removalCosignService: RemovalCosignService = new RemovalCosignService({
+  accountsApi,
+  ownIdentityStore,
+  hardwareKeys: appHardwareKeys,
+  deviceListStore,
+  distribute: sendSignal,
+  onRemoved: () => deviceLinkService.refresh(),
 });
 const groupSyncService = new GroupSyncService({
   groupsApi,
@@ -428,6 +439,7 @@ export const appServices = {
   accountsApi,
   linkSessionsApi,
   ownDeviceControl,
+  removalCosignService,
   deviceLinkService,
   identityAlerts,
   ktVerifier,

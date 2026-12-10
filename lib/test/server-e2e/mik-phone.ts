@@ -19,7 +19,7 @@ import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/ident
 import { ed25519PublicFromSeed, signEd25519 } from "@/lib/identity/signatures";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
 import { PENDING_WINDOW_MS } from "@/lib/identity/transition";
-import type { DeviceEntry, DeviceList, HwLevel, RemovedEntry } from "@/lib/identity/types";
+import { DEFAULT_POLICY, type DeviceEntry, type DeviceList, type HwLevel, type RemovedEntry } from "@/lib/identity/types";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { createPhoneStores } from "@/lib/test/memory-phone";
@@ -113,6 +113,7 @@ export function newMikAccount(baseUrl?: string) {
       mikPublic: ed25519PublicFromSeed(mik),
       uskPublic: ed25519PublicFromSeed(usk),
       uskCertSig: signEd25519(mik, uskCertMessage(accountId, ed25519PublicFromSeed(usk))),
+      policy: DEFAULT_POLICY,
       devices: next.devices,
       removed: next.removed ?? [],
     };

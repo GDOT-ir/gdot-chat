@@ -841,6 +841,7 @@ export class InboundEnvelopeProcessor {
         parsed.payload.op,
         parsed.payload.emoji,
         parsed.payload.targetServerEnvelopeId,
+        parsed.payload.targetClientMessageId,
       );
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
       return;
@@ -871,7 +872,8 @@ export class InboundEnvelopeProcessor {
     if (clientMessageId) {
       const existing = await this.deps.messageStore.getByClientId(clientMessageId);
       if (existing) {
-        await this.maybeSendDeliveryReceipt(conversation, [clientMessageId], env.groupId);
+        // Group texts carry a client id since the round 9 flake fix; keep group receipts as they were (none on delivery).
+        if (!env.groupId) await this.maybeSendDeliveryReceipt(conversation, [clientMessageId], env.groupId);
         if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
         return;
       }
@@ -901,7 +903,7 @@ export class InboundEnvelopeProcessor {
       lastMessageAt: msg.createdAt,
       unreadCount: conversation.unreadCount + 1,
     });
-    if (clientMessageId) {
+    if (clientMessageId && !env.groupId) {
       await this.maybeSendDeliveryReceipt(conversation, [clientMessageId], env.groupId);
     }
     if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
@@ -948,10 +950,15 @@ export class InboundEnvelopeProcessor {
     op: ReactionOp,
     emoji: string,
     targetServerEnvelopeId: string,
+    targetClientMessageId?: string,
   ): Promise<void> {
-    const target = await this.deps.messageStore.getByServerEnvelopeId(
-      targetServerEnvelopeId,
-    );
+    // Group messages: each recipient device has its own server envelope id, so try the sender's
+    // stable client id as well (present in reactions from apps with the round 9 fix and in group
+    // texts sent by them).
+    const target =
+      (await this.deps.messageStore.getByServerEnvelopeId(targetServerEnvelopeId)) ??
+      (targetClientMessageId ? await this.deps.messageStore.getByClientId(targetClientMessageId) : null) ??
+      (await this.deps.messageStore.getByClientId(targetServerEnvelopeId));
     if (!target) {
       if (__DEV__) {
         console.warn(

@@ -9,7 +9,7 @@ namespace GdotChat.Application.Identity;
 /// </summary>
 public static class DeviceListCodec
 {
-    public const byte FormatVersion = 1;
+    public const byte FormatVersion = 2;
     public const byte SignedFormatVersion = 1;
     public const int MaxDevices = 64;
     public const int MaxRemoved = 64;
@@ -150,6 +150,11 @@ public static class DeviceListCodec
         var mik = r.Bytes(Ed25519PublicLength, "mikPublic");
         var usk = r.Bytes(Ed25519PublicLength, "uskPublic");
         var uskSig = r.Bytes(SigLength, "uskCertSig");
+        var windowHours = r.U16("pendingWindowHours");
+        if (windowHours < DeviceListPolicy.MinPendingWindowHours || windowHours > DeviceListPolicy.MaxPendingWindowHours)
+            throw Err(DeviceListErrorCodes.BadValue, $"pendingWindowHours {windowHours} outside {DeviceListPolicy.MinPendingWindowHours}..{DeviceListPolicy.MaxPendingWindowHours}");
+        var addMode = EnumOf<AddMode>(r.U8("addMode"), "addMode");
+        var removeBy = EnumOf<RemoveByDevices>(r.U8("removeByDevices"), "removeByDevices");
 
         var deviceCount = r.U16("deviceCount");
         if (deviceCount == 0) throw Err(DeviceListErrorCodes.BadValue, "a list needs at least one device");
@@ -221,7 +226,7 @@ public static class DeviceListCodec
         }
         r.End();
 
-        return new DeviceList(accountId, version, prevHash, issuedAt, mik, usk, uskSig, devices, removed);
+        return new DeviceList(accountId, version, prevHash, issuedAt, mik, usk, uskSig, devices, removed) { Policy = new DeviceListPolicy(windowHours, addMode, removeBy) };
     }
 
     private sealed class Writer
@@ -256,7 +261,10 @@ public static class DeviceListCodec
             .I64(Safe(list.IssuedAt, "issuedAt"))
             .Bytes(Fixed(list.MikPublic, Ed25519PublicLength, "mikPublic"))
             .Bytes(Fixed(list.UskPublic, Ed25519PublicLength, "uskPublic"))
-            .Bytes(Fixed(list.UskCertSig, SigLength, "uskCertSig"));
+            .Bytes(Fixed(list.UskCertSig, SigLength, "uskCertSig"))
+            .U16(list.Policy.PendingWindowHours)
+            .U8((byte)list.Policy.AddMode)
+            .U8((byte)list.Policy.RemoveByDevices);
         if (devices.Count > ushort.MaxValue) throw Err(DeviceListErrorCodes.TooMany, "devices");
         w.U16(devices.Count);
         foreach (var d in devices)

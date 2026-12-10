@@ -1,6 +1,6 @@
 /** Hex/JSON form of a device list (test vectors, debugging). Bytes are lower-case hex. */
 import { bytesToHex, hexToBytes } from "./bytes";
-import type { DeviceEntry, DeviceList, ListSigner } from "./types";
+import type { DeviceEntry, DeviceList, DevicePolicy, ListSigner } from "./types";
 
 export type DeviceEntryJson = {
   deviceId: string;
@@ -22,6 +22,7 @@ export type DeviceListJson = {
   mikPublic: string;
   uskPublic: string;
   uskCertSig: string;
+  policy: DevicePolicy;
   devices: DeviceEntryJson[];
   removed: DeviceList["removed"];
 };
@@ -35,6 +36,7 @@ export function deviceListToJson(l: DeviceList): DeviceListJson {
     mikPublic: bytesToHex(l.mikPublic),
     uskPublic: bytesToHex(l.uskPublic),
     uskCertSig: bytesToHex(l.uskCertSig),
+    policy: { ...l.policy },
     devices: l.devices.map((d) => ({
       deviceId: d.deviceId,
       identityKey: bytesToHex(d.identityKey),
@@ -62,6 +64,7 @@ export function deviceListFromJson(j: DeviceListJson): DeviceList {
     mikPublic: hexToBytes(j.mikPublic),
     uskPublic: hexToBytes(j.uskPublic),
     uskCertSig: hexToBytes(j.uskCertSig),
+    policy: { ...j.policy },
     devices: j.devices.map((d) => ({
       deviceId: d.deviceId,
       identityKey: hexToBytes(d.identityKey),

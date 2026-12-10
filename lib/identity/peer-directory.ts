@@ -23,6 +23,7 @@ import type { ContactTrust, IContactTrustStore } from "./contact-trust-store";
 import { deriveDeviceListState, effectiveDevices, type DeviceListState, type EffectiveDevice } from "./device-list";
 import type { IDeviceListStore } from "./device-list-store";
 import { listHash } from "./hash";
+import { classifyPolicyChange } from "./transition";
 import type { IdentityAlertStore } from "./identity-alerts";
 import type { IOwnIdentityStore } from "./own-identity-store";
 import type { SignedDeviceList } from "./types";
@@ -319,6 +320,20 @@ export class PeerDirectory {
         source: { userId, deviceId, channel: "server" },
       });
     }
+    const policy = classifyPolicyChange(before.list.policy, after.list.policy);
+    if (policy.changed) {
+      this.d.alerts.raise({
+        kind: "contact_policy_changed",
+        key: `${userId}:${after.version}`,
+        userId,
+        version: after.version,
+        severity: policy.weakens ? "warning" : "info",
+        detail: policy.weakens
+          ? "This contact made it easier to add or remove their devices (signed with their recovery code)."
+          : "This contact made adding or removing their devices stricter.",
+        source: { userId, channel: "server" },
+      });
+    }
     const beforeIds = new Set(before.devices.map((x) => x.deviceId));
     const afterIds = new Set(after.devices.map((x) => x.deviceId));
     const single = before.devices.length <= 1;
@@ -492,7 +507,7 @@ export class PeerDirectory {
     if (trust && st && !trust.mikChangedTo) {
       await this.d.trustStore.save({ ...trust, ackVersion: Math.max(trust.ackVersion, st.version) });
     }
-    this.d.alerts.markSeenFor(userId, ["contact_device_added", "contact_device_removed", "contact_identity_key_changed", "unknown_sender_device"]);
+    this.d.alerts.markSeenFor(userId, ["contact_device_added", "contact_device_removed", "contact_identity_key_changed", "unknown_sender_device", "contact_policy_changed"]);
     this.changed(userId);
   }
 

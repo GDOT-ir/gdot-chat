@@ -114,6 +114,28 @@
   clears names; a crash between submit and the local save leaves this phone stale until another
   device shares the key; a removed device keeps the names it already knew).
 
+## Device approval policies (Phase 2 round 9)
+
+- **What it protects against:** someone who holds ONE of your unlocked phones (or a stolen,
+  PIN-known phone) adding their own device in 48 hours, or removing your other devices, without
+  your recovery code. Also a malicious server serving a list that skips these rules.
+- **How:** the rules are part of the signed device list, so the server, your devices and your
+  contacts all enforce the same ones (shared vectors, same validator in TypeScript and C#). You
+  choose: a longer waiting time (24–168 h), "new devices need two of my devices" (no waiting-time
+  add at all), and optionally "two devices can remove a third". The previous list's rules apply to
+  the next version; one device can only make the rules stricter, the recovery code is needed to
+  loosen them. Contacts get an info notice when you make them stricter and a warning when you
+  loosen them.
+- **Defaults:** unchanged behaviour (48 h wait, one device may start a waiting-time add, removal
+  only with the recovery code). Removal by two devices is off until you turn it on (with the
+  recovery code, because it is a loosening).
+- **Limits:** an attacker with the recovery code is not stopped by any policy; two compromised
+  devices defeat "two devices" modes; removal by two devices does not replace the USK (only the
+  recovery code does), so the removed device keeps the old USK; it cannot remove a device that
+  approved another still-listed device or take part in its own removal; removal requests live in
+  memory for 5 minutes and are never sent through the server; apps older than 0.3.0 are refused.
+  See the round-9 entry in the TODO list.
+
 ## Out of scope (MVP)
 
 - Live calls, sealed sender

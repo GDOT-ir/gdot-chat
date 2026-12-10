@@ -7,7 +7,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 import { MemoryContactTrustStore } from "@/lib/identity/contact-trust-store";
-import { mikAddDevice, sealDeviceName } from "@/lib/identity/device-list";
+import { DEFAULT_POLICY, type DevicePolicy } from "@/lib/identity/types";
+import { buildDeviceList, accountKeysOf, mikAddDevice, mikCertifiedEntry, sealDeviceName, signListWithMik } from "@/lib/identity/device-list";
 import { MemoryDeviceListStore } from "@/lib/identity/device-list-store";
 import { listHash } from "@/lib/identity/hash";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
@@ -176,6 +177,49 @@ describe("PeerDirectory (step 9 verified device lists)", () => {
     expect(v.version).toBe(2);
     expect(alerts.list("contact_chain_invalid")[0]).toMatchObject({ userId: bob.userId, version: 3 });
     expect(alerts.list("contact_mik_changed")).toEqual([]);
+  });
+
+  it("a contact changing how devices are approved raises an info alert (stricter) or a warning (weaker); no device alert", async () => {
+    const { server, alerts, dir } = await setup();
+    const bob = await fakeAccount(2);
+    server.add(bob);
+    await dir.verifiedDevices(bob.userId);
+    const strict: DevicePolicy = { pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" };
+    bob.setPolicy(strict);
+    expect(ids((await dir.verifiedDevices(bob.userId)).devices)).toEqual(ids(bob.devices));
+    const first = alerts.list("contact_policy_changed");
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({ userId: bob.userId, severity: "info", version: 3, key: `${bob.userId}:3` });
+    expect(alerts.list("contact_device_added")).toEqual([]);
+    bob.setPolicy(DEFAULT_POLICY);
+    await dir.verifiedDevices(bob.userId);
+    const all = alerts.list("contact_policy_changed");
+    expect(all.map((a) => a.severity)).toEqual(["info", "warning"]);
+    // The same version is never alerted twice, and a plain re-fetch raises nothing new.
+    await dir.verifiedDevices(bob.userId, { force: true });
+    expect(alerts.list("contact_policy_changed")).toHaveLength(2);
+  });
+
+  it("a server cannot slip a policy-violating list past us: a pending add to an account that requires two devices is not adopted", async () => {
+    const { server, alerts, dir } = await setup();
+    const bob = await fakeAccount(2);
+    server.add(bob);
+    bob.setPolicy({ pendingWindowHours: 48, addMode: "cosign", removeByDevices: "off" });
+    await dir.verifiedDevices(bob.userId);
+    const good = bob.chain.length;
+    // A list a malicious server (or a stolen phone) would need: a PENDING device although the account says "two devices".
+    const prev = bob.latest();
+    const d = fakeDevice();
+    const t = prev.list.issuedAt + 10;
+    const entry = { ...mikCertifiedEntry(bob.mik, bob.userId, d, prev.list.version + 1, sealDeviceName(bob.usk.seed, d.deviceId, "x")), state: "PENDING" as const, activatesAt: t + 48 * 3600_000 };
+    const bad = signListWithMik(bob.mik, buildDeviceList({ prev, account: accountKeysOf(prev.list), devices: [...prev.list.devices, entry], issuedAt: t })).signed;
+    server.override(bob.userId, [...bob.chain, bad]);
+    const v = await dir.verifiedDevices(bob.userId, { force: true });
+    expect(v.version).toBe(prev.list.version);
+    expect(ids(v.devices)).toEqual(ids(bob.devices));
+    expect(good).toBe(prev.list.version);
+    expect(alerts.list("contact_chain_invalid")[0]).toMatchObject({ userId: bob.userId, version: bad.list.version });
+    expect(alerts.list("contact_device_added")).toEqual([]);
   });
 
   it("pages through long chains (100 per page) and, after a restart, fetches only the delta", async () => {

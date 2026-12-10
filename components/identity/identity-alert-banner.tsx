@@ -31,6 +31,10 @@ export function identityBannerText(name: string, alerts: IdentityAlert[], mikCha
   const parts: string[] = [];
   if (added) parts.push(added === 1 ? `${name} added a new device.` : `${name} added ${added} new devices.`);
   if (removed) parts.push(removed === 1 ? `${name} removed a device.` : `${name} removed ${removed} devices.`);
+  const policyAlerts = alerts.filter((a) => a.kind === "contact_policy_changed");
+  if (policyAlerts.length) {
+    parts.push(policyAlerts.some((a) => a.severity === "warning") ? `${name} made it easier to add or remove their devices.` : `${name} made adding or removing their devices stricter.`);
+  }
   if (kinds.has("contact_chain_invalid")) parts.push(`${name}'s device list could not be verified. Their last verified devices are still used.`);
   if (kinds.has("unknown_sender_device")) parts.push(`A message from a device ${name} doesn't have was blocked.`);
   if (kinds.has("kt_inclusion_failed")) parts.push(`${name}'s device list is missing from the transparency log and was not used.`);

@@ -20,7 +20,7 @@ export function devicePendingBannerText(s: DeviceLinkState): string | null {
   if (s.thisDevice?.state === "ACTIVE" && s.pendingOthers.length > 0) {
     const n = s.pendingOthers.length;
     return n === 1
-      ? "A new device was added to your account and becomes active in 48 hours. Not you? Tap to cancel it."
+      ? "A new device was added to your account and becomes active after its waiting time. Not you? Tap to cancel it."
       : `${n} new devices were added to your account. Not you? Tap to cancel them.`;
   }
   return null;

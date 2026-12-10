@@ -25,6 +25,9 @@ public static class TransitionErrorCodes
     public const string BadPendingWindow = "BAD_PENDING_WINDOW";
     public const string BadCert = "BAD_CERT";
     public const string UskRotationNamesNotResealed = "USK_ROTATION_NAMES_NOT_RESEALED";
+    public const string PolicyWeakenNeedsMik = "POLICY_WEAKEN_NEEDS_MIK";
+    public const string PendingAddForbiddenByPolicy = "PENDING_ADD_FORBIDDEN_BY_POLICY";
+    public const string RemovalRemovesSigner = "REMOVAL_REMOVES_SIGNER";
 }
 
 public sealed record TransitionResult(bool Ok, string? Code, string? Detail)
@@ -36,13 +39,23 @@ public sealed record TransitionResult(bool Ok, string? Code, string? Detail)
 /// <summary>
 /// Device-list transition rules (Phase 1 §1) — line-for-line mirror of
 /// <c>lib/identity/transition.ts</c>: same rules, same order, same codes, locked by
-/// <c>test-vectors/identity/device-list-transitions-v1.json</c>. Pure: clock freshness of
+/// <c>test-vectors/identity/device-list-transitions-v2.json</c>. Pure: clock freshness of
 /// <c>issuedAt</c> is checked by <see cref="DeviceListService"/>.
 /// </summary>
 public static class DeviceListValidator
 {
-    /// <summary>Fixed pending window (decision 2026-12-05).</summary>
+    /// <summary>Default pending window (48 h); since round 9 the window is the previous list's policy.</summary>
     public const long PendingWindowMs = 48L * 3600 * 1000;
+
+    /// <summary>Round 9: how a policy change compares with the old policy (mirror of classifyPolicyChange).</summary>
+    public static (bool Changed, bool Weakens) ClassifyPolicyChange(DeviceListPolicy from, DeviceListPolicy to)
+    {
+        var weakens = to.PendingWindowHours < from.PendingWindowHours ||
+                      (from.AddMode == AddMode.Cosign && to.AddMode == AddMode.Pending) ||
+                      (from.RemoveByDevices == RemoveByDevices.Off && to.RemoveByDevices == RemoveByDevices.Cosign);
+        var changed = to != from;
+        return (changed, weakens);
+    }
 
     private static bool Eq(byte[] a, byte[] b) => a.AsSpan().SequenceEqual(b);
 
@@ -55,6 +68,7 @@ public static class DeviceListValidator
         if (n.Version != 1) return TransitionResult.Fail(TransitionErrorCodes.GenesisInvalid, "first version must be 1");
         if (next.Signer.Kind != ListSignerKind.MIK) return TransitionResult.Fail(TransitionErrorCodes.GenesisInvalid, "first version must be MIK-signed");
         if (n.Removed.Count > 0) return TransitionResult.Fail(TransitionErrorCodes.GenesisInvalid, "first version removes nothing");
+        if (n.Policy != DeviceListPolicy.Default) return TransitionResult.Fail(TransitionErrorCodes.GenesisInvalid, "first version carries the default policy");
         foreach (var d in n.Devices)
         {
             if (d.State != DeviceListDeviceState.ACTIVE || d.ActivatesAt is not null || d.AddedInVersion != 1 || d.DskCert.Kind != DskCertKind.MIK)
@@ -114,6 +128,12 @@ public static class DeviceListValidator
             }
         }
 
+        // Round 9: weakening the approval policy is the recovery code's call; stricter takes any device.
+        // Everything else in this version is judged under the PREVIOUS policy.
+        if (ClassifyPolicyChange(p.Policy, n.Policy).Weakens && !byMik)
+            return TransitionResult.Fail(TransitionErrorCodes.PolicyWeakenNeedsMik, "weakening the approval policy needs the recovery code");
+        var windowMs = p.Policy.PendingWindowMs;
+
         var nextIds = n.Devices.Select(d => d.DeviceId).ToHashSet();
         var vanished = p.Devices.Where(d => !nextIds.Contains(d.DeviceId)).Select(d => d.DeviceId).ToList();
         var removedIds = n.Removed.Select(r => r.DeviceId).ToHashSet();
@@ -129,8 +149,12 @@ public static class DeviceListValidator
             }
             else if (!byMik && !(signer.Kind == ListSignerKind.DSK && signer.DeviceIdA == r.DeviceId))
             {
-                // Step 11: a device may always remove itself (signed logout); anything else needs the MIK.
-                return TransitionResult.Fail(TransitionErrorCodes.DskCannotRevoke, $"only the MIK may revoke device {r.DeviceId}");
+                // Step 11: a device may always remove itself (signed logout); anything else needs the MIK —
+                // or, when the policy says so (round 9), two OTHER active devices signing together.
+                if (!(signer.Kind == ListSignerKind.DSK2 && p.Policy.RemoveByDevices == RemoveByDevices.Cosign))
+                    return TransitionResult.Fail(TransitionErrorCodes.DskCannotRevoke, $"only the MIK may revoke device {r.DeviceId}");
+                if (signerIds.Contains(r.DeviceId))
+                    return TransitionResult.Fail(TransitionErrorCodes.RemovalRemovesSigner, $"device {r.DeviceId} cannot take part in its own removal");
             }
         }
 
@@ -177,9 +201,15 @@ public static class DeviceListValidator
                 if (d.ActivatesAt is not null)
                     return TransitionResult.Fail(TransitionErrorCodes.BadPendingWindow, $"instantly added device {d.DeviceId} has no window");
             }
-            else if (d.ActivatesAt != t + PendingWindowMs)
+            else if (p.Policy.AddMode == AddMode.Cosign)
             {
-                return TransitionResult.Fail(TransitionErrorCodes.BadPendingWindow, $"device {d.DeviceId} must activate exactly 48 h after issuedAt");
+                return TransitionResult.Fail(TransitionErrorCodes.PendingAddForbiddenByPolicy,
+                    $"device {d.DeviceId}: this account only adds devices with two devices or the recovery code");
+            }
+            else if (d.ActivatesAt != t + windowMs)
+            {
+                return TransitionResult.Fail(TransitionErrorCodes.BadPendingWindow,
+                    $"device {d.DeviceId} must activate exactly {p.Policy.PendingWindowHours} h after issuedAt");
             }
         }
 

@@ -29,7 +29,7 @@ function set(next: AppGateState): void {
   for (const l of [...listeners]) l(next);
 }
 
-/** Called by httpFetch on a 426; the body is `{ "error": "UPGRADE_REQUIRED", "minVersion": "0.2.0" }`. */
+/** Called by httpFetch on a 426; the body is `{ "error": "UPGRADE_REQUIRED", "minVersion": "0.3.0" }`. */
 export function markUpgradeRequired(bodyText: string): void {
   let minVersion: string | null = null;
   try {

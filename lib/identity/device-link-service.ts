@@ -19,7 +19,7 @@ import { bytesEqual, zeroize } from "./bytes";
 import { verifiedOwnChain } from "./device-linking";
 import type { HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
-import type { HwLevel } from "./types";
+import { DEFAULT_POLICY, type DevicePolicy, type HwLevel } from "./types";
 import { holdsCurrentUsk } from "./usk";
 
 export type OwnDeviceView = {
@@ -45,6 +45,8 @@ export type DeviceLinkState = {
    * recovery code while it was away). Names stay hidden until it gets the new one.
    */
   uskStale: boolean;
+  /** Round 9: the account's current approval policy (from the verified latest list). */
+  policy: DevicePolicy;
   error: string | null;
 };
 
@@ -56,6 +58,7 @@ const INITIAL: DeviceLinkState = {
   cosignRequests: [],
   hasUsk: false,
   uskStale: false,
+  policy: DEFAULT_POLICY,
   error: null,
 };
 
@@ -194,6 +197,7 @@ export class DeviceLinkService {
       cosignRequests,
       hasUsk: current,
       uskStale: !current && own.uskPrivateWrapped.length > 0,
+      policy: { ...state.list.policy },
       error: null,
     });
 
@@ -203,7 +207,7 @@ export class DeviceLinkService {
     if (thisDevice?.state === "PENDING") {
       this.wasPending = true;
     } else if (thisDevice?.state === "ACTIVE") {
-      // A linked device (not the account's first one), once it is ACTIVE — after the 48 h wait or
+      // A linked device (not the account's first one), once it is ACTIVE — after the waiting time or
       // instantly: share our group sender keys with every member device and ask for theirs, once
       // per device (group parity; also when the app was closed at activation time).
       const entry = state.devices.find((x) => x.deviceId === own.deviceId);

@@ -11,7 +11,7 @@ import { decodeSignedDeviceList } from "@/lib/identity/codec";
 import { TRANSITION_ERROR_CODES, validateChain, validateTransition } from "@/lib/identity/transition";
 import { generateTransitionVectors, type TransitionVectors } from "@/lib/test/identity-transition-vectors";
 
-const FILE = path.resolve(__dirname, "../../test-vectors/identity/device-list-transitions-v1.json");
+const FILE = path.resolve(__dirname, "../../test-vectors/identity/device-list-transitions-v2.json");
 
 describe("device list transitions — shared vectors", () => {
   it("the committed vectors are exactly what the generator produces", () => {
@@ -44,7 +44,7 @@ describe("validateChain", () => {
   it("accepts the honest chain and points at the first bad link", () => {
     const v = JSON.parse(readFileSync(FILE, "utf8")) as TransitionVectors;
     const chain = v.cases.filter((c) => c.name.startsWith("chain-")).map((c) => decodeSignedDeviceList(hexToBytes(c.nextSignedHex)));
-    expect(chain.length).toBe(6);
+    expect(chain.length).toBe(7);
     expect(validateChain(chain)).toEqual({ ok: true });
     expect(validateChain([chain[0]!, chain[2]!])).toMatchObject({ ok: false, at: 1, code: "VERSION_NOT_NEXT" });
     expect(validateChain([chain[1]!])).toMatchObject({ ok: false, at: 0, code: "GENESIS_INVALID" });

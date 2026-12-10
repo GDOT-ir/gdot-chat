@@ -26,7 +26,7 @@ EXPO_PUBLIC_API_URL=http://10.0.2.2:5066/v1
 
 Every request carries `X-Gdot-Client: <app version>` (`lib/config.ts` `CLIENT_VERSION`, kept equal to
 `package.json` / `app.json` by a test). A missing or older version than `Client:MinVersion`
-(default `0.2.0`) gets **426 Upgrade Required** `{ error, minVersion }`; the app shows "Update required".
+(default `0.3.0`) gets **426 Upgrade Required** `{ error, minVersion }`; the app shows "Update required".
 
 ### Identity (Phase 1, no passwords)
 
@@ -70,6 +70,23 @@ server `UsernameRules.cs`).
   public key equals the MIK-certified `uskPublic` of the freshly fetched verified list and the
   sender is an active own device; only devices holding the current USK answer requests. Contact
   cross-signatures made with the old USK are re-signed with the new one (same time).
+- **Approval policies (Phase 2 round 9, device list format 2):** every list carries a policy
+  block `{ pendingWindowHours 24–168, addMode pending|cosign, removeByDevices off|cosign }`
+  (default 48 / pending / off; v1 must carry the default). The **previous** list's policy governs
+  the next version, so a list can never relax the rules that judge it. Making the account
+  stricter (longer window, `addMode: cosign`, `removeByDevices: off`) needs one active device (or
+  two devices, or the MIK); making it weaker needs the MIK (`POLICY_WEAKEN_NEEDS_MIK`). A
+  waiting-time add must end exactly `pendingWindowHours` after `issuedAt`; under
+  `addMode: cosign` it is refused (`PENDING_ADD_FORBIDDEN_BY_POLICY`) and an instant add needs
+  two devices or the MIK. Under `removeByDevices: cosign` two active devices (DSK2) may remove a
+  third (REVOKE): never one of the signers (`REMOVAL_REMOVES_SIGNER`), never a device that
+  endorsed another one still listed (`ENDORSER_REMOVED_NOT_RECERTIFIED`), and never together with
+  a USK change (`USK_CHANGE_NEEDS_MIK`). The request travels device → device over Signal
+  (`gdot.own.remove_cosign.v1`: draft body + first signature); the second device re-checks it
+  against its own verified chain, co-signs and submits the DSK2 list to the normal
+  `POST /accounts/{userId}/device-lists`. Servers and clients run the same validator (shared
+  vectors `test-vectors/identity/device-list-v2.json`, `…-transitions-v2.json`). The minimum
+  client version is 0.3.0 (older apps cannot read format 2 lists; `426`).
 - **Logout** signs the device's own removal (DSK) when it is not the only device; the only device
   does a server-only logout.
 - **Contacts** see `contact_device_removed`; their own group sender keys rotate for every group

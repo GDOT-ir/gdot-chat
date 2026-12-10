@@ -234,7 +234,7 @@ export class SyncService {
               if (!this.groupSenderKeyService) throw new Error("Group crypto not ready");
               const result = await this.groupSenderKeyService.encryptAndSendGroupText(
                 conversation.id,
-                await this.stampForMessage(localMessageId, this.groupTextPlaintext(plaintext)),
+                await this.stampForMessage(localMessageId, this.groupTextPlaintext(plaintext, clientMessageId)),
               );
               const envelopeId = result.envelopeIds[0] ?? clientMessageId;
               await this.messageStore.updateServerEnvelopeId(localMessageId, envelopeId);
@@ -853,12 +853,14 @@ export class SyncService {
   }
 
   /**
-   * Group text wire plaintext. Unchanged raw text unless KT gossip has a head to share; then a
-   * v1 text payload (no clientMessageId, so group receipts / dedupe behave exactly as before).
+   * Group text wire plaintext: always a v1 text payload carrying the sender's stable
+   * `clientMessageId` (and the KT head when gossip has one). Every recipient device gets its OWN
+   * server envelope id, and the sender only records one of them, so the server envelope id cannot
+   * identify a group message across devices. The client id can: reactions (and receipts) refer to
+   * it. Older group texts without it still work; only reactions to them depend on the envelope id.
    */
-  private groupTextPlaintext(text: string): string {
-    const kt = this.ktGossipHead();
-    return kt ? serializeTextPayload(text, undefined, kt) : text;
+  private groupTextPlaintext(text: string, clientMessageId?: string): string {
+    return serializeTextPayload(text, clientMessageId, this.ktGossipHead());
   }
 
   private ktGossipHead(): KtGossipHead | undefined {
@@ -976,7 +978,7 @@ export class SyncService {
         const body =
           entry.payloadKind === "media"
             ? await this.buildGroupResendPlaintext(entry, now)
-            : entry.plaintext;
+            : this.groupTextPlaintext(entry.plaintext, entry.clientMessageId);
         if (!body) continue;
         await this.groupSenderKeyService.encryptAndSendGroupPlaintext(
           entry.groupId,
@@ -1168,7 +1170,7 @@ export class SyncService {
     try {
       const result = await this.groupSenderKeyService.encryptAndSendGroupText(
         groupId,
-        withExpiry(this.groupTextPlaintext(text), ttlSec),
+        withExpiry(this.groupTextPlaintext(text, clientId), ttlSec),
       );
       const envelopeId = result.envelopeIds[0] ?? clientId;
       await this.messageStore.updateServerEnvelopeId(id, envelopeId);
@@ -1389,6 +1391,8 @@ export class SyncService {
   async sendReaction(input: {
     conversationId: string;
     targetServerEnvelopeId: string;
+    /** Round 9 flake fix: the reacted message's stable client id (groups: identifies it on every device). */
+    targetClientMessageId?: string;
     emoji: string;
     op: ReactionOp;
     /** When set, reaction is fan-out via Sender Keys. */
@@ -1400,6 +1404,7 @@ export class SyncService {
       serializeReactionPayload({
         op: input.op,
         targetServerEnvelopeId: input.targetServerEnvelopeId,
+        targetClientMessageId: input.targetClientMessageId,
         emoji: input.emoji,
       }),
       ttlSec,

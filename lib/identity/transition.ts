@@ -2,7 +2,7 @@
  * Device-list transition rules (Phase 1 §1 "Transition rules"), enforced by the server
  * (server/GdotChat.Application/Identity/DeviceListValidator.cs) AND every client. The two
  * implementations check the same rules in the same order and return the same codes; they are
- * locked by test-vectors/identity/device-list-transitions-v1.json.
+ * locked by test-vectors/identity/device-list-transitions-v2.json.
  *
  * Clock freshness of `issuedAt` (server acknowledgement) is not part of this pure function:
  * the server checks it separately against its own clock.
@@ -10,10 +10,21 @@
 import { bytesEqual } from "./bytes";
 import { listHash } from "./hash";
 import { isActiveAt, verifyAllCerts, verifyListSignatures } from "./signatures";
-import type { DeviceEntry, SignedDeviceList } from "./types";
+import { DEFAULT_POLICY, type DeviceEntry, type DevicePolicy, type SignedDeviceList } from "./types";
 
-/** Fixed pending window (decision 2026-12-05): activatesAt = issuedAt + 48 h exactly. */
+/** How a policy change compares with the old policy (round 9). */
+export function classifyPolicyChange(from: DevicePolicy, to: DevicePolicy): { changed: boolean; weakens: boolean; strengthens: boolean } {
+  const weakens = to.pendingWindowHours < from.pendingWindowHours || (from.addMode === "cosign" && to.addMode === "pending") || (from.removeByDevices === "off" && to.removeByDevices === "cosign");
+  const strengthens = to.pendingWindowHours > from.pendingWindowHours || (from.addMode === "pending" && to.addMode === "cosign") || (from.removeByDevices === "cosign" && to.removeByDevices === "off");
+  const changed = to.pendingWindowHours !== from.pendingWindowHours || to.addMode !== from.addMode || to.removeByDevices !== from.removeByDevices;
+  return { changed, weakens, strengthens };
+}
+
+export const samePolicy = (a: DevicePolicy, b: DevicePolicy) => !classifyPolicyChange(a, b).changed;
+
+/** Default pending window (48 h). Since round 9 the window is the previous list's policy: activatesAt = issuedAt + pendingWindowHours exactly. */
 export const PENDING_WINDOW_MS = 48 * 3600 * 1000;
+export const HOUR_MS = 3600 * 1000;
 
 export const TRANSITION_ERROR_CODES = [
   "GENESIS_INVALID",
@@ -38,6 +49,9 @@ export const TRANSITION_ERROR_CODES = [
   "BAD_PENDING_WINDOW",
   "BAD_CERT",
   "USK_ROTATION_NAMES_NOT_RESEALED",
+  "POLICY_WEAKEN_NEEDS_MIK",
+  "PENDING_ADD_FORBIDDEN_BY_POLICY",
+  "REMOVAL_REMOVES_SIGNER",
 ] as const;
 export type TransitionErrorCode = (typeof TRANSITION_ERROR_CODES)[number];
 
@@ -57,6 +71,7 @@ export function validateGenesis(next: SignedDeviceList): TransitionResult {
   if (n.version !== 1) return fail("GENESIS_INVALID", "first version must be 1");
   if (next.signer.kind !== "MIK") return fail("GENESIS_INVALID", "first version must be MIK-signed");
   if (n.removed.length > 0) return fail("GENESIS_INVALID", "first version removes nothing");
+  if (!samePolicy(n.policy, DEFAULT_POLICY)) return fail("GENESIS_INVALID", "first version carries the default policy");
   for (const d of n.devices) {
     if (d.state !== "ACTIVE" || d.activatesAt !== null || d.addedInVersion !== 1 || d.dskCert.kind !== "MIK") {
       return fail("GENESIS_INVALID", `device ${d.deviceId} must be ACTIVE, MIK-certified, added in v1`);
@@ -111,6 +126,13 @@ export function validateTransition(prev: SignedDeviceList | null, next: SignedDe
     }
   }
 
+  // Round 9: a policy change that makes the account easier to attack (shorter wait, pending adds
+  // again, removal by devices) is the recovery code's call; making it stricter takes any device.
+  // Everything else in this version is judged under the PREVIOUS policy.
+  const change = classifyPolicyChange(p.policy, n.policy);
+  if (change.weakens && !byMik) return fail("POLICY_WEAKEN_NEEDS_MIK", "weakening the approval policy needs the recovery code");
+  const windowMs = p.policy.pendingWindowHours * HOUR_MS;
+
   const nextIds = new Set(n.devices.map((d) => d.deviceId));
   const vanished = p.devices.filter((d) => !nextIds.has(d.deviceId)).map((d) => d.deviceId);
   const removedIds = new Set(n.removed.map((r) => r.deviceId));
@@ -122,8 +144,12 @@ export function validateTransition(prev: SignedDeviceList | null, next: SignedDe
     if (r.reason === "VETO") {
       if (isActiveAt(d, t)) return fail("VETO_NOT_PENDING", `device ${r.deviceId} is already active; revoke it with the MIK`);
     } else if (!byMik && !(signer.kind === "DSK" && signer.deviceId === r.deviceId)) {
-      // Step 11: a device may always remove itself (signed logout); anything else needs the MIK.
-      return fail("DSK_CANNOT_REVOKE", `only the MIK may revoke device ${r.deviceId}`);
+      // Step 11: a device may always remove itself (signed logout); anything else needs the MIK —
+      // or, when the policy says so (round 9), two OTHER active devices signing together.
+      if (!(signer.kind === "DSK2" && p.policy.removeByDevices === "cosign")) {
+        return fail("DSK_CANNOT_REVOKE", `only the MIK may revoke device ${r.deviceId}`);
+      }
+      if (signerIds.includes(r.deviceId)) return fail("REMOVAL_REMOVES_SIGNER", `device ${r.deviceId} cannot take part in its own removal`);
     }
   }
 
@@ -163,8 +189,10 @@ export function validateTransition(prev: SignedDeviceList | null, next: SignedDe
     if (d.state === "ACTIVE") {
       if (!strong) return fail("INSTANT_ADD_NEEDS_MIK_OR_TWO_DEVICES", `device ${d.deviceId} added ACTIVE`);
       if (d.activatesAt !== null) return fail("BAD_PENDING_WINDOW", `instantly added device ${d.deviceId} has no window`);
-    } else if (d.activatesAt !== t + PENDING_WINDOW_MS) {
-      return fail("BAD_PENDING_WINDOW", `device ${d.deviceId} must activate exactly 48 h after issuedAt`);
+    } else if (p.policy.addMode === "cosign") {
+      return fail("PENDING_ADD_FORBIDDEN_BY_POLICY", `device ${d.deviceId}: this account only adds devices with two devices or the recovery code`);
+    } else if (d.activatesAt !== t + windowMs) {
+      return fail("BAD_PENDING_WINDOW", `device ${d.deviceId} must activate exactly ${p.policy.pendingWindowHours} h after issuedAt`);
     }
   }
 
