@@ -63,6 +63,14 @@ export type AppColorScheme = {
   inputBorder: string;
   inputBorderFocus: string;
   inputFill: string;
+  /**
+   * Optional pinned colors for bubble meta text (timestamps, delivery ticks, media durations).
+   * When absent the app derives a contrast-safe color (≥ 4.5:1) from the theme's own colors;
+   * see lib/ui/bubble-meta-colors.ts.
+   */
+  bubbleMetaReceived?: string;
+  bubbleMetaSent?: string;
+  bubbleMetaMedia?: string;
 };
 
 export type ThemeDefinition = {

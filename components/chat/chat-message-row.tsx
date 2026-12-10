@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -16,8 +16,9 @@ import {
 } from "@/components/video-message-bubble";
 import { VoiceMessageBubble } from "@/components/voice-message-bubble";
 import { formatMediaDuration } from "@/lib/chat/format-duration";
+import { bubbleMetaColorsFor } from "@/lib/ui/bubble-meta-colors";
 import type { Message } from "@/stores/messages-store";
-import { useColors, useThemeStore } from "@/stores/theme-store";
+import { useColors } from "@/stores/theme-store";
 
 const VIDEO_BUBBLE_PLAYING_MIN_HEIGHT = Math.max(
   160,
@@ -55,8 +56,7 @@ function ChatMessageRowImpl({
   header,
 }: ChatMessageRowProps) {
   const colors = useColors();
-  const mode = useThemeStore((s) => s.mode);
-  const isDark = mode === "dark";
+  const metaColors = useMemo(() => bubbleMetaColorsFor(colors), [colors]);
 
   if (item.system) {
     return (
@@ -76,16 +76,13 @@ function ChatMessageRowImpl({
       : colors.surfaceElevated;
   const primaryColor =
     item.sender === "me" && !isMediaBubble ? colors.onPrimary : colors.text;
-  const timeColor = isMyVideo
-    ? isDark
-      ? "rgba(148,163,184,0.95)"
-      : "rgba(71,85,105,0.9)"
-    : isMyVoice
-      ? "rgba(203,213,225,0.75)"
-      : item.sender === "me"
-        ? "rgba(255,255,255,0.7)"
-        : "rgba(0,0,0,0.5)";
-
+  // Timestamps, delivery ticks and media durations: theme-derived, ≥ 4.5:1 against the bubble
+  // (text) or the chat background (transparent voice/video bubbles). Same in 1:1 and groups.
+  const timeColor = isMediaBubble
+    ? metaColors.media
+    : item.sender === "me"
+      ? metaColors.sent
+      : metaColors.received;
   const bubbleAlign: ViewStyle[] = [
     styles.messageBubble,
     item.sender === "me" ? styles.myMessage : styles.theirMessage,
