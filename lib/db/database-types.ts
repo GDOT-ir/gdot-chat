@@ -15,4 +15,9 @@ export interface IDatabase {
   getFirst<T>(sql: string, params?: SqlParams): Promise<T | null>;
   getAll<T>(sql: string, params?: SqlParams): Promise<T[]>;
   withTransaction<T>(fn: () => Promise<T>): Promise<T>;
+  /**
+   * GC-16: called once when the native handle died under an open DB (it is dropped and every later
+   * call fails with DbLockedError until the next open). Returns the unsubscribe function.
+   */
+  onDeadHandle?(listener: (error: unknown) => void): () => void;
 }

@@ -2,7 +2,12 @@ import * as SQLite from "expo-sqlite";
 
 import { DB_NAME } from "./constants";
 import type { IDatabase, RunResult, SqlParams } from "./database-types";
-import { DbLockedError } from "./db-errors";
+import {
+  DB_HANDLE_DEAD,
+  DbLockedError,
+  isDeadNativeHandleError,
+  NativeDatabaseStillOpenError,
+} from "./db-errors";
 import { DbOperationGate } from "./db-operation-gate";
 import { MigrationRunner } from "./migration-runner";
 import { sqlcipherPostKeyPragmas } from "./sqlcipher-open-pragmas";
@@ -12,76 +17,229 @@ export type { IDatabase, RunResult, SqlParams } from "./database-types";
 export { DbLockedError, isDbLockedError, isQuietDbCancel } from "./db-errors";
 
 const BUSY_TIMEOUT_MS = 5000;
+/** deleteDatabase: delete attempts, each (after the first) preceded by one native force-release. */
+export const DELETE_MAX_ATTEMPTS = 5;
+/** One force-release closes at most this many leftover native references. */
+export const FORCE_RELEASE_MAX_CLOSES = 8;
+
+const isClosedResourceError = (e: unknown) => /access to closed resource/i.test(e instanceof Error ? e.message : String(e));
+const isStillOpenError = (e: unknown) => /currently open|unable to delete database/i.test(e instanceof Error ? e.message : String(e));
 
 export class SqlCipherDatabase implements IDatabase {
   private db: SQLite.SQLiteDatabase | null = null;
   private readonly gate = new DbOperationGate();
+  /**
+   * GC-16: the open in progress. Concurrent open() calls share it, so only one JS wrapper ever
+   * exists for the (natively shared) handle — a second, orphaned wrapper closes the live native
+   * database when it is garbage-collected.
+   */
+  private openPromise: Promise<void> | null = null;
+  /** The close in progress; an open() waits for it so the two never interleave. */
+  private closePromise: Promise<void> | null = null;
+  private readonly deadHandleListeners = new Set<(error: unknown) => void>();
 
-  async open(passphrase: string): Promise<void> {
-    if (this.db) {
+  open(passphrase: string): Promise<void> {
+    if (this.openPromise) return this.openPromise;
+    const closing = this.closePromise;
+    if (this.db && !closing) {
       this.gate.markOpen();
-      return;
+      return Promise.resolve();
     }
-    this.gate.markOpen();
-    this.db = await SQLite.openDatabaseAsync(DB_NAME);
-    await this.db.execAsync(
-      `PRAGMA key = '${escapeSqlString(passphrase)}'`,
-    );
-    for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
-      await this.db.execAsync(pragma);
-    }
-    const secureRow = await this.db.getFirstAsync<{ secure_delete: number }>(
-      "PRAGMA secure_delete",
-    );
-    const secureDelete = secureRow
-      ? Number(
-          (secureRow as { secure_delete?: number }).secure_delete ??
-            Object.values(secureRow)[0],
-        )
-      : NaN;
-    if (secureDelete !== 1) {
-      throw new Error(
-        `PRAGMA secure_delete expected 1 after open, got ${String(secureDelete)}`,
-      );
-    }
-    if (__DEV__) {
-      console.log("[SqlCipher] PRAGMA secure_delete =", secureDelete);
-    }
-    const runner = new MigrationRunner();
-    const self: IDatabase = this;
-    await runner.runMigrations(self);
-    await this.getFirst("SELECT count(*) as c FROM sqlite_master");
+    const pending = (closing ? closing.catch(() => undefined) : Promise.resolve())
+      .then(() => (this.db ? this.gate.markOpen() : this.openOnce(passphrase)))
+      .finally(() => {
+        if (this.openPromise === pending) this.openPromise = null;
+      });
+    this.openPromise = pending;
+    return pending;
   }
 
-  async close(): Promise<void> {
+  private async openOnce(passphrase: string, canRetry = true): Promise<void> {
+    this.gate.markOpen();
+    const handle = await SQLite.openDatabaseAsync(DB_NAME);
+    try {
+      await handle.execAsync(`PRAGMA key = '${escapeSqlString(passphrase)}'`);
+      for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
+        await handle.execAsync(pragma);
+      }
+      const secureRow = await handle.getFirstAsync<{ secure_delete: number }>(
+        "PRAGMA secure_delete",
+      );
+      const secureDelete = secureRow
+        ? Number(
+            (secureRow as { secure_delete?: number }).secure_delete ??
+              Object.values(secureRow)[0],
+          )
+        : NaN;
+      if (secureDelete !== 1) {
+        throw new Error(
+          `PRAGMA secure_delete expected 1 after open, got ${String(secureDelete)}`,
+        );
+      }
+      if (__DEV__) {
+        console.log("[SqlCipher] PRAGMA secure_delete =", secureDelete);
+      }
+      this.db = handle;
+      const runner = new MigrationRunner();
+      const self: IDatabase = this;
+      await runner.runMigrations(self);
+      await this.getFirst("SELECT count(*) as c FROM sqlite_master");
+    } catch (e) {
+      // A failed open leaves nothing behind: the next open() starts from scratch.
+      if (this.db === handle) this.db = null;
+      try {
+        await handle.closeAsync();
+      } catch {
+        // Could not close: drain every native reference so the next open starts from scratch.
+        await this.forceReleaseNative().catch(() => undefined);
+      }
+      if (canRetry && isDeadNativeHandleError(e)) {
+        // open() was handed the cached, already-dead native object: drop every reference, retry once.
+        await this.forceReleaseNative().catch(() => undefined);
+        return this.openOnce(passphrase, false);
+      }
+      throw e;
+    }
+  }
+
+  close(): Promise<void> {
+    if (this.closePromise) return this.closePromise;
+    const closing = this.closeOnce().finally(() => {
+      if (this.closePromise === closing) this.closePromise = null;
+    });
+    this.closePromise = closing;
+    return closing;
+  }
+
+  private async closeOnce(): Promise<void> {
+    // Never close underneath an open in progress (that would orphan its handle).
+    const pending = this.openPromise;
+    if (pending) await pending.catch(() => undefined);
     await this.gate.closeExclusive(async () => {
-      if (!this.db) return;
-      await this.db.closeAsync();
-      this.db = null;
+      const handle = this.db;
+      if (!handle) return;
+      // The JS handle is dropped only once the native close succeeded (or the native side is
+      // already gone): a failed close keeps it, so the next close() / deleteDatabase() retries.
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await handle.closeAsync();
+          this.db = null;
+          return;
+        } catch (e) {
+          lastError = e;
+          if (isClosedResourceError(e) || isDeadNativeHandleError(e)) {
+            // Already closed / dead natively: make sure no cached native object survives.
+            this.db = null;
+            await this.forceReleaseNative().catch(() => undefined);
+            return;
+          }
+        }
+      }
+      throw lastError;
     });
   }
 
+  /**
+   * expo-sqlite keeps one reference-counted native object per path; an extra open (a second JS
+   * wrapper, e.g. after Fast Refresh) or a garbage-collected wrapper leaves a reference behind and
+   * `deleteDatabaseAsync` then fails with "currently open". Open a wrapper and close it until the
+   * native cache entry is gone (the next close throws "closed resource" or is a no-op). Only
+   * DB_NAME is touched, and at most {@link FORCE_RELEASE_MAX_CLOSES} closes are made.
+   */
+  private async forceReleaseNative(): Promise<void> {
+    const wrapper = await SQLite.openDatabaseAsync(DB_NAME);
+    for (let i = 0; i < FORCE_RELEASE_MAX_CLOSES; i++) {
+      try {
+        await wrapper.closeAsync();
+      } catch {
+        return; // closed already (or dead): nothing left to release through this wrapper
+      }
+    }
+  }
+
   async deleteDatabase(): Promise<void> {
-    if (this.db) {
-      await this.close();
-    }
+    let closeError: unknown;
     try {
-      await SQLite.deleteDatabaseAsync(DB_NAME);
+      await this.close();
     } catch (e) {
-      // Fresh installs have no on-disk DB yet; treat missing file as success.
-      const msg = e instanceof Error ? e.message : String(e);
-      if (!/not found/i.test(msg)) throw e;
+      closeError = e; // keep going: the force-release below may still free the native handle
     }
+    let stillOpen: unknown = closeError;
+    for (let attempt = 1; attempt <= DELETE_MAX_ATTEMPTS; attempt++) {
+      if (attempt > 1) {
+        try {
+          await this.forceReleaseNative();
+        } catch (e) {
+          stillOpen = e;
+        }
+      }
+      try {
+        await SQLite.deleteDatabaseAsync(DB_NAME);
+        this.db = null; // whatever handle was kept is gone with the file
+        return;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        // Fresh installs have no on-disk DB yet; treat missing file as success.
+        if (/not found/i.test(msg)) {
+          this.db = null;
+          return;
+        }
+        if (!isStillOpenError(e)) throw e;
+        stillOpen = e;
+      }
+    }
+    throw new NativeDatabaseStillOpenError(DELETE_MAX_ATTEMPTS, stillOpen);
   }
 
   isOpen(): boolean {
     return this.db !== null;
   }
 
+  onDeadHandle(listener: (error: unknown) => void): () => void {
+    this.deadHandleListeners.add(listener);
+    return () => {
+      this.deadHandleListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Run one native call on the current handle. A dead native handle (GC-16) is dropped, reported
+   * once to the onDeadHandle listeners, and surfaces as a quiet {@link DbLockedError}.
+   */
+  private async native<T>(call: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+    const handle = this.db;
+    if (!handle) throw new DbLockedError();
+    try {
+      return await call(handle);
+    } catch (e) {
+      if (!isDeadNativeHandleError(e)) throw e;
+      if (this.db === handle) {
+        this.db = null;
+        // Release the cached native object too, or the next open() would get the same dead one.
+        // open() waits for this (closePromise), so it truly reopens.
+        const releasing = this.forceReleaseNative()
+          .catch(() => undefined)
+          .finally(() => {
+            if (this.closePromise === releasing) this.closePromise = null;
+          });
+        this.closePromise = releasing;
+        await releasing;
+        for (const listener of [...this.deadHandleListeners]) {
+          try {
+            listener(e);
+          } catch {
+            // A listener must not turn the quiet cancel into a crash.
+          }
+        }
+      }
+      throw new DbLockedError(DB_HANDLE_DEAD);
+    }
+  }
+
   async run(sql: string, params: SqlParams = []): Promise<RunResult> {
     return this.gate.runExclusive(async () => {
-      if (!this.db) throw new DbLockedError();
-      const result = await this.db.runAsync(sql, params);
+      const result = await this.native((db) => db.runAsync(sql, params));
       return {
         changes: result.changes,
         lastInsertRowId: result.lastInsertRowId,
@@ -91,32 +249,53 @@ export class SqlCipherDatabase implements IDatabase {
 
   async getFirst<T>(sql: string, params: SqlParams = []): Promise<T | null> {
     return this.gate.runExclusive(async () => {
-      if (!this.db) throw new DbLockedError();
-      return (await this.db.getFirstAsync<T>(sql, params)) ?? null;
+      return (await this.native((db) => db.getFirstAsync<T>(sql, params))) ?? null;
     });
   }
 
   async getAll<T>(sql: string, params: SqlParams = []): Promise<T[]> {
     return this.gate.runExclusive(async () => {
-      if (!this.db) throw new DbLockedError();
-      return this.db.getAllAsync<T>(sql, params);
+      return this.native((db) => db.getAllAsync<T>(sql, params));
     });
   }
 
   async withTransaction<T>(fn: () => Promise<T>): Promise<T> {
     return this.gate.runExclusive(async () => {
-      if (!this.db) throw new DbLockedError();
-      await this.db.runAsync("BEGIN IMMEDIATE");
+      await this.native((db) => db.runAsync("BEGIN IMMEDIATE"));
       try {
         const result = await fn();
-        await this.db.runAsync("COMMIT");
+        await this.native((db) => db.runAsync("COMMIT"));
         return result;
       } catch (e) {
-        await this.db.runAsync("ROLLBACK");
+        // A dead handle has no transaction left to roll back.
+        if (this.db) await this.native((db) => db.runAsync("ROLLBACK"));
         throw e;
       }
     });
   }
 }
 
-export const sqlCipherDatabase = new SqlCipherDatabase();
+const SINGLETON_KEY = "__gdotSqlCipherDatabase__";
+type SingletonHolder = typeof globalThis & { [SINGLETON_KEY]?: SqlCipherDatabase };
+
+/**
+ * One SqlCipherDatabase per JS runtime. Fast Refresh re-evaluates this module (and every importer
+ * such as app-services); a fresh instance would open a second reference on the natively shared
+ * handle and nobody would close the first. The surviving instance keeps its state but gets the
+ * freshly loaded methods.
+ */
+export function getSqlCipherDatabase(): SqlCipherDatabase {
+  const holder = globalThis as SingletonHolder;
+  const existing = holder[SINGLETON_KEY];
+  if (existing) {
+    if (Object.getPrototypeOf(existing) !== SqlCipherDatabase.prototype) {
+      Object.setPrototypeOf(existing, SqlCipherDatabase.prototype);
+    }
+    return existing;
+  }
+  const created = new SqlCipherDatabase();
+  holder[SINGLETON_KEY] = created;
+  return created;
+}
+
+export const sqlCipherDatabase = getSqlCipherDatabase();

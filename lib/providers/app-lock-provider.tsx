@@ -129,11 +129,21 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     };
   }, [controller]);
 
+  /** GC-16: the DB open in progress; overlapping unlocks share it instead of opening twice. */
+  const openInFlightRef = useRef<Promise<void> | null>(null);
   const openDatabase = useCallback(
     async (pin?: string) => {
       if (!db.isOpen()) {
-        const passphrase = await kekManager.getPassphraseForDb({ pin });
-        await db.open(passphrase);
+        if (!openInFlightRef.current) {
+          const pending = (async () => {
+            const passphrase = await kekManager.getPassphraseForDb({ pin });
+            await db.open(passphrase);
+          })().finally(() => {
+            if (openInFlightRef.current === pending) openInFlightRef.current = null;
+          });
+          openInFlightRef.current = pending;
+        }
+        await openInFlightRef.current;
       }
       // Round 3: what a wrong-PIN wipe needs to sign this device's removal while the DB is locked.
       void ownIdentityStore
@@ -225,6 +235,15 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       });
     });
   }, [appLockStore, kekManager, db, syncService, mediaVault, controller]);
+
+  // GC-16: a dead native DB handle cannot recover in place — lock, so the next unlock reopens it.
+  useEffect(() => {
+    return db.onDeadHandle?.(() => {
+      if (__DEV__) console.warn("[AppLock] native DB handle died; locking to reopen it");
+      if (appLockStore.isUnlocked) appLockStore.lock();
+      else setDbReady(false);
+    });
+  }, [db, appLockStore]);
 
   // Stable subscription — pathname/router read via refs so we never flip the listener.
   useEffect(() => {

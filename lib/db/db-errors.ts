@@ -35,3 +35,37 @@ export function isQuietDbCancel(error: unknown): boolean {
     /nativedatabase\.closeasync/i.test(msg)
   );
 }
+
+/**
+ * GC-16: the native SQLite handle behind our JS wrapper is gone (expo-sqlite shares one
+ * NativeDatabase per path; a garbage-collected duplicate wrapper closes it under us). Every later
+ * call then fails with "Call to function 'NativeDatabase.prepareAsync' has been rejected. → Caused
+ * by: java.lang.NullPointerException". Retrying on that handle can never succeed.
+ */
+export function isDeadNativeHandleError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error);
+  if (/NullPointerException/i.test(msg)) return true;
+  return /Native(Database|Statement)\.\w+.*has been rejected/is.test(msg) && /access to closed resource/i.test(msg);
+}
+
+/** Message of the {@link DbLockedError} raised when the native handle died (see isDeadNativeHandleError). */
+export const DB_HANDLE_DEAD = "DB_HANDLE_DEAD";
+
+/**
+ * deleteDatabase could not release the native SQLite handle (still "currently open" after the
+ * bounded force-release). Not a quiet cancel: registration / sign-out show it. A full app restart
+ * frees the handle.
+ */
+export class NativeDatabaseStillOpenError extends Error {
+  readonly code = "DB_STILL_OPEN" as const;
+
+  constructor(
+    readonly attempts: number,
+    readonly detail?: unknown,
+  ) {
+    super(
+      `The encrypted database is still held open by the system after ${attempts} attempts. Close Gdot Chat completely and open it again, then retry.`,
+    );
+    this.name = "NativeDatabaseStillOpenError";
+  }
+}
