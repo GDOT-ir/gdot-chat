@@ -20,6 +20,7 @@ import {
 } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
+import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
@@ -834,6 +835,8 @@ export default function ChatRoomScreen() {
                   onDismiss={() => void acknowledgeIdentityAlerts()}
                 />
               ) : null}
+
+              <DisappearingTimerBar conversationId={chatId} isGroup={false} testIDPrefix="chat" />
 
               <FlashList
                 ref={listRef}

@@ -19,6 +19,7 @@ import {
 } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
+import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   Easing,
@@ -325,6 +326,7 @@ export default function GroupRoomScreen() {
         .filter(
           (m) =>
             m.direction === "incoming" &&
+            m.kind !== "system" &&
             m.senderDeviceId !== "system" &&
             m.senderUserId,
         )
@@ -780,6 +782,8 @@ export default function GroupRoomScreen() {
                   }}
                 />
               ) : null}
+
+              <DisappearingTimerBar conversationId={groupId} isGroup={true} testIDPrefix="group" />
 
               <FlashList
                 ref={listRef}

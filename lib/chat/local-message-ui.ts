@@ -45,6 +45,7 @@ export function localMessageToUi(
     serverEnvelopeId: m.serverEnvelopeId,
     attachmentId: m.attachmentId,
     transferState: attachment?.transferState ?? m.status,
-    deliveryStatus: isMine && kind === "text" ? m.status : undefined,
+    deliveryStatus: isMine && kind === "text" && m.kind !== "system" ? m.status : undefined,
+    ...(m.kind === "system" ? { system: true } : {}),
   };
 }

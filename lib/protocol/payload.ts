@@ -13,7 +13,8 @@ export type SignalPayloadType =
   | "media"
   | "reaction"
   | "receipt"
-  | "group_control";
+  | "group_control"
+  | "timer";
 export type MediaKind = "voice" | "video";
 export type ReactionOp = "add" | "remove";
 
@@ -29,10 +30,22 @@ export interface KtGossipHead {
   g: string;
 }
 
+/**
+ * Phase 2 round 6: disappearing-message timer stated by the sender (seconds). Inside the
+ * ciphertext, so the server never sees it; each receiver acts on the value in the message.
+ */
+export interface MessageExpiry {
+  ttlSec: number;
+}
+
+/** Longest timer (4 weeks), also the cap for messages that are never displayed. */
+export const MAX_EXPIRY_TTL_SEC = 28 * 24 * 3600;
+
 export interface TextPayload {
   v: 1;
   t: "text";
   text: string;
+  exp?: MessageExpiry;
   /** Stable sender client id for dedupe + delivery receipts. */
   clientMessageId?: string;
   kt?: KtGossipHead;
@@ -58,6 +71,7 @@ export interface MediaPayload {
   /** Stable sender client id for dedupe after session-reset resend. */
   clientMessageId?: string;
   kt?: KtGossipHead;
+  exp?: MessageExpiry;
 }
 
 export interface ReactionPayload {
@@ -67,6 +81,7 @@ export interface ReactionPayload {
   /** Stable cross-device id of the reacted message (server envelope id). */
   targetServerEnvelopeId: string;
   emoji: string;
+  exp?: MessageExpiry;
 }
 
 export interface ReceiptPayload {
@@ -92,12 +107,29 @@ export interface GroupControlPayload {
   name?: string;
 }
 
+/**
+ * Phase 2 round 6: a conversation's disappearing timer changed (0 = off). `rev` grows per
+ * conversation; ties are broken by the changing device id (`dev`); the highest wins. 1:1: sent
+ * to the contact's devices and our other devices (`peerUserId` tells our own devices which chat);
+ * groups: sent through the group's sender-key channel (`groupId`), admins only.
+ */
+export interface TimerPayload {
+  v: 1;
+  t: "timer";
+  ttlSec: number;
+  rev: number;
+  dev: string;
+  peerUserId?: string;
+  groupId?: string;
+}
+
 export type TypedSignalPayload =
   | TextPayload
   | MediaPayload
   | ReactionPayload
   | ReceiptPayload
-  | GroupControlPayload;
+  | GroupControlPayload
+  | TimerPayload;
 
 export type ParsedSignalPlaintext =
   | { kind: "legacy-text"; text: string }
@@ -105,7 +137,8 @@ export type ParsedSignalPlaintext =
   | { kind: "media"; payload: MediaPayload }
   | { kind: "reaction"; payload: ReactionPayload }
   | { kind: "receipt"; payload: ReceiptPayload }
-  | { kind: "group_control"; payload: GroupControlPayload };
+  | { kind: "group_control"; payload: GroupControlPayload }
+  | { kind: "timer"; payload: TimerPayload };
 
 export function serializeTextPayload(
   text: string,
@@ -199,6 +232,8 @@ export function parseSignalPlaintext(plaintext: string): ParsedSignalPlaintext {
     }
     const kt = parseKtGossip(raw.kt);
     if (kt) textPayload.kt = kt;
+    const exp = parseExpiry(raw.exp);
+    if (exp) textPayload.exp = exp;
     return { kind: "text", payload: textPayload };
   }
   if (raw.t === "media") {
@@ -216,6 +251,10 @@ export function parseSignalPlaintext(plaintext: string): ParsedSignalPlaintext {
   if (raw.t === "group_control") {
     const control = parseGroupControlPayload(raw);
     if (control) return { kind: "group_control", payload: control };
+  }
+  if (raw.t === "timer") {
+    const timer = parseTimerPayload(raw);
+    if (timer) return { kind: "timer", payload: timer };
   }
   return { kind: "legacy-text", text: plaintext };
 }
@@ -268,6 +307,8 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   }
   const kt = parseKtGossip(raw.kt);
   if (kt) payload.kt = kt;
+  const exp = parseExpiry(raw.exp);
+  if (exp) payload.exp = exp;
   return payload;
 }
 
@@ -285,13 +326,72 @@ export function parseReactionPayload(
   if (typeof raw.emoji !== "string" || raw.emoji.length === 0 || raw.emoji.length > 32) {
     return null;
   }
-  return {
+  const out: ReactionPayload = {
     v: 1,
     t: "reaction",
     op: raw.op,
     targetServerEnvelopeId: raw.targetServerEnvelopeId,
     emoji: raw.emoji,
   };
+  const exp = parseExpiry(raw.exp);
+  if (exp) out.exp = exp;
+  return out;
+}
+
+/** Strict: a whole number of seconds in 1 … 4 weeks; anything else is ignored (no timer). */
+export function parseExpiry(raw: unknown): MessageExpiry | undefined {
+  if (!isRecord(raw)) return undefined;
+  const ttl = raw.ttlSec;
+  if (typeof ttl !== "number" || !Number.isSafeInteger(ttl) || ttl <= 0 || ttl > MAX_EXPIRY_TTL_SEC) return undefined;
+  return { ttlSec: ttl };
+}
+
+const MAX_TIMER_ID = 128;
+
+export function parseTimerPayload(raw: Record<string, unknown>): TimerPayload | null {
+  if (raw.t !== "timer" || raw.v !== 1) return null;
+  const { ttlSec, rev, dev } = raw;
+  if (typeof ttlSec !== "number" || !Number.isSafeInteger(ttlSec) || ttlSec < 0 || ttlSec > MAX_EXPIRY_TTL_SEC) return null;
+  if (typeof rev !== "number" || !Number.isSafeInteger(rev) || rev < 1) return null;
+  if (typeof dev !== "string" || dev.length === 0 || dev.length > MAX_TIMER_ID) return null;
+  const out: TimerPayload = { v: 1, t: "timer", ttlSec, rev, dev };
+  if (typeof raw.peerUserId === "string" && raw.peerUserId.length > 0 && raw.peerUserId.length <= MAX_TIMER_ID) out.peerUserId = raw.peerUserId;
+  if (typeof raw.groupId === "string" && raw.groupId.length > 0 && raw.groupId.length <= MAX_TIMER_ID) out.groupId = raw.groupId;
+  if (out.peerUserId && out.groupId) return null;
+  return out;
+}
+
+export function serializeTimerPayload(input: Omit<TimerPayload, "v" | "t">): string {
+  const payload: TimerPayload = { v: 1, t: "timer", ttlSec: input.ttlSec, rev: input.rev, dev: input.dev };
+  if (input.peerUserId) payload.peerUserId = input.peerUserId;
+  if (input.groupId) payload.groupId = input.groupId;
+  return JSON.stringify(payload);
+}
+
+/**
+ * Stamp the sender's timer into an outgoing text / media / reaction plaintext (round 6). Raw
+ * (legacy) text becomes a v1 text payload. Other payloads and ttl 0 are returned unchanged.
+ */
+export function withExpiry(plaintext: string, ttlSec: number): string {
+  if (!Number.isSafeInteger(ttlSec) || ttlSec <= 0) return plaintext;
+  const ttl = Math.min(ttlSec, MAX_EXPIRY_TTL_SEC);
+  const parsed = parseSignalPlaintext(plaintext);
+  if (parsed.kind === "legacy-text") {
+    const p: TextPayload = { v: 1, t: "text", text: parsed.text, exp: { ttlSec: ttl } };
+    return JSON.stringify(p);
+  }
+  if (parsed.kind === "text" || parsed.kind === "media" || parsed.kind === "reaction") {
+    return JSON.stringify({ ...JSON.parse(plaintext.trim()), exp: { ttlSec: ttl } });
+  }
+  return plaintext;
+}
+
+/** The sender's timer of a text / media / reaction payload (0 when none). */
+export function expiryOf(parsed: ParsedSignalPlaintext): number {
+  if (parsed.kind === "text" || parsed.kind === "media" || parsed.kind === "reaction") {
+    return parsed.payload.exp?.ttlSec ?? 0;
+  }
+  return 0;
 }
 
 export function parseReceiptPayload(

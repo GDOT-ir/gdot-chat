@@ -1,6 +1,6 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Dimensions, PixelRatio } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppState, Dimensions, PixelRatio } from "react-native";
 
 import {
   appendOlderMessages,
@@ -62,7 +62,7 @@ async function loadAttachmentsFor(
  * Clears in-memory plaintext when the app locks (lockEpoch).
  */
 export function useConversationMessages(conversationId: string | undefined) {
-  const { messageStore, attachmentStore, mediaVault } = useAppServices();
+  const { messageStore, attachmentStore, mediaVault, disappearing } = useAppServices();
   const { dbReady, lockEpoch } = useAppLock();
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [attachments, setAttachments] = useState<
@@ -170,6 +170,38 @@ export function useConversationMessages(conversationId: string | undefined) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- lockEpoch restarts the refresh timer after an unlock
     }, [reload, dbReady, lockEpoch, mediaVault]),
   );
+
+  // Round 6: when messages of this chat disappear, drop them from the list (a plain reload merges
+  // with what is in memory and would keep them).
+  useEffect(() => {
+    if (!disappearing || !conversationId) return;
+    return disappearing.onChange((ids) => {
+      if (!ids.includes(conversationId)) return;
+      void (async () => {
+        try {
+          const keep = Math.max(messagesRef.current.length, pageSize);
+          const fresh = await messageStore.listByConversation(conversationId, keep);
+          setMessages(fresh);
+          const alive = new Set(fresh.map((m) => m.attachmentId).filter(Boolean));
+          setAttachments((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => alive.has(id))));
+        } catch {
+          /* locked: the list is cleared by the lock anyway */
+        }
+      })();
+    });
+  }, [disappearing, conversationId, messageStore, pageSize]);
+
+  // Round 6: incoming messages shown on this screen start their disappearing clock now.
+  const displayedRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!disappearing || !dbReady || AppState.currentState === "background") return;
+    const ids = messages
+      .filter((m) => m.direction === "incoming" && m.kind !== "system" && !displayedRef.current.has(m.id))
+      .map((m) => m.id);
+    if (ids.length === 0) return;
+    for (const id of ids) displayedRef.current.add(id);
+    void disappearing.markDisplayed(ids).catch(() => undefined);
+  }, [messages, disappearing, dbReady]);
 
   return {
     messages,

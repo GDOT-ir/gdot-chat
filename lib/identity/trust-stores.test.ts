@@ -9,7 +9,7 @@ import { randomBytes } from "@noble/hashes/utils";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MIGRATIONS_TABLE } from "@/lib/db/constants";
-import { MigrationRunner } from "@/lib/db/migration-runner";
+import { LATEST_MIGRATION_VERSION, MigrationRunner } from "@/lib/db/migration-runner";
 import { ContactTrustStore, MemoryContactTrustStore, type ContactTrust, type IContactTrustStore } from "@/lib/identity/contact-trust-store";
 import {
   IdentityAlertStore,
@@ -67,7 +67,8 @@ describe.skipIf(!hasSqlite)("migration 016 on real SQLite", () => {
     await db.run(`DROP TABLE identity_alerts`);
     await db.run(`CREATE TABLE contact_trust (user_id TEXT PRIMARY KEY NOT NULL, mik_public BLOB NOT NULL, pinned_at INTEGER NOT NULL, cross_signed_sig BLOB, strict INTEGER NOT NULL DEFAULT 0)`);
     await db.run(`CREATE TABLE identity_alerts (id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL, kind TEXT NOT NULL, version INTEGER, created_at INTEGER NOT NULL, seen_at INTEGER)`);
-    await db.run(`DELETE FROM ${MIGRATIONS_TABLE} WHERE version = 16`);
+    // Later migrations are additive and idempotent (IF NOT EXISTS), so they simply run again.
+    await db.run(`DELETE FROM ${MIGRATIONS_TABLE} WHERE version >= 16`);
     const id = randomUUID();
     const mik = randomBytes(32);
     await db.run(`INSERT INTO contact_trust (user_id, mik_public, pinned_at, strict) VALUES (?, ?, ?, 1)`, [id, mik, 77]);
@@ -77,7 +78,7 @@ describe.skipIf(!hasSqlite)("migration 016 on real SQLite", () => {
     expect(got!.mikPublic).toEqual(mik);
     const cols = (await db.getAll<{ name: string }>(`PRAGMA table_info(identity_alerts)`)).map((c) => c.name);
     expect(cols).toEqual(expect.arrayContaining(["alert_key", "detail", "severity", "source_json"]));
-    expect((await db.getFirst<{ v: number }>(`SELECT MAX(version) AS v FROM ${MIGRATIONS_TABLE}`))!.v).toBe(16);
+    expect((await db.getFirst<{ v: number }>(`SELECT MAX(version) AS v FROM ${MIGRATIONS_TABLE}`))!.v).toBe(LATEST_MIGRATION_VERSION);
   });
 });
 

@@ -23,6 +23,8 @@ export type Message = {
   transferState?: string;
   /** Outgoing delivery: pending/sent/delivered/failed (text). */
   deliveryStatus?: string;
+  /** Round 6: a centred system line (e.g. "X set messages to disappear after 1 day"). */
+  system?: boolean;
 };
 
 type MessagesState = {

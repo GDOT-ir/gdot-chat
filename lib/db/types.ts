@@ -9,7 +9,8 @@ export type MessageStatus =
   | "available"
   | "download_failed";
 export type MessageDirection = "incoming" | "outgoing";
-export type LocalMessageKind = "text" | "voice" | "video";
+/** "system": a line such as "X set messages to disappear after 1 day" (round 6). */
+export type LocalMessageKind = "text" | "voice" | "video" | "system";
 export type AttachmentTransferState =
   | "pending"
   | "uploading"

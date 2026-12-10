@@ -35,6 +35,35 @@
 - If H's hardware key is gone (screen lock removed/changed so the OS erased it, or the data was copied to another phone), unlock shows "this phone's secure key is gone" (`DEVICE_KEY_GONE`, not counted as a wrong PIN): the local history cannot be opened; the account is restored with the recovery code or by linking from another device. Destructive sign-out deletes the envelope, the fingerprint copy and the hardware key.
 - Not in round 2: the JWT/refresh tokens are still SecureStore-only (SEC-19, planned separately).
 
+## Disappearing messages (Phase 2 round 6)
+
+- **What it protects against:** someone who gets into a phone (or its database) later, after the
+  timer ran out. It is a per-chat setting, the same for 1:1 chats and groups: Off (default), 5 min,
+  1 h, 8 h, 1 day, 1 week, 4 weeks. In a group only admins can change it.
+- **How the timer travels:** a timer change is an end-to-end encrypted control message
+  (`t:"timer"`, with a revision number; the highest revision wins, ties broken by device id), and
+  every text, voice/video note and reaction carries its own timer stamp inside the ciphertext. A
+  message keeps the timer it was sent with. A device that missed the change (a late group joiner,
+  a reinstall) takes the timer from the stamp. The server learns nothing new: the stamp and the
+  control message are ordinary ciphertext (a few bytes larger).
+- **When the clock starts:** for messages you send, when they are sent; for messages you receive,
+  when they are first shown on screen. Unread received messages go after 4 weeks at the latest.
+- **What is removed, and how:** the message row, its attachment files and attachment row,
+  reactions, outbox and pending sends, cached media, group receipts, and the conversation preview
+  is refreshed. A small tombstone (envelope id / client id only, no content) is kept for 8 days so
+  a redelivered copy is not shown again. The order is crash-safe: the expiry record is deleted
+  last, so an interrupted purge is finished on the next run. The SQLCipher WAL is checkpointed
+  afterwards so deleted pages are not left in the log.
+- **When it runs:** when sync starts after every unlock and every ≤60 s while the app is
+  open. JS does not run in the background, so a phone that stays closed removes expired messages
+  the next time it is opened; there is no guarantee on iOS/Android while the app is in the
+  background or not running.
+- **Limits (said in the app):** it does not stop the people you talk to from taking screenshots,
+  photos of the screen or copying text; a modified client can ignore the timer. Your other devices
+  only learn that you read a message through the 4-week cap (seen-state is not synced between own
+  devices yet). The server's own envelope retention (`Relay:EnvelopeTtlDays`, 7 days for undelivered
+  envelopes) is separate and unchanged.
+
 ## Out of scope (MVP)
 
 - Live calls, sealed sender

@@ -34,9 +34,11 @@ import {
   MEDIA_ALGORITHM,
   mediaPreviewLabel,
   serializeMediaPayload,
+  withExpiry,
   type MediaKind,
   type MediaPayload,
 } from "@/lib/protocol/payload";
+import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import {
   cipherChunkByteLength,
   cipherChunkOffset,
@@ -120,6 +122,13 @@ export class MediaTransferService {
     this.sendGroupPlaintext = extras?.sendGroupPlaintext ?? null;
   }
 
+  private disappearing: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null = null;
+
+  /** Phase 2 round 6: stamp the chat's timer into media descriptors and track their expiry. */
+  setDisappearing(svc: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null): void {
+    this.disappearing = svc;
+  }
+
   setGroupPlaintextSender(
     fn: ((groupId: string, plaintext: string) => Promise<{ envelopeIds: string[] }>) | null,
   ): void {
@@ -168,6 +177,10 @@ export class MediaTransferService {
       attachmentId: tempId,
     };
     await this.messageStore.insert(message);
+    if (this.disappearing) {
+      const ttlSec = await this.disappearing.ttlFor(input.groupId ?? input.conversationId);
+      await this.disappearing.trackOutgoing({ id: messageId, conversationId: input.conversationId, isGroup: !!input.groupId }, ttlSec, createdAt);
+    }
     await this.attachmentStore.upsert({
       attachmentId: tempId,
       messageId,
@@ -634,7 +647,7 @@ export class MediaTransferService {
       clientMessageId,
     };
     await this.messageStore.updateStatus(messageId, "sending");
-    const plaintext = serializeMediaPayload(descriptor);
+    const plaintext = withExpiry(serializeMediaPayload(descriptor), (await this.disappearing?.ttlOfMessage(messageId)) ?? 0);
     // Persist .genc + scrub plaintext source before Signal post so a failed
     // send / crash never leaves queued outgoing media as plaintext on disk.
     const atRestRow = await this.persistOutgoingAtRest(row, encryptedBlob);

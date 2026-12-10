@@ -16,6 +16,7 @@ import { MIGRATION_013_SQL } from "./migrations/013-group-outbox-media-at-rest";
 import { MIGRATION_014_SQL } from "./migrations/014-sender-keys-v2-signing";
 import { MIGRATION_015_SQL } from "./migrations/015-identity-hierarchy";
 import { MIGRATION_016_SQL } from "./migrations/016-contact-trust";
+import { MIGRATION_017_SQL } from "./migrations/017-disappearing";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -35,7 +36,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 14, sql: MIGRATION_014_SQL },
   { version: 15, sql: MIGRATION_015_SQL },
   { version: 16, sql: MIGRATION_016_SQL },
+  { version: 17, sql: MIGRATION_017_SQL },
 ];
+
+/** Highest schema version (tests compare against it instead of a hard-coded number). */
+export const LATEST_MIGRATION_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
 export class MigrationRunner {
   async runMigrations(db: IDatabase): Promise<void> {

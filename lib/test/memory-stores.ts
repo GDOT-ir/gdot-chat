@@ -190,6 +190,10 @@ export class MemoryMessageStore implements IMessageStore {
     return this.messages.get(id) ?? null;
   }
 
+  async delete(id: string): Promise<void> {
+    this.messages.delete(id);
+  }
+
   async getByClientId(clientId: string): Promise<LocalMessage | null> {
     return [...this.messages.values()].find((m) => m.clientId === clientId) ?? null;
   }
@@ -253,6 +257,15 @@ export class MemoryReactionStore implements IReactionStore {
       );
     }
     return this.listForMessage(messageId);
+  }
+
+  async deleteForMessage(messageId: string): Promise<void> {
+    this.rows = this.rows.filter((r) => r.messageId !== messageId);
+  }
+
+  /** Test helper: every stored reaction row. */
+  allRows() {
+    return this.rows.map((r) => ({ ...r }));
   }
 
   async listForMessage(messageId: string): Promise<Reaction[]> {

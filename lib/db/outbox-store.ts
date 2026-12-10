@@ -49,6 +49,8 @@ export interface IOutboxStore {
   purgeReceipted(): Promise<number>;
   trimConversation(conversationId: string, maxPending: number): Promise<number>;
   get(clientMessageId: string): Promise<OutboxEntry | null>;
+  /** Round 6: drop the entry of a message that disappeared (never resent). */
+  delete(clientMessageId: string): Promise<void>;
 }
 
 type OutboxRow = {
@@ -236,6 +238,10 @@ export class OutboxStore implements IOutboxStore {
     return drop.length;
   }
 
+  async delete(clientMessageId: string): Promise<void> {
+    await this.db.run(`DELETE FROM message_outbox WHERE client_message_id = ?`, [clientMessageId]);
+  }
+
   async get(clientMessageId: string): Promise<OutboxEntry | null> {
     const row = await this.db.getFirst<OutboxRow>(
       `SELECT * FROM message_outbox WHERE client_message_id = ?`,
@@ -371,5 +377,9 @@ export class MemoryOutboxStore implements IOutboxStore {
 
   async get(clientMessageId: string): Promise<OutboxEntry | null> {
     return this.rows.get(clientMessageId) ?? null;
+  }
+
+  async delete(clientMessageId: string): Promise<void> {
+    this.rows.delete(clientMessageId);
   }
 }

@@ -32,6 +32,10 @@ import {
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 import { SyncService } from "@/lib/session/sync-service";
+import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
+import { MemoryDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
+import { MediaTransferService } from "@/lib/media/media-transfer";
+import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 import { createPhoneStores, type PhoneStores } from "@/lib/test/memory-phone";
 import { HardwareKeys } from "@/lib/identity/hardware-keys";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
@@ -175,6 +179,11 @@ export async function createClientStack(
     ktPublicKey?: Uint8Array | null;
     /** Clock of the inbound pipeline + group sender keys (default: system clock). Lets a test age held envelopes. */
     inboxClock?: () => number;
+    /**
+     * Round 6: real voice/video sending and receiving on this phone (MediaTransferService over
+     * the real attachments API, files in memory). Off by default (older tests expect no media).
+     */
+    media?: boolean;
   },
 ) {
   await ensureSignalInitialized();
@@ -432,6 +441,64 @@ export async function createClientStack(
   );
   // What SyncService.start() does for identity (start() itself is not used: no timers/SignalR).
   groupSenderKeyService.setLocalIdentity(auth.userId, auth.deviceId);
+
+  // Round 6: disappearing messages, wired like the app (memory stores; the test drives sweeps and
+  // the clock — `disappearingClock.offsetMs` moves this phone's expiry clock forward).
+  const disappearingClock = { offsetMs: 0 };
+  const disappearingStore = new MemoryDisappearingStore();
+  const deletedAttachmentFiles: string[] = [];
+  const disappearing = new DisappearingService({
+    store: disappearingStore,
+    messageStore,
+    reactionStore: stores.reactionStore,
+    attachmentStore: stores.attachmentStore,
+    conversationStore,
+    groupStore,
+    outboxStore: stores.outboxStore,
+    groupReceiptStore: stores.groupReceiptStore,
+    deleteAttachmentFiles: async (row) => void deletedAttachmentFiles.push(row.attachmentId),
+    localIdentity: async () => ({ userId: auth.userId, deviceId: auth.deviceId }),
+    sendDirect: (conversation, plaintext) => syncService.encryptAndPost(conversation, plaintext),
+    sendGroup: (groupId, plaintext) => groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext),
+    displayName: async (userId) => (await conversationStore.getByPeer(userId))?.peerUsername ?? null,
+    now: () => Date.now() + disappearingClock.offsetMs,
+    setTimer: () => null,
+    clearTimer: () => undefined,
+  });
+  syncService.setDisappearing(disappearing);
+
+  /** In-memory media files: `mediaFiles.set(uri, bytes)` before sending; downloads land in `downloads`. */
+  const mediaFiles = new Map<string, Uint8Array>();
+  const mediaDownloads = new Map<string, MemoryRandomAccessFile>();
+  let mediaTransfer: MediaTransferService | null = null;
+  if (opts?.media) {
+    mediaTransfer = new MediaTransferService(
+      attachmentsApi,
+      messageStore,
+      stores.attachmentStore,
+      conversationStore,
+      identityStore,
+      (conversation, plaintext) => syncService.encryptAndPost(conversation, plaintext),
+      {
+        openExistingFile: async (uri) => {
+          const b = mediaFiles.get(uri);
+          if (!b) throw new Error(`no test file ${uri}`);
+          return new MemoryRandomAccessFile(b);
+        },
+        createOutputFile: async (id, _e, size) => {
+          const f = new MemoryRandomAccessFile(new Uint8Array(size));
+          mediaDownloads.set(id, f);
+          return { file: f, uri: `mem://${label}/${id}` };
+        },
+      },
+      {
+        outboxStore: stores.outboxStore,
+        sendGroupPlaintext: (groupId, plaintext) => groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext),
+      },
+    );
+    syncService.setMediaTransfer(mediaTransfer);
+    mediaTransfer.setDisappearing(disappearing);
+  }
   const caughtUp = new Set<string>();
   const deviceLinkService = new DeviceLinkService({
     accountsApi,
@@ -498,6 +565,13 @@ export async function createClientStack(
     groupSenderKeyService,
     groupSyncService,
     syncService,
+    disappearing,
+    disappearingStore,
+    disappearingClock,
+    deletedAttachmentFiles,
+    mediaTransfer,
+    mediaFiles,
+    mediaDownloads,
     senderKeyShareLog,
     controlLog,
     /** The real inbound processor inside SyncService (to inject crafted envelopes). */
@@ -526,8 +600,25 @@ export async function pumpAll(stacks: ClientStack[], maxRounds = 8): Promise<voi
       await s.syncService.pullPending();
     }
     for (const s of stacks) {
-      pending += (await s.messagesApi.getPending()).length;
+      pending += await countPending(s);
     }
     if (pending === 0) return;
+  }
+}
+
+/**
+ * The pending check is a background request, so a send that runs in the
+ * background on the same client (a receipt after a media download, for
+ * example) can abort it on purpose. That is not a failure: ask again.
+ */
+async function countPending(s: ClientStack, attempts = 5): Promise<number> {
+  for (let i = 1; ; i++) {
+    try {
+      return (await s.messagesApi.getPending()).length;
+    } catch (e) {
+      const aborted = /aborted/i.test((e as Error).message);
+      if (!aborted || i >= attempts) throw e;
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 }

@@ -19,6 +19,8 @@ export interface IMessageStore {
   getById(id: string): Promise<LocalMessage | null>;
   getByClientId(clientId: string): Promise<LocalMessage | null>;
   getByServerEnvelopeId(serverEnvelopeId: string): Promise<LocalMessage | null>;
+  /** Round 6: remove one message row (disappearing messages). */
+  delete(id: string): Promise<void>;
 }
 
 type MessageRow = {
@@ -40,7 +42,7 @@ type MessageRow = {
 
 function mapRow(row: MessageRow): LocalMessage {
   const kind =
-    row.kind === "voice" || row.kind === "video" ? row.kind : "text";
+    row.kind === "voice" || row.kind === "video" || row.kind === "system" ? row.kind : "text";
   return {
     id: row.id,
     clientId: row.client_id,
@@ -133,6 +135,10 @@ export class MessageStore implements IMessageStore {
       attachmentId,
       id,
     ]);
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.db.run(`DELETE FROM messages WHERE id = ?`, [id]);
   }
 
   async getById(id: string): Promise<LocalMessage | null> {

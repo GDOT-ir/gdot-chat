@@ -16,6 +16,8 @@ export interface IReactionStore {
     op: ReactionApplyOp,
   ): Promise<Reaction[]>;
   listForMessage(messageId: string): Promise<Reaction[]>;
+  /** Round 6: every reaction on a message that disappeared. */
+  deleteForMessage(messageId: string): Promise<void>;
   listForConversation(conversationId: string): Promise<Map<string, Reaction[]>>;
   userHasReaction(
     messageId: string,
@@ -111,6 +113,10 @@ export class ReactionStore implements IReactionStore {
     }
 
     return this.listForMessage(messageId);
+  }
+
+  async deleteForMessage(messageId: string): Promise<void> {
+    await this.db.run(`DELETE FROM message_reactions WHERE message_id = ?`, [messageId]);
   }
 
   async listForMessage(messageId: string): Promise<Reaction[]> {

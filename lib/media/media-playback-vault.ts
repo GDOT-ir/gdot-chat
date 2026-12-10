@@ -215,6 +215,27 @@ export class MediaPlaybackVault {
   }
 
   /**
+   * Round 6 (disappearing messages): stop playback and delete every file of an attachment —
+   * the durable .genc, the stored local/source URIs. Best effort per file (missing is fine).
+   */
+  async deleteAttachmentFiles(row: Pick<LocalAttachment, "attachmentId" | "localUri" | "sourceUri">): Promise<number> {
+    await this.unregister(row.attachmentId);
+    const uris = new Set<string>([this.files.durableUri(row.attachmentId, MEDIA_AT_REST_EXT)]);
+    if (row.localUri) uris.add(row.localUri);
+    if (row.sourceUri) uris.add(row.sourceUri);
+    let deleted = 0;
+    for (const uri of uris) {
+      try {
+        await this.files.deleteFile(uri);
+        deleted++;
+      } catch {
+        /* already gone */
+      }
+    }
+    return deleted;
+  }
+
+  /**
    * Persist packed wire ciphertext under Documents/gdot-media/{id}.genc.
    * Returns the durable URI.
    */

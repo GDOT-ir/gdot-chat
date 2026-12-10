@@ -58,6 +58,14 @@ function ChatMessageRowImpl({
   const mode = useThemeStore((s) => s.mode);
   const isDark = mode === "dark";
 
+  if (item.system) {
+    return (
+      <View style={styles.systemRow} testID={`system-line-${item.id}`}>
+        <ThemedText style={[styles.systemText, { color: colors.textMuted }]}>{item.text}</ThemedText>
+      </View>
+    );
+  }
+
   const isMyVideo = item.kind === "video" && item.sender === "me";
   const isMyVoice = item.kind === "voice" && item.sender === "me";
   const isMediaBubble = item.kind === "video" || item.kind === "voice";
@@ -222,6 +230,8 @@ export const ChatMessageRow = React.memo(ChatMessageRowImpl);
 ChatMessageRow.displayName = "ChatMessageRow";
 
 const styles = StyleSheet.create({
+  systemRow: { alignItems: "center", paddingVertical: 6, paddingHorizontal: 24 },
+  systemText: { fontSize: 12, textAlign: "center" },
   myVideoBubble: {
     paddingHorizontal: 4,
     paddingTop: 4,

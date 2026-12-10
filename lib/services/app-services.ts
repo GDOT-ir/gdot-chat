@@ -52,6 +52,8 @@ import { SessionStore } from "@/lib/db/session-store";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import { MediaBlobCacheStore } from "@/lib/media/media-blob-cache";
 import { createNativeVaultFileAccess, wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
+import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
+import { SqlDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
 import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
 import * as GdotEncryptedMedia from "gdot-encrypted-media";
 import { authStore } from "@/lib/session/auth-store";
@@ -371,8 +373,47 @@ const mediaTransfer = new MediaTransferService(
 mediaTransferRef.current = mediaTransfer;
 syncService.setMediaTransfer(mediaTransfer);
 
+// Phase 2 round 6: disappearing messages (1:1 and groups, text, media and reactions alike).
+const disappearingStore = new SqlDisappearingStore(sqlCipherDatabase);
+const disappearing = new DisappearingService({
+  store: disappearingStore,
+  messageStore,
+  reactionStore,
+  attachmentStore,
+  conversationStore,
+  groupStore,
+  outboxStore,
+  mediaBlobCache,
+  pendingSends: pendingOutgoingSendStore,
+  groupReceiptStore,
+  deleteAttachmentFiles: async (row) => {
+    await mediaVault.deleteAttachmentFiles(row);
+  },
+  checkpoint: async () => {
+    await sqlCipherDatabase.getFirst("PRAGMA wal_checkpoint(TRUNCATE)");
+  },
+  localIdentity: async () => {
+    const l = await identityStore.getLocalIdentity();
+    return l ? { userId: l.userId, deviceId: l.deviceId } : null;
+  },
+  sendDirect: (conversation, plaintext) => syncService.encryptAndPost(conversation, plaintext),
+  sendGroup: (groupId, plaintext) => groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext),
+  displayName: async (userId) => {
+    const c = await conversationStore.getByPeer(userId);
+    if (c?.peerUsername) return c.peerUsername;
+    try {
+      return (await usersApi.getProfile(userId)).username;
+    } catch {
+      return null;
+    }
+  },
+});
+syncService.setDisappearing(disappearing);
+mediaTransfer.setDisappearing(disappearing);
+
 export const appServices = {
   authStore,
+  disappearing,
   pendingRevokes: new SecureStorePendingRevokeStore(),
   appLockStore,
   kekManager,

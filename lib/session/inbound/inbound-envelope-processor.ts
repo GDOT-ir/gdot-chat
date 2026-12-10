@@ -16,7 +16,9 @@ import type { IOutboxStore } from "@/lib/db/outbox-store";
 import type { IReactionStore } from "@/lib/db/reaction-store";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
 import type { MediaTransferService } from "@/lib/media/media-transfer";
+import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import {
+  expiryOf,
   parseSignalPlaintext,
   serializeReceiptPayload,
   type GroupControlPayload,
@@ -130,6 +132,8 @@ export type InboundProcessorDeps = {
     serverEnvelopeId?: string;
   }) => Promise<void>;
   localUserId?: () => string | null | Promise<string | null>;
+  /** Phase 2 round 6: disappearing messages (timer messages, expiry tracking, tombstones). */
+  disappearing?: DisappearingService | null;
 };
 
 /**
@@ -151,6 +155,10 @@ export class InboundEnvelopeProcessor {
 
   setMediaTransfer(mediaTransfer: MediaTransferService | null): void {
     this.deps.mediaTransfer = mediaTransfer;
+  }
+
+  setDisappearing(svc: DisappearingService | null): void {
+    this.deps.disappearing = svc;
   }
 
   /** Expire stale message requests; wipe ciphertext. */
@@ -643,6 +651,22 @@ export class InboundEnvelopeProcessor {
       return;
     }
     const parsed = parseSignalPlaintext(plaintext);
+    if (parsed.kind === "timer") {
+      // Only our own other devices may tell us a 1:1 chat's timer on this path.
+      const self = (await this.deps.localUserId?.()) ?? null;
+      if (self && self === env.senderUserId && parsed.payload.peerUserId && this.deps.disappearing) {
+        const chat = await this.deps.conversationStore.getByPeer(parsed.payload.peerUserId);
+        if (chat) {
+          await this.deps.disappearing.applyIncomingTimer(
+            parsed.payload,
+            { conversationId: chat.id, isGroup: false },
+            { userId: env.senderUserId, deviceId: env.senderDeviceId },
+          );
+        }
+      }
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
     // A receipt is never user-visible content: apply group receipts from members, drop the rest
     // (e.g. delivery receipts our own other devices send for control traffic) — never a request.
     if (parsed.kind === "receipt") {
@@ -738,6 +762,37 @@ export class InboundEnvelopeProcessor {
       return;
     }
 
+    const isGroupChannel = opts?.channel === "group";
+    const disappearing = this.deps.disappearing ?? null;
+
+    if (parsed.kind === "timer") {
+      if (disappearing) {
+        // Group timers only over the group channel (sender attested by the relay, admin checked);
+        // 1:1 timers only from the contact of this conversation.
+        const forGroup = isGroupChannel && !!env.groupId && (!parsed.payload.groupId || parsed.payload.groupId === env.groupId);
+        const forDirect = !isGroupChannel && !parsed.payload.groupId;
+        if (forGroup || forDirect) {
+          await disappearing.applyIncomingTimer(
+            parsed.payload,
+            { conversationId: conversation.id, isGroup: forGroup },
+            { userId: env.senderUserId || conversation.peerUserId, deviceId: env.senderDeviceId },
+          );
+        }
+      }
+      if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+
+    // Round 6: a message that already disappeared here never comes back on a re-delivery.
+    if (disappearing && (parsed.kind === "text" || parsed.kind === "media" || parsed.kind === "legacy-text")) {
+      const clientId = parsed.kind === "legacy-text" ? undefined : parsed.payload.clientMessageId;
+      if (await disappearing.isGone({ serverEnvelopeId: env.id, clientId })) {
+        if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+        return;
+      }
+    }
+    const ttlSec = expiryOf(parsed);
+
     if (parsed.kind === "media") {
       if (!this.deps.mediaTransfer) {
         // Transient — leave on server if not yet acked.
@@ -753,6 +808,12 @@ export class InboundEnvelopeProcessor {
         createdAt: Date.parse(env.createdAt) || this.clock(),
         messageType: (env.messageType === 4 ? 4 : env.messageType) as 2 | 3 | 4,
       });
+      if (disappearing && ttlSec > 0) {
+        const row = await this.deps.messageStore.getByServerEnvelopeId(env.id);
+        if (row && row.direction === "incoming") {
+          await disappearing.trackIncoming({ id: row.id, conversationId: row.conversationId, isGroup: isGroupChannel }, ttlSec, this.clock());
+        }
+      }
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
       if (useMediaStore.getState().autoDownloadPolicy !== "never") {
         void this.deps.mediaTransfer.downloadAttachment(
@@ -798,6 +859,10 @@ export class InboundEnvelopeProcessor {
       return;
     }
 
+    if (parsed.kind !== "text" && parsed.kind !== "legacy-text") {
+      if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+      return;
+    }
     const text = parsed.kind === "text" ? parsed.payload.text : parsed.text;
     const clientMessageId =
       parsed.kind === "text" ? parsed.payload.clientMessageId : undefined;
@@ -827,6 +892,9 @@ export class InboundEnvelopeProcessor {
       createdAt: Date.parse(env.createdAt) || this.clock(),
     };
     await this.deps.messageStore.insert(msg);
+    if (disappearing && ttlSec > 0) {
+      await disappearing.trackIncoming({ id: msg.id, conversationId: msg.conversationId, isGroup: isGroupChannel }, ttlSec, this.clock());
+    }
     await this.deps.conversationStore.upsert({
       ...conversation,
       lastMessagePreview: text.slice(0, 120),

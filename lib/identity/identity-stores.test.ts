@@ -10,7 +10,7 @@ import { randomBytes } from "@noble/hashes/utils";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MIGRATIONS_TABLE } from "@/lib/db/constants";
-import { MigrationRunner } from "@/lib/db/migration-runner";
+import { LATEST_MIGRATION_VERSION, MigrationRunner } from "@/lib/db/migration-runner";
 import { DeviceListStore, MemoryDeviceListStore, type IDeviceListStore } from "@/lib/identity/device-list-store";
 import { genesisDeviceList, mikAddDevice, mikRevokeDevice, sealDeviceName, type DeviceKeys } from "@/lib/identity/device-list";
 import { listHash } from "@/lib/identity/hash";
@@ -88,9 +88,9 @@ describe.skipIf(!hasSqlite)("migration 015 on real SQLite", () => {
       expect(tables).toContain(t);
     }
     const before = await db.getAll<{ version: number }>(`SELECT version FROM ${MIGRATIONS_TABLE} ORDER BY version`);
-    expect(before.map((r) => r.version).at(-1)).toBe(16);
+    expect(before.map((r) => r.version).at(-1)).toBe(LATEST_MIGRATION_VERSION);
     await new MigrationRunner().runMigrations(db);
-    expect((await db.getFirst<{ n: number }>(`SELECT COUNT(*) AS n FROM ${MIGRATIONS_TABLE}`))!.n).toBe(16);
+    expect((await db.getFirst<{ n: number }>(`SELECT COUNT(*) AS n FROM ${MIGRATIONS_TABLE}`))!.n).toBe(LATEST_MIGRATION_VERSION);
   });
 
   it("upgrades a version-14 database without touching existing rows", async () => {

@@ -37,6 +37,7 @@ import {
   serializeReactionPayload,
   serializeReceiptPayload,
   serializeTextPayload,
+  withExpiry,
   type KtGossipHead,
   type MediaPayload,
   type ReactionOp,
@@ -52,6 +53,7 @@ import type {
   GroupSenderKeyService,
 } from "@/lib/session/group-sender-key-service";
 import type { GroupSyncService } from "@/lib/session/group-sync-service";
+import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { systemClock, type Clock } from "@/lib/session/inbound/constants";
@@ -232,7 +234,7 @@ export class SyncService {
               if (!this.groupSenderKeyService) throw new Error("Group crypto not ready");
               const result = await this.groupSenderKeyService.encryptAndSendGroupText(
                 conversation.id,
-                this.groupTextPlaintext(plaintext),
+                await this.stampForMessage(localMessageId, this.groupTextPlaintext(plaintext)),
               );
               const envelopeId = result.envelopeIds[0] ?? clientMessageId;
               await this.messageStore.updateServerEnvelopeId(localMessageId, envelopeId);
@@ -252,7 +254,7 @@ export class SyncService {
             }
             const result = await this.encryptAndPost(
               conversation,
-              this.textPlaintext(plaintext, clientMessageId),
+              await this.stampForMessage(localMessageId, this.textPlaintext(plaintext, clientMessageId)),
             );
             await this.messageStore.updateServerEnvelopeId(localMessageId, result.envelopeId);
             await this.outboxStore.upsertPending({
@@ -338,6 +340,20 @@ export class SyncService {
         this.onReactionApplied?.(conversationId);
       },
     });
+  }
+
+  private disappearing: DisappearingService | null = null;
+
+  /** Phase 2 round 6: disappearing messages (stamping, tracking, timer messages, sweeps). */
+  setDisappearing(svc: DisappearingService | null): void {
+    this.disappearing = svc;
+    this.inbound.setDisappearing(svc);
+  }
+
+  /** Stamp the timer a message was first sent with (resends keep it). */
+  private async stampForMessage(localMessageId: string, plaintext: string): Promise<string> {
+    if (!this.disappearing) return plaintext;
+    return withExpiry(plaintext, await this.disappearing.ttlOfMessage(localMessageId));
   }
 
   setMediaTransfer(mediaTransfer: MediaTransferService): void {
@@ -549,6 +565,8 @@ export class SyncService {
     });
 
     await this.applyTransportPolicy({ syncIfConnected: true });
+    // Round 6: on start / unlock, remove what expired while the app was closed or locked.
+    void this.disappearing?.start().catch(() => undefined);
     // Always try one inbox pull on start (covers poll-only and SignalR race).
     void this.pullPending();
     void this.receiptRetry?.flushDue();
@@ -557,6 +575,7 @@ export class SyncService {
 
   async stop(): Promise<void> {
     this.started = false;
+    this.disappearing?.stop();
     this.clearPullDebounce();
     this.stopPolling();
     this.signalr.setEnvelopeHandler(null);
@@ -800,8 +819,9 @@ export class SyncService {
     for (const entry of pending) {
       if (entry.resendCount >= OUTBOX_MAX_RESENDS) continue;
       try {
-        const plaintext = await this.buildResendPlaintext(conversation, entry, now);
-        if (!plaintext) continue;
+        const built = await this.buildResendPlaintext(conversation, entry, now);
+        if (!built) continue;
+        const plaintext = await this.stampForMessage(entry.localMessageId, built);
         await this.encryptAndPost(conversation, plaintext);
         await this.outboxStore.incrementResend(entry.clientMessageId, now);
         const local = await this.messageStore.getByClientId(entry.clientMessageId);
@@ -960,7 +980,7 @@ export class SyncService {
         if (!body) continue;
         await this.groupSenderKeyService.encryptAndSendGroupPlaintext(
           entry.groupId,
-          body,
+          await this.stampForMessage(entry.localMessageId, body),
         );
         await this.outboxStore.incrementResend(entry.clientMessageId, now);
         if (local && local.status === "failed") {
@@ -1030,11 +1050,13 @@ export class SyncService {
       createdAt,
     };
     await this.messageStore.insert(optimistic);
+    const ttlSec = (await this.disappearing?.ttlFor(conversationId)) ?? 0;
+    await this.disappearing?.trackOutgoing({ id, conversationId, isGroup: false }, ttlSec, createdAt);
 
     try {
       const result = await this.encryptAndPost(
         conversation,
-        this.textPlaintext(text, clientId),
+        withExpiry(this.textPlaintext(text, clientId), ttlSec),
       );
       await this.messageStore.updateServerEnvelopeId(id, result.envelopeId);
       await this.messageStore.updateStatus(id, "sent");
@@ -1140,11 +1162,13 @@ export class SyncService {
       createdAt,
     };
     await this.messageStore.insert(optimistic);
+    const ttlSec = (await this.disappearing?.ttlFor(groupId)) ?? 0;
+    await this.disappearing?.trackOutgoing({ id, conversationId: groupId, isGroup: true }, ttlSec, createdAt);
 
     try {
       const result = await this.groupSenderKeyService.encryptAndSendGroupText(
         groupId,
-        this.groupTextPlaintext(text),
+        withExpiry(this.groupTextPlaintext(text), ttlSec),
       );
       const envelopeId = result.envelopeIds[0] ?? clientId;
       await this.messageStore.updateServerEnvelopeId(id, envelopeId);
@@ -1371,11 +1395,15 @@ export class SyncService {
     groupId?: string;
   }): Promise<void> {
     this.sendGuard();
-    const plaintext = serializeReactionPayload({
-      op: input.op,
-      targetServerEnvelopeId: input.targetServerEnvelopeId,
-      emoji: input.emoji,
-    });
+    const ttlSec = (await this.disappearing?.ttlFor(input.groupId ?? input.conversationId)) ?? 0;
+    const plaintext = withExpiry(
+      serializeReactionPayload({
+        op: input.op,
+        targetServerEnvelopeId: input.targetServerEnvelopeId,
+        emoji: input.emoji,
+      }),
+      ttlSec,
+    );
     if (input.groupId) {
       if (!this.groupSenderKeyService) throw new Error("Group crypto not ready");
       await this.groupSenderKeyService.encryptAndSendGroupPlaintext(
@@ -1396,6 +1424,14 @@ export class SyncService {
   ): Promise<void> {
     if (!this.groupSenderKeyService) throw new Error("Group crypto not ready");
     await this.groupSenderKeyService.sendGroupControl(groupId, event, opts);
+    // Round 6: a member who was just added learns the group's timer.
+    if (event === "added" && this.disappearing) {
+      try {
+        await this.disappearing.rebroadcastGroupTimer(groupId);
+      } catch (e) {
+        if (__DEV__) console.warn("[SyncService] timer rebroadcast failed", e instanceof Error ? e.message : e);
+      }
+    }
   }
 
   /** Mark outgoing group messages as read by us; send E2EE read receipts to each sender. */

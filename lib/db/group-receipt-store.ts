@@ -20,6 +20,8 @@ export type GroupReceiptAggregate = {
 
 export interface IGroupReceiptStore {
   upsert(row: GroupReceipt): Promise<void>;
+  /** Round 6: receipts of a group message that disappeared. */
+  deleteForMessage(groupId: string, clientMessageId: string): Promise<void>;
   listForMessage(
     groupId: string,
     clientMessageId: string,
@@ -41,6 +43,10 @@ type Row = {
 
 export class GroupReceiptStore implements IGroupReceiptStore {
   constructor(private readonly db: IDatabase) {}
+
+  async deleteForMessage(groupId: string, clientMessageId: string): Promise<void> {
+    await this.db.run(`DELETE FROM group_receipts WHERE group_id = ? AND client_message_id = ?`, [groupId, clientMessageId]);
+  }
 
   async upsert(row: GroupReceipt): Promise<void> {
     await this.db.run(
@@ -109,6 +115,10 @@ export class GroupReceiptStore implements IGroupReceiptStore {
 
 export class MemoryGroupReceiptStore implements IGroupReceiptStore {
   private rows: GroupReceipt[] = [];
+
+  async deleteForMessage(groupId: string, clientMessageId: string): Promise<void> {
+    this.rows = this.rows.filter((r) => !(r.groupId === groupId && r.clientMessageId === clientMessageId));
+  }
 
   async upsert(row: GroupReceipt): Promise<void> {
     const idx = this.rows.findIndex(
