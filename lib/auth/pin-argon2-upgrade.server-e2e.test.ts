@@ -27,7 +27,7 @@ import {
 import { SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, SECURE_STORE_PIN_WRAPPED_KEK_KEY } from "@/lib/db/constants";
 import { parseLocalKeyEnvelope } from "@/lib/db/local-key-envelope";
 import { KekManager } from "@/lib/db/kek-manager";
-import { HardwareKeys } from "@/lib/identity/hardware-keys";
+import { HardwareKeys, LOCAL_ERA_ALIAS } from "@/lib/identity/hardware-keys";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
@@ -116,6 +116,9 @@ describe("server-e2e: Argon2id app PIN (round 1)", () => {
       // The same phone as an older build left it: only a native scrypt v2 PIN blob around the same key.
       await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(await wrapKekWithPin(passphrase, pin, PIN_SCRYPT)));
       await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+      // A phone from before the envelope existed never had the round 10 "envelope era" marker either
+      // (with the marker present the same swap is a refused downgrade; see kek-manager-downgrade.e2e.test.ts).
+      await hardwareKeys.deleteKey(LOCAL_ERA_ALIAS);
       kekManager.clearCachedPassphrase();
 
       // App opens: unlock with the PIN → same database passphrase, now sealed in the envelope.

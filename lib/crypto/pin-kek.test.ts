@@ -12,7 +12,10 @@ import {
   PIN_KEK_BLOB_VERSION,
   PIN_KEK_SCRYPT_BLOB_VERSION,
   PIN_SCRYPT,
+  PIN_SCRYPT_FLOOR,
   PIN_SCRYPT_LEGACY,
+  PIN_SCRYPT_MAX,
+  resolvePinScryptParams,
   resetPinKdfStateForTests,
   serializePinWrappedKek,
   unwrapKekWithPin,
@@ -39,7 +42,8 @@ function randomPin(): string {
   return `pin_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 }
 
-const FAST = { N: 2 ** 10, r: 8, p: 1, dkLen: 32 } as const;
+// Round 10: scrypt settings below the floor (N=2^15) are refused, so the "fast" test setting is the floor itself.
+const FAST = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 } as const;
 
 const nobleScryptDerive = async (password: Uint8Array, salt: Uint8Array, params: { N: number; r: number; p: number; dkLen: number }) =>
   nobleScrypt(password, salt, { N: params.N, r: params.r, p: params.p, dkLen: params.dkLen });
@@ -169,7 +173,7 @@ describe("pin-kek", () => {
     const pin = randomPin();
     const blob = await wrapKekWithPin(kek, pin, FAST);
     expect(await unwrapKekWithPin(blob, pin)).toBe(kek);
-    expect(blob.kdf).toMatchObject({ N: 2 ** 10 });
+    expect(blob.kdf).toMatchObject({ N: 2 ** 15 });
     expect(blob.v).toBe(PIN_KEK_SCRYPT_BLOB_VERSION);
     expect(derive).toHaveBeenCalled();
   });
@@ -226,5 +230,50 @@ describe("pin-kek", () => {
     expect(PIN_ARGON2_FLOOR).toMatchObject({ m: 32 * 1024, t: 3, p: 1 });
     expect(PIN_SCRYPT.N).toBe(2 ** 17);
     expect(PIN_KEK_BLOB_VERSION).toBe(3);
+  });
+
+  describe("round 10: KDF floor for stored scrypt settings", () => {
+    const blobWith = (kdf: unknown) => ({ saltB64: "", nonceB64: "", ciphertextB64: "", v: 2, kdf }) as never;
+    const ok = { N: 2 ** 17, r: 8, p: 1, dkLen: 32 };
+
+    test("the floor itself, the app's own settings and the old v1 default are accepted", () => {
+      expect(resolvePinScryptParams(blobWith({ ...PIN_SCRYPT_FLOOR }))).toEqual({ ...PIN_SCRYPT_FLOOR });
+      expect(resolvePinScryptParams(blobWith({ ...PIN_SCRYPT }))).toEqual({ ...PIN_SCRYPT });
+      expect(resolvePinScryptParams({ saltB64: "", nonceB64: "", ciphertextB64: "" } as never)).toEqual({ ...PIN_SCRYPT_LEGACY });
+    });
+
+    test.each([
+      ["N below the floor", { ...ok, N: 2 ** 14 }],
+      ["N = 2 (the old check let this through)", { ...ok, N: 2 }],
+      ["N not a power of two", { ...ok, N: 2 ** 16 + 1 }],
+      ["r below the floor", { ...ok, r: 7 }],
+      ["p below the floor", { ...ok, p: 0 }],
+      ["dkLen not 32", { ...ok, dkLen: 16 }],
+      ["N above the ceiling", { ...ok, N: 2 ** 19 }],
+      ["r above the ceiling", { ...ok, r: 17 }],
+      ["p above the ceiling", { ...ok, p: 5 }],
+      ["memory 128·N·r above 256 MiB", { ...ok, N: 2 ** 18, r: 16 }],
+      ["non-integer N", { ...ok, N: 2 ** 15 + 0.5 }],
+      ["string N", { ...ok, N: "131072" }],
+    ])("refuses %s", (_name, kdf) => {
+      expect(() => resolvePinScryptParams(blobWith(kdf))).toThrow(AppAuthError);
+      expect(PIN_SCRYPT_MAX.N).toBe(2 ** 18);
+    });
+
+    test("a blob that asks for scrypt below the floor does not unwrap, whatever the PIN", async () => {
+      setPinScryptDeriveForTests(nobleScryptDerive);
+      const kek = randomKekHex();
+      const pin = randomPin();
+      const blob = await wrapKekWithPin(kek, pin, FAST);
+      const weakened = { ...blob, kdf: { ...FAST, N: 2 ** 10 } };
+      await expect(unwrapKekWithPin(weakened, pin)).rejects.toMatchObject({ code: "UNKNOWN" });
+    });
+
+    test("an Argon2id blob below the Argon2 floor is refused too", () => {
+      const weak = { saltB64: "", nonceB64: "", ciphertextB64: "", v: 3, kdf: { ...PIN_ARGON2_FLOOR, m: PIN_ARGON2_FLOOR.m / 2 } };
+      expect(() => needsPinKdfUpgrade(weak as never)).toThrow(AppAuthError);
+      const weakT = { ...weak, kdf: { ...PIN_ARGON2_FLOOR, t: PIN_ARGON2_FLOOR.t - 1 } };
+      expect(() => needsPinKdfUpgrade(weakT as never)).toThrow(AppAuthError);
+    });
   });
 });

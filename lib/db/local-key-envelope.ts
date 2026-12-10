@@ -292,6 +292,7 @@ export async function rewrapLocalKey(
   } = {},
 ): Promise<SealedLocalKey> {
   validateAppPin(newPin);
+  kdfOf(env); // round 10: an envelope below the KDF floor is refused here too, never re-sealed
   const h = await unwrapH(keys, env);
   try {
     const keep = opts.keepPinKdf === true;

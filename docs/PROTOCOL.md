@@ -114,7 +114,30 @@ server `UsernameRules.cs`).
 - `POST /attachments/{id}/download-complete`
 - `DELETE /attachments/{id}`
 
-Decrypted Signal payloads are versioned JSON (`v=1`, `t=text|media|reaction`). Legacy plaintext strings remain valid text. Media bytes never go through `/messages`. See [e2ee-media.md](./e2ee-media.md).
+Decrypted Signal payloads are versioned JSON (`v=1`, `t=text|media|reaction|receipt|group_control|timer`). Legacy plaintext strings remain valid text. Media bytes never go through `/messages`. See [e2ee-media.md](./e2ee-media.md).
+
+Every payload is inside the end-to-end encrypted plaintext; the server sees none of the fields below.
+
+| `t` | Fields (besides `v`, `t`) | Notes |
+|---|---|---|
+| `text` | `text`, `clientMessageId?`, `kt?`, `exp?` | `clientMessageId` is the sender's stable id of the message (dedupe, receipts, reactions). Since the round 9 flake fix **group texts always carry it** (1:1 texts and media always did); a group text from an older app may be a raw string without it. |
+| `media` | see e2ee-media.md, plus `clientMessageId?`, `kt?`, `exp?` | |
+| `reaction` | `op`, `targetServerEnvelopeId`, `targetClientMessageId?`, `emoji`, `exp?` | see below |
+| `receipt` | `messageIds[]` (client message ids), `kind?` (`delivered` default, or `read`), `groupId?` | A group receipt is still sent pairwise. Group envelopes do not trigger an automatic delivery receipt. |
+| `group_control` | `event` (`added`, `removed`, `left`, `renamed`), `actorUserId`, `subjectUserId?`, `name?` | Sent through the group's sender-key channel. |
+| `timer` | `ttlSec` (0 = off), `rev`, `dev`, `peerUserId?`, `groupId?` | see Disappearing messages below |
+
+### Expiry stamp `exp` (Phase 2 round 6)
+
+`text`, `media` and `reaction` payloads may carry `"exp": { "ttlSec": <1..2419200> }` (at most 4 weeks). It is the timer the message was sent with; the receiver starts the clock when the message is first shown. A missing, zero, non-integer or too large value is ignored (no expiry). A message keeps the timer it was sent with, so a device that missed a timer change still applies the right one.
+
+### Timer payload `t:"timer"` (Phase 2 round 6)
+
+```json
+{ "v": 1, "t": "timer", "ttlSec": 3600, "rev": 4, "dev": "<changing device id>", "peerUserId": "<1:1 only, for our own devices>", "groupId": "<group only>" }
+```
+
+`ttlSec` is 0 (off) or up to 4 weeks. `rev` grows per conversation; the highest `rev` wins, ties are broken by `dev`. 1:1: sent to the contact's devices and to our other devices. Groups: sent through the sender-key channel by an admin (non-admin timers are ignored). It is consumed by the receiver and never shown as a message.
 
 ### Reaction payload (E2EE)
 
@@ -126,11 +149,12 @@ Reactions are **not** stored or pushed in plaintext by the server. They are ordi
   "t": "reaction",
   "op": "add" | "remove",
   "targetServerEnvelopeId": "<uuid of the reacted message envelope>",
+  "targetClientMessageId": "<the sender's client message id of the reacted message (optional)>",
   "emoji": "👍"
 }
 ```
 
-Clients resolve `targetServerEnvelopeId` to a local message and update the local `message_reactions` SQLCipher table. There is no `/v1/messages/reactions` REST endpoint and no SignalR `ReceiveReaction` / hub `SendReaction`.
+The receiver resolves the reacted message in this order: (1) a local message whose server envelope id equals `targetServerEnvelopeId`; (2) a local message whose client id equals `targetClientMessageId`; (3) a local message whose client id equals `targetServerEnvelopeId` (old apps put a client id there when they had no envelope id). If nothing matches, the reaction is ignored. The reason for (2): in a group the relay makes **one envelope per recipient device, each with its own id**, and the sender records only one of them, so the envelope id of the reacted message differs from device to device; the client id is the same everywhere. Apps before this change do not send `targetClientMessageId` and still work for messages whose envelope ids happen to match; reactions to group texts sent before the change can still go unmatched. The result updates the local `message_reactions` SQLCipher table. There is no `/v1/messages/reactions` REST endpoint and no SignalR `ReceiveReaction` / hub `SendReaction`.
 
 ### Groups on app open (BUG-08)
 

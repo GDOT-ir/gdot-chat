@@ -144,3 +144,51 @@ describe("local key envelope", () => {
     await expect(sealLocalKey(keys, freshKey(), "short")).rejects.toMatchObject({ code: "PIN_INVALID" });
   }, T);
 });
+
+describe("local key envelope: minimum KDF settings (round 10)", () => {
+  const argon = (over: Record<string, unknown>) => ({ alg: "argon2id", m: 65536, t: 3, p: 1, dkLen: 32, ...over });
+  const scryptKdf = (over: Record<string, unknown>) => ({ N: 2 ** 17, r: 8, p: 1, dkLen: 32, ...over });
+
+  async function sealed() {
+    const { keys } = phone();
+    const pin = freshPin();
+    const { envelope } = await sealLocalKey(keys, freshKey(), pin);
+    return { keys, pin, envelope };
+  }
+
+  it.each([
+    ["Argon2 memory below 32 MiB", argon({ m: 16 * 1024 })],
+    ["Argon2 time cost below 3", argon({ t: 2 })],
+    ["Argon2 parallelism 0", argon({ p: 0 })],
+    ["Argon2 memory above the 256 MiB ceiling", argon({ m: 512 * 1024 })],
+    ["Argon2 output not 32 bytes", argon({ dkLen: 16 })],
+    ["scrypt N below 2^15", scryptKdf({ N: 2 ** 14 })],
+    ["scrypt N = 2", scryptKdf({ N: 2 })],
+    ["scrypt r below 8", scryptKdf({ r: 4 })],
+    ["scrypt p 0", scryptKdf({ p: 0 })],
+    ["scrypt memory above 256 MiB", scryptKdf({ N: 2 ** 18, r: 16 })],
+  ])("parseLocalKeyEnvelope refuses %s", async (_name, kdf) => {
+    const { envelope } = await sealed();
+    expect(() => parseLocalKeyEnvelope(JSON.stringify({ ...envelope, kdf }))).toThrow(/Corrupt/);
+  }, T);
+
+  it("accepts exactly the floor (Argon2 32 MiB / t=3 and scrypt N=2^15) at parse time", async () => {
+    const { envelope } = await sealed();
+    expect(() => parseLocalKeyEnvelope(JSON.stringify({ ...envelope, kdf: argon({ m: 32 * 1024 }) }))).not.toThrow();
+    expect(() => parseLocalKeyEnvelope(JSON.stringify({ ...envelope, kdf: scryptKdf({ N: 2 ** 15 }) }))).not.toThrow();
+  }, T);
+
+  it("an envelope edited down to the floor does not open (the settings are bound into the AAD), and never runs a weak KDF", async () => {
+    const { keys, pin, envelope } = await sealed();
+    const edited = parseLocalKeyEnvelope(JSON.stringify({ ...envelope, kdf: argon({ m: 32 * 1024 }) }));
+    await expect(openLocalKeyWithPin(keys, edited, pin)).rejects.toMatchObject({ code: "AUTH_FAILED" });
+  }, T);
+
+  it("every open/rewrap entry point refuses a below-floor envelope that bypassed the parser", async () => {
+    const { keys, pin, envelope } = await sealed();
+    const weak = { ...envelope, kdf: argon({ m: 1024, t: 1 }) } as LocalKeyEnvelope;
+    await expect(openLocalKeyWithPin(keys, weak, pin)).rejects.toMatchObject({ code: "UNKNOWN" });
+    await expect(openLocalKeyWithPinKey(keys, weak, new Uint8Array(32))).rejects.toMatchObject({ code: "UNKNOWN" });
+    await expect(rewrapLocalKey(keys, weak, freshKey(), freshPin())).rejects.toMatchObject({ code: "UNKNOWN" });
+  }, T);
+});

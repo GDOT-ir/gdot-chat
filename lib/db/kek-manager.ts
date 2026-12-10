@@ -9,7 +9,7 @@ import {
 } from "@/lib/auth/biometric-capability";
 import { parsePinWrappedKek, unwrapKekWithPin, validateAppPin } from "@/lib/crypto/pin-kek";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
-import { LOCAL_KEY_WRAP_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
+import { LOCAL_ERA_ALIAS, LOCAL_KEY_WRAP_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
 import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
 import {
   assertPinUnlockAllowed,
@@ -237,8 +237,29 @@ export class KekManager implements IKekManager {
     return backend === "native" ? "hardware" : backend === "software" ? "software" : null;
   }
 
+  /**
+   * Round 10: has a hardware-bound envelope ever been written on this phone? Answered by a hardware
+   * key (LOCAL_ERA_ALIAS) that SecureStore/file access cannot delete or restore from a backup, so
+   * removing the envelope and putting an old PIN-only blob back does not reopen the old path.
+   * (On a phone without secure hardware the marker lives in software storage: no stronger than H.)
+   */
+  private async envelopeEraStarted(): Promise<boolean> {
+    return (await this.keys.securityLevel(LOCAL_ERA_ALIAS).catch(() => null)) !== null;
+  }
+
+  /** Best effort: a failure leaves the (already written) envelope in place and only the extra guard missing. */
+  private async markEnvelopeEra(): Promise<void> {
+    try {
+      if (!(await this.envelopeEraStarted())) await this.keys.ensureWrapKey(LOCAL_ERA_ALIAS);
+    } catch {
+      /* the next successful unlock tries again */
+    }
+  }
+
   private async writeEnvelope(env: LocalKeyEnvelope): Promise<void> {
     await SecureStore.setItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, serializeLocalKeyEnvelope(env));
+    // Marker after the envelope (never "marker without envelope" after a crash), before the old blob goes.
+    await this.markEnvelopeEra();
     // The PIN-only blob (no hardware binding) is gone as soon as the envelope exists.
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
   }
@@ -468,6 +489,11 @@ export class KekManager implements IKekManager {
     const env = await this.readEnvelope();
     const legacyRaw = env ? null : await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
     if (!env && !legacyRaw) throw new AppAuthError("KEK_MISSING");
+    // Round 10: an envelope existed on this phone, so an old PIN-only blob is a downgrade, not a
+    // legacy install. Refused before anything is counted (this is not a wrong PIN).
+    if (!env && legacyRaw && (await this.envelopeEraStarted())) {
+      throw new AppAuthError("DEVICE_KEY_GONE", undefined, "ENVELOPE_ERA");
+    }
     const legacy = legacyRaw ? parsePinWrappedKek(legacyRaw) : null;
     // Phase 2 round 0: count the attempt as failed BEFORE the slow KDF, so killing the app while
     // it runs cannot skip the failure and its delay. Success resets it below.
@@ -528,6 +554,7 @@ export class KekManager implements IKekManager {
       } catch {
         /* keep the current blob */
       }
+      if (env) await this.markEnvelopeEra(); // envelopes written before round 10 get the marker now
       if (env) await this.ensureDuressRecord().catch(() => undefined); // installs from before round 4
       return this.setCache(key, pinKey);
     } finally {

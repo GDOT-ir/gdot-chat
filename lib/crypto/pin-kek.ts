@@ -115,6 +115,14 @@ export function validateAppPin(pin: string): void {
   }
 }
 
+/**
+ * Round 10: floor and ceiling for scrypt settings read from storage (a blob or an envelope must
+ * not ask for less work than the weakest setting the app ever wrote, nor for more memory than a
+ * phone can give). Floor = the old v1 setting (N=2^15, r=8, p=1); memory 128·N·r ≤ 256 MiB.
+ */
+export const PIN_SCRYPT_FLOOR = { N: 2 ** 15, r: 8, p: 1, dkLen: 32 } as const;
+export const PIN_SCRYPT_MAX = { N: 2 ** 18, r: 16, p: 4, memoryBytes: 256 * 1024 * 1024 } as const;
+
 export function resolvePinScryptParams(blob: PinWrappedKek): PinScryptParams {
   if (!blob.kdf) return { ...PIN_SCRYPT_LEGACY };
   if ("alg" in blob.kdf) throw new AppAuthError("UNKNOWN", "Corrupt PIN-wrapped KEK");
@@ -124,11 +132,15 @@ export function resolvePinScryptParams(blob: PinWrappedKek): PinScryptParams {
     !Number.isInteger(r) ||
     !Number.isInteger(p) ||
     !Number.isInteger(dkLen) ||
-    N < 2 ||
     (N & (N - 1)) !== 0 ||
-    r < 1 ||
-    p < 1 ||
-    dkLen < 16
+    N < PIN_SCRYPT_FLOOR.N ||
+    N > PIN_SCRYPT_MAX.N ||
+    r < PIN_SCRYPT_FLOOR.r ||
+    r > PIN_SCRYPT_MAX.r ||
+    p < PIN_SCRYPT_FLOOR.p ||
+    p > PIN_SCRYPT_MAX.p ||
+    128 * N * r > PIN_SCRYPT_MAX.memoryBytes ||
+    dkLen !== PIN_SCRYPT_FLOOR.dkLen
   ) {
     throw new AppAuthError("UNKNOWN", "Corrupt PIN-wrapped KEK");
   }
