@@ -28,6 +28,7 @@ import {
   type Clock,
 } from "@/lib/crypto/pin-lockout";
 import {
+  SECURE_STORE_DURESS_KEY,
   SECURE_STORE_KEK_BIO_FORMAT_KEY,
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
@@ -37,11 +38,15 @@ import {
   SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY,
   SECURE_STORE_PIN_WRAPPED_KEK_KEY,
 } from "./constants";
+import { dummyDuressRecord, parseDuressRecord, serializeDuressRecord, type DuressRecord } from "./duress-verifier";
 import {
+  checkLocalKeyPin,
   localKeyBackend,
   localKeyNeedsKdfUpgrade,
-  openLocalKeyWithPin,
+  localKeyUsesArgon2,
   openLocalKeyWithPinKey,
+  pinKeyMatchesDuress,
+  sealDuressRecord,
   parseLocalKeyEnvelope,
   rewrapLocalKey,
   sealLocalKey,
@@ -121,8 +126,19 @@ export interface IKekManager {
    * Called once when the attempt limit is reached, after the local key is already destroyed:
    * the full wipe (signed self-removal when online, then the destructive sign-out).
    */
-  setAttemptLimitHandler(handler: (() => Promise<unknown>) | null): void;
+  setAttemptLimitHandler(handler: ((reason: SilentWipeReason) => Promise<unknown>) | null): void;
+  /**
+   * Round 4 (D5 = A): set or replace the duress PIN. Needs the real app PIN (checked like any
+   * unlock: counts toward the limit, and the duress PIN itself wipes). The duress PIN must differ
+   * from the app PIN. Whether one is set is not stored anywhere readable.
+   */
+  setDuressPin(realPin: string, duressPin: string): Promise<void>;
+  /** Replace the duress record with a random one (needs the real app PIN). */
+  removeDuressPin(realPin: string): Promise<void>;
 }
+
+/** Why the silent wipe ran: the Nth wrong PIN, or the duress PIN. */
+export type SilentWipeReason = "attempt-limit" | "duress";
 
 export type PinAttemptStatus = {
   failedCount: number;
@@ -147,7 +163,7 @@ function isInvalidatedBiometricError(error: unknown): boolean {
 export class KekManager implements IKekManager {
   private readonly clock: LockoutClock;
   private readonly keys: HardwareKeys;
-  private attemptLimitHandler: (() => Promise<unknown>) | null = null;
+  private attemptLimitHandler: ((reason: SilentWipeReason) => Promise<unknown>) | null = null;
   private attemptWipe: Promise<void> | null = null;
   private cachedPassphrase: string | null = null;
   /** P while unlocked (lets Settings add the fingerprint shortcut without asking for the PIN). */
@@ -224,6 +240,23 @@ export class KekManager implements IKekManager {
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
   }
 
+  private async readDuress(): Promise<DuressRecord | null> {
+    return parseDuressRecord(await SecureStore.getItemAsync(SECURE_STORE_DURESS_KEY).catch(() => null));
+  }
+
+  private async writeDuress(r: DuressRecord): Promise<void> {
+    await SecureStore.setItemAsync(SECURE_STORE_DURESS_KEY, serializeDuressRecord(r));
+  }
+
+  /** A duress record always exists next to a PIN envelope (random when no duress PIN is set). */
+  private async ensureDuressRecord(): Promise<DuressRecord> {
+    const r = await this.readDuress();
+    if (r) return r;
+    const dummy = dummyDuressRecord();
+    await this.writeDuress(dummy);
+    return dummy;
+  }
+
   private async resetLockout(): Promise<void> {
     await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(registerPinSuccess()));
   }
@@ -287,6 +320,7 @@ export class KekManager implements IKekManager {
     const sealed = await sealLocalKey(this.keys, k, pin);
     try {
       await this.writeEnvelope(sealed.envelope);
+      await this.writeDuress(dummyDuressRecord()); // a new PIN salt invalidates any old duress record
       await this.resetLockout();
       await this.dropBiometricCopy();
       await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
@@ -318,6 +352,7 @@ export class KekManager implements IKekManager {
     const sealed = await sealLocalKey(this.keys, hexToBytes(hex), pin);
     try {
       await this.writeEnvelope(sealed.envelope);
+      await this.writeDuress(dummyDuressRecord());
       await this.resetLockout();
       this.setCache(hex, sealed.pinKey);
       const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
@@ -340,8 +375,13 @@ export class KekManager implements IKekManager {
     const hex = await this.unwrapWithPin(oldPin);
     const env = await this.readEnvelope();
     if (!env) throw new AppAuthError("KEK_MISSING");
-    const sealed = await rewrapLocalKey(this.keys, env, hexToBytes(hex), newPin);
+    // Same pin salt and KDF settings: a duress PIN stays valid after the PIN change.
+    const sealed = await rewrapLocalKey(this.keys, env, hexToBytes(hex), newPin, { keepPinKdf: true });
     try {
+      const duress = await this.ensureDuressRecord();
+      // The new app PIN equals the duress PIN: that duress PIN can no longer work — drop it
+      // silently (never tell anyone whether one was set).
+      if (await pinKeyMatchesDuress(this.keys, sealed.envelope, sealed.pinKey, duress)) await this.writeDuress(dummyDuressRecord());
       await this.writeEnvelope(sealed.envelope);
       await this.resetLockout();
       this.setCache(hex, sealed.pinKey);
@@ -425,15 +465,25 @@ export class KekManager implements IKekManager {
     let pinKey: Uint8Array | null = null;
     try {
       if (env) {
-        ({ key, pinKey } = await openLocalKeyWithPin(this.keys, env, pin));
+        // One KDF pass, checked against the real envelope AND the duress record.
+        const check = await checkLocalKeyPin(this.keys, env, pin, await this.readDuress());
+        if (check.kind === "duress") {
+          // Not a failed attempt: put the counter back, then the same silent wipe as at the limit.
+          await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+          await this.silentWipe("duress");
+          throw new AppAuthError("SILENT_WIPE");
+        }
+        ({ key, pinKey } = check);
       } else {
         key = hexToBytes(await unwrapKekWithPin(legacy!, pin));
       }
       await this.resetLockout();
     } catch (e) {
+      // Duress: everything (the counter too) is already gone; write nothing back.
+      if (e instanceof AppAuthError && e.code === "SILENT_WIPE") throw e;
       if (e instanceof AppAuthError && e.code === "AUTH_FAILED") {
         if (attemptsLeft(failed, limit) === 0) {
-          await this.wipeAfterAttemptLimit();
+          await this.silentWipe("attempt-limit");
           throw new AppAuthError("ATTEMPTS_EXHAUSTED");
         }
         assertPinUnlockAllowed(failed, now);
@@ -466,11 +516,29 @@ export class KekManager implements IKekManager {
       } catch {
         /* keep the current blob */
       }
+      if (env) await this.ensureDuressRecord().catch(() => undefined); // installs from before round 4
       return this.setCache(key, pinKey);
     } finally {
       key.fill(0);
       pinKey?.fill(0);
     }
+  }
+
+  async setDuressPin(realPin: string, duressPin: string): Promise<void> {
+    validateAppPin(duressPin);
+    if (duressPin === realPin) throw new AppAuthError("DURESS_PIN_INVALID");
+    // Verifies the real PIN (lockout, limit, duress → wipe) and upgrades old blobs first.
+    await this.unwrapWithPin(realPin);
+    const env = await this.readEnvelope();
+    if (!env) throw new AppAuthError("KEK_MISSING");
+    // A pending KDF upgrade would change the pin salt and silently void the duress PIN.
+    if (!localKeyUsesArgon2(env)) throw new AppAuthError("NATIVE_ARGON2_UNAVAILABLE");
+    await this.writeDuress(await sealDuressRecord(this.keys, env, duressPin));
+  }
+
+  async removeDuressPin(realPin: string): Promise<void> {
+    await this.unwrapWithPin(realPin);
+    await this.writeDuress(dummyDuressRecord());
   }
 
   /** Fingerprint shortcut: P from the Strong-biometric copy, then H from this phone's hardware. */
@@ -561,24 +629,25 @@ export class KekManager implements IKekManager {
     };
   }
 
-  setAttemptLimitHandler(handler: (() => Promise<unknown>) | null): void {
+  setAttemptLimitHandler(handler: ((reason: SilentWipeReason) => Promise<unknown>) | null): void {
     this.attemptLimitHandler = handler;
   }
 
   /**
-   * The Nth wrong PIN. First (fast, offline, before anything else can be interrupted) the local
+   * The Nth wrong PIN, or the duress PIN (round 4: same path, so both look the same afterwards).
+   * First (fast, offline, before anything else can be interrupted) the local
    * DB key is destroyed — envelope, fingerprint copy, the hardware key holding H — so the data is
    * unreadable even if the app is killed right now. Then the wired handler runs the full wipe
    * (self-removal + destructive sign-out) exactly once.
    */
-  private wipeAfterAttemptLimit(): Promise<void> {
+  private silentWipe(reason: SilentWipeReason): Promise<void> {
     if (!this.attemptWipe) {
       this.attemptWipe = (async () => {
         await this.wipeKek();
         const handler = this.attemptLimitHandler;
         if (handler) {
           try {
-            await handler();
+            await handler(reason);
           } catch {
             /* the key is already gone; the rest is best effort */
           }
@@ -601,6 +670,7 @@ export class KekManager implements IKekManager {
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
     await SecureStore.deleteItemAsync(SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY);
+    await SecureStore.deleteItemAsync(SECURE_STORE_DURESS_KEY);
     // The hardware key holding H (destructive sign-out also deletes every app key).
     await this.keys.deleteKey(LOCAL_KEY_WRAP_ALIAS).catch(() => undefined);
   }

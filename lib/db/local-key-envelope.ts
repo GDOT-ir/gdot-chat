@@ -34,6 +34,8 @@ import {
 } from "@/lib/crypto/pin-kek";
 import { HardwareKeyError, HardwareKeys, LOCAL_KEY_WRAP_ALIAS, type BackendKind } from "@/lib/identity/hardware-keys";
 
+import { dummyDuressRecord, makeDuressRecord, matchesDuress, type DuressRecord } from "./duress-verifier";
+
 export const LOCAL_KEY_ENVELOPE_VERSION = 4;
 /** Hardware wrap key for H (distinct from the identity wrap key and the DSK). */
 export { LOCAL_KEY_WRAP_ALIAS };
@@ -189,6 +191,78 @@ export async function openLocalKeyWithPin(
   }
 }
 
+export type LocalKeyPinCheck = { kind: "real"; key: Uint8Array; pinKey: Uint8Array } | { kind: "duress" };
+
+/**
+ * Phase 2 round 4: PIN unlock that also recognises the duress PIN, with ONE KDF pass. The real
+ * envelope open and the duress tag are both computed for every PIN (with a dummy record when
+ * none is stored), so the work does not depend on which PIN was typed. Throws AUTH_FAILED for a
+ * PIN that is neither, DEVICE_KEY_GONE when H is unusable.
+ */
+export async function checkLocalKeyPin(
+  keys: HardwareKeys,
+  env: LocalKeyEnvelope,
+  pin: string,
+  duress: DuressRecord | null,
+): Promise<LocalKeyPinCheck> {
+  validateAppPin(pin);
+  const kdf = kdfOf(env);
+  const h = await unwrapH(keys, env);
+  try {
+    const p = await derivePinKeyForKdf(pin, base64ToBytes(env.pinSaltB64), kdf);
+    let key: Uint8Array | null = null;
+    try {
+      key = open(env, h, p);
+    } catch {
+      key = null;
+    }
+    const isDuress = matchesDuress(duress ?? dummyDuressRecord(), h, p);
+    if (key) return { kind: "real", key, pinKey: p };
+    p.fill(0);
+    if (isDuress) return { kind: "duress" };
+    throw new AppAuthError("AUTH_FAILED");
+  } finally {
+    h.fill(0);
+  }
+}
+
+/**
+ * Duress record for `duressPin`, derived with this envelope's pin salt and KDF settings (so the
+ * unlock needs one KDF pass). Refuses a PIN that opens the envelope (it is the real PIN).
+ */
+export async function sealDuressRecord(keys: HardwareKeys, env: LocalKeyEnvelope, duressPin: string): Promise<DuressRecord> {
+  validateAppPin(duressPin);
+  const h = await unwrapH(keys, env);
+  try {
+    const p = await derivePinKeyForKdf(duressPin, base64ToBytes(env.pinSaltB64), kdfOf(env));
+    try {
+      let opens = false;
+      try {
+        open(env, h, p).fill(0);
+        opens = true;
+      } catch {
+        opens = false;
+      }
+      if (opens) throw new AppAuthError("DURESS_PIN_INVALID");
+      return makeDuressRecord(h, p);
+    } finally {
+      p.fill(0);
+    }
+  } finally {
+    h.fill(0);
+  }
+}
+
+/** Does this P (from a PIN derived with env's salt/settings) match the duress record? */
+export async function pinKeyMatchesDuress(keys: HardwareKeys, env: LocalKeyEnvelope, pinKey: Uint8Array, duress: DuressRecord): Promise<boolean> {
+  const h = await unwrapH(keys, env);
+  try {
+    return matchesDuress(duress, h, pinKey);
+  } finally {
+    h.fill(0);
+  }
+}
+
 /** Fingerprint-shortcut unlock with a stored P (still needs this phone's H). */
 export async function openLocalKeyWithPinKey(keys: HardwareKeys, env: LocalKeyEnvelope, pinKey: Uint8Array): Promise<Uint8Array> {
   kdfOf(env);
@@ -209,13 +283,22 @@ export async function rewrapLocalKey(
   env: LocalKeyEnvelope,
   k: Uint8Array,
   newPin: string,
-  opts: WrapKekOptions = {},
+  opts: WrapKekOptions & {
+    /**
+     * Round 4: keep the pin salt and KDF settings (PIN change). The duress verifier is derived
+     * with them, so a duress PIN stays valid across a PIN change (one KDF pass per attempt).
+     */
+    keepPinKdf?: boolean;
+  } = {},
 ): Promise<SealedLocalKey> {
   validateAppPin(newPin);
   const h = await unwrapH(keys, env);
   try {
-    const pinSalt = random(PIN_SALT_BYTES);
-    const { key: p, kdf } = await derivePinKeyCalibrated(newPin, pinSalt, undefined, opts);
+    const keep = opts.keepPinKdf === true;
+    const pinSalt = keep ? base64ToBytes(env.pinSaltB64) : random(PIN_SALT_BYTES);
+    const { key: p, kdf } = keep
+      ? { key: await derivePinKeyForKdf(newPin, pinSalt, kdfOf(env)), kdf: kdfOf(env) }
+      : await derivePinKeyCalibrated(newPin, pinSalt, undefined, opts);
     return { envelope: seal(kdf, h, p, k, pinSalt, env.hB64), pinKey: p };
   } finally {
     h.fill(0);
@@ -225,6 +308,11 @@ export async function rewrapLocalKey(
 /** True when the next PIN unlock should re-derive P with Argon2id (scrypt envelope, Argon2 now available). */
 export function localKeyNeedsKdfUpgrade(env: LocalKeyEnvelope): boolean {
   return kdfOf(env).kind === "scrypt" && !isPinArgon2KnownUnavailable();
+}
+
+/** Round 4: the duress verifier needs Argon2id envelopes (a later scrypt → Argon2 upgrade changes the pin salt). */
+export function localKeyUsesArgon2(env: LocalKeyEnvelope): boolean {
+  return kdfOf(env).kind === "argon2id";
 }
 
 /** Which backend holds H ("software" = phone without secure hardware: weaker protection). */

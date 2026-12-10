@@ -14,6 +14,8 @@ export type AppAuthErrorCode =
   | "PIN_UPGRADE_REQUIRED"
   | "BIOMETRIC_RESET"
   | "ATTEMPTS_EXHAUSTED"
+  | "DURESS_PIN_INVALID"
+  | "SILENT_WIPE"
   | "UNKNOWN";
 
 const MESSAGES: Record<AppAuthErrorCode, string> = {
@@ -45,6 +47,9 @@ const MESSAGES: Record<AppAuthErrorCode, string> = {
     "The fingerprint shortcut was reset (fingerprints changed on this phone). Unlock with your app PIN; you can turn the shortcut on again in Settings.",
   ATTEMPTS_EXHAUSTED:
     "Too many wrong PINs. All Gdot Chat data on this phone has been erased. Set this phone up again with your recovery code or by linking it from another device.",
+  DURESS_PIN_INVALID: "The duress PIN must be different from your app PIN.",
+  /** Never shown: the lock screen goes straight to the first-launch screen. */
+  SILENT_WIPE: "Signed out.",
   UNKNOWN: "Could not authenticate. Try again.",
 };
 

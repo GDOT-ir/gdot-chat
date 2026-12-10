@@ -94,6 +94,11 @@ export default function LockScreen() {
           return;
         }
         if (result.code === "USER_CANCEL") return;
+        if (result.code === "SILENT_WIPE") {
+          // Round 4 duress PIN: no message at all — the first-launch screen, as after a fresh install.
+          router.replace("/(auth)/login" as Href);
+          return;
+        }
         if (result.code === "ATTEMPTS_EXHAUSTED") {
           // The phone was wiped: back to the first-launch screen, as after a fresh install.
           Alert.alert("Data erased", messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));

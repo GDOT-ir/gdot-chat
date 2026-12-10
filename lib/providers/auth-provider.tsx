@@ -123,6 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Round 3: the Nth wrong app PIN wipes the phone; afterwards it shows the first-launch screen.
   useEffect(() => {
     const kek = services.kekManager;
+    // Round 4: the duress PIN runs the same silent wipe (the reason is deliberately ignored).
     kek.setAttemptLimitHandler?.(async () => {
       try {
         return await wipeAppAfterFailedPins(services);

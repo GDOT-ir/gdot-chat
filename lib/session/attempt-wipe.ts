@@ -68,7 +68,7 @@ export async function resolveRemovalIdentity(d: {
 }
 
 /**
- * The attempt-limit wipe: the destructive sign-out with a short network budget. Every local step
+ * The shared silent wipe (attempt limit, round 3; duress PIN, round 4 — identical on purpose): the destructive sign-out with a short network budget. Every local step
  * runs even when offline; the server-side removal is then left for the recovery code.
  */
 export function wipeAfterFailedPins(deps: DestructiveSignOutDeps): Promise<DestructiveSignOutResult> {

@@ -20,3 +20,6 @@ export const SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY = "gdot.db.key.env";
 export const SECURE_STORE_KEK_BIO_FORMAT_KEY = "gdot.db.kek.bio.fmt";
 /** Phase 2 round 3: wipe after this many wrong PINs ("5" | "10" | "20"; default 10, D4). */
 export const SECURE_STORE_PIN_ATTEMPT_LIMIT_KEY = "gdot.db.pin.limit";
+
+/** Phase 2 round 4: duress PIN verifier (always present once a PIN is set; random when unused). */
+export const SECURE_STORE_DURESS_KEY = "gdot.db.duress";

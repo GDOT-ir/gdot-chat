@@ -93,6 +93,8 @@ export function mockAppServices(
       getPinAttemptLimit: jest.fn(async () => 10),
       setPinAttemptLimit: jest.fn(async () => undefined),
       setAttemptLimitHandler: jest.fn(),
+      setDuressPin: jest.fn(async () => undefined),
+      removeDuressPin: jest.fn(async () => undefined),
       wipeKek: jest.fn(async () => undefined),
     },
     db: {
