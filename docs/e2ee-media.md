@@ -2,6 +2,8 @@
 
 E2EE means the relay cannot decrypt the media. It does not hide metadata such as timing, size, or IP addresses.
 
+Metadata *inside* the file (location, device model, capture dates, XMP, appended data) is removed on the sender before encryption, fail closed — see `lib/media/sanitize` and THREAT_MODEL.md "Media metadata (Phase 2 round 7)".
+
 The server may temporarily store encrypted ciphertext, but this is not permanent media storage. Successful retrieval deletes the attachment and TTL removes abandoned transfers.
 
 ## 1. Threat model

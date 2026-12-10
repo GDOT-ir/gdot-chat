@@ -14,6 +14,7 @@ import { MediaTransferService } from "@/lib/media/media-transfer";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 import { parseSignalPlaintext, type MediaPayload } from "@/lib/protocol/payload";
 import { createClientStack, type ClientStack } from "@/lib/test/server-e2e/client-stack";
+import { cleanRecording } from "@/lib/test/media-fixtures";
 import {
   MemoryAttachmentStore,
   MemoryConversationStore,
@@ -113,7 +114,7 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
       const eve = await createClientStack("m-eve");
 
       const seed = crypto.getRandomValues(new Uint8Array(1))[0]!;
-      const plain = new Uint8Array(70_001).map((_, i) => (i * 31 + seed) & 0xff);
+      const plain = cleanRecording({ totalSize: 70_001, seed: seed + 1 });
       const sender = await mediaFor(alice, bob, plain);
       await sender.service.sendOutgoingMedia({
         conversationId: sender.conversationId,
@@ -149,7 +150,7 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
     async () => {
       const alice = await createClientStack("m1-alice");
       const bob = await createClientStack("m1-bob");
-      const plain = crypto.getRandomValues(new Uint8Array(1234));
+      const plain = cleanRecording({ kind: "video", totalSize: 2345, seed: 1 + Math.floor(Math.random() * 1000) });
       const sender = await mediaFor(alice, bob, plain);
       await sender.service.sendOutgoingMedia({
         conversationId: sender.conversationId,

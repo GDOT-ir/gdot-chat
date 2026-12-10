@@ -64,6 +64,34 @@
   devices yet). The server's own envelope retention (`Relay:EnvelopeTtlDays`, 7 days for undelivered
   envelopes) is separate and unchanged.
 
+## Media metadata (Phase 2 round 7)
+
+- **What it protects against:** a recipient (or anyone who later gets a received file) learning
+  where and when a voice or video note was recorded and on which phone, from metadata the
+  recorder wrote into the file (GPS `©xyz` / ISO 6709 location, make/model, OS version,
+  capture dates, XMP, timed location tracks, data appended after the file).
+- **How:** before anything is stored as an outgoing attachment, uploaded or encrypted, every
+  file goes through `lib/media/sanitize` (the same call for 1:1, group and resumed uploads):
+  - MP4 / M4A / QuickTime (voice and video notes): box-level rewrite without re-encoding — keep
+    only `ftyp`, `moov`, `mdat`; drop `udta`, `meta`, `uuid`, `free`/`skip`/`wide` at every level;
+    set creation/modification times in `mvhd`/`tkhd`/`mdhd` to 0; drop tracks other than audio
+    and video and zero their sample bytes; drop bytes after the last box; fix chunk offsets.
+  - JPEG / PNG / WebP (ready for when image sending exists; the app has none in Phase 2):
+    lossless removal of EXIF/GPS, XMP, IPTC, MakerNotes, ICC, comments, thumbnails, text chunks
+    and data after the end of the image (motion-photo videos).
+  - Then an independent audit walks the result and refuses it if anything is left.
+- **Fail closed (D9):** if stripping or the audit fails, nothing is stored, uploaded or sent, the
+  recording is deleted and the chat shows "Could not remove location and device info — not
+  sent." A resumed upload re-strips the source (the result is deterministic) and is marked failed
+  instead of uploading if it no longer matches.
+- **What the server sees:** unchanged — the recipient or group and the (stripped) size. The
+  descriptor inside the E2EE message has no file name, caption or capture time.
+- **Limits:** the sanitizer is JS, not a native remux, so it does not touch the encoded
+  audio/video streams themselves (codec headers such as encoder names inside `stsd` stay);
+  `hdlr` handler names stay. A rotated JPEG (EXIF orientation ≠ 1) is refused rather than
+  re-encoded. It must be checked on real phones (Android and iPhone recordings inspected with
+  exiftool/ffprobe after receiving). ICC profiles are dropped entirely (shown as sRGB).
+
 ## Out of scope (MVP)
 
 - Live calls, sealed sender

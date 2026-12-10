@@ -12,6 +12,7 @@ import { ensureConversation } from "@/lib/auth/start-conversation";
 import { serializeTextPayload, serializeTimerPayload } from "@/lib/protocol/payload";
 import { GroupTimerNotAllowedError } from "@/lib/session/disappearing/disappearing-service";
 import { createClientStack, pumpAll, type ClientStack } from "@/lib/test/server-e2e/client-stack";
+import { cleanRecording } from "@/lib/test/media-fixtures";
 
 const T = 240_000;
 const HOUR = 3600;
@@ -40,7 +41,7 @@ const reactionsOn = (s: ClientStack, messageIds: string[]) => s.stores.reactionS
 
 async function sendVoice(s: ClientStack, conversationId: string, groupId?: string) {
   const uri = `mem://voice-${crypto.randomUUID()}`;
-  s.mediaFiles.set(uri, crypto.getRandomValues(new Uint8Array(4_000)));
+  s.mediaFiles.set(uri, cleanRecording({ totalSize: 4_000, seed: 1 + Math.floor(Math.random() * 1000) }));
   await s.syncService.sendOutgoingMedia(conversationId, { uri, kind: "voice", mimeType: "audio/m4a", durationMs: 1200, ...(groupId ? { groupId } : {}) });
 }
 

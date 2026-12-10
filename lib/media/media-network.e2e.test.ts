@@ -7,6 +7,7 @@ import {
   MemoryMessageStore,
 } from "@/lib/test/memory-stores";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
+import { cleanRecording } from "@/lib/test/media-fixtures";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { parseSignalPlaintext } from "@/lib/protocol/payload";
@@ -16,7 +17,7 @@ import { parseSignalPlaintext } from "@/lib/protocol/payload";
  */
 describe("media network E2E Alice→relay→Bob", () => {
   it("round-trips voice bytes through mock attachment API", async () => {
-    const plain = new Uint8Array(33).map((_, i) => 255 - i);
+    const plain = cleanRecording({ seed: 1 + Math.floor(Math.random() * 1000) });
     const relay = new Map<number, Uint8Array>();
     let meta: {
       attachmentId: string;

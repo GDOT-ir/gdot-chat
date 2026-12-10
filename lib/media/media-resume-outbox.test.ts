@@ -14,6 +14,7 @@ import {
 } from "@/lib/test/memory-stores";
 import { MemoryMediaBlobCache } from "@/lib/media/media-blob-cache";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
+import { cleanRecording } from "@/lib/test/media-fixtures";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import {
   MediaPlaybackVault,
@@ -25,7 +26,7 @@ import type { LocalAttachment } from "@/lib/db/types";
 
 describe("B1 media resume keeps packed ciphertext", () => {
   it("resumeOutgoing caches encryptedBlob via mediaBlobCache.put", async () => {
-    const plain = new Uint8Array(40).map((_, i) => (i * 3) & 0xff);
+    const plain = cleanRecording({ seed: 1 + Math.floor(Math.random() * 1000) });
     const attachmentId = crypto.randomUUID();
     const messageId = crypto.randomUUID();
     const clientId = crypto.randomUUID();
@@ -351,7 +352,7 @@ describe("B5 media at-rest vault", () => {
 
 describe("B2 group media goes through outbox", () => {
   it("finishOutgoingSignal upserts outbox for groupId", async () => {
-    const plain = new Uint8Array(16).fill(7);
+    const plain = cleanRecording({ seed: 1 + Math.floor(Math.random() * 1000) });
     const attachmentId = crypto.randomUUID();
     const groupId = crypto.randomUUID();
 
@@ -360,7 +361,7 @@ describe("B2 group media goes through outbox", () => {
     const attachmentsApi = {
       create: async () => ({
         attachmentId,
-        chunkSizeBytes: 16,
+        chunkSizeBytes: plain.length,
         chunkCount: 1,
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
@@ -371,7 +372,7 @@ describe("B2 group media goes through outbox", () => {
       getStatus: async () => ({
         attachmentId,
         sizeBytes: plain.length,
-        chunkSizeBytes: 16,
+        chunkSizeBytes: plain.length,
         chunkCount: 1,
         uploadedChunks: [...wireChunks.keys()],
         status: "uploading",
@@ -439,7 +440,7 @@ describe("B2 group media goes through outbox", () => {
 
 describe("outbox media at-rest scrub", () => {
   it("sendOutgoingMedia writes .genc, clears sourceUri, and deletes plaintext source", async () => {
-    const plain = new Uint8Array(16).fill(9);
+    const plain = cleanRecording({ seed: 1 + Math.floor(Math.random() * 1000) });
     const attachmentId = crypto.randomUUID();
     const sourceUri = "mem://plaintext-source";
     const deleted: string[] = [];
@@ -449,7 +450,7 @@ describe("outbox media at-rest scrub", () => {
     const attachmentsApi = {
       create: async () => ({
         attachmentId,
-        chunkSizeBytes: 16,
+        chunkSizeBytes: plain.length,
         chunkCount: 1,
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
@@ -460,7 +461,7 @@ describe("outbox media at-rest scrub", () => {
       getStatus: async () => ({
         attachmentId,
         sizeBytes: plain.length,
-        chunkSizeBytes: 16,
+        chunkSizeBytes: plain.length,
         chunkCount: 1,
         uploadedChunks: [...wireChunks.keys()],
         status: "uploading",

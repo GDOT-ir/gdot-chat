@@ -52,6 +52,7 @@ import {
 } from "@/lib/media/media-pack";
 import type { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
 import { useMediaStore } from "@/stores/media-store";
+import { openSanitized, sanitizeMedia, MetadataStripError, type MediaSanitizer } from "@/lib/media/sanitize";
 export { packCipherChunks, unpackCipherChunks } from "@/lib/media/media-pack";
 
 export type SendMediaInput = {
@@ -86,6 +87,11 @@ export type MediaTransferExtras = {
     groupId: string,
     plaintext: string,
   ) => Promise<{ envelopeIds: string[] }>;
+  /**
+   * Phase 2 round 7: metadata stripping + audit run on every source before encryption
+   * (default: the real one; fail closed). Tests of unrelated paths may pass their own.
+   */
+  sanitizer?: MediaSanitizer;
 };
 
 export class MediaTransferService {
@@ -94,6 +100,7 @@ export class MediaTransferService {
   private readonly mediaBlobCache: IMediaBlobCache | null;
   private readonly mediaVault: MediaPlaybackVault | null;
   private readonly clock: Clock;
+  private readonly sanitizer: MediaSanitizer;
   private sendGroupPlaintext:
     | ((groupId: string, plaintext: string) => Promise<{ envelopeIds: string[] }>)
     | null;
@@ -120,6 +127,7 @@ export class MediaTransferService {
     this.mediaVault = extras?.mediaVault ?? null;
     this.clock = extras?.clock ?? systemClock;
     this.sendGroupPlaintext = extras?.sendGroupPlaintext ?? null;
+    this.sanitizer = extras?.sanitizer ?? sanitizeMedia;
   }
 
   private disappearing: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null = null;
@@ -153,7 +161,15 @@ export class MediaTransferService {
     }
     if (!conversation) throw new Error("Conversation not found");
     const local = await this.identityStore.getLocalIdentity();
-    const source = await this.files.openExistingFile(input.uri);
+    // Round 7 (D9 fail closed): strip location/device metadata and audit before anything is
+    // stored, uploaded or encrypted. On refusal nothing is sent and the recording is deleted.
+    let source: RandomAccessFile;
+    try {
+      source = await openSanitized(() => this.files.openExistingFile(input.uri), input.mimeType, this.sanitizer);
+    } catch (e) {
+      if (e instanceof MetadataStripError) await this.mediaVault?.scrubPlaintextSource(input.uri, "");
+      throw e;
+    }
     const size = source.size;
     if (size <= 0) throw new Error("Recording is empty");
 
@@ -491,7 +507,23 @@ export class MediaTransferService {
     ) {
       encryptedBlob = await this.uploadRemainingFromDurableCipher(row);
     } else if (row.sourceUri) {
-      const source = await this.files.openExistingFile(row.sourceUri);
+      const sourceUri = row.sourceUri;
+      let source: RandomAccessFile;
+      try {
+        source = await openSanitized(() => this.files.openExistingFile(sourceUri), row.mimeType, this.sanitizer);
+        if (source.size !== row.plainSizeBytes) {
+          await source.close();
+          throw new MetadataStripError("source changed since the upload started");
+        }
+      } catch (e) {
+        if (e instanceof MetadataStripError) {
+          // Fail closed: never upload unstripped bytes; the message shows as failed.
+          await this.messageStore.updateStatus(row.messageId, "failed");
+          await this.attachmentStore.updateTransfer(row.attachmentId, { transferState: "failed" });
+          await this.mediaVault?.scrubPlaintextSource(sourceUri, "");
+        }
+        throw e;
+      }
       try {
         encryptedBlob = await this.uploadRemainingChunks(row, source);
         working = await this.persistOutgoingAtRest(row, encryptedBlob);

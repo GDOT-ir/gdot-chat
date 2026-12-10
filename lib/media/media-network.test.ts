@@ -11,6 +11,7 @@ import {
   MemoryMessageStore,
 } from "@/lib/test/memory-stores";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
+import { cleanRecording } from "@/lib/test/media-fixtures";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { parseSignalPlaintext } from "@/lib/protocol/payload";
@@ -23,7 +24,7 @@ describe("MediaTransferService network path", () => {
     const localUserId = crypto.randomUUID();
     const localDeviceId = crypto.randomUUID();
     const attachmentId = crypto.randomUUID();
-    const plain = new Uint8Array(40).map((_, i) => (i * 7) & 0xff);
+    const plain = cleanRecording({ seed: 1 + Math.floor(Math.random() * 1000) });
 
     const wireChunks = new Map<number, Uint8Array>();
     let completed = false;
