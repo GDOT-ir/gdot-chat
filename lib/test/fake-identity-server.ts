@@ -5,6 +5,7 @@
  * identity-key XEdDSA signature and the hardware DSK P-256 signature against the latest list).
  * Errors are ApiErrors with the server's status codes. One instance per test (isolated).
  */
+import { webcrypto } from "node:crypto";
 import type {
   CreateAccountResult,
   DeviceBundlePayload,
@@ -29,6 +30,9 @@ import { listHash, listSigMessage } from "@/lib/identity/hash";
 import { verifyP256 } from "@/lib/identity/signatures";
 import { validateGenesis, validateTransition } from "@/lib/identity/transition";
 import type { SignedDeviceList } from "@/lib/identity/types";
+
+// Server-side ids: keep a Node generator so tests can hide the global crypto.randomUUID (Hermes simulation).
+const serverRandomUUID = webcrypto.randomUUID.bind(webcrypto);
 
 function ab(b: Uint8Array): ArrayBuffer {
   return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
@@ -206,7 +210,7 @@ export class FakeIdentityServer {
   readonly linkSessionsApi = {
     create: async (body: CreateLinkSessionBody) => {
       this.log.push({ op: "linkCreate", body });
-      const linkId = crypto.randomUUID();
+      const linkId = serverRandomUUID();
       this.links.set(linkId, {
         body,
         deviceId: body.device.deviceId.toLowerCase(),
@@ -292,7 +296,7 @@ export class FakeIdentityServer {
   readonly authApi = {
     createChallenge: async (deviceId: string): Promise<LoginChallenge> => {
       this.log.push({ op: "createChallenge", body: { deviceId } });
-      const challengeId = crypto.randomUUID();
+      const challengeId = serverRandomUUID();
       const nonce = crypto.getRandomValues(new Uint8Array(32));
       const issuedAtMs = Date.now();
       this.challenges.set(challengeId, { deviceId, nonce, issuedAtMs });
@@ -321,8 +325,8 @@ export class FakeIdentityServer {
   private readonly tokenOwner = new Map<string, { userId: string; deviceId: string }>();
 
   private issue(userId: string, deviceId: string): AuthResult {
-    const refreshToken = `r.${crypto.randomUUID()}`;
-    const accessToken = `a.${crypto.randomUUID()}`;
+    const refreshToken = `r.${serverRandomUUID()}`;
+    const accessToken = `a.${serverRandomUUID()}`;
     this.liveRefresh.add(refreshToken);
     this.liveAccess.add(accessToken);
     this.tokenOwner.set(refreshToken, { userId, deviceId });

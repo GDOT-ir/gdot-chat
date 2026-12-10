@@ -12,6 +12,7 @@
  */
 import type { AccountsApi, CreateAccountResult, DeviceBundlePayload } from "@/lib/api/accounts-api";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
+import { randomUUID } from "@/lib/crypto/random-id";
 import type { IdentityKeyPair, PreKey, SignedPreKey } from "@/lib/crypto/types";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
@@ -65,7 +66,7 @@ export async function prepareDevice(opts: {
   const registrationId = await opts.engine.generateRegistrationId();
   const signedPreKey = await opts.engine.generateSignedPreKey(identity, 1);
   const oneTimePreKeys = await opts.engine.generatePreKeys(1, opts.otkCount ?? DEFAULT_OTK_COUNT);
-  const deviceId = crypto.randomUUID();
+  const deviceId = randomUUID();
   return {
     deviceId,
     registrationId,
@@ -110,7 +111,7 @@ export async function createMikAccount(opts: {
   now?: () => number;
 }): Promise<CreatedAccount> {
   const now = opts.now ?? Date.now;
-  const accountId = crypto.randomUUID();
+  const accountId = randomUUID();
   const usk = generateUsk();
   try {
     return await withMik(opts.recoveryEntropy, opts.passphrase ?? "", async (mik) => {

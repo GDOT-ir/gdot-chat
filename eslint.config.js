@@ -11,6 +11,34 @@ export default defineConfig([
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   {
+    // Hermes has no global crypto.randomUUID (it threw during registration). Use
+    // randomUUID from @/lib/crypto/random-id (expo-crypto) in app code instead.
+    files: ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"],
+    ignores: [
+      "lib/crypto/random-id.ts",
+      "lib/test/**",
+      "__tests__/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/*.server-e2e.test.ts",
+    ],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "MemberExpression[object.name='crypto'][property.name='randomUUID'], MemberExpression[computed=true][object.name='crypto'][property.value='randomUUID']",
+          message: "Do not use the global crypto.randomUUID() (missing on Hermes). Use randomUUID from @/lib/crypto/random-id.",
+        },
+        {
+          selector:
+            "MemberExpression[property.name='randomUUID'][object.type='MemberExpression'][object.object.name='globalThis'][object.property.name='crypto'], MemberExpression[computed=true][property.value='randomUUID'][object.type='MemberExpression'][object.object.name='globalThis'][object.property.name='crypto']",
+          message: "Do not use globalThis.crypto.randomUUID() (missing on Hermes). Use randomUUID from @/lib/crypto/random-id.",
+        },
+      ],
+    },
+  },
+  {
     ignores: [
       "dist/*",
       "server/**",

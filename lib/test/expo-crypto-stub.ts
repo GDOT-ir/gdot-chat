@@ -1,7 +1,11 @@
 import { webcrypto } from "node:crypto";
 
+// Captured once at load so tests can remove the global `crypto.randomUUID` (Hermes simulation)
+// while this stub keeps generating UUIDs for @/lib/crypto/random-id.
+const nodeRandomUUID = webcrypto.randomUUID.bind(webcrypto);
+
 export function randomUUID(): string {
-  return webcrypto.randomUUID();
+  return nodeRandomUUID();
 }
 
 export function getRandomBytes(byteCount: number): Uint8Array {

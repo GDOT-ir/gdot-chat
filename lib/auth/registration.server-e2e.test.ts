@@ -8,7 +8,7 @@
  *  - "Sign in on this phone" after the session is gone; a MIK-revoked phone is refused;
  *  - a dead refresh token is healed by a challenge re-login, but never while the app is locked.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as SecureStore from "expo-secure-store";
 import { __resetBiometricStub, __setBiometricStub, SecurityLevel } from "expo-local-authentication";
@@ -35,6 +35,7 @@ import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { fetchVerifiedChain, linkTestIdentity, TEST_LOGIN_ORIGIN } from "@/lib/test/identity-fixtures";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { hideGlobalRandomUUID, UUID_V4 } from "@/lib/test/hide-global-random-uuid";
 import { createClientStack, pumpAll, uniqueUsername, type ClientStack } from "@/lib/test/server-e2e/client-stack";
 
 const T = 180_000;
@@ -309,6 +310,30 @@ describe("step 11 username whitelist: client rule == server rule (server E2E)", 
       const ok = await register(newPhone(), { appPin: "e2e-pin-1234", username: `  ${fresh.toUpperCase()} ` });
       expect(ok.auth.userId).toBeTruthy();
       expect((await p.deps.accountsApi.usernameAvailable(fresh)).reason).toBe("taken");
+    },
+    T,
+  );
+});
+
+describe("registration without global crypto.randomUUID (Hermes)", () => {
+  let restore: (() => void) | undefined;
+  afterEach(() => {
+    restore?.();
+    restore = undefined;
+  });
+
+  it(
+    "registerUser creates the account on the real API with UUIDv4 device and account ids",
+    async () => {
+      noBiometrics();
+      const p = newPhone();
+      restore = hideGlobalRandomUUID();
+      expect(typeof (globalThis.crypto as { randomUUID?: unknown }).randomUUID).toBe("undefined");
+      const r = await register(p, { appPin: `pin-${uniqueUsername("k")}!!` });
+      expect(r.auth.deviceId).toMatch(UUID_V4);
+      const own = (await p.phone.stores.ownIdentityStore.get())!;
+      expect(own.accountId).toMatch(UUID_V4);
+      expect(own.deviceId).toBe(r.auth.deviceId);
     },
     T,
   );
