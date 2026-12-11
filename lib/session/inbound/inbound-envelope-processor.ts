@@ -1047,6 +1047,12 @@ export class InboundEnvelopeProcessor {
     });
   }
 
+  /**
+   * Delivery receipt for a just-stored message. Never waits for the network: 1:1 receipts are
+   * written to the durable retry queue (survives a crash / offline) and flushed in the
+   * background, batched per conversation; group receipts (best effort, as before) are sent
+   * fire-and-forget. The inbox loop moves straight on to the next envelope.
+   */
   private async maybeSendDeliveryReceipt(
     conversation: Conversation,
     messageIds: string[],
@@ -1055,26 +1061,39 @@ export class InboundEnvelopeProcessor {
     if (messageIds.length === 0) return;
     const retry = this.deps.receiptRetry;
     if (retry && !groupId) {
-      await retry.enqueueAndFlush(conversation, messageIds);
+      try {
+        await retry.enqueue(conversation, messageIds);
+      } catch (e) {
+        // Lock / close race: same as before — leave the envelope on the server (no ack).
+        if (isQuietDbCancel(e)) throw e;
+        if (__DEV__) {
+          console.warn(
+            "[InboundEnvelopeProcessor] delivery receipt enqueue failed",
+            e instanceof Error ? e.message : e,
+          );
+        }
+        return;
+      }
+      retry.requestFlush();
       return;
     }
     if (!this.deps.sendEncrypted) return;
-    try {
-      await this.deps.sendEncrypted(
+    void this.deps
+      .sendEncrypted(
         conversation,
         serializeReceiptPayload(messageIds, {
           kind: "delivered",
           ...(groupId ? { groupId } : {}),
         }),
-      );
-    } catch (e) {
-      if (__DEV__) {
-        console.warn(
-          "[InboundEnvelopeProcessor] delivery receipt send failed",
-          e instanceof Error ? e.message : e,
-        );
-      }
-    }
+      )
+      .catch((e: unknown) => {
+        if (__DEV__) {
+          console.warn(
+            "[InboundEnvelopeProcessor] delivery receipt send failed",
+            e instanceof Error ? e.message : e,
+          );
+        }
+      });
   }
 
 

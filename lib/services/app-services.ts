@@ -43,6 +43,11 @@ import { DraftStore } from "@/lib/db/draft-store";
 import { IdentityStore } from "@/lib/db/identity-store";
 import { kekManager } from "@/lib/db/kek-manager";
 import { MessageStore } from "@/lib/db/message-store";
+import {
+  MessageChangeBus,
+  withAttachmentChangeNotifications,
+  withMessageChangeNotifications,
+} from "@/lib/chat/message-change-bus";
 import { OutboxStore } from "@/lib/db/outbox-store";
 import { PendingReceiptStore } from "@/lib/db/pending-receipt-store";
 import { PendingOutgoingSendStore } from "@/lib/db/pending-outgoing-send-store";
@@ -143,7 +148,13 @@ const groupReceiptStore = new GroupReceiptStore(sqlCipherDatabase);
 const senderKeyStore = new HardwareWrappedSenderKeyStore(new SenderKeyStore(sqlCipherDatabase), recordCipher);
 const envelopeQuarantineStore = new EnvelopeQuarantineStore(sqlCipherDatabase);
 const envelopeAttemptStore = new EnvelopeAttemptStore(sqlCipherDatabase);
-const messageStore = new MessageStore(sqlCipherDatabase);
+// Live chat updates: every message / attachment write (sync, sends, media, disappearing) emits a
+// change; open chats reload on it instead of polling (SyncService.onMessagesChanged).
+const messageChangeBus = new MessageChangeBus();
+const messageStore = withMessageChangeNotifications(
+  new MessageStore(sqlCipherDatabase),
+  messageChangeBus,
+);
 const outboxStore = new OutboxStore(sqlCipherDatabase);
 const pendingReceiptStore = new PendingReceiptStore(sqlCipherDatabase);
 const pendingOutgoingSendStore = new PendingOutgoingSendStore(sqlCipherDatabase);
@@ -160,7 +171,10 @@ const mediaVault = new MediaPlaybackVault({
 void wipeMediaPlaybackTemp().catch(() => undefined);
 const reactionStore = new ReactionStore(sqlCipherDatabase);
 const conversationStore = new ConversationStore(sqlCipherDatabase);
-const attachmentStore = new AttachmentStore(sqlCipherDatabase);
+const attachmentStore = withAttachmentChangeNotifications(
+  new AttachmentStore(sqlCipherDatabase),
+  messageChangeBus,
+);
 const attachmentsApi = new AttachmentsApi(apiClient);
 const preKeyManager = new PreKeyManager(
   crypto,
@@ -313,6 +327,7 @@ const syncService = new SyncService(
     pendingReceiptStore,
     pendingOutgoingSendStore,
     mediaBlobCache,
+    messageChanges: messageChangeBus,
     deviceDirectory: {
       sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
     },

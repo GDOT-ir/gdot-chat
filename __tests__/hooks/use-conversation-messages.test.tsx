@@ -1,6 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react-native";
 
-import { useConversationMessages } from "@/hooks/use-conversation-messages";
+import {
+  MESSAGE_CHANGE_COALESCE_MS,
+  MESSAGE_REFRESH_FALLBACK_MS,
+  useConversationMessages,
+} from "@/hooks/use-conversation-messages";
+import { MessageChangeBus, withMessageChangeNotifications } from "@/lib/chat/message-change-bus";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
 import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -115,9 +120,10 @@ describe("useConversationMessages: attachments follow their stored record", () =
         updatedAt: 2000,
       });
 
-      // The screen's own periodic refresh (5 s) must pick the change up without a remount.
+      // The screen's safety-net refresh must pick the change up without a remount, even when
+      // no change event arrives (here the stores are plain memory stores, no events).
       await act(async () => {
-        jest.advanceTimersByTime(5_000);
+        jest.advanceTimersByTime(MESSAGE_REFRESH_FALLBACK_MS);
       });
       await waitFor(() =>
         expect(result.current.attachments[f.attachmentId]?.localUri).toBe(genc),
@@ -165,13 +171,137 @@ describe("useConversationMessages: attachments follow their stored record", () =
     );
     const readsAfterFirstLoad = get.mock.calls.length;
     await act(async () => {
-      jest.advanceTimersByTime(5_000);
+      jest.advanceTimersByTime(MESSAGE_REFRESH_FALLBACK_MS);
     });
     await act(async () => {
-      jest.advanceTimersByTime(5_000);
+      jest.advanceTimersByTime(MESSAGE_REFRESH_FALLBACK_MS);
     });
     expect(get.mock.calls.length).toBe(readsAfterFirstLoad);
     // …but the native session is kept alive on each refresh (cheap no-op while registered).
     expect(mediaVault.registerForPlayback.mock.calls.length).toBeGreaterThan(1);
   });
 });
+
+function textRow(conversationId: string, plaintext: string, createdAt: number): LocalMessage {
+  return {
+    id: uid("msg"),
+    clientId: uid("client"),
+    conversationId,
+    direction: "incoming",
+    kind: "text",
+    plaintext,
+    status: "delivered",
+    senderDeviceId: uid("dev"),
+    createdAt,
+  };
+}
+
+describe("useConversationMessages: live message-change events", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function setup() {
+    const raw = new MemoryMessageStore();
+    const bus = new MessageChangeBus();
+    const store = withMessageChangeNotifications(raw, bus);
+    (useAppServices as jest.Mock).mockReturnValue({
+      messageStore: raw,
+      attachmentStore: new MemoryAttachmentStore(),
+      mediaVault: {
+        registerForPlayback: jest.fn(async () => true),
+        clearOnLock: jest.fn(async () => undefined),
+      },
+      disappearing: undefined,
+      syncService: { onMessagesChanged: (l: (ids: readonly string[] | null) => void) => bus.subscribe(l) },
+    });
+    return { raw, bus, store };
+  }
+
+  it.each([["1:1 chat"], ["group chat"]])(
+    "%s: an insert for this chat shows up after the short coalesce delay, not the fallback poll",
+    async () => {
+      const { store, bus } = setup();
+      const cid = uid("chat");
+      const { result, unmount } = renderHook(() => useConversationMessages(cid));
+      await waitFor(() => expect(result.current.messages).toEqual([]));
+      expect(bus.listenerCount()).toBe(1);
+
+      await act(async () => {
+        await store.insert(textRow(cid, "live-1", 10));
+      });
+      await act(async () => {
+        jest.advanceTimersByTime(MESSAGE_CHANGE_COALESCE_MS);
+      });
+      await waitFor(() => expect(result.current.messages.map((m) => m.plaintext)).toEqual(["live-1"]));
+      expect(MESSAGE_CHANGE_COALESCE_MS).toBeLessThan(MESSAGE_REFRESH_FALLBACK_MS);
+      unmount();
+      expect(bus.listenerCount()).toBe(0);
+    },
+  );
+
+  it("events for another chat do not reload; a burst coalesces into one reload", async () => {
+    const { raw, store, bus } = setup();
+    const cid = uid("chat");
+    const other = uid("other");
+    const list = jest.spyOn(raw, "listByConversation");
+    const { result } = renderHook(() => useConversationMessages(cid));
+    await waitFor(() => expect(result.current.messages).toEqual([]));
+    const baseline = list.mock.calls.filter((c) => c[0] === cid).length;
+
+    await act(async () => {
+      await store.insert(textRow(other, "not-mine", 5));
+      jest.advanceTimersByTime(MESSAGE_CHANGE_COALESCE_MS * 2);
+    });
+    expect(list.mock.calls.filter((c) => c[0] === cid).length).toBe(baseline);
+
+    await act(async () => {
+      for (let i = 0; i < 5; i++) bus.emit(cid);
+      jest.advanceTimersByTime(MESSAGE_CHANGE_COALESCE_MS);
+    });
+    await waitFor(() =>
+      expect(list.mock.calls.filter((c) => c[0] === cid).length).toBe(baseline + 1),
+    );
+  });
+
+  it("an unchanged reload keeps the same messages array (no re-render of the list)", async () => {
+    const { store, bus } = setup();
+    const cid = uid("chat");
+    await store.insert(textRow(cid, "steady", 1));
+    const { result } = renderHook(() => useConversationMessages(cid));
+    await waitFor(() => expect(result.current.messages).toHaveLength(1));
+    const before = result.current.messages;
+    await act(async () => {
+      bus.emit(cid);
+      jest.advanceTimersByTime(MESSAGE_CHANGE_COALESCE_MS);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(MESSAGE_REFRESH_FALLBACK_MS);
+    });
+    expect(result.current.messages).toBe(before);
+  });
+
+  it("a status change replaces only that message object", async () => {
+    const { store, bus } = setup();
+    const cid = uid("chat");
+    const a = textRow(cid, "a", 1);
+    const b = { ...textRow(cid, "b", 2), direction: "outgoing" as const, status: "pending" as const };
+    await store.insert(a);
+    await store.insert(b);
+    const { result } = renderHook(() => useConversationMessages(cid));
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+    const [beforeA, beforeB] = result.current.messages;
+    await act(async () => {
+      await store.updateStatus(b.id, "sent");
+      jest.advanceTimersByTime(MESSAGE_CHANGE_COALESCE_MS);
+    });
+    await waitFor(() => expect(result.current.messages[1]?.status).toBe("sent"));
+    expect(result.current.messages[0]).toBe(beforeA);
+    expect(result.current.messages[1]).not.toBe(beforeB);
+    expect(bus.listenerCount()).toBe(1);
+  });
+});
+

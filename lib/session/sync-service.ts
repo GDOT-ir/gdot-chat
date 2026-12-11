@@ -48,6 +48,12 @@ import { isOfflineToken, type AuthStore } from "@/lib/session/auth-store";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
+import {
+  MessageChangeBus,
+  withMessageChangeNotifications,
+  type MessageChangeListener,
+} from "@/lib/chat/message-change-bus";
+import { markSendNotQueued } from "@/lib/session/send-errors";
 import type {
   ControlPlaintextContext,
   GroupSenderKeyService,
@@ -68,6 +74,23 @@ export type SyncErrorHandler = (message: string) => void;
 /** What the chat screens hand over to send one attachment (1:1 and groups alike). */
 export type OutgoingMediaInput = Omit<SendMediaInput, "conversationId" | "groupId">;
 export type ReactionAppliedHandler = (conversationId: string) => void;
+export type { MessageChangeListener } from "@/lib/chat/message-change-bus";
+
+/** A text send that is already stored locally (bubble visible); `delivered` settles after upload. */
+export type QueuedOutgoingSend = {
+  localMessageId: string;
+  clientMessageId: string;
+  delivered: Promise<void>;
+};
+
+type PreparedOutgoingText = {
+  conversationId: string;
+  text: string;
+  id: string;
+  clientId: string;
+  createdAt: number;
+  ttlSec: number;
+};
 
 export type FanOutDevice = { userId: string; deviceId: string };
 
@@ -138,6 +161,12 @@ export type SyncServiceInboundDeps = {
   ktGossip?: KtGossip | null;
   /** Step 11: throws (SendBlockedError) when this phone may not send — checked by every user send. */
   sendGuard?: (() => void) | null;
+  /**
+   * Message-change events (live chat updates). The app passes the bus its notifying stores use;
+   * without one SyncService makes its own. Either way the message store SyncService writes
+   * through emits on it.
+   */
+  messageChanges?: MessageChangeBus;
 };
 
 export class SyncService {
@@ -148,8 +177,18 @@ export class SyncService {
   private onReactionApplied: ReactionAppliedHandler | null = null;
   private pullChain: Promise<void> = Promise.resolve();
   private sendChain: Promise<void> = Promise.resolve();
+  /** Local inserts of user sends, in tap order (fast, DB only; network runs on sendChain). */
+  private insertChain: Promise<void> = Promise.resolve();
   private startInFlight: Promise<void> | null = null;
+  /** User-initiated 1:1 sends on the wire. Background sends (receipts) never count. */
   private outboundInFlight = 0;
+  /** Receipt sends in flight (fire-and-forget); see {@link whenReceiptsFlushed}. */
+  private readonly backgroundSends = new Set<Promise<unknown>>();
+  /** A pull was asked for (or aborted) while a user send ran: run it as soon as the send ends. */
+  private pullDeferred = false;
+  /** Set by stop(), cleared by start(): a send finishing after stop() must not start a pull. */
+  private stopped = false;
+  private readonly messageChanges: MessageChangeBus;
   private signalRConnected = false;
   private appInForeground = true;
   private pullDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -192,6 +231,10 @@ export class SyncService {
     if (!inboundDeps) {
       throw new Error("SyncService requires inboundDeps (quarantine/attempt/sessionReset)");
     }
+    this.messageChanges = inboundDeps.messageChanges ?? new MessageChangeBus();
+    // Every message write made through SyncService (and the inbound processor) emits a change.
+    messageStore = withMessageChangeNotifications(messageStore, this.messageChanges);
+    this.messageStore = messageStore;
     this.sessionStore = inboundDeps.sessionStore;
     this.outboxStore = inboundDeps.outboxStore;
     this.deviceDirectory = inboundDeps.deviceDirectory ?? null;
@@ -208,8 +251,9 @@ export class SyncService {
     this.receiptRetry = inboundDeps.pendingReceiptStore
       ? new ReceiptRetryService({
           store: inboundDeps.pendingReceiptStore,
+          // Receipts are background traffic: they never block or defer inbox pulls.
           sendEncrypted: (conversation, plaintext) =>
-            this.encryptAndPost(conversation, plaintext).then(() => undefined),
+            this.encryptAndPost(conversation, plaintext, { background: true }).then(() => undefined),
           getConversation: (id) => this.conversationStore.getById(id),
           clock: this.clock,
         })
@@ -294,7 +338,7 @@ export class SyncService {
       mediaTransfer,
       outboxStore: this.outboxStore,
       sendEncrypted: (conversation, plaintext) =>
-        this.encryptAndPost(conversation, plaintext).then(() => undefined),
+        this.encryptAndPost(conversation, plaintext, { background: true }).then(() => undefined),
       receiptRetry: this.receiptRetry,
       isDbReady: () => appLockStore.isUnlocked,
       clock: this.clock,
@@ -478,10 +522,38 @@ export class SyncService {
     this.onReactionApplied = handler;
   }
 
+  /**
+   * Live chat updates: called (synchronously, right after the write) whenever a message is
+   * inserted, received, sent, its status / receipt / server id / attachment changes, or it is
+   * deleted. `ids` names the chat(s), or is null when the chat of an updated row is unknown.
+   * Multiple listeners are fine; returns the unsubscribe function.
+   */
+  onMessagesChanged(listener: MessageChangeListener): () => void {
+    return this.messageChanges.subscribe(listener);
+  }
+
+  /** The bus behind {@link onMessagesChanged} (for stores created outside SyncService). */
+  getMessageChangeBus(): MessageChangeBus {
+    return this.messageChanges;
+  }
+
+  /**
+   * Resolves once no receipt is queued for sending and no background (receipt) send is on the
+   * wire. Tests and orderly shutdown use it; the app itself never waits on receipts.
+   */
+  async whenReceiptsFlushed(): Promise<void> {
+    for (let round = 0; round < 20; round++) {
+      await this.receiptRetry?.whenIdle();
+      if (this.backgroundSends.size === 0) return;
+      await Promise.allSettled([...this.backgroundSends]);
+    }
+  }
+
   async start(): Promise<void> {
     if (this.started) return;
     if (this.startInFlight) return this.startInFlight;
 
+    this.stopped = false;
     this.startInFlight = this.startInner().finally(() => {
       this.startInFlight = null;
     });
@@ -578,6 +650,7 @@ export class SyncService {
 
   async stop(): Promise<void> {
     this.started = false;
+    this.stopped = true;
     this.disappearing?.stop();
     this.clearPullDebounce();
     this.stopPolling();
@@ -598,6 +671,10 @@ export class SyncService {
       await this.startInFlight.catch(() => undefined);
     }
     await this.pullChain.catch(() => undefined);
+    // Receipts now go out in the background instead of inside the pull: let the ones already
+    // started finish too, so nothing writes to the stores after stop() (sign-out wipes them).
+    this.pullDeferred = false;
+    await this.whenReceiptsFlushed().catch(() => undefined);
   }
 
   /** App moved to background: drop live connection and polling. */
@@ -723,6 +800,9 @@ export class SyncService {
 
   private async pullPendingInner(): Promise<void> {
     if (this.outboundInFlight > 0) {
+      // A user send is on the wire: pull right after it instead of dropping this pull (which
+      // used to leave new messages waiting for the next push or the 30 s poll).
+      this.pullDeferred = true;
       return;
     }
     if (!appLockStore.isUnlocked) {
@@ -754,6 +834,9 @@ export class SyncService {
         this.outboundInFlight > 0 &&
         (msg.includes("Aborted") || msg.includes("abort"));
       if (abortedForSend) {
+        // The send that aborted this pull runs it again when it finishes.
+        this.pullDeferred = true;
+        if (this.outboundInFlight === 0) this.runDeferredPull();
         return;
       }
       // Network etc. — transient backoff without ack.
@@ -763,6 +846,13 @@ export class SyncService {
       }
     } finally {
     }
+  }
+
+  private runDeferredPull(): void {
+    if (!this.pullDeferred || this.outboundInFlight > 0 || this.stopped) return;
+    this.pullDeferred = false;
+    // pullPendingInner re-checks lock state / backoff itself.
+    void this.pullPending().catch(() => undefined);
   }
 
   listMessageRequests() {
@@ -1020,20 +1110,48 @@ export class SyncService {
     return this.buildResendPlaintext(conversation, entry, now);
   }
 
+  /**
+   * Send a 1:1 text. Resolves when it is delivered (or rejects when it failed); the local
+   * "pending" row — and with it the bubble — exists long before that. UIs that want to clear the
+   * composer immediately use {@link enqueueOutgoing}.
+   */
   async sendOutgoing(conversationId: string, text: string): Promise<void> {
-    this.sendGuard();
-    const run = this.sendChain.then(() =>
-      this.sendOutgoingInner(conversationId, text),
-    );
-    this.sendChain = run.catch(() => {});
-    return run;
+    const queued = await this.enqueueOutgoing(conversationId, text);
+    await queued.delivered;
   }
 
-  private async sendOutgoingInner(
+  /**
+   * Optimistic send: stores the pending row right away (in tap order, without waiting for an
+   * earlier send's network round trip) and returns; encryption + upload run on the send chain
+   * in the same order. Rejects only when nothing was stored (guard, limit, unknown chat) — such
+   * errors are marked {@link markSendNotQueued}. Delivery failures surface on `delivered` and on
+   * the row's status (failed → retry queue).
+   */
+  async enqueueOutgoing(conversationId: string, text: string): Promise<QueuedOutgoingSend> {
+    let prepared: PreparedOutgoingText;
+    try {
+      this.sendGuard();
+      assertMessageTextWithinLimit(text);
+      const run = this.insertChain.then(() => this.prepareOutgoingText(conversationId, text));
+      this.insertChain = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      prepared = await run;
+    } catch (e) {
+      throw markSendNotQueued(e);
+    }
+    const delivered = this.sendChain.then(() => this.deliverOutgoingText(prepared));
+    this.sendChain = delivered.catch(() => {});
+    // Callers that only look at the row status must not see an unhandled rejection.
+    delivered.catch(() => undefined);
+    return { localMessageId: prepared.id, clientMessageId: prepared.clientId, delivered };
+  }
+
+  private async prepareOutgoingText(
     conversationId: string,
     text: string,
-  ): Promise<void> {
-    assertMessageTextWithinLimit(text);
+  ): Promise<PreparedOutgoingText> {
     const conversation = await this.conversationStore.getById(conversationId);
     if (!conversation) throw new Error("Conversation not found");
 
@@ -1057,8 +1175,15 @@ export class SyncService {
     await this.messageStore.insert(optimistic);
     const ttlSec = (await this.disappearing?.ttlFor(conversationId)) ?? 0;
     await this.disappearing?.trackOutgoing({ id, conversationId, isGroup: false }, ttlSec, createdAt);
+    return { conversationId, text, id, clientId, createdAt, ttlSec };
+  }
 
+  private async deliverOutgoingText(p: PreparedOutgoingText): Promise<void> {
+    const { conversationId, text, id, clientId, createdAt, ttlSec } = p;
     try {
+      // Re-read: the conversation (device, preview) may have changed while this waited its turn.
+      const conversation = await this.conversationStore.getById(conversationId);
+      if (!conversation) throw new Error("Conversation not found");
       const result = await this.encryptAndPost(
         conversation,
         withExpiry(this.textPlaintext(text, clientId), ttlSec),
@@ -1124,22 +1249,40 @@ export class SyncService {
     }
   }
 
-
+  /** Group text; same contract as {@link sendOutgoing}. */
   async sendGroupOutgoing(groupId: string, text: string): Promise<void> {
-    this.sendGuard();
-    const run = this.sendChain.then(() => this.sendGroupOutgoingInner(groupId, text));
-    this.sendChain = run.then(
+    const queued = await this.enqueueGroupOutgoing(groupId, text);
+    await queued.delivered;
+  }
+
+  /** Group counterpart of {@link enqueueOutgoing} (sender-key fan-out runs on the send chain). */
+  async enqueueGroupOutgoing(groupId: string, text: string): Promise<QueuedOutgoingSend> {
+    let prepared: PreparedOutgoingText;
+    try {
+      this.sendGuard();
+      assertMessageTextWithinLimit(text);
+      const run = this.insertChain.then(() => this.prepareGroupOutgoingText(groupId, text));
+      this.insertChain = run.then(
+        () => undefined,
+        () => undefined,
+      );
+      prepared = await run;
+    } catch (e) {
+      throw markSendNotQueued(e);
+    }
+    const delivered = this.sendChain.then(() => this.deliverGroupOutgoingText(prepared));
+    this.sendChain = delivered.then(
       () => undefined,
       () => undefined,
     );
-    return run;
+    delivered.catch(() => undefined);
+    return { localMessageId: prepared.id, clientMessageId: prepared.clientId, delivered };
   }
 
-  private async sendGroupOutgoingInner(
+  private async prepareGroupOutgoingText(
     groupId: string,
     text: string,
-  ): Promise<void> {
-    assertMessageTextWithinLimit(text);
+  ): Promise<PreparedOutgoingText> {
     if (!this.groupSenderKeyService) {
       throw new Error("Group crypto not ready");
     }
@@ -1169,8 +1312,15 @@ export class SyncService {
     await this.messageStore.insert(optimistic);
     const ttlSec = (await this.disappearing?.ttlFor(groupId)) ?? 0;
     await this.disappearing?.trackOutgoing({ id, conversationId: groupId, isGroup: true }, ttlSec, createdAt);
+    return { conversationId: groupId, text, id, clientId, createdAt, ttlSec };
+  }
 
+  private async deliverGroupOutgoingText(p: PreparedOutgoingText): Promise<void> {
+    const { conversationId: groupId, text, id, clientId, createdAt, ttlSec } = p;
     try {
+      if (!this.groupSenderKeyService) {
+        throw new Error("Group crypto not ready");
+      }
       const result = await this.groupSenderKeyService.encryptAndSendGroupText(
         groupId,
         withExpiry(this.groupTextPlaintext(text, clientId), ttlSec),
@@ -1253,65 +1403,95 @@ export class SyncService {
     return this.sendOutgoingMedia(groupId, { ...input, groupId });
   }
 
-  async encryptAndPost(
+  /**
+   * Encrypt + POST one Signal plaintext to every verified device of the peer (and our own other
+   * devices). The SignalR WebSocket stays connected: the old `runWithTransportPaused` teardown
+   * (disconnect → send → reconnect on every send and every receipt) dates from a long-polling
+   * transport that held Android HTTP slots; native now always uses WebSockets (skipNegotiation)
+   * on RN's separate WebSocket client and every REST call is `Connection: close` over XHR, so
+   * there is nothing to free — the teardown only cost a reconnect, a poll fallback and a pull.
+   *
+   * `background` (delivery / read receipts): does not count as a user send, so it never defers
+   * inbox pulls.
+   */
+  encryptAndPost(
     conversation: Conversation,
     plaintext: string,
+    opts?: { background?: boolean },
   ): Promise<{ envelopeId: string }> {
-    await this.messagesApi.abortBackground();
-    this.outboundInFlight++;
+    const run = this.encryptAndPostNow(conversation, plaintext, opts);
+    if (opts?.background) {
+      this.backgroundSends.add(run);
+      void run
+        .catch(() => undefined)
+        .finally(() => {
+          this.backgroundSends.delete(run);
+        });
+    }
+    return run;
+  }
+
+  private async encryptAndPostNow(
+    conversation: Conversation,
+    plaintext: string,
+    opts?: { background?: boolean },
+  ): Promise<{ envelopeId: string }> {
+    const userSend = !opts?.background;
+    if (userSend) this.outboundInFlight++;
     try {
-      return await this.signalr.runWithTransportPaused(async () => {
-        const targets = await this.resolveFanOutTargets(conversation);
-        let primaryEnvelopeId = "";
-        let peerDelivered = 0;
-        let peerSkipped: unknown = null;
-        for (const target of targets) {
-          const isPeer = target.userId === conversation.peerUserId;
-          // Peer devices come first; no own-device copies of a message no peer device got.
-          if (!isPeer && peerDelivered === 0) break;
-          let result: { envelopeId: string };
-          try {
-            const payload = await this.signalService.encryptOutgoing(
-              target.userId,
-              target.deviceId,
-              plaintext,
-            );
-            result = await this.messagesApi.send({
-              recipientUserId: payload.recipientUserId,
-              recipientDeviceId: payload.recipientDeviceId,
-              messageType: payload.messageType,
-              ciphertextBase64: payload.ciphertextBase64,
-            });
-          } catch (e) {
-            // Step 9: a device still in the signed list but gone on the server (logged out), or
-            // one the gate refuses (bundle key ≠ list key) is skipped — never the whole send.
-            if (isSkippableDeviceError(e)) {
-              if (isPeer) peerSkipped = e;
-              continue;
-            }
-            // Own-device sync copies are best effort (the peer already has the message).
-            if (!isPeer && peerDelivered > 0) continue;
-            throw e;
+      const targets = await this.resolveFanOutTargets(conversation);
+      let primaryEnvelopeId = "";
+      let peerDelivered = 0;
+      let peerSkipped: unknown = null;
+      for (const target of targets) {
+        const isPeer = target.userId === conversation.peerUserId;
+        // Peer devices come first; no own-device copies of a message no peer device got.
+        if (!isPeer && peerDelivered === 0) break;
+        let result: { envelopeId: string };
+        try {
+          const payload = await this.signalService.encryptOutgoing(
+            target.userId,
+            target.deviceId,
+            plaintext,
+          );
+          result = await this.messagesApi.send({
+            recipientUserId: payload.recipientUserId,
+            recipientDeviceId: payload.recipientDeviceId,
+            messageType: payload.messageType,
+            ciphertextBase64: payload.ciphertextBase64,
+          });
+        } catch (e) {
+          // Step 9: a device still in the signed list but gone on the server (logged out), or
+          // one the gate refuses (bundle key ≠ list key) is skipped — never the whole send.
+          if (isSkippableDeviceError(e)) {
+            if (isPeer) peerSkipped = e;
+            continue;
           }
-          if (isPeer) peerDelivered++;
-          if (
-            isPeer &&
-            target.deviceId === conversation.peerDeviceId
-          ) {
-            primaryEnvelopeId = result.envelopeId;
-          } else if (!primaryEnvelopeId) {
-            primaryEnvelopeId = result.envelopeId;
-          }
+          // Own-device sync copies are best effort (the peer already has the message).
+          if (!isPeer && peerDelivered > 0) continue;
+          throw e;
         }
-        if (peerDelivered === 0) {
-          throw peerSkipped instanceof Error
-            ? peerSkipped
-            : new Error("None of this contact's devices can receive messages right now.");
+        if (isPeer) peerDelivered++;
+        if (
+          isPeer &&
+          target.deviceId === conversation.peerDeviceId
+        ) {
+          primaryEnvelopeId = result.envelopeId;
+        } else if (!primaryEnvelopeId) {
+          primaryEnvelopeId = result.envelopeId;
         }
-        return { envelopeId: primaryEnvelopeId };
-      });
+      }
+      if (peerDelivered === 0) {
+        throw peerSkipped instanceof Error
+          ? peerSkipped
+          : new Error("None of this contact's devices can receive messages right now.");
+      }
+      return { envelopeId: primaryEnvelopeId };
     } finally {
-      this.outboundInFlight--;
+      if (userSend) {
+        this.outboundInFlight--;
+        if (this.outboundInFlight === 0) this.runDeferredPull();
+      }
     }
   }
 
@@ -1469,6 +1649,7 @@ export class SyncService {
       await this.encryptAndPost(
         conversation,
         serializeReceiptPayload(bucket.ids, { kind: "read", groupId }),
+        { background: true },
       );
     }
   }

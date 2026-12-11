@@ -40,6 +40,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { AttachmentButton } from "@/components/composer/attachment-button";
 import { AttachmentMenu } from "@/components/composer/attachment-menu";
+import { ComposerDraftInput } from "@/components/composer/composer-draft-input";
 import { ComposerSendButton } from "@/components/composer/composer-send-button";
 import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
@@ -62,6 +63,9 @@ import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { useVideoRecorder } from "@/hooks/use-video-recorder";
 import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
+import { createStableMapper } from "@/lib/chat/stable-map";
+import type { LocalMessage } from "@/lib/db/types";
+import { isSendNotQueued } from "@/lib/session/send-errors";
 import { VIDEO_RECORD_MAX_MS, VOICE_RECORD_MAX_MS } from "@/lib/config";
 import {
   assertMessageTextWithinLimit,
@@ -80,13 +84,13 @@ const TAP_MAX_MS = 260;
 const FAB_CANCEL_DRAG_PX = 100;
 
 type ComposerMode = RecordMode;
+const NO_REACTIONS: never[] = [];
 
 export default function ChatRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name: string }>();
   const chatId = id || "default";
 
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [isSending, setIsSending] = useState(false);
   const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys } =
     useAppServices();
   const activePlaybackId = useMessagesStore((state) => state.activePlaybackId);
@@ -94,7 +98,14 @@ export default function ChatRoomScreen() {
     (state) => state.setActivePlayback,
   );
 
-  const { draft, setDraft, clearDraft } = useComposerDraft(chatId);
+  // The text itself is subscribed to by the input only; the screen re-renders on empty ⇄ non-empty.
+  const {
+    draft,
+    hasText: draftHasText,
+    getDraft,
+    setDraft,
+    clearDraft,
+  } = useComposerDraft(chatId);
   // GC-15: one record mode for every chat (default video), remembered across restarts.
   const composerMode = useInputStore((state) => state.recordMode);
   const toggleRecordMode = useInputStore((state) => state.toggleRecordMode);
@@ -216,17 +227,34 @@ export default function ChatRoomScreen() {
     });
   }, [peerDeviceId, peerUserId, router]);
 
+  // Unchanged rows keep their UI object, so ChatMessageRow (memo) and FlashList skip them.
+  const toUiRef = useRef<((items: readonly LocalMessage[]) => ReturnType<typeof localMessageToUi>[]) | null>(null);
+  const uiInputs = useRef({ contactName, reactionsByMessageId, attachments });
+  uiInputs.current = { contactName, reactionsByMessageId, attachments };
+  if (!toUiRef.current) {
+    const inputsOf = (m: LocalMessage) => {
+      const c = uiInputs.current;
+      return [
+        m,
+        c.contactName,
+        c.reactionsByMessageId[m.id] ?? NO_REACTIONS,
+        m.attachmentId ? c.attachments[m.attachmentId] : undefined,
+      ] as const;
+    };
+    toUiRef.current = createStableMapper<LocalMessage, ReturnType<typeof localMessageToUi>>(
+      (m) => m.id,
+      inputsOf,
+      (m) => {
+        const [, name, reactions, att] = inputsOf(m);
+        return localMessageToUi(m, name, reactions, att);
+      },
+    );
+  }
+  const toUi = toUiRef.current;
   const messages = useMemo(
-    () =>
-      localMessages.map((m) =>
-        localMessageToUi(
-          m,
-          contactName,
-          reactionsByMessageId[m.id] ?? [],
-          m.attachmentId ? attachments[m.attachmentId] : undefined,
-        ),
-      ),
-    [localMessages, attachments, contactName, reactionsByMessageId],
+    () => toUi(localMessages),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mapper reads these through uiInputs
+    [toUi, localMessages, attachments, contactName, reactionsByMessageId],
   );
 
   const handleMessageLongPress = useCallback(
@@ -427,43 +455,36 @@ export default function ChatRoomScreen() {
     prevMessageCount.current = messages.length;
   }, [messages.length]);
 
+  // Optimistic send: the text box clears and the bubble appears (pending) right away; the send
+  // button stays live, so quick consecutive sends queue up in order on the SyncService.
   const sendTextMessage = useCallback(() => {
-    const trimmedMessage = draft.trim();
-    if (!trimmedMessage || isSending) return;
-    void (async () => {
-      setIsSending(true);
-      try {
-        if (sendBlockMessage) {
-          setComposerError(sendBlockMessage);
-          return;
-        }
-        try {
-          assertMessageTextWithinLimit(trimmedMessage);
-        } catch {
-          setComposerError(MESSAGE_TOO_LONG_ERROR);
-          return;
-        }
-        await syncService.sendOutgoing(chatId, trimmedMessage);
-        clearDraft();
-        resetComposerAfterSend();
-        await reloadMessages();
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      } catch (e) {
-        setComposerError(
-          e instanceof Error ? e.message : "Failed to send message.",
-        );
-      } finally {
-        setIsSending(false);
-      }
-    })();
+    const trimmedMessage = getDraft().trim();
+    if (!trimmedMessage) return;
+    if (sendBlockMessage) {
+      setComposerError(sendBlockMessage);
+      return;
+    }
+    try {
+      assertMessageTextWithinLimit(trimmedMessage);
+    } catch {
+      setComposerError(MESSAGE_TOO_LONG_ERROR);
+      return;
+    }
+    clearDraft();
+    resetComposerAfterSend();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void syncService.sendOutgoing(chatId, trimmedMessage).catch((e: unknown) => {
+      // Nothing was stored (no bubble): give the text back unless something new was typed.
+      if (isSendNotQueued(e) && getDraft().length === 0) setDraft(trimmedMessage);
+      setComposerError(e instanceof Error ? e.message : "Failed to send message.");
+    });
   }, [
-    draft,
+    getDraft,
+    setDraft,
     chatId,
     clearDraft,
     syncService,
-    reloadMessages,
     resetComposerAfterSend,
-    isSending,
     sendBlockMessage,
   ]);
 
@@ -474,15 +495,16 @@ export default function ChatRoomScreen() {
           setComposerError(sendBlockMessage);
           return;
         }
+        // The bubble shows up from the local insert (live updates); the composer is free now.
+        resetComposerAfterSend();
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         await syncService.sendOutgoingMedia(chatId, {
           uri: result.uri,
           kind: "voice",
           mimeType: "audio/mp4",
           durationMs: result.durationMs,
         });
-        resetComposerAfterSend();
-        await reloadMessages();
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void reloadMessages();
       } catch (e) {
         setComposerError(
           e instanceof Error ? e.message : "Failed to send voice message.",
@@ -540,15 +562,16 @@ export default function ChatRoomScreen() {
           setComposerError(sendBlockMessage);
           return;
         }
+        // The bubble shows up from the local insert (live updates); the composer is free now.
+        resetComposerAfterSend();
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         await syncService.sendOutgoingMedia(chatId, {
           uri: result.uri,
           kind: "video",
           mimeType: "video/mp4",
           durationMs: result.durationMs,
         });
-        resetComposerAfterSend();
-        await reloadMessages();
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void reloadMessages();
       } catch (e) {
         setComposerError(
           e instanceof Error ? e.message : "Failed to send video message.",
@@ -801,7 +824,7 @@ export default function ChatRoomScreen() {
   const showVoiceRecordingMeter = voiceRecordingActive;
   const showVideoRecordingMeter = videoRecordingActive && !voiceRecordingActive;
 
-  const isSendOnly = draft.trim().length > 0;
+  const isSendOnly = draftHasText;
 
   return (
     <View
@@ -966,7 +989,7 @@ export default function ChatRoomScreen() {
                             <Animated.View style={neonBarStyle} />
                           </View>
                         ) : null}
-                        <TextInput
+                        <ComposerDraftInput
                           ref={inputRef}
                           testID="chat-composer-input"
                           style={[
@@ -977,9 +1000,9 @@ export default function ChatRoomScreen() {
                           ]}
                           placeholder="Type a message..."
                           placeholderTextColor={colors.textMuted}
-                          value={draft}
+                          draft={draft}
                           maxLength={MAX_MESSAGE_TEXT_CHARS}
-                          onChangeText={setDraft}
+                          onChangeDraft={setDraft}
                           onFocus={() => setInputFocused(true)}
                           onBlur={() => setInputFocused(false)}
                         />

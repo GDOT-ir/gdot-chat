@@ -52,12 +52,55 @@ export class ReceiptRetryService {
   private readonly maxAttempts: number;
   private readonly queueMax: number;
   private flushInFlight: Promise<number> | null = null;
+  /** A flush was requested while one ran: run one more right after (new rows were enqueued). */
+  private flushAgain = false;
 
   constructor(private readonly deps: ReceiptRetryDeps) {
     this.clock = deps.clock ?? systemClock;
     this.random = deps.random ?? Math.random;
     this.maxAttempts = deps.maxAttempts ?? RECEIPT_MAX_ATTEMPTS;
     this.queueMax = deps.queueMax ?? RECEIPT_QUEUE_MAX;
+  }
+
+  /**
+   * Durably queue delivery receipts (deduped by clientMessageId) WITHOUT sending them. The inbox
+   * loop uses this + {@link requestFlush}, so receiving a message never waits for its receipt's
+   * network round trip, and receipts for a batch go out together (one per conversation).
+   */
+  async enqueue(conversation: Conversation, messageIds: string[]): Promise<void> {
+    const unique = [...new Set(messageIds.filter(Boolean))];
+    if (unique.length === 0) return;
+    const now = this.clock();
+    await this.deps.store.enqueue(
+      unique.map((clientMessageId) => ({
+        clientMessageId,
+        conversationId: conversation.id,
+        peerUserId: conversation.peerUserId,
+        peerDeviceId: conversation.peerDeviceId,
+        createdAt: now,
+        nextAttemptAt: now,
+      })),
+    );
+    await this.deps.store.trimOldest(this.queueMax);
+  }
+
+  /**
+   * Fire-and-forget flush of everything due. Coalesces: while a flush runs, further requests
+   * collapse into exactly one follow-up flush. Never throws, never blocks the caller.
+   */
+  requestFlush(): void {
+    if (this.flushInFlight) {
+      this.flushAgain = true;
+      return;
+    }
+    void this.flushDue().catch(() => undefined);
+  }
+
+  /** Resolves when no flush is running or queued (tests, orderly shutdown). */
+  async whenIdle(): Promise<void> {
+    while (this.flushInFlight) {
+      await this.flushInFlight.catch(() => 0);
+    }
   }
 
   /**
@@ -92,10 +135,15 @@ export class ReceiptRetryService {
   /** Flush all due receipts (reconnect / timer). Serialized. */
   async flushDue(): Promise<number> {
     if (this.flushInFlight) return this.flushInFlight;
-    this.flushInFlight = this.flushDueInner().finally(() => {
-      this.flushInFlight = null;
+    const run = this.flushDueInner().finally(() => {
+      if (this.flushInFlight === run) this.flushInFlight = null;
+      if (this.flushAgain) {
+        this.flushAgain = false;
+        void this.flushDue().catch(() => undefined);
+      }
     });
-    return this.flushInFlight;
+    this.flushInFlight = run;
+    return run;
   }
 
   private async flushDueInner(): Promise<number> {

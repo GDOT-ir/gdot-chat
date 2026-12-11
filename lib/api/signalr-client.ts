@@ -260,7 +260,14 @@ export class SignalRClient {
     }
   }
 
-  /** Free HTTP connections on native while critical REST calls run. */
+  /**
+   * Disconnect, run `fn`, reconnect. History: added in June 2026 while SignalR could still fall
+   * back to long polling, which held Android HTTP connections and starved fetch(). Native now
+   * always uses WebSockets with skipNegotiation (RN runs WebSockets on its own client, apart from
+   * the XHR / `Connection: close` REST path), so SyncService no longer wraps sends or receipts in
+   * this — doing so tore the live connection down on every message and receipt. Kept for callers
+   * that truly need the transport idle (none on the message path).
+   */
   async runWithTransportPaused<T>(fn: () => Promise<T>): Promise<T> {
     const wasDesired = this.desireConnected;
     const wasConnected = this.isConnected();

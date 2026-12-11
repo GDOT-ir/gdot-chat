@@ -12,7 +12,14 @@ import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 
-const REFRESH_MS = 5_000;
+/**
+ * Safety-net re-read of the open chat. Live updates come from the SyncService message-change
+ * events (send, receive, receipts, attachments, deletes); this only catches anything that slipped
+ * past them, so it can be rare.
+ */
+export const MESSAGE_REFRESH_FALLBACK_MS = 30_000;
+/** Burst of change events (a pulled batch, send + status updates) → one reload. */
+export const MESSAGE_CHANGE_COALESCE_MS = 50;
 
 function resolvePageSize(): number {
   const { height } = Dimensions.get("window");
@@ -22,11 +29,13 @@ function resolvePageSize(): number {
 
 /**
  * Loads messages for a conversation from SQLCipher (paginated, newest-first).
- * Inbound sync is handled by SyncService (poll + SignalR); this hook only reads.
+ * Inbound sync is handled by SyncService (poll + SignalR); this hook only reads. It reloads when
+ * SyncService reports a change for this chat (coalesced), plus a rare fallback timer.
+ * Unchanged rows keep their object identity, so a reload that found nothing new renders nothing.
  * Clears in-memory plaintext when the app locks (lockEpoch).
  */
 export function useConversationMessages(conversationId: string | undefined) {
-  const { messageStore, attachmentStore, mediaVault, disappearing } = useAppServices();
+  const { messageStore, attachmentStore, mediaVault, disappearing, syncService } = useAppServices();
   const { dbReady, lockEpoch } = useAppLock();
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [attachments, setAttachments] = useState<
@@ -44,7 +53,7 @@ export function useConversationMessages(conversationId: string | undefined) {
   const hasMoreRef = useRef(hasMore);
   hasMoreRef.current = hasMore;
 
-  const reload = useCallback(async () => {
+  const loadLatest = useCallback(async () => {
     if (!conversationId || !dbReady) {
       setMessages([]);
       setAttachments({});
@@ -57,12 +66,21 @@ export function useConversationMessages(conversationId: string | undefined) {
         conversationId,
         pageSize,
       );
-      const merged =
-        messagesRef.current.length === 0
-          ? latest
-          : mergeMessagesById(latest, messagesRef.current);
-      setMessages(merged);
-      if (messagesRef.current.length === 0) {
+      const firstLoad = messagesRef.current.length === 0;
+      const merged = firstLoad
+        ? latest.length === 0
+          ? messagesRef.current
+          : latest
+        : mergeMessagesById(latest, messagesRef.current, {
+            // Rows inside the fresh page's window that are gone from the DB were deleted.
+            pruneNewerThan:
+              latest.length < pageSize ? -Infinity : (latest[0]?.createdAt ?? Infinity),
+          });
+      if (merged !== messagesRef.current) {
+        messagesRef.current = merged;
+        setMessages(merged);
+      }
+      if (firstLoad) {
         setHasMore(latest.length >= pageSize);
       }
       const att = await loadAttachmentsFor(
@@ -71,11 +89,58 @@ export function useConversationMessages(conversationId: string | undefined) {
         attachmentsRef.current,
         mediaVault,
       );
-      setAttachments(att);
+      if (att !== attachmentsRef.current) {
+        attachmentsRef.current = att;
+        setAttachments(att);
+      }
     } finally {
       setLoading(false);
     }
   }, [conversationId, messageStore, attachmentStore, mediaVault, dbReady, pageSize]);
+
+  // One reload at a time; a request while one runs queues exactly one more (never a stale overwrite).
+  const reloadInFlight = useRef<Promise<void> | null>(null);
+  const reloadAgain = useRef(false);
+  const reload = useCallback(async (): Promise<void> => {
+    if (reloadInFlight.current) {
+      reloadAgain.current = true;
+      return reloadInFlight.current;
+    }
+    const run = (async () => {
+      try {
+        do {
+          reloadAgain.current = false;
+          await loadLatest();
+        } while (reloadAgain.current);
+      } finally {
+        reloadInFlight.current = null;
+      }
+    })();
+    reloadInFlight.current = run;
+    return run;
+  }, [loadLatest]);
+
+  // Live updates: SyncService message-change events for this chat (or "unknown chat") → reload.
+  const coalesceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const focusedRef = useRef(false);
+  useEffect(() => {
+    if (!conversationId || !dbReady || !syncService?.onMessagesChanged) return;
+    const unsubscribe = syncService.onMessagesChanged((ids) => {
+      if (ids && !ids.includes(conversationId)) return;
+      if (!focusedRef.current || coalesceTimer.current) return;
+      coalesceTimer.current = setTimeout(() => {
+        coalesceTimer.current = null;
+        void reload().catch(() => undefined);
+      }, MESSAGE_CHANGE_COALESCE_MS);
+    });
+    return () => {
+      unsubscribe();
+      if (coalesceTimer.current) {
+        clearTimeout(coalesceTimer.current);
+        coalesceTimer.current = null;
+      }
+    };
+  }, [conversationId, dbReady, syncService, reload]);
 
   const loadOlder = useCallback(async () => {
     if (!conversationId || !dbReady) return;
@@ -98,14 +163,21 @@ export function useConversationMessages(conversationId: string | undefined) {
         return;
       }
       if (older.length < pageSize) setHasMore(false);
-      setMessages((prev) => appendOlderMessages(prev, older));
+      const next = appendOlderMessages(messagesRef.current, older);
+      if (next !== messagesRef.current) {
+        messagesRef.current = next;
+        setMessages(next);
+      }
       const att = await loadAttachmentsFor(
         older,
         attachmentStore,
         attachmentsRef.current,
         mediaVault,
       );
-      setAttachments(att);
+      if (att !== attachmentsRef.current) {
+        attachmentsRef.current = att;
+        setAttachments(att);
+      }
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
@@ -122,11 +194,13 @@ export function useConversationMessages(conversationId: string | undefined) {
         return;
       }
       setLoading(true);
-      void reload();
+      focusedRef.current = true;
+      void reload().catch(() => undefined);
       const timer = setInterval(() => {
-        void reload();
-      }, REFRESH_MS);
+        void reload().catch(() => undefined);
+      }, MESSAGE_REFRESH_FALLBACK_MS);
       return () => {
+        focusedRef.current = false;
         clearInterval(timer);
         // Drop native media keys when leaving the chat screen.
         void mediaVault.clearOnLock();
@@ -144,10 +218,16 @@ export function useConversationMessages(conversationId: string | undefined) {
       void (async () => {
         try {
           const keep = Math.max(messagesRef.current.length, pageSize);
-          const fresh = await messageStore.listByConversation(conversationId, keep);
+          const rows = await messageStore.listByConversation(conversationId, keep);
+          const fresh = mergeMessagesById(rows, messagesRef.current, { pruneNewerThan: -Infinity });
+          messagesRef.current = fresh;
           setMessages(fresh);
           const alive = new Set(fresh.map((m) => m.attachmentId).filter(Boolean));
-          setAttachments((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => alive.has(id))));
+          const kept = Object.fromEntries(
+            Object.entries(attachmentsRef.current).filter(([id]) => alive.has(id)),
+          );
+          attachmentsRef.current = kept;
+          setAttachments(kept);
         } catch {
           /* locked: the list is cleared by the lock anyway */
         }

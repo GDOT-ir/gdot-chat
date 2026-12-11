@@ -10,8 +10,14 @@ import {
 } from "./db-errors";
 import { DbOperationGate } from "./db-operation-gate";
 import { MigrationRunner } from "./migration-runner";
-import { sqlcipherPostKeyPragmas } from "./sqlcipher-open-pragmas";
+import {
+  journalModeOf,
+  SQLCIPHER_JOURNAL_MODE,
+  sqlcipherPostKeyPragmas,
+} from "./sqlcipher-open-pragmas";
 import { escapeSqlString } from "./sql-utils";
+import { removeSqliteSidecarFiles } from "./sqlite-sidecar-files";
+import type { SqliteSidecarRemover } from "./sqlite-sidecar-paths";
 
 export type { IDatabase, RunResult, SqlParams } from "./database-types";
 export { DbLockedError, isDbLockedError, isQuietDbCancel } from "./db-errors";
@@ -37,6 +43,18 @@ export class SqlCipherDatabase implements IDatabase {
   /** The close in progress; an open() waits for it so the two never interleave. */
   private closePromise: Promise<void> | null = null;
   private readonly deadHandleListeners = new Set<(error: unknown) => void>();
+
+  /** `removeSidecars` is injectable for tests; the default removes the on-device files. */
+  constructor(private readonly removeSidecars: SqliteSidecarRemover = removeSqliteSidecarFiles) {}
+
+  /** WAL mode: the main file is gone, so its -wal / -shm (if a crash left them) must go too. */
+  private async removeSidecarsQuietly(): Promise<void> {
+    try {
+      await this.removeSidecars(DB_NAME);
+    } catch {
+      /* never fail a wipe on this */
+    }
+  }
 
   open(passphrase: string): Promise<void> {
     if (this.openPromise) return this.openPromise;
@@ -78,6 +96,14 @@ export class SqlCipherDatabase implements IDatabase {
       }
       if (__DEV__) {
         console.log("[SqlCipher] PRAGMA secure_delete =", secureDelete);
+      }
+      // WAL is a speed-up, not a security property: a driver that refuses it (e.g. an
+      // in-memory database) keeps working in its default journal mode.
+      const journalMode = journalModeOf(
+        await handle.getFirstAsync<Record<string, unknown>>("PRAGMA journal_mode"),
+      );
+      if (__DEV__ && journalMode !== SQLCIPHER_JOURNAL_MODE) {
+        console.warn("[SqlCipher] PRAGMA journal_mode =", journalMode, "(expected wal)");
       }
       this.db = handle;
       const runner = new MigrationRunner();
@@ -177,12 +203,14 @@ export class SqlCipherDatabase implements IDatabase {
       try {
         await SQLite.deleteDatabaseAsync(DB_NAME);
         this.db = null; // whatever handle was kept is gone with the file
+        await this.removeSidecarsQuietly();
         return;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         // Fresh installs have no on-disk DB yet; treat missing file as success.
         if (/not found/i.test(msg)) {
           this.db = null;
+          await this.removeSidecarsQuietly();
           return;
         }
         if (!isStillOpenError(e)) throw e;

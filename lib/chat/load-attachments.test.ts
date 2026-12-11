@@ -229,4 +229,29 @@ describe("loadAttachmentsFor", () => {
       expect(ui.mediaUri).toBeUndefined();
     }
   });
+
+  it("returns the same map object when nothing changed (no re-render on an idle refresh)", async () => {
+    const store = new MemoryAttachmentStore();
+    const uploading = attachment({ transferState: "uploading" });
+    const settled = attachment({
+      transferState: "available",
+      atRestEncrypted: true,
+      localUri: `file:///x/${randomUUID()}.genc`,
+    });
+    await store.upsert(uploading);
+    await store.upsert(settled);
+    const msgs = [message(uploading), message(settled)];
+    const vault = fakeVault();
+    const first = await loadAttachmentsFor(msgs, store, {}, vault);
+    const second = await loadAttachmentsFor(msgs, store, first, vault);
+    expect(second).toBe(first);
+    expect(second[uploading.attachmentId]).toBe(first[uploading.attachmentId]);
+
+    // One row changes: a new map, the changed row replaced, the other row kept as is.
+    await store.updateTransfer(uploading.attachmentId, { transferState: "failed", updatedAt: 5_000 });
+    const third = await loadAttachmentsFor(msgs, store, second, vault);
+    expect(third).not.toBe(second);
+    expect(third[uploading.attachmentId]?.transferState).toBe("failed");
+    expect(third[settled.attachmentId]).toBe(second[settled.attachmentId]);
+  });
 });

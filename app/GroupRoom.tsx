@@ -17,7 +17,6 @@ import {
   View,
 } from "react-native";
 
-import { TextInput } from "@/components/ui/activity-text-input";
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
 import { useKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import { GestureDetector } from "react-native-gesture-handler";
@@ -38,6 +37,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { AttachmentButton } from "@/components/composer/attachment-button";
 import { AttachmentMenu } from "@/components/composer/attachment-menu";
+import { ComposerDraftInput } from "@/components/composer/composer-draft-input";
 import { ComposerSendButton } from "@/components/composer/composer-send-button";
 import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
@@ -62,6 +62,9 @@ import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { useVideoRecorder } from "@/hooks/use-video-recorder";
 import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
+import { createStableMapper } from "@/lib/chat/stable-map";
+import type { LocalMessage } from "@/lib/db/types";
+import { isSendNotQueued } from "@/lib/session/send-errors";
 import { VIDEO_RECORD_MAX_MS, VOICE_RECORD_MAX_MS } from "@/lib/config";
 import {
   assertMessageTextWithinLimit,
@@ -83,6 +86,7 @@ const TAP_MAX_MS = 260;
 const FAB_CANCEL_DRAG_PX = 100;
 
 type ComposerMode = RecordMode;
+const NO_REACTIONS: never[] = [];
 
 export default function GroupRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
@@ -103,7 +107,6 @@ export default function GroupRoomScreen() {
   const keyboardOffset = useKeyboardVerticalOffset();
 
   const [composerError, setComposerError] = useState<string | null>(null);
-  const [isSending, setIsSending] = useState(false);
   const [dragY, setDragY] = useState(0);
   const [recordHudTick, setRecordHudTick] = useState(0);
   const [inputFocused, setInputFocused] = useState(false);
@@ -118,7 +121,14 @@ export default function GroupRoomScreen() {
     null,
   );
 
-  const { draft, setDraft, clearDraft } = useComposerDraft(groupId);
+  // The text itself is subscribed to by the input only; the screen re-renders on empty ⇄ non-empty.
+  const {
+    draft,
+    hasText: draftHasText,
+    getDraft,
+    setDraft,
+    clearDraft,
+  } = useComposerDraft(groupId);
   // GC-15: one record mode for every chat (default video), remembered across restarts.
   const composerMode = useInputStore((s) => s.recordMode);
   const toggleRecordMode = useInputStore((s) => s.toggleRecordMode);
@@ -199,6 +209,8 @@ export default function GroupRoomScreen() {
         return;
       }
       try {
+        // The bubble shows up from the local insert (live updates).
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         await syncService.sendGroupOutgoingMedia(groupId, {
           uri: result.uri,
           kind: "voice",
@@ -206,8 +218,7 @@ export default function GroupRoomScreen() {
           durationMs: result.durationMs,
         });
         clearDraft();
-        await reloadMessages();
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void reloadMessages();
       } catch (e) {
         setComposerError(
           e instanceof Error ? e.message : "Failed to send voice message.",
@@ -236,19 +247,20 @@ export default function GroupRoomScreen() {
         return;
       }
       try {
+        // The composer is free right away; the bubble shows up from the local insert.
+        holdRecordControlsRef.current?.resetLayout();
+        setDragY(0);
+        holdArmedRef.current = false;
+        recordingLiveRef.current = false;
+        useRecordingStore.getState().cancelRecording();
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         await syncService.sendGroupOutgoingMedia(groupId, {
           uri: result.uri,
           kind: "video",
           mimeType: "video/mp4",
           durationMs: result.durationMs,
         });
-        holdRecordControlsRef.current?.resetLayout();
-        setDragY(0);
-        holdArmedRef.current = false;
-        recordingLiveRef.current = false;
-        useRecordingStore.getState().cancelRecording();
-        await reloadMessages();
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void reloadMessages();
       } catch (e) {
         setComposerError(
           e instanceof Error ? e.message : "Failed to send video message.",
@@ -276,22 +288,50 @@ export default function GroupRoomScreen() {
   const recordingLive = voice.isRecording || videoRecordingActive;
   const swipeBackGesture = useSwipeBackGesture(!recordingLive);
 
-  const messages = useMemo(
-    () =>
-      localMessages.map((m) =>
-        localMessageToUi(
+  // Unchanged rows keep their UI object, so ChatMessageRow (memo) and FlashList skip them.
+  const toUiRef = useRef<((items: readonly LocalMessage[]) => ReturnType<typeof localMessageToUi>[]) | null>(null);
+  const uiInputs = useRef({ reactionsByMessageId, attachments });
+  uiInputs.current = { reactionsByMessageId, attachments };
+  if (!toUiRef.current) {
+    const inputsOf = (m: LocalMessage) => {
+      const c = uiInputs.current;
+      return [
+        m,
+        c.reactionsByMessageId[m.id] ?? NO_REACTIONS,
+        m.attachmentId ? c.attachments[m.attachmentId] : null,
+      ] as const;
+    };
+    toUiRef.current = createStableMapper<LocalMessage, ReturnType<typeof localMessageToUi>>(
+      (m) => m.id,
+      inputsOf,
+      (m) => {
+        const [, reactions, att] = inputsOf(m);
+        return localMessageToUi(
           m,
           m.direction === "outgoing"
             ? "You"
             : m.senderDeviceId === "system"
               ? "System"
               : (m.senderUserId ?? m.senderDeviceId).slice(0, 8),
-          reactionsByMessageId[m.id] ?? [],
-          m.attachmentId ? attachments[m.attachmentId] : null,
-        ),
-      ),
-    [localMessages, attachments, reactionsByMessageId],
+          reactions,
+          att,
+        );
+      },
+    );
+  }
+  const toUi = toUiRef.current;
+  const messages = useMemo(
+    () => toUi(localMessages),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mapper reads these through uiInputs
+    [toUi, localMessages, attachments, reactionsByMessageId],
   );
+
+  // Each incoming message is marked read (and its read receipt sent) once per screen visit — not
+  // again on every list refresh, which used to re-send receipts for the whole page each time.
+  const markedReadRef = useRef<{ groupId: string; ids: Set<string> }>({ groupId, ids: new Set() });
+  if (markedReadRef.current.groupId !== groupId) {
+    markedReadRef.current = { groupId, ids: new Set() };
+  }
 
   // Group receipt aggregates for outgoing text
   useEffect(() => {
@@ -329,23 +369,31 @@ export default function GroupRoomScreen() {
           ].join("\n"),
         };
       }
-      if (!cancelled) setReceiptLabels(next);
+      if (!cancelled) {
+        setReceiptLabels((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      }
 
+      const marked = markedReadRef.current.ids;
       const unread = localMessages
         .filter(
           (m) =>
             m.direction === "incoming" &&
             m.kind !== "system" &&
             m.senderDeviceId !== "system" &&
-            m.senderUserId,
+            m.senderUserId &&
+            !marked.has(m.clientId),
         )
         .map((m) => ({
           clientMessageId: m.clientId,
           senderUserId: m.senderUserId!,
           senderDeviceId: m.senderDeviceId,
         }));
-      if (unread.length) {
-        void syncService.markGroupMessagesRead(groupId, unread);
+      if (unread.length && !cancelled) {
+        for (const u of unread) marked.add(u.clientMessageId);
+        void Promise.resolve(syncService.markGroupMessagesRead(groupId, unread)).catch(() => {
+          // Not sent (offline / locked): allow another try on a later refresh.
+          for (const u of unread) marked.delete(u.clientMessageId);
+        });
       }
     })();
     return () => {
@@ -412,42 +460,39 @@ export default function GroupRoomScreen() {
     }
   }, []);
 
+  // Optimistic send: the text box clears and the bubble appears (pending) right away; the send
+  // button stays live, so quick consecutive sends queue up in order on the SyncService.
   const sendTextMessage = useCallback(() => {
-    const trimmed = draft.trim();
-    if (!trimmed || isSending || !groupId) return;
-    void (async () => {
-      setIsSending(true);
-      try {
-        if (sendBlockMessage) {
-          setComposerError(sendBlockMessage);
-          return;
-        }
-        try {
-          assertMessageTextWithinLimit(trimmed);
-        } catch {
-          setComposerError(MESSAGE_TOO_LONG_ERROR);
-          return;
-        }
-        await syncService.sendGroupOutgoing(groupId, trimmed);
-        clearDraft();
-        resetComposerAfterSend();
-        await reloadMessages();
-        await groupStore.touchPreview(groupId, trimmed.slice(0, 120), Date.now());
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-      } catch (e) {
+    const trimmed = getDraft().trim();
+    if (!trimmed || !groupId) return;
+    if (sendBlockMessage) {
+      setComposerError(sendBlockMessage);
+      return;
+    }
+    try {
+      assertMessageTextWithinLimit(trimmed);
+    } catch {
+      setComposerError(MESSAGE_TOO_LONG_ERROR);
+      return;
+    }
+    clearDraft();
+    resetComposerAfterSend();
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    void syncService
+      .sendGroupOutgoing(groupId, trimmed)
+      .then(() => groupStore.touchPreview(groupId, trimmed.slice(0, 120), Date.now()))
+      .catch((e: unknown) => {
+        // Nothing was stored (no bubble): give the text back unless something new was typed.
+        if (isSendNotQueued(e) && getDraft().length === 0) setDraft(trimmed);
         setComposerError(e instanceof Error ? e.message : "Failed to send message.");
-      } finally {
-        setIsSending(false);
-      }
-    })();
+      });
   }, [
-    draft,
-    isSending,
+    getDraft,
+    setDraft,
     groupId,
     syncService,
     clearDraft,
     resetComposerAfterSend,
-    reloadMessages,
     groupStore,
     sendBlockMessage,
   ]);
@@ -676,7 +721,7 @@ export default function GroupRoomScreen() {
     return 0;
   }, [voice.isRecording, voice.elapsedMs, videoRecordingActive, video.elapsedMs, recordHudTick]);
 
-  const isSendOnly = draft.trim().length > 0;
+  const isSendOnly = draftHasText;
 
   const handleMessageLongPress = useCallback(
     (messageId: string, layout: { x: number; y: number }) => {
@@ -991,10 +1036,10 @@ export default function GroupRoomScreen() {
                             <Animated.View style={neonBarStyle} />
                           </View>
                         ) : null}
-                        <TextInput
+                        <ComposerDraftInput
                           testID="group-composer-input"
-                          value={draft}
-                          onChangeText={setDraft}
+                          draft={draft}
+                          onChangeDraft={setDraft}
                           placeholder="Type a message..."
                           placeholderTextColor={colors.textMuted}
                           editable={!recordingLive}

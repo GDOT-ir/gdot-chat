@@ -664,6 +664,11 @@ export async function pumpAll(stacks: ClientStack[], maxRounds = 8): Promise<voi
     for (const s of stacks) {
       await s.syncService.pullPending();
     }
+    // Delivery / read receipts go out in the background (never inside the inbox loop): let
+    // them reach the server before deciding whether anything is still pending.
+    for (const s of stacks) {
+      await s.syncService.whenReceiptsFlushed();
+    }
     for (const s of stacks) {
       pending += await countPending(s);
     }

@@ -45,6 +45,9 @@ function sameStoredRecord(a: LocalAttachment, b: LocalAttachment): boolean {
  * the rows that are not settled, and drops rows that no longer exist. Settled rows are kept as they
  * are, but their native playback session is re-registered (a no-op while it is still registered),
  * because leaving the chat clears all native sessions.
+ *
+ * When nothing changed, `base` itself is returned (same object), so a refresh that found nothing
+ * new does not re-render the chat.
  */
 export async function loadAttachmentsFor(
   list: LocalMessage[],
@@ -53,6 +56,7 @@ export async function loadAttachmentsFor(
   mediaVault?: PlaybackRegistrar,
 ): Promise<Record<string, LocalAttachment>> {
   const next = { ...base };
+  let changed = false;
   const seen = new Set<string>();
   for (const m of list) {
     const id = m.attachmentId;
@@ -64,9 +68,13 @@ export async function loadAttachmentsFor(
       if (mediaVault) {
         try {
           const ok = await mediaVault.registerForPlayback(cached);
-          if (!ok) next[id] = { ...cached, nativePlaybackReady: false };
+          if (!ok) {
+            next[id] = { ...cached, nativePlaybackReady: false };
+            changed = true;
+          }
         } catch {
           next[id] = { ...cached, nativePlaybackReady: false };
+          changed = true;
         }
       }
       continue;
@@ -74,7 +82,10 @@ export async function loadAttachmentsFor(
 
     const att = await attachmentStore.get(id);
     if (!att) {
-      delete next[id];
+      if (id in next) {
+        delete next[id];
+        changed = true;
+      }
       continue;
     }
 
@@ -93,12 +104,16 @@ export async function loadAttachmentsFor(
     }
 
     // Keep the object identity when nothing changed so React does not re-render for nothing.
-    next[id] =
+    const keep =
       cached &&
       sameStoredRecord(cached, fresh) &&
-      cached.nativePlaybackReady === fresh.nativePlaybackReady
-        ? cached
-        : fresh;
+      cached.nativePlaybackReady === fresh.nativePlaybackReady;
+    if (keep) {
+      next[id] = cached;
+    } else {
+      next[id] = fresh;
+      changed = true;
+    }
   }
-  return next;
+  return changed ? next : base;
 }

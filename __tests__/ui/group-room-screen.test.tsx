@@ -91,7 +91,12 @@ describe("GroupRoomScreen", () => {
       name: "Test Group",
     });
 
-    const sendGroupOutgoing = jest.fn(async () => undefined);
+    // Like the real SyncService: the send stores the pending row and emits a message change for
+    // the group; the open screen reloads on that event (no reload call of its own after send).
+    const changeListeners = new Set<(ids: string[] | null) => void>();
+    const sendGroupOutgoing = jest.fn(async (gid: string) => {
+      for (const l of changeListeners) l([gid]);
+    });
     const listByConversation = jest
       .fn()
       .mockResolvedValueOnce([])
@@ -118,6 +123,10 @@ describe("GroupRoomScreen", () => {
         getGroupReceiptAggregate: jest.fn(async () => null),
         markGroupMessagesRead: jest.fn(async () => undefined),
         setReactionAppliedHandler: jest.fn(),
+        onMessagesChanged: (l: (ids: string[] | null) => void) => {
+          changeListeners.add(l);
+          return () => changeListeners.delete(l);
+        },
       } as never,
       identityStore: {
         getLocalIdentity: jest.fn(async () => ({
