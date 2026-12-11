@@ -6,6 +6,7 @@ import {
   appendOlderMessages,
   mergeMessagesById,
 } from "@/lib/chat/merge-messages";
+import { loadAttachmentsFor } from "@/lib/chat/load-attachments";
 import { messagePageSize } from "@/lib/chat/message-page-size";
 import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
@@ -17,43 +18,6 @@ function resolvePageSize(): number {
   const { height } = Dimensions.get("window");
   const fontScale = PixelRatio.getFontScale();
   return messagePageSize(height, fontScale);
-}
-
-async function loadAttachmentsFor(
-  list: LocalMessage[],
-  attachmentStore: {
-    get: (id: string) => Promise<LocalAttachment | null>;
-  },
-  base: Record<string, LocalAttachment> = {},
-  mediaVault?: {
-    registerForPlayback: (row: LocalAttachment) => Promise<boolean>;
-  },
-): Promise<Record<string, LocalAttachment>> {
-  const next = { ...base };
-  for (const m of list) {
-    if (!m.attachmentId || next[m.attachmentId]) continue;
-    const att = await attachmentStore.get(m.attachmentId);
-    if (!att) continue;
-    if (
-      mediaVault &&
-      att.transferState === "available" &&
-      (att.atRestEncrypted || (att.localUri && att.localUri.endsWith(".genc")))
-    ) {
-      try {
-        const ok = await mediaVault.registerForPlayback(att);
-        next[m.attachmentId] = {
-          ...att,
-          atRestEncrypted: true,
-          nativePlaybackReady: ok,
-        };
-        continue;
-      } catch {
-        /* native registration best-effort */
-      }
-    }
-    next[m.attachmentId] = att;
-  }
-  return next;
 }
 
 /**

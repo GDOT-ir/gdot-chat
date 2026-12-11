@@ -7,7 +7,7 @@ import React, {
   useState,
   type ComponentProps,
 } from "react";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -25,6 +25,10 @@ export const VIDEO_BUBBLE_PLAY_SCALE = PLAY_SCALE;
 const PLAY_SHIFT = 80;
 const PLAY_MS = 170;
 const EASE = Easing.out(Easing.cubic);
+/** The native decryptor does not push progress events, so the ring polls while playing. */
+const PROGRESS_POLL_MS = 100;
+/** Pause between re-creating the native player after an error and starting it again. */
+const RETRY_PLAY_DELAY_MS = 150;
 
 type VideoMessageBubbleProps = {
   /** Legacy plaintext file URI (non-encrypted). */
@@ -93,6 +97,10 @@ function EncryptedVideoBubble({
   const colors = useColors();
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Bumping this re-creates the native player (a player that hit an error cannot be restarted).
+  const [attempt, setAttempt] = useState(0);
+  const playAfterRetryRef = useRef(false);
   const scale = useSharedValue(1);
   const translateX = useSharedValue(0);
   const playShift = isMine ? -PLAY_SHIFT : PLAY_SHIFT;
@@ -100,6 +108,11 @@ function EncryptedVideoBubble({
     play?: () => Promise<void>;
     pause?: () => Promise<void>;
     seekTo?: (s: number) => Promise<void>;
+    getStatus?: () => Promise<{
+      currentTime: number;
+      duration: number;
+      playing: boolean;
+    }>;
   } | null>(null);
 
   const resetPlayback = useCallback(() => {
@@ -117,15 +130,7 @@ function EncryptedVideoBubble({
     }
   }, [isActive, playing, resetPlayback]);
 
-  const togglePlayback = useCallback(() => {
-    if (playing) {
-      void videoRef.current?.pause?.();
-      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
-      setPlaying(false);
-      onDeactivate();
-      return;
-    }
+  const startPlayback = useCallback(() => {
     onActivate();
     void videoRef.current?.play?.();
     scale.value = withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE });
@@ -134,7 +139,74 @@ function EncryptedVideoBubble({
       easing: EASE,
     });
     setPlaying(true);
-  }, [onActivate, onDeactivate, playShift, playing, scale, translateX]);
+  }, [onActivate, playShift, scale, translateX]);
+
+  const togglePlayback = useCallback(() => {
+    if (errorMessage !== null) {
+      // Retry: drop the failed native player, build a new one, then start it.
+      playAfterRetryRef.current = true;
+      setErrorMessage(null);
+      setAttempt((n) => n + 1);
+      return;
+    }
+    if (playing) {
+      void videoRef.current?.pause?.();
+      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
+      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+      setPlaying(false);
+      onDeactivate();
+      return;
+    }
+    startPlayback();
+  }, [errorMessage, onDeactivate, playing, scale, startPlayback, translateX]);
+
+  useEffect(() => {
+    if (attempt === 0 || !playAfterRetryRef.current) return;
+    const t = setTimeout(() => {
+      if (!playAfterRetryRef.current) return;
+      playAfterRetryRef.current = false;
+      startPlayback();
+    }, RETRY_PLAY_DELAY_MS);
+    return () => clearTimeout(t);
+  }, [attempt, startPlayback]);
+
+  const handleError = useCallback(
+    (message: string) => {
+      // Never swallow a playback failure: log it, put the bubble back and show it on the circle.
+      console.warn("[video-message] playback error:", message);
+      playAfterRetryRef.current = false;
+      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
+      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+      setPlaying(false);
+      setProgress(0);
+      setErrorMessage(message || "playback error");
+      onDeactivate();
+    },
+    [onDeactivate, scale, translateX],
+  );
+
+  useEffect(() => {
+    if (!playing) return;
+    let cancelled = false;
+    const id = setInterval(() => {
+      const status = videoRef.current?.getStatus?.();
+      if (!status) return;
+      void status
+        .then((st) => {
+          if (cancelled) return;
+          const durationSec =
+            st.duration > 0 ? st.duration : durationMs ? durationMs / 1000 : 1;
+          setProgress(
+            Math.min(1, st.currentTime / Math.max(durationSec, 0.001)),
+          );
+        })
+        .catch(() => undefined);
+    }, PROGRESS_POLL_MS);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [playing, durationMs]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }, { scale: scale.value }],
@@ -143,15 +215,17 @@ function EncryptedVideoBubble({
 
   const ringSize = VIDEO_BUBBLE_SIZE + 10;
   const progressFill = isMine ? colors.primary : colors.tint;
-  const trackColor = `${colors.textMuted}4D`;
-  void trackColor;
 
   return (
     <Pressable
       onPress={togglePlayback}
       accessibilityRole="button"
       accessibilityLabel={
-        playing ? "Pause video message" : "Play video message"
+        errorMessage !== null
+          ? "Video message could not be played. Tap to retry"
+          : playing
+            ? "Pause video message"
+            : "Play video message"
       }
       style={({ pressed }) => [styles.pressable, pressed && { opacity: 0.92 }]}
     >
@@ -176,7 +250,13 @@ function EncryptedVideoBubble({
             fillColor={progressFill}
           />
         )}
+        {/*
+          pointerEvents="none": the native player view must not be a touch target. When it is, the
+          tap lands on the native view, never reaches this Pressable, and the bubble ignores taps
+          (no play, no grow). With it off, every tap on the circle goes to the Pressable.
+        */}
         <View
+          pointerEvents="none"
           style={[
             styles.videoRing,
             {
@@ -190,6 +270,7 @@ function EncryptedVideoBubble({
           ]}
         >
           <EncryptedVideo
+            key={attempt}
             ref={videoRef}
             attachmentId={attachmentId}
             style={styles.video}
@@ -212,7 +293,13 @@ function EncryptedVideoBubble({
               resetPlayback();
               onDeactivate();
             }}
+            onError={handleError}
           />
+          {errorMessage !== null ? (
+            <View style={styles.errorOverlay} testID="video-bubble-error">
+              <Text style={styles.errorText}>Can&apos;t play{"\n"}Tap to retry</Text>
+            </View>
+          ) : null}
         </View>
       </Animated.View>
     </Pressable>
@@ -335,6 +422,7 @@ function PlainVideoBubble({
           />
         )}
         <View
+          pointerEvents="none"
           style={[
             styles.videoRing,
             {
@@ -382,5 +470,17 @@ const styles = StyleSheet.create({
   video: {
     width: VIDEO_BUBBLE_SIZE,
     height: VIDEO_BUBBLE_SIZE,
+  },
+  errorOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(0,0,0,0.6)",
+  },
+  errorText: {
+    color: "#fff",
+    fontSize: 13,
+    fontWeight: "600",
+    textAlign: "center",
   },
 });

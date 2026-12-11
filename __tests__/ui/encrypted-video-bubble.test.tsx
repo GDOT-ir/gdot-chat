@@ -1,0 +1,247 @@
+import React from "react";
+import { act, fireEvent, render } from "@testing-library/react-native";
+
+jest.unmock("@/components/video-message-bubble");
+
+type Handle = {
+  play: jest.Mock;
+  pause: jest.Mock;
+  seekTo: jest.Mock;
+  getStatus: jest.Mock;
+};
+type NativeProps = {
+  attachmentId: string;
+  onError?: (message: string) => void;
+  onEnd?: () => void;
+};
+
+const mockNative: { handles: Handle[]; props: NativeProps[]; mounts: number } = {
+  handles: [],
+  props: [],
+  mounts: 0,
+};
+
+jest.mock("gdot-encrypted-media", () => {
+  const ReactLocal = require("react");
+  const { View: RNView } = require("react-native");
+  return {
+    registerSession: jest.fn(),
+    unregisterSession: jest.fn(),
+    clearAll: jest.fn(),
+    sessionCount: () => 0,
+    createEncryptedAudioPlayer: () => ({}),
+    EncryptedVideo: ReactLocal.forwardRef(function EncryptedVideoMock(
+      props: NativeProps,
+      ref: React.Ref<unknown>,
+    ) {
+      const handle = ReactLocal.useRef(null);
+      if (handle.current === null) {
+        handle.current = {
+          play: jest.fn(async () => undefined),
+          pause: jest.fn(async () => undefined),
+          seekTo: jest.fn(async () => undefined),
+          getStatus: jest.fn(async () => ({ currentTime: 0, duration: 0, playing: false })),
+        };
+      }
+      ReactLocal.useEffect(() => {
+        mockNative.mounts += 1;
+        mockNative.handles.push(handle.current);
+        return undefined;
+      }, []);
+      mockNative.props.push(props);
+      ReactLocal.useImperativeHandle(ref, () => handle.current);
+      return ReactLocal.createElement(RNView, { testID: `encrypted-video-${props.attachmentId}` });
+    }),
+  };
+});
+
+// The legacy plain bubble subscribes to player events; the player itself is a stub here.
+jest.mock("expo", () => ({
+  ...jest.requireActual("expo"),
+  useEventListener: jest.fn(),
+}));
+
+jest.mock("@/components/circular-progress-ring", () => {
+  const ReactLocal = require("react");
+  return {
+    CircularProgressRing: (props: Record<string, unknown>) =>
+      ReactLocal.createElement("Ring", { testID: "progress-ring", ...props }),
+  };
+});
+jest.mock("@/stores/theme-store", () => ({
+  useColors: () => ({
+    primary: "#00f",
+    onPrimary: "#fff",
+    tint: "#0af",
+    text: "#000",
+    textMuted: "#888",
+    textSecondary: "#666",
+    surfaceBorder: "#ccc",
+    surfaceElevated: "#eee",
+    background: "#fff",
+  }),
+  useThemeStore: (sel: (s: { mode: string }) => unknown) =>
+    typeof sel === "function" ? sel({ mode: "light" }) : { mode: "light" },
+}));
+
+const {
+  VideoMessageBubble,
+} = require("@/components/video-message-bubble") as typeof import("@/components/video-message-bubble");
+
+let seq = 0;
+const newId = () => `att-video-${Date.now().toString(36)}-${++seq}`;
+
+function mountBubble(over: Partial<React.ComponentProps<typeof VideoMessageBubble>> = {}) {
+  const id = newId();
+  const onActivate = jest.fn();
+  const onDeactivate = jest.fn();
+  const utils = render(
+    <VideoMessageBubble
+      encrypted
+      attachmentId={id}
+      isMine={false}
+      isActive
+      onActivate={onActivate}
+      onDeactivate={onDeactivate}
+      {...over}
+    />,
+  );
+  return { id, onActivate, onDeactivate, ...utils };
+}
+
+function latestProps(): NativeProps {
+  return mockNative.props[mockNative.props.length - 1]!;
+}
+
+function latestHandle(): Handle {
+  return mockNative.handles[mockNative.handles.length - 1]!;
+}
+
+function hasNonePointerEventsAncestor(node: { parent: unknown }): boolean {
+  let cur = node.parent as { props?: { pointerEvents?: string }; parent: unknown } | null;
+  while (cur) {
+    if (cur.props?.pointerEvents === "none") return true;
+    cur = cur.parent as typeof cur;
+  }
+  return false;
+}
+
+describe("EncryptedVideoBubble (received/sent encrypted video)", () => {
+  beforeEach(() => {
+    mockNative.handles = [];
+    mockNative.props = [];
+    mockNative.mounts = 0;
+    jest.useFakeTimers();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it("tapping the circle plays (grows) and tapping again pauses", () => {
+    const { getByLabelText, onActivate, onDeactivate } = mountBubble();
+    fireEvent.press(getByLabelText("Play video message"));
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(latestHandle().play).toHaveBeenCalledTimes(1);
+    expect(getByLabelText("Pause video message")).toBeTruthy();
+
+    fireEvent.press(getByLabelText("Pause video message"));
+    expect(latestHandle().pause).toHaveBeenCalled();
+    expect(onDeactivate).toHaveBeenCalledTimes(1);
+    expect(getByLabelText("Play video message")).toBeTruthy();
+  });
+
+  it("the native video view is never a touch target (root cause: taps never reached the Pressable)", () => {
+    const { getByTestId, id } = mountBubble();
+    expect(hasNonePointerEventsAncestor(getByTestId(`encrypted-video-${id}`))).toBe(true);
+  });
+
+  it("surfaces a native playback error: logged, bubble reset, message shown, deactivated", () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { getByLabelText, getByTestId, queryByTestId, onDeactivate } = mountBubble();
+    expect(queryByTestId("video-bubble-error")).toBeNull();
+
+    fireEvent.press(getByLabelText("Play video message"));
+    expect(getByLabelText("Pause video message")).toBeTruthy();
+
+    act(() => latestProps().onError?.("no playback session for abc"));
+
+    expect(warn).toHaveBeenCalledWith("[video-message] playback error:", "no playback session for abc");
+    expect(getByTestId("video-bubble-error")).toBeTruthy();
+    expect(getByLabelText("Video message could not be played. Tap to retry")).toBeTruthy();
+    expect(onDeactivate).toHaveBeenCalled();
+  });
+
+  it("an error with an empty message is still shown", () => {
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { getByTestId } = mountBubble();
+    act(() => latestProps().onError?.(""));
+    expect(getByTestId("video-bubble-error")).toBeTruthy();
+  });
+
+  it("tap after an error re-creates the native player and then plays", () => {
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { getByLabelText, queryByTestId, onActivate } = mountBubble();
+    act(() => latestProps().onError?.("boom"));
+    const mountsBefore = mockNative.mounts;
+
+    fireEvent.press(getByLabelText("Video message could not be played. Tap to retry"));
+    expect(queryByTestId("video-bubble-error")).toBeNull();
+    expect(mockNative.mounts).toBe(mountsBefore + 1); // fresh native view
+    expect(onActivate).not.toHaveBeenCalled(); // not before the new player exists
+
+    act(() => {
+      jest.advanceTimersByTime(200);
+    });
+    expect(onActivate).toHaveBeenCalledTimes(1);
+    expect(latestHandle().play).toHaveBeenCalledTimes(1);
+    expect(getByLabelText("Pause video message")).toBeTruthy();
+  });
+
+  it("an error cancels a pending retry-play", () => {
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { getByLabelText, onActivate } = mountBubble();
+    act(() => latestProps().onError?.("first"));
+    fireEvent.press(getByLabelText("Video message could not be played. Tap to retry"));
+    act(() => latestProps().onError?.("second"));
+    act(() => {
+      jest.advanceTimersByTime(500);
+    });
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(getByLabelText("Video message could not be played. Tap to retry")).toBeTruthy();
+  });
+
+  it("progress ring follows the player while playing (native view sends no progress events)", async () => {
+    const { getByLabelText, queryByTestId, getByTestId } = mountBubble({ durationMs: 4000 });
+    expect(queryByTestId("progress-ring")).toBeNull();
+    fireEvent.press(getByLabelText("Play video message"));
+    latestHandle().getStatus.mockResolvedValue({ currentTime: 1, duration: 4, playing: true });
+
+    await act(async () => {
+      jest.advanceTimersByTime(150);
+    });
+    expect((getByTestId("progress-ring").props as { progress: number }).progress).toBeCloseTo(0.25, 2);
+  });
+
+  it("end of playback resets the bubble", () => {
+    const { getByLabelText, onDeactivate } = mountBubble();
+    fireEvent.press(getByLabelText("Play video message"));
+    act(() => latestProps().onEnd?.());
+    expect(getByLabelText("Play video message")).toBeTruthy();
+    expect(onDeactivate).toHaveBeenCalled();
+  });
+
+  it("plain (legacy) video bubble keeps its player view out of touch targeting too", () => {
+    const { UNSAFE_getByProps } = render(
+      <VideoMessageBubble
+        uri={`file:///fixture/${newId()}.mp4`}
+        isMine
+        isActive={false}
+        onActivate={() => undefined}
+        onDeactivate={() => undefined}
+      />,
+    );
+    const view = UNSAFE_getByProps({ contentFit: "cover" });
+    expect(hasNonePointerEventsAncestor(view as unknown as { parent: unknown })).toBe(true);
+  });
+});
