@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:server-e2e": "vitest run --config vitest.server-e2e.config.ts",
     "postinstall": "patch-package",
-    "test:ui": "jest --config jest.config.cjs"
+    "test:ui": "jest --config jest.config.cjs",
+    "clean-start": "bash scripts/clean-start.sh"
   },
   "dependencies": {
     "@borewit/text-codec": "^0.2.2",
