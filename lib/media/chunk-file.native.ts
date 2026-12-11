@@ -22,8 +22,10 @@ type NativeFsFile = {
 };
 
 type NativeFsDirectory = {
+  uri?: string;
   exists: boolean;
   create(): void;
+  delete?: () => void;
   list?: () => ({ uri: string; delete?: () => void } | string)[];
 };
 
@@ -245,6 +247,26 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
     async wipeTmp(): Promise<number> {
       return wipeMediaPlaybackTemp();
+    },
+    async writeTmpNamedFile(attachmentId: string, fileName: string, bytes: Uint8Array): Promise<string> {
+      mediaTmpDir();
+      const dir = new Directory(Paths.cache, "gdot-media-tmp", attachmentId) as unknown as NativeFsDirectory;
+      if (!dir.exists) dir.create();
+      const file = new File(Paths.cache, "gdot-media-tmp", attachmentId, fileName) as unknown as NativeFsFile;
+      if (file.exists) file.delete();
+      file.create();
+      const handle = file.open();
+      try {
+        handle.offset = 0;
+        handle.writeBytes(bytes);
+      } finally {
+        handle.close();
+      }
+      return file.uri;
+    },
+    async deleteTmpForAttachment(attachmentId: string): Promise<void> {
+      const dir = new Directory(Paths.cache, "gdot-media-tmp", attachmentId) as unknown as NativeFsDirectory;
+      if (dir.exists) dir.delete?.();
     },
   };
 }

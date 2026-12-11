@@ -138,6 +138,11 @@ describe.each<Room>(["chat", "group"])("%s room composer when sending is blocked
     await draftLoaded(s);
     const btn = screen.getByTestId(s.sendId);
     expect(btn.props.accessibilityState).toMatchObject({ disabled: true });
+    // GC-15: the attachment button is blocked too (nothing can be picked or sent).
+    const attach = screen.getByTestId(room === "chat" ? "chat-composer-attach" : "group-composer-attach");
+    expect(attach.props.accessibilityState).toMatchObject({ disabled: true });
+    fireEvent.press(attach);
+    expect(screen.queryByTestId(room === "chat" ? "chat-attach-gallery" : "group-attach-gallery")).toBeNull();
     expect(btn.props.accessibilityHint).toBe(COMPOSER_BLOCK_MESSAGES.software_fallback);
     expect(screen.getByTestId("send-blocked-banner")).toBeTruthy();
     fireEvent.press(btn);

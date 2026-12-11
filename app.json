@@ -58,6 +58,15 @@
           "recordAudioAndroid": true
         }
       ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow GDOT chat to open your photos so you can send them. Location and camera details are removed before sending.",
+          "cameraPermission": "Allow GDOT chat to use the camera for photos, videos and circular video messages.",
+          "microphonePermission": "Allow GDOT chat to use the microphone for voice and video messages."
+        }
+      ],
+      "expo-document-picker",
       "expo-video",
       "expo-audio",
       [

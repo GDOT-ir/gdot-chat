@@ -86,7 +86,10 @@ const rooms = [
 /** Presses and holds the mic button (the room's hold timer is ~320 ms). */
 async function holdMic() {
   const user = userEvent.setup();
-  await user.press(await screen.findByLabelText("Switch to voice message"));
+  // GC-15: the empty composer starts on video; switch to voice (the button's "activate" action).
+  fireEvent(await screen.findByLabelText("Hold to record video message"), "accessibilityAction", {
+    nativeEvent: { actionName: "activate" },
+  });
   const mic = await screen.findByLabelText("Hold to record voice message");
   const touch = { identifier: 1, pageX: 10, pageY: 10, locationX: 10, locationY: 10, timestamp: 1, target: 1, touches: [], changedTouches: [] };
   fireEvent(mic, "responderGrant", { nativeEvent: touch, touchHistory: { touchBank: [], indexOfSingleActiveTouch: -1, mostRecentTimeStamp: 0, numberActiveTouches: 0 } });

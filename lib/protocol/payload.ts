@@ -15,7 +15,16 @@ export type SignalPayloadType =
   | "receipt"
   | "group_control"
   | "timer";
-export type MediaKind = "voice" | "video";
+export type MediaKind = "voice" | "video" | "image" | "file";
+export const MEDIA_KINDS: readonly MediaKind[] = ["voice", "video", "image", "file"];
+
+/**
+ * GC-15: an image's tiny preview travels inside the end-to-end encrypted descriptor (never on the
+ * server, never as a separate upload). Decoded size cap; the relay caps the whole envelope at 64 KiB.
+ */
+export const MAX_THUMBNAIL_BYTES = 12 * 1024;
+/** Longest file name kept from the sender (characters). */
+export const MAX_FILE_NAME_CHARS = 200;
 export type ReactionOp = "add" | "remove";
 
 /**
@@ -64,8 +73,11 @@ export interface MediaPayload {
   durationMs?: number;
   width?: number;
   height?: number;
+  /** GC-15: the original file name (images / files), sanitized by {@link sanitizeFileName}. */
   fileName?: string;
   caption?: string;
+  /** GC-15: base64url JPEG preview (≤ {@link MAX_THUMBNAIL_BYTES} bytes) for images and videos. */
+  thumb?: string;
   key: string;
   noncePrefix: string;
   /** Stable sender client id for dedupe after session-reset resend. */
@@ -269,7 +281,7 @@ export function parseSignalPlaintext(plaintext: string): ParsedSignalPlaintext {
 
 export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | null {
   if (raw.t !== "media" || raw.v !== 1) return null;
-  if (raw.kind !== "voice" && raw.kind !== "video") return null;
+  if (!MEDIA_KINDS.includes(raw.kind as MediaKind)) return null;
   if (raw.algorithm !== MEDIA_ALGORITHM) return null;
   if (typeof raw.attachmentId !== "string" || raw.attachmentId.length < 8) return null;
   if (!isPositiveInt(raw.size) || raw.size > MAX_ATTACHMENT_BYTES) return null;
@@ -295,7 +307,7 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   const payload: MediaPayload = {
     v: 1,
     t: "media",
-    kind: raw.kind,
+    kind: raw.kind as MediaKind,
     attachmentId: raw.attachmentId,
     algorithm: MEDIA_ALGORITHM,
     size: raw.size,
@@ -308,7 +320,11 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   if (isOptionalInt(raw.durationMs)) payload.durationMs = raw.durationMs;
   if (isOptionalInt(raw.width)) payload.width = raw.width;
   if (isOptionalInt(raw.height)) payload.height = raw.height;
-  if (typeof raw.fileName === "string") payload.fileName = raw.fileName;
+  if (typeof raw.fileName === "string") {
+    const name = sanitizeFileName(raw.fileName);
+    if (name) payload.fileName = name;
+  }
+  if (typeof raw.thumb === "string" && isValidThumbnail(raw.thumb)) payload.thumb = raw.thumb;
   if (typeof raw.caption === "string") payload.caption = raw.caption;
   if (typeof raw.clientMessageId === "string" && raw.clientMessageId.length > 0) {
     payload.clientMessageId = raw.clientMessageId;
@@ -448,7 +464,46 @@ export function parseGroupControlPayload(
 }
 
 export function mediaPreviewLabel(kind: MediaKind): string {
-  return kind === "voice" ? "Voice message" : "Video message";
+  switch (kind) {
+    case "voice":
+      return "Voice message";
+    case "image":
+      return "Photo";
+    case "file":
+      return "File";
+    default:
+      return "Video message";
+  }
+}
+
+/**
+ * GC-15: a file name that is safe to show and to use as the last path segment of a temp file:
+ * no directories, no control / reserved characters, no leading dots, at most
+ * {@link MAX_FILE_NAME_CHARS} characters (the extension is kept when shortening). Returns "" when
+ * nothing usable is left.
+ */
+export function sanitizeFileName(raw: string): string {
+  const base = raw.split(/[\\/]/).pop() ?? "";
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  let name = base.replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, "").trim();
+  name = name.replace(/^\.+/, "").trim();
+  if (name.length > MAX_FILE_NAME_CHARS) {
+    const dot = name.lastIndexOf(".");
+    const ext = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
+    name = name.slice(0, MAX_FILE_NAME_CHARS - ext.length) + ext;
+  }
+  return name;
+}
+
+function isValidThumbnail(value: string): boolean {
+  if (value.length === 0 || value.length > Math.ceil((MAX_THUMBNAIL_BYTES * 4) / 3) + 4) return false;
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) return false;
+  try {
+    const bytes = base64UrlToBytes(value);
+    return bytes.length > 0 && bytes.length <= MAX_THUMBNAIL_BYTES;
+  } catch {
+    return false;
+  }
 }
 
 export function encodeMediaKey(key: Uint8Array): string {

@@ -1,6 +1,6 @@
 import { MESSAGE_FULL_SELECT, MESSAGE_LIST_SELECT } from "./message-list-columns";
 import type { IDatabase } from "./database-types";
-import type { LocalMessage, MessageStatus } from "./types";
+import { isMediaMessageKind, type LocalMessage, type MessageStatus } from "./types";
 
 export interface IMessageStore {
   insert(message: LocalMessage): Promise<void>;
@@ -41,8 +41,8 @@ type MessageRow = {
 };
 
 function mapRow(row: MessageRow): LocalMessage {
-  const kind =
-    row.kind === "voice" || row.kind === "video" || row.kind === "system" ? row.kind : "text";
+  const kind: LocalMessage["kind"] =
+    isMediaMessageKind(row.kind) || row.kind === "system" ? row.kind : "text";
   return {
     id: row.id,
     clientId: row.client_id,

@@ -17,6 +17,7 @@ import { MIGRATION_014_SQL } from "./migrations/014-sender-keys-v2-signing";
 import { MIGRATION_015_SQL } from "./migrations/015-identity-hierarchy";
 import { MIGRATION_016_SQL } from "./migrations/016-contact-trust";
 import { MIGRATION_017_SQL } from "./migrations/017-disappearing";
+import { MIGRATION_018_SQL } from "./migrations/018-attachments";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -37,13 +38,15 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 15, sql: MIGRATION_015_SQL },
   { version: 16, sql: MIGRATION_016_SQL },
   { version: 17, sql: MIGRATION_017_SQL },
+  { version: 18, sql: MIGRATION_018_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */
 export const LATEST_MIGRATION_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
 export class MigrationRunner {
-  async runMigrations(db: IDatabase): Promise<void> {
+  /** `upTo` stops at that schema version (tests that check an upgrade from an older schema). */
+  async runMigrations(db: IDatabase, opts: { upTo?: number } = {}): Promise<void> {
     await db.run(
       `CREATE TABLE IF NOT EXISTS ${MIGRATIONS_TABLE} (
         version INTEGER PRIMARY KEY,
@@ -57,6 +60,7 @@ export class MigrationRunner {
 
     for (const m of MIGRATIONS) {
       if (m.version <= current) continue;
+      if (opts.upTo !== undefined && m.version > opts.upTo) break;
       await db.withTransaction(async () => {
         for (const stmt of splitStatements(m.sql)) {
           await db.run(stmt);

@@ -153,7 +153,7 @@ describe("GroupRoomScreen", () => {
     });
   });
 
-  it("cycles ComposerFab to voice and shows hold-to-record controls", async () => {
+  it("empty composer defaults to video and switches to voice (hold-to-record controls)", async () => {
     const groupId = randomId("gid");
     expoRouter.useLocalSearchParams.mockReturnValue({
       id: groupId,
@@ -163,10 +163,13 @@ describe("GroupRoomScreen", () => {
     const user = userEvent.setup();
     renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
-      expect(screen.getByTestId("group-composer-send")).toBeTruthy();
+      expect(screen.getByTestId("group-voice-controls")).toBeTruthy();
     });
-    // Empty composer starts in send mode; cycle send -> voice
-    await user.press(screen.getByLabelText("Switch to voice message"));
+    // GC-15: the empty composer starts on video; switching goes to voice.
+    expect(screen.queryByTestId("group-composer-send")).toBeNull();
+    fireEvent(screen.getByLabelText("Hold to record video message"), "accessibilityAction", {
+      nativeEvent: { actionName: "activate" },
+    });
     await waitFor(() => {
       expect(screen.getByTestId("group-voice-controls")).toBeTruthy();
     });

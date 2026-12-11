@@ -47,6 +47,11 @@ type HoldRecordControlsProps = {
   slideFabX: SharedValue<number>;
   accentColor?: string;
   iconColor?: string;
+  /**
+   * GC-15: switch between video and voice. The screen handles a quick tap through its pan
+   * responder; this is the same action for screen readers ("activate").
+   */
+  onSwitchMode?: () => void;
 };
 
 export { LOCK_DRAG_PX };
@@ -68,6 +73,7 @@ export const HoldRecordControls = forwardRef<
     slideFabX,
     accentColor = "#C4F542",
     iconColor = "#ffffff",
+    onSwitchMode,
   },
   ref,
 ) {
@@ -248,6 +254,16 @@ export const HoldRecordControls = forwardRef<
                   ? "Hold to record voice message"
                   : "Hold to record video message"
               }
+              accessibilityHint={mode === "voice" ? "Tap to switch to video" : "Tap to switch to voice"}
+              accessibilityActions={onSwitchMode ? [{ name: "activate", label: "Switch mode" }] : undefined}
+              onAccessibilityAction={
+                onSwitchMode
+                  ? (e) => {
+                      if (e.nativeEvent.actionName === "activate") onSwitchMode();
+                    }
+                  : undefined
+              }
+              testID={mode === "voice" ? "composer-record-voice" : "composer-record-video"}
               style={[styles.actionFab, { backgroundColor: accentColor }]}
             >
               <DualIconCrossfade

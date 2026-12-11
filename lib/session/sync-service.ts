@@ -30,7 +30,7 @@ import type { IMediaBlobCache } from "@/lib/media/media-blob-cache";
 import type { IReactionStore } from "@/lib/db/reaction-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
-import type { MediaTransferService } from "@/lib/media/media-transfer";
+import type { MediaTransferService, SendMediaInput } from "@/lib/media/media-transfer";
 import {
   parseSignalPlaintext,
   serializeMediaPayload,
@@ -64,6 +64,9 @@ import {
 } from "@/lib/session/outbox-constants";
 
 export type SyncErrorHandler = (message: string) => void;
+
+/** What the chat screens hand over to send one attachment (1:1 and groups alike). */
+export type OutgoingMediaInput = Omit<SendMediaInput, "conversationId" | "groupId">;
 export type ReactionAppliedHandler = (conversationId: string) => void;
 
 export type FanOutDevice = { userId: string; deviceId: string };
@@ -1229,15 +1232,7 @@ export class SyncService {
 
   async sendOutgoingMedia(
     conversationId: string,
-    input: {
-      uri: string;
-      kind: "voice" | "video";
-      mimeType: string;
-      durationMs?: number;
-      width?: number;
-      height?: number;
-      groupId?: string;
-    },
+    input: OutgoingMediaInput & { groupId?: string },
   ): Promise<void> {
     this.sendGuard();
     if (!this.mediaTransfer) throw new Error("Media transfer is not initialized");
@@ -1253,14 +1248,7 @@ export class SyncService {
 
   async sendGroupOutgoingMedia(
     groupId: string,
-    input: {
-      uri: string;
-      kind: "voice" | "video";
-      mimeType: string;
-      durationMs?: number;
-      width?: number;
-      height?: number;
-    },
+    input: OutgoingMediaInput,
   ): Promise<void> {
     return this.sendOutgoingMedia(groupId, { ...input, groupId });
   }

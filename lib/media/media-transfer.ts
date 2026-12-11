@@ -1,6 +1,6 @@
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { ApiError } from "@/lib/api/api-client";
-import { base64UrlToBytes } from "@/lib/crypto/encoding";
+import { base64UrlToBytes, bytesToBase64Url } from "@/lib/crypto/encoding";
 import {
   decryptChunk,
   encryptChunk,
@@ -31,8 +31,10 @@ import {
 import {
   encodeMediaKey,
   encodeNoncePrefix,
+  MAX_THUMBNAIL_BYTES,
   MEDIA_ALGORITHM,
   mediaPreviewLabel,
+  sanitizeFileName,
   serializeMediaPayload,
   withExpiry,
   type MediaKind,
@@ -65,6 +67,15 @@ export type SendMediaInput = {
   height?: number;
   /** When set, create a group-scoped attachment and send Signal payload via Sender Keys. */
   groupId?: string;
+  /** GC-15: original (sanitized) file name of a photo / file. */
+  fileName?: string;
+  /** GC-15: small JPEG preview, sent inside the encrypted descriptor. */
+  thumbnail?: Uint8Array;
+  /**
+   * GC-15, files only: the user confirmed sending a type whose metadata cannot be removed.
+   * Without it such a file is refused (UncleanableFileError) before anything is stored.
+   */
+  allowUnchecked?: boolean;
 };
 
 export type MediaFileAccess = {
@@ -165,13 +176,24 @@ export class MediaTransferService {
     // stored, uploaded or encrypted. On refusal nothing is sent and the recording is deleted.
     let source: RandomAccessFile;
     try {
-      source = await openSanitized(() => this.files.openExistingFile(input.uri), input.mimeType, this.sanitizer);
+      source = await openSanitized(() => this.files.openExistingFile(input.uri), input.mimeType, this.sanitizer, {
+        kind: input.kind,
+        allowUnchecked: input.kind === "file" && input.allowUnchecked === true,
+      });
     } catch (e) {
       if (e instanceof MetadataStripError) await this.mediaVault?.scrubPlaintextSource(input.uri, "");
       throw e;
     }
     const size = source.size;
     if (size <= 0) throw new Error("Recording is empty");
+    const extra = {
+      fileName: input.fileName ? sanitizeFileName(input.fileName) || undefined : undefined,
+      thumbnail:
+        input.thumbnail && input.thumbnail.byteLength > 0 && input.thumbnail.byteLength <= MAX_THUMBNAIL_BYTES
+          ? input.thumbnail
+          : undefined,
+      metadataUnchecked: input.kind === "file" && input.allowUnchecked === true,
+    };
 
     const key = generateMediaKey();
     const noncePrefix = generateNoncePrefix();
@@ -210,6 +232,7 @@ export class MediaTransferService {
       chunkCount: 0,
       mediaKey: key,
       noncePrefix,
+      ...extra,
       sourceUri: input.uri,
       localUri: input.uri,
       transferState: "uploading",
@@ -239,6 +262,7 @@ export class MediaTransferService {
         chunkCount: created.chunkCount,
         mediaKey: key,
         noncePrefix,
+        ...extra,
         sourceUri: input.uri,
         localUri: input.uri,
         groupId: input.groupId,
@@ -342,6 +366,8 @@ export class MediaTransferService {
       durationMs: params.payload.durationMs,
       width: params.payload.width,
       height: params.payload.height,
+      fileName: params.payload.fileName,
+      thumbnail: params.payload.thumb ? base64UrlToBytes(params.payload.thumb) : undefined,
       chunkSize: params.payload.chunkSize,
       chunkCount: params.payload.chunkCount,
       mediaKey: base64UrlToBytes(params.payload.key),
@@ -510,7 +536,10 @@ export class MediaTransferService {
       const sourceUri = row.sourceUri;
       let source: RandomAccessFile;
       try {
-        source = await openSanitized(() => this.files.openExistingFile(sourceUri), row.mimeType, this.sanitizer);
+        source = await openSanitized(() => this.files.openExistingFile(sourceUri), row.mimeType, this.sanitizer, {
+          kind: row.kind,
+          allowUnchecked: row.kind === "file" && row.metadataUnchecked === true,
+        });
         if (source.size !== row.plainSizeBytes) {
           await source.close();
           throw new MetadataStripError("source changed since the upload started");
@@ -678,6 +707,8 @@ export class MediaTransferService {
       noncePrefix: encodeNoncePrefix(row.noncePrefix),
       clientMessageId,
     };
+    if (row.fileName) descriptor.fileName = row.fileName;
+    if (row.thumbnail && row.thumbnail.byteLength > 0) descriptor.thumb = bytesToBase64Url(row.thumbnail);
     await this.messageStore.updateStatus(messageId, "sending");
     const plaintext = withExpiry(serializeMediaPayload(descriptor), (await this.disappearing?.ttlOfMessage(messageId)) ?? 0);
     // Persist .genc + scrub plaintext source before Signal post so a failed

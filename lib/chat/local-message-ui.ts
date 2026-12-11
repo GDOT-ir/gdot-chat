@@ -1,6 +1,6 @@
 import type { Reaction } from "@/components/reactions/types";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
-import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
+import { isMediaMessageKind, type LocalAttachment, type LocalMessage } from "@/lib/db/types";
 import type { Message } from "@/stores/messages-store";
 
 export function localMessageToUi(
@@ -10,7 +10,8 @@ export function localMessageToUi(
   attachment?: LocalAttachment | null,
 ): Message {
   const isMine = m.direction === "outgoing";
-  const kind = m.kind === "voice" || m.kind === "video" ? m.kind : "text";
+  const kind = isMediaMessageKind(m.kind) ? m.kind : "text";
+  const isAttachment = kind === "image" || kind === "file";
   return {
     id: m.id,
     chatId: m.conversationId,
@@ -48,5 +49,15 @@ export function localMessageToUi(
     transferState: attachment?.transferState ?? m.status,
     deliveryStatus: isMine && kind === "text" && m.kind !== "system" ? m.status : undefined,
     ...(m.kind === "system" ? { system: true } : {}),
+    ...(isAttachment && attachment
+      ? {
+          fileName: attachment.fileName,
+          sizeBytes: attachment.plainSizeBytes,
+          mimeType: attachment.mimeType,
+          thumbnail: attachment.thumbnail,
+          width: attachment.width,
+          height: attachment.height,
+        }
+      : {}),
   };
 }

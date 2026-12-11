@@ -5,6 +5,8 @@
  */
 import type { LocalAttachment } from "@/lib/db/types";
 import {
+  decryptFixedSlotCipherToPlaintext,
+  decryptPackedCipherToPlaintext,
   encryptPlaintextToPackedCipher,
   isAtRestUri,
   MEDIA_AT_REST_EXT,
@@ -23,7 +25,17 @@ export type VaultFileAccess = {
   listDurableFiles(): Promise<string[]>;
   listTmpFiles(): Promise<string[]>;
   wipeTmp(): Promise<number>;
+  /**
+   * GC-15: write a plaintext temp file named `fileName` (so the share sheet / other app sees the
+   * original name) under the temp folder, in a folder of its own per attachment. Wiped on lock.
+   */
+  writeTmpNamedFile?(attachmentId: string, fileName: string, bytes: Uint8Array): Promise<string>;
+  /** GC-15: delete every temp file of one attachment (disappearing messages). */
+  deleteTmpForAttachment?(attachmentId: string): Promise<void>;
 };
+
+/** Extension of a share copy when the file system cannot keep the original name. */
+const SHARE_TMP_EXT = "share";
 
 export type NativePlaybackBridge = {
   registerSession(params: {
@@ -224,6 +236,13 @@ export class MediaPlaybackVault {
     if (row.localUri) uris.add(row.localUri);
     if (row.sourceUri) uris.add(row.sourceUri);
     let deleted = 0;
+    try {
+      // GC-15: a decrypted copy made for "Open / Save" of a file.
+      if (this.files.deleteTmpForAttachment) await this.files.deleteTmpForAttachment(row.attachmentId);
+      else await this.files.deleteFile(this.files.tmpUri(row.attachmentId, SHARE_TMP_EXT));
+    } catch {
+      /* none made */
+    }
     for (const uri of uris) {
       try {
         await this.files.deleteFile(uri);
@@ -233,6 +252,51 @@ export class MediaPlaybackVault {
       }
     }
     return deleted;
+  }
+
+  /**
+   * GC-15: decrypt a downloaded / sent attachment into memory (photos are shown from memory, never
+   * written to disk as plaintext). Throws when the file is missing or does not authenticate.
+   */
+  async readPlaintext(
+    row: Pick<LocalAttachment, "attachmentId" | "localUri" | "mediaKey" | "noncePrefix" | "plainSizeBytes" | "chunkSize" | "chunkCount">,
+  ): Promise<Uint8Array> {
+    const uri = row.localUri && isAtRestUri(row.localUri) ? row.localUri : this.files.durableUri(row.attachmentId, MEDIA_AT_REST_EXT);
+    const fileBytes = await this.files.readFileBytes(uri);
+    const format = detectGencFormat(fileBytes, row.chunkCount, row.plainSizeBytes, row.chunkSize);
+    const common = {
+      key: row.mediaKey,
+      noncePrefix: row.noncePrefix,
+      attachmentId: row.attachmentId,
+      plainSize: row.plainSizeBytes,
+      chunkCount: row.chunkCount,
+    };
+    if (format === "packed") return decryptPackedCipherToPlaintext({ ...common, packed: fileBytes });
+    if (format === "local-wrap") {
+      return unwrapLocalFileV1({ key: row.mediaKey, attachmentId: row.attachmentId, wrapped: fileBytes });
+    }
+    return decryptFixedSlotCipherToPlaintext({ ...common, chunkSize: row.chunkSize, fileBytes });
+  }
+
+  /**
+   * GC-15: a plaintext copy of a file for the system "Open with / Save" sheet, named like the
+   * original. It lives only in the temp folder, which is wiped when the app locks, and is deleted
+   * with the message when it disappears. Returns its URI.
+   */
+  async materializeForShare(
+    row: Pick<LocalAttachment, "attachmentId" | "localUri" | "mediaKey" | "noncePrefix" | "plainSizeBytes" | "chunkSize" | "chunkCount" | "fileName" | "mimeType">,
+  ): Promise<string> {
+    const plain = await this.readPlaintext(row);
+    try {
+      await this.files.ensureDir("tmp");
+      const name = row.fileName || `file.${SHARE_TMP_EXT}`;
+      if (this.files.writeTmpNamedFile) return await this.files.writeTmpNamedFile(row.attachmentId, name, plain);
+      const uri = this.files.tmpUri(row.attachmentId, SHARE_TMP_EXT);
+      await this.files.writeFileBytes(uri, plain);
+      return uri;
+    } finally {
+      plain.fill(0);
+    }
   }
 
   /**
@@ -355,5 +419,19 @@ export class MemoryVaultFileAccess implements VaultFileAccess {
     const n = this.tmp.size;
     this.tmp.clear();
     return n;
+  }
+
+  async writeTmpNamedFile(attachmentId: string, fileName: string, bytes: Uint8Array): Promise<string> {
+    const uri = `memory://gdot-media-tmp/${attachmentId}/${encodeURIComponent(fileName)}`;
+    this.tmp.set(uri, new Uint8Array(bytes));
+    return uri;
+  }
+
+  async deleteTmpForAttachment(attachmentId: string): Promise<void> {
+    for (const uri of [...this.tmp.keys()]) {
+      if (uri.startsWith(`memory://gdot-media-tmp/${attachmentId}/`) || uri.startsWith(`memory://gdot-media-tmp/${attachmentId}.`)) {
+        this.tmp.delete(uri);
+      }
+    }
   }
 }

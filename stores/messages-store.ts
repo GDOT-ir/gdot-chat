@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import type { Reaction } from "@/components/reactions/types";
 
-export type MessageKind = "text" | "voice" | "video" | "story";
+export type MessageKind = "text" | "voice" | "video" | "image" | "file" | "story";
 
 export type Message = {
   id: string;
@@ -23,6 +23,13 @@ export type Message = {
   clientId?: string;
   attachmentId?: string;
   transferState?: string;
+  /** GC-15 (image / file): original file name, size in bytes, MIME type, preview, dimensions. */
+  fileName?: string;
+  sizeBytes?: number;
+  mimeType?: string;
+  thumbnail?: Uint8Array;
+  width?: number;
+  height?: number;
   /** Outgoing delivery: pending/sent/delivered/failed (text). */
   deliveryStatus?: string;
   /** Round 6: a centred system line (e.g. "X set messages to disappear after 1 day"). */

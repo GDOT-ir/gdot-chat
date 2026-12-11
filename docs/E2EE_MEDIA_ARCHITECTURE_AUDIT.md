@@ -224,7 +224,7 @@ Exact string in `app/ChatRoom.tsx` (~433–437):
 
 Wired as:
 
-- `onCycleSendEmpty={mediaNotAvailable}` on `ComposerFab` (~1085–1091)
+- `onCycleSendEmpty={mediaNotAvailable}` on `ComposerFab` (~1085–1091; historical — GC-15 replaced `ComposerFab` with the Telegram-style composer in `components/composer/`)
 - `finishVoiceCapture` / `finishVideoCapture` call `mediaNotAvailable()` then stop (~468–537)
 - `composerMode` is **hardcoded** `const composerMode = "send" as const` (~163)
 - `showVoiceRecordingMeter` / `showVideoRecordingMeter` are **false** (~826–827)

@@ -52,6 +52,25 @@ jest.mock("expo-camera", () => {
   };
 });
 
+// GC-15: attachment pickers, photo re-encode and the share sheet (native modules).
+jest.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+  launchCameraAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+  getCameraPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true, status: "granted" })),
+  requestCameraPermissionsAsync: jest.fn(async () => ({ granted: true, canAskAgain: true, status: "granted" })),
+}));
+jest.mock("expo-document-picker", () => ({
+  getDocumentAsync: jest.fn(async () => ({ canceled: true, assets: null })),
+}));
+jest.mock("expo-image-manipulator", () => ({
+  ImageManipulator: { manipulate: jest.fn() },
+  SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
+}));
+jest.mock("expo-sharing", () => ({
+  isAvailableAsync: jest.fn(async () => true),
+  shareAsync: jest.fn(async () => undefined),
+}));
+
 jest.mock("expo-device", () => ({ modelName: "Test Phone 9", deviceName: "Test Phone", brand: "Test" }));
 
 jest.mock("react-native-qrcode-svg", () => {
@@ -244,6 +263,13 @@ jest.mock("@/lib/providers/app-lock-provider", () => {
 
 beforeEach(() => {
   jest.useFakeTimers({ advanceTimers: true });
+  // GC-15: the composer's record mode / hint flag are persisted app-wide; start every test fresh.
+  const input = require("@/stores/input-store") as typeof import("@/stores/input-store");
+  input.useInputStore.setState({
+    recordMode: input.DEFAULT_RECORD_MODE,
+    recordHintSeen: false,
+    focusedChatId: null,
+  });
 });
 
 afterEach(() => {

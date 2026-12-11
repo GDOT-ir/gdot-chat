@@ -7,6 +7,8 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import { FileMessageBubble } from "@/components/file-message-bubble";
+import { ImageMessageBubble } from "@/components/image-message-bubble";
 import { TextMessageBubble } from "@/components/reactions/text-message-bubble";
 import { ThemedText } from "@/components/themed-text";
 import {
@@ -36,6 +38,8 @@ export type ChatMessageRowProps = {
   onActivatePlayback: (messageId: string) => void;
   onDeactivatePlayback: (messageId: string) => void;
   onDownloadMedia: (attachmentId: string) => void;
+  /** Errors from opening a file (share sheet unavailable, decrypt failed…). */
+  onMediaError?: (message: string) => void;
   /** Optional footer under the bubble (e.g. group receipt aggregate). */
   footer?: React.ReactNode;
   /** Optional label above bubble (e.g. group sender name). */
@@ -52,6 +56,7 @@ function ChatMessageRowImpl({
   onActivatePlayback,
   onDeactivatePlayback,
   onDownloadMedia,
+  onMediaError,
   footer,
   header,
 }: ChatMessageRowProps) {
@@ -68,7 +73,7 @@ function ChatMessageRowImpl({
 
   const isMyVideo = item.kind === "video" && item.sender === "me";
   const isMyVoice = item.kind === "voice" && item.sender === "me";
-  const isMediaBubble = item.kind === "video" || item.kind === "voice";
+  const isMediaBubble = item.kind === "video" || item.kind === "voice" || item.kind === "image";
   const bubbleBg = isMediaBubble
     ? "transparent"
     : item.sender === "me"
@@ -167,7 +172,33 @@ function ChatMessageRowImpl({
             />
           </View>
         ) : null}
-        {isMediaBubble && !item.mediaUri && !item.encryptedPlayback ? (
+        {item.kind === "image" ? (
+          <ImageMessageBubble
+            messageId={item.id}
+            attachmentId={item.attachmentId}
+            isMine={item.isMine ?? item.sender === "me"}
+            thumbnail={item.thumbnail}
+            width={item.width}
+            height={item.height}
+            fileName={item.fileName}
+            transferState={item.transferState}
+            onDownload={onDownloadMedia}
+          />
+        ) : null}
+        {item.kind === "file" ? (
+          <FileMessageBubble
+            messageId={item.id}
+            attachmentId={item.attachmentId}
+            isMine={item.isMine ?? item.sender === "me"}
+            fileName={item.fileName}
+            sizeBytes={item.sizeBytes}
+            mimeType={item.mimeType}
+            transferState={item.transferState}
+            onDownload={onDownloadMedia}
+            onError={onMediaError}
+          />
+        ) : null}
+        {(item.kind === "video" || item.kind === "voice") && !item.mediaUri && !item.encryptedPlayback ? (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={

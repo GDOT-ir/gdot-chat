@@ -22,7 +22,7 @@ import type { IGroupStore } from "@/lib/db/group-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { IOutboxStore } from "@/lib/db/outbox-store";
 import type { IReactionStore } from "@/lib/db/reaction-store";
-import type { Conversation, LocalAttachment, LocalMessage } from "@/lib/db/types";
+import { isMediaMessageKind, type Conversation, type LocalAttachment, type LocalMessage } from "@/lib/db/types";
 import type { IMediaBlobCache } from "@/lib/media/media-blob-cache";
 import { mediaPreviewLabel, serializeTimerPayload, withExpiry, type TimerPayload } from "@/lib/protocol/payload";
 
@@ -355,7 +355,7 @@ export class DisappearingService {
 
   private async refreshPreview(conversationId: string, isGroup: boolean): Promise<void> {
     const last = (await this.d.messageStore.listByConversation(conversationId, 20)).filter((m) => m.kind !== "system").pop();
-    const preview = !last ? "" : last.kind === "voice" || last.kind === "video" ? mediaPreviewLabel(last.kind) : last.plaintext.slice(0, 120);
+    const preview = !last ? "" : isMediaMessageKind(last.kind) ? mediaPreviewLabel(last.kind) : last.plaintext.slice(0, 120);
     if (isGroup) {
       const g = await this.d.groupStore?.getGroup(conversationId);
       if (g && g.lastMessagePreview !== preview) await this.d.groupStore?.touchPreview(conversationId, preview, last?.createdAt ?? g.lastMessageAt);

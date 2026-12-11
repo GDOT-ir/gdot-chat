@@ -99,7 +99,8 @@
 
 **Store API**:
 - `getDraft(chatId)` / `setDraft(chatId, text)` / `clearDraft(chatId)` - Draft management
-- `getComposerMode(chatId)` / `setComposerMode(chatId, mode)` / `cycleComposerMode(chatId)` - Composer mode
+- `recordMode` / `setRecordMode(mode)` / `toggleRecordMode()` - GC-15: what the empty-composer button records (`"video"` default, `"voice"`); remembered across chats (persisted)
+- `recordHintSeen` / `markRecordHintSeen()` - the one-time "Hold to record, tap to switch" hint
 - `setFocusedChat(chatId)` - Track focused chat
 
 Recording lives in **`recording-store`** (see below).

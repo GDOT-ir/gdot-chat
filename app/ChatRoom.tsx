@@ -38,7 +38,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
-import { ComposerFab } from "@/components/composer-fab";
+import { AttachmentButton } from "@/components/composer/attachment-button";
+import { AttachmentMenu } from "@/components/composer/attachment-menu";
+import { ComposerSendButton } from "@/components/composer/composer-send-button";
+import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
 import {
   HoldRecordControls,
@@ -50,6 +53,7 @@ import { ReactionPicker } from "@/components/reactions/reaction-picker";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
+import { useAttachmentSender } from "@/hooks/use-attachment-sender";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useContactTrust } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
@@ -66,10 +70,7 @@ import {
 } from "@/lib/protocol/message-limits";
 import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
-import {
-  useInputStore,
-  type ComposerMode as StoreComposerMode,
-} from "@/stores/input-store";
+import { useInputStore, type RecordMode } from "@/stores/input-store";
 import { useMessagesStore } from "@/stores/messages-store";
 import { useRecordingStore } from "@/stores/recording-store";
 import { useColors } from "@/stores/theme-store";
@@ -78,7 +79,7 @@ const TAP_MAX_MS = 260;
 /** Swipe FAB left by this distance (px) then release to cancel recording. */
 const FAB_CANCEL_DRAG_PX = 100;
 
-type ComposerMode = StoreComposerMode;
+type ComposerMode = RecordMode;
 
 export default function ChatRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name: string }>();
@@ -94,11 +95,11 @@ export default function ChatRoomScreen() {
   );
 
   const { draft, setDraft, clearDraft } = useComposerDraft(chatId);
-  const composerMode = useInputStore(
-    (state) => state.composerModesByChatId[chatId] ?? "send",
-  );
-  const setComposerMode = useInputStore((state) => state.setComposerMode);
-  const cycleComposerMode = useInputStore((state) => state.cycleComposerMode);
+  // GC-15: one record mode for every chat (default video), remembered across restarts.
+  const composerMode = useInputStore((state) => state.recordMode);
+  const toggleRecordMode = useInputStore((state) => state.toggleRecordMode);
+  const recordHintSeen = useInputStore((state) => state.recordHintSeen);
+  const markRecordHintSeen = useInputStore((state) => state.markRecordHintSeen);
   const sendVoiceMediaRef = useRef<
     (result: { uri: string; durationMs: number }) => Promise<void>
   >(async () => undefined);
@@ -278,6 +279,13 @@ export default function ChatRoomScreen() {
     },
     [mediaTransfer, reloadMessages],
   );
+  const onMediaError = useCallback((m: string) => setComposerError(m), []);
+  const attachmentSender = useAttachmentSender({
+    conversationId: chatId,
+    blockedMessage: sendBlockMessage,
+    onError: onMediaError,
+    onProgress: () => void reloadMessages(),
+  });
   const onEndReachedOlder = useCallback(() => {
     if (!hasMore || loadingOlder) return;
     void loadOlder();
@@ -374,13 +382,12 @@ export default function ChatRoomScreen() {
 
   const resetComposerAfterSend = useCallback(() => {
     holdRecordControlsRef.current?.resetLayout();
-    setComposerMode(chatId, "send");
     setDragY(0);
     holdArmedRef.current = false;
     recordingLiveRef.current = false;
     voiceRecordingLiveRef.current = false;
     useRecordingStore.getState().cancelRecording();
-  }, [chatId, setComposerMode]);
+  }, []);
 
   const clearHoldTimer = useCallback(() => {
     if (holdTimerRef.current) {
@@ -653,20 +660,14 @@ export default function ChatRoomScreen() {
       return;
     }
 
-    if (elapsed <= TAP_MAX_MS) {
-      if (mode === "voice") {
-        setComposerMode(chatId, "video");
-      } else if (mode === "video") {
-        setComposerMode(chatId, "send");
-      }
-    }
+    // GC-15: a quick tap switches video ⇄ voice (holding records).
+    if (elapsed <= TAP_MAX_MS) toggleRecordMode();
   }, [
     clearHoldTimer,
     finishVoiceCapture,
     finishVideoCapture,
     videoSessionActive,
-    chatId,
-    setComposerMode,
+    toggleRecordMode,
   ]);
 
   const recordPanResponder = useMemo(
@@ -681,6 +682,7 @@ export default function ChatRoomScreen() {
         onPanResponderGrant: () => {
           slideCancelFabX.value = 0;
           if (voiceLockedRef.current || videoLockedRef.current) return;
+          useInputStore.getState().markRecordHintSeen();
           pressDownAt.current = Date.now();
           holdArmedRef.current = false;
           recordingLiveRef.current = false;
@@ -886,6 +888,7 @@ export default function ChatRoomScreen() {
                     onActivatePlayback={onActivatePlayback}
                     onDeactivatePlayback={onDeactivatePlayback}
                     onDownloadMedia={onDownloadMedia}
+                    onMediaError={onMediaError}
                   />
                 )}
               />
@@ -934,6 +937,7 @@ export default function ChatRoomScreen() {
                   <View
                     style={[
                       styles.inputShell,
+                      recordingLive && styles.inputShellRecording,
                       {
                         borderColor: colors.inputBorder,
                         backgroundColor: colors.inputFill,
@@ -982,13 +986,30 @@ export default function ChatRoomScreen() {
                       </>
                     )}
                   </View>
+                  {/* GC-15: text box → attach → one button that morphs (send / record video / record voice). */}
+                  {!recordingLive ? (
+                    <View style={styles.attachSlot}>
+                      <AttachmentButton
+                        onPress={attachmentSender.openMenu}
+                        busy={attachmentSender.busy}
+                        disabled={!!sendBlockMessage}
+                        disabledReason={sendBlockMessage ?? undefined}
+                        color={colors.surfaceElevated}
+                        iconColor={colors.textMuted}
+                        testID="chat-composer-attach"
+                      />
+                    </View>
+                  ) : null}
                   <View style={styles.actionSlot}>
+                    {!recordHintSeen && !isSendOnly && !recordingLive && !sendBlockMessage ? (
+                      <RecordModeHint onDismiss={markRecordHintSeen} testID="chat-record-hint" />
+                    ) : null}
                     {/* A recording already under way finishes normally (its send is then refused with the message). */}
                     {(!sendBlockMessage || recordingLive) &&
-                    !isSendOnly &&
-                    (composerMode === "voice" || composerMode === "video") ? (
+                    !isSendOnly ? (
                       <HoldRecordControls
                         ref={holdRecordControlsRef}
+                        onSwitchMode={toggleRecordMode}
                         mode={composerMode}
                         recording={recordingLive}
                         locked={
@@ -1017,12 +1038,9 @@ export default function ChatRoomScreen() {
                         iconColor={colors.onPrimary}
                       />
                     ) : (
-                      <ComposerFab
-                        isSendOnly={isSendOnly}
-                        composerMode={composerMode}
-                        onSendText={sendTextMessage}
-                        onCycleSendEmpty={() => cycleComposerMode(chatId)}
-                        fabColor={colors.primary}
+                      <ComposerSendButton
+                        onPress={sendTextMessage}
+                        color={colors.primary}
                         iconColor={colors.onPrimary}
                         disabled={!!sendBlockMessage}
                         disabledReason={sendBlockMessage ?? undefined}
@@ -1031,6 +1049,12 @@ export default function ChatRoomScreen() {
                     )}
                   </View>
                 </View>
+                <AttachmentMenu
+                  visible={attachmentSender.menuVisible}
+                  onSelect={(source) => void attachmentSender.choose(source)}
+                  onClose={attachmentSender.closeMenu}
+                  testIDPrefix="chat-attach"
+                />
               </View>
             </View>
           </KeyboardAvoidingView>
@@ -1074,13 +1098,19 @@ const styles = StyleSheet.create({
   },
   inputShell: {
     flex: 1,
-    marginRight: 52,
+    marginRight: 6,
     minHeight: 44,
     justifyContent: "center",
     borderWidth: 1.5,
     borderRadius: 22,
     overflow: "hidden",
     position: "relative",
+  },
+  inputShellRecording: {
+    marginRight: 52,
+  },
+  attachSlot: {
+    marginRight: 52,
   },
   neonClip: {
     ...StyleSheet.absoluteFillObject,

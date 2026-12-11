@@ -1,47 +1,57 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { create } from "zustand";
+import { createJSONStorage, persist } from "zustand/middleware";
 
-export type ComposerMode = "send" | "voice" | "video";
+/**
+ * GC-15 (Telegram-style composer): what holding the action button records while the text box
+ * is empty. A quick tap switches it; the last choice is remembered across chats and restarts.
+ */
+export type RecordMode = "voice" | "video";
+/** @deprecated The composer no longer has a "send" mode for an empty text box. */
+export type ComposerMode = RecordMode;
+
+export const DEFAULT_RECORD_MODE: RecordMode = "video";
+export const RECORD_HINT_TEXT = "Hold to record, tap to switch";
 
 type InputState = {
-  composerModesByChatId: Record<string, ComposerMode>;
+  recordMode: RecordMode;
+  /** The one-time "Hold to record, tap to switch" hint was shown and dismissed. */
+  recordHintSeen: boolean;
   focusedChatId: string | null;
 };
 
 type InputActions = {
-  getComposerMode: (chatId: string) => ComposerMode;
-  setComposerMode: (chatId: string, mode: ComposerMode) => void;
-  cycleComposerMode: (chatId: string) => void;
+  setRecordMode: (mode: RecordMode) => void;
+  toggleRecordMode: () => RecordMode;
+  markRecordHintSeen: () => void;
   setFocusedChat: (chatId: string | null) => void;
 };
 
 type InputStore = InputState & InputActions;
 
-/** In-memory only — drafts live in SQLCipher via useComposerDraft. */
-export const useInputStore = create<InputStore>()((set, get) => ({
-  composerModesByChatId: {},
-  focusedChatId: null,
+/** Drafts live in SQLCipher via useComposerDraft; only the record mode + hint flag persist here. */
+export const useInputStore = create<InputStore>()(
+  persist(
+    (set, get) => ({
+      recordMode: DEFAULT_RECORD_MODE,
+      recordHintSeen: false,
+      focusedChatId: null,
 
-  getComposerMode: (chatId: string) => {
-    return get().composerModesByChatId[chatId] || "send";
-  },
-
-  setComposerMode: (chatId: string, mode: ComposerMode) => {
-    set((state) => ({
-      composerModesByChatId: {
-        ...state.composerModesByChatId,
-        [chatId]: mode,
+      setRecordMode: (recordMode) => set({ recordMode }),
+      toggleRecordMode: () => {
+        const next: RecordMode = get().recordMode === "video" ? "voice" : "video";
+        set({ recordMode: next, recordHintSeen: true });
+        return next;
       },
-    }));
-  },
-
-  cycleComposerMode: (chatId: string) => {
-    const current = get().getComposerMode(chatId);
-    const next: ComposerMode =
-      current === "send" ? "voice" : current === "voice" ? "video" : "send";
-    get().setComposerMode(chatId, next);
-  },
-
-  setFocusedChat: (chatId: string | null) => {
-    set({ focusedChatId: chatId });
-  },
-}));
+      markRecordHintSeen: () => {
+        if (!get().recordHintSeen) set({ recordHintSeen: true });
+      },
+      setFocusedChat: (focusedChatId) => set({ focusedChatId }),
+    }),
+    {
+      name: "gdot_composer_prefs_v1",
+      storage: createJSONStorage(() => AsyncStorage),
+      partialize: (s) => ({ recordMode: s.recordMode, recordHintSeen: s.recordHintSeen }),
+    },
+  ),
+);

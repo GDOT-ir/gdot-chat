@@ -36,7 +36,10 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
-import { ComposerFab } from "@/components/composer-fab";
+import { AttachmentButton } from "@/components/composer/attachment-button";
+import { AttachmentMenu } from "@/components/composer/attachment-menu";
+import { ComposerSendButton } from "@/components/composer/composer-send-button";
+import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
 import {
   HoldRecordControls,
@@ -50,6 +53,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
+import { useAttachmentSender } from "@/hooks/use-attachment-sender";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useUnseenIdentityAlerts } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
@@ -68,7 +72,7 @@ import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-
 import { useAppServices } from "@/lib/services/app-services-context";
 import {
   useInputStore,
-  type ComposerMode as StoreComposerMode,
+  type RecordMode,
 } from "@/stores/input-store";
 import { useMessagesStore } from "@/stores/messages-store";
 import { useRecordingStore } from "@/stores/recording-store";
@@ -78,7 +82,7 @@ const HOLD_MS = 320;
 const TAP_MAX_MS = 260;
 const FAB_CANCEL_DRAG_PX = 100;
 
-type ComposerMode = StoreComposerMode;
+type ComposerMode = RecordMode;
 
 export default function GroupRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
@@ -115,11 +119,11 @@ export default function GroupRoomScreen() {
   );
 
   const { draft, setDraft, clearDraft } = useComposerDraft(groupId);
-  const composerMode = useInputStore(
-    (s) => s.composerModesByChatId[groupId] ?? "send",
-  );
-  const setComposerMode = useInputStore((s) => s.setComposerMode);
-  const cycleComposerMode = useInputStore((s) => s.cycleComposerMode);
+  // GC-15: one record mode for every chat (default video), remembered across restarts.
+  const composerMode = useInputStore((s) => s.recordMode);
+  const toggleRecordMode = useInputStore((s) => s.toggleRecordMode);
+  const recordHintSeen = useInputStore((s) => s.recordHintSeen);
+  const markRecordHintSeen = useInputStore((s) => s.markRecordHintSeen);
 
   const {
     messages: localMessages,
@@ -202,7 +206,6 @@ export default function GroupRoomScreen() {
           durationMs: result.durationMs,
         });
         clearDraft();
-        setComposerMode(groupId, "send");
         await reloadMessages();
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch (e) {
@@ -211,7 +214,7 @@ export default function GroupRoomScreen() {
         );
       }
     },
-    [groupId, syncService, clearDraft, setComposerMode, reloadMessages, sendBlockMessage],
+    [groupId, syncService, clearDraft, reloadMessages, sendBlockMessage],
   );
 
   const voice = useVoiceRecorder({
@@ -240,7 +243,6 @@ export default function GroupRoomScreen() {
           durationMs: result.durationMs,
         });
         holdRecordControlsRef.current?.resetLayout();
-        setComposerMode(groupId, "send");
         setDragY(0);
         holdArmedRef.current = false;
         recordingLiveRef.current = false;
@@ -253,7 +255,7 @@ export default function GroupRoomScreen() {
         );
       }
     },
-    [groupId, syncService, setComposerMode, reloadMessages, sendBlockMessage],
+    [groupId, syncService, reloadMessages, sendBlockMessage],
   );
 
   const video = useVideoRecorder({
@@ -397,12 +399,11 @@ export default function GroupRoomScreen() {
 
   const resetComposerAfterSend = useCallback(() => {
     holdRecordControlsRef.current?.resetLayout();
-    setComposerMode(groupId, "send");
     setDragY(0);
     holdArmedRef.current = false;
     recordingLiveRef.current = false;
     useRecordingStore.getState().cancelRecording();
-  }, [groupId, setComposerMode]);
+  }, []);
 
   const clearHoldTimer = useCallback(() => {
     if (holdTimerRef.current) {
@@ -556,17 +557,14 @@ export default function GroupRoomScreen() {
       return;
     }
 
-    if (elapsed <= TAP_MAX_MS) {
-      if (mode === "voice") setComposerMode(groupId, "video");
-      else if (mode === "video") setComposerMode(groupId, "send");
-    }
+    // GC-15: a quick tap switches video ⇄ voice (holding records).
+    if (elapsed <= TAP_MAX_MS) toggleRecordMode();
   }, [
     clearHoldTimer,
     finishAndSendVoice,
     finishVideoCapture,
     videoSessionActive,
-    groupId,
-    setComposerMode,
+    toggleRecordMode,
   ]);
 
   const recordPanResponder = useMemo(
@@ -581,6 +579,7 @@ export default function GroupRoomScreen() {
         onPanResponderGrant: () => {
           slideCancelFabX.value = 0;
           if (voiceRef.current.isLocked || videoHookRef.current.isLocked) return;
+          useInputStore.getState().markRecordHintSeen();
           pressDownAt.current = Date.now();
           holdArmedRef.current = false;
           recordingLiveRef.current = false;
@@ -722,6 +721,14 @@ export default function GroupRoomScreen() {
     },
     [mediaTransfer, reloadMessages],
   );
+  const onMediaError = useCallback((m: string) => setComposerError(m), []);
+  const attachmentSender = useAttachmentSender({
+    conversationId: groupId,
+    groupId,
+    blockedMessage: sendBlockMessage,
+    onError: onMediaError,
+    onProgress: () => void reloadMessages(),
+  });
   const onEndReachedOlder = useCallback(() => {
     if (!hasMore || loadingOlder) return;
     void loadOlder();
@@ -850,6 +857,7 @@ export default function GroupRoomScreen() {
                       onActivatePlayback={onActivatePlayback}
                       onDeactivatePlayback={onDeactivatePlayback}
                       onDownloadMedia={onDownloadMedia}
+                      onMediaError={onMediaError}
                       header={
                         !(item.isMine ?? item.sender === "me") &&
                         item.sender !== "me" &&
@@ -950,6 +958,7 @@ export default function GroupRoomScreen() {
                   <View
                     style={[
                       styles.inputShell,
+                      recordingLive && styles.inputShellRecording,
                       {
                         borderColor: colors.inputBorder,
                         backgroundColor: colors.inputFill,
@@ -997,14 +1006,31 @@ export default function GroupRoomScreen() {
                       </>
                     )}
                   </View>
+                  {/* GC-15: text box → attach → one button that morphs (send / record video / record voice). */}
+                  {!recordingLive ? (
+                    <View style={styles.attachSlot}>
+                      <AttachmentButton
+                        onPress={attachmentSender.openMenu}
+                        busy={attachmentSender.busy}
+                        disabled={!!sendBlockMessage}
+                        disabledReason={sendBlockMessage ?? undefined}
+                        color={colors.surfaceElevated}
+                        iconColor={colors.textMuted}
+                        testID="group-composer-attach"
+                      />
+                    </View>
+                  ) : null}
                   <View style={styles.actionSlot} testID="group-composer-actions">
+                    {!recordHintSeen && !isSendOnly && !recordingLive && !sendBlockMessage ? (
+                      <RecordModeHint onDismiss={markRecordHintSeen} testID="group-record-hint" />
+                    ) : null}
                     {/* A recording already under way finishes normally (its send is then refused with the message). */}
                     {(!sendBlockMessage || voice.isRecording || videoRecordingActive) &&
-                    !isSendOnly &&
-                    (composerMode === "voice" || composerMode === "video") ? (
+                    !isSendOnly ? (
                       <View testID="group-voice-controls">
                         <HoldRecordControls
                           ref={holdRecordControlsRef}
+                          onSwitchMode={toggleRecordMode}
                           mode={composerMode}
                           recording={
                             composerMode === "voice"
@@ -1041,12 +1067,9 @@ export default function GroupRoomScreen() {
                       </View>
                     ) : (
                       <View testID="group-composer-send">
-                        <ComposerFab
-                          isSendOnly={isSendOnly}
-                          composerMode={composerMode}
-                          onSendText={sendTextMessage}
-                          onCycleSendEmpty={() => cycleComposerMode(groupId)}
-                          fabColor={colors.primary}
+                        <ComposerSendButton
+                          onPress={sendTextMessage}
+                          color={colors.primary}
                           iconColor={colors.onPrimary}
                           disabled={!!sendBlockMessage}
                           disabledReason={sendBlockMessage ?? undefined}
@@ -1056,6 +1079,12 @@ export default function GroupRoomScreen() {
                     )}
                   </View>
                 </View>
+                <AttachmentMenu
+                  visible={attachmentSender.menuVisible}
+                  onSelect={(source) => void attachmentSender.choose(source)}
+                  onClose={attachmentSender.closeMenu}
+                  testIDPrefix="group-attach"
+                />
               </View>
             </View>
           </KeyboardAvoidingView>
@@ -1086,13 +1115,19 @@ const styles = StyleSheet.create({
   },
   inputShell: {
     flex: 1,
-    marginRight: 52,
+    marginRight: 6,
     minHeight: 44,
     justifyContent: "center",
     borderWidth: 1.5,
     borderRadius: 22,
     overflow: "hidden",
     position: "relative",
+  },
+  inputShellRecording: {
+    marginRight: 52,
+  },
+  attachSlot: {
+    marginRight: 52,
   },
   neonClip: {
     ...StyleSheet.absoluteFillObject,

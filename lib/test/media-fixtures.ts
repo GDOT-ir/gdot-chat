@@ -288,3 +288,200 @@ export function containsPrivateMarkers(b: Uint8Array): string[] {
   for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
   return [GPS_TEXT, DEVICE_TEXT, "PhoneMaker", "Exif\0", "<x:xmpmeta", "\xa9xyz", "com.apple.quicktime", "Photoshop 3.0", "ICC_PROFILE", "TRAILER", "MotionPhoto"].filter((m) => s.includes(m));
 }
+
+// ---------------------------------------------------------------------------------------------
+// GC-15: synthetic PDF and Office (docx / xlsx / pptx) documents with the metadata an editor
+// writes (author, company, producer, dates, XMP, comments). Content markers prove the body
+// survives cleaning.
+// ---------------------------------------------------------------------------------------------
+
+export const DOC_AUTHOR = "Doc Author Zed";
+export const DOC_EDITOR = "Second Editor Quill";
+export const DOC_COMPANY = "Secret Corp Ltd";
+export const DOC_BODY = "Hello document body";
+/** Private strings a cleaned document must not contain. */
+export const DOC_PRIVATE_MARKERS = [DOC_AUTHOR, DOC_EDITOR, DOC_COMPANY, DEVICE_TEXT, "D:2024", "2024-05-06T07:08:09Z"];
+
+export function containsDocumentMarkers(b: Uint8Array): string[] {
+  let s = "";
+  for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192));
+  return DOC_PRIVATE_MARKERS.filter((m) => s.includes(m));
+}
+
+export type PdfSpec = {
+  dirty?: boolean;
+  /** An incremental update with a second information dictionary revision. */
+  incremental?: boolean;
+  /** The XMP stream is compressed (FlateDecode). */
+  compressedXmp?: (b: Uint8Array) => Uint8Array;
+  encrypted?: boolean;
+  /** The information dictionary lives inside a compressed object stream. */
+  infoInObjectStream?: boolean;
+};
+
+export function buildPdf(spec: PdfSpec = {}): Uint8Array {
+  const parts: string[] = [];
+  const offsets: number[] = [];
+  let len = 0;
+  const push = (s: string) => {
+    parts.push(s);
+    len += s.length;
+  };
+  const obj = (n: number, body: string) => {
+    offsets[n] = len;
+    push(`${n} 0 obj\n${body}\nendobj\n`);
+  };
+  push("%PDF-1.7\n%\xe2\xe3\xcf\xd3\n");
+  const content = `BT /F1 12 Tf 20 100 Td (${DOC_BODY}) Tj ET`;
+  obj(1, `<< /Type /Catalog /Pages 2 0 R${spec.dirty ? " /Metadata 5 0 R" : ""} >>`);
+  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>");
+  obj(4, `<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
+  let size = 5;
+  let infoRef = "";
+  if (spec.dirty) {
+    const xmp =
+      `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">` +
+      `<rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:pdf="http://ns.adobe.com/pdf/1.3/">` +
+      `<dc:creator>${DOC_AUTHOR}</dc:creator><xmp:CreatorTool>${DEVICE_TEXT}</xmp:CreatorTool><pdf:Producer>${DEVICE_TEXT}</pdf:Producer>` +
+      `<xmp:CreateDate>2024-05-06T07:08:09Z</xmp:CreateDate></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
+    if (spec.compressedXmp) {
+      const z = spec.compressedXmp(enc.encode(xmp));
+      const raw = String.fromCharCode(...z);
+      obj(5, `<< /Type /Metadata /Subtype /XML /Filter /FlateDecode /Length ${raw.length} >>\nstream\n${raw}\nendstream`);
+    } else {
+      obj(5, `<< /Type /Metadata /Subtype /XML /Length ${xmp.length} >>\nstream\n${xmp}\nendstream`);
+    }
+    const info = `<< /Author (${DOC_AUTHOR}) /Producer (${DEVICE_TEXT}) /Creator (${DEVICE_TEXT}) /CreationDate (D:20240506070809Z) /Title (Private \\(draft\\)) >>`;
+    if (spec.infoInObjectStream) {
+      const objStm = `6 0 ${info}`;
+      obj(7, `<< /Type /ObjStm /N 1 /First 4 /Length ${objStm.length} >>\nstream\n${objStm}\nendstream`);
+      size = 8;
+    } else {
+      obj(6, info);
+      size = 7;
+    }
+    infoRef = " /Info 6 0 R";
+  }
+  let encryptRef = "";
+  if (spec.encrypted) {
+    obj(size, "<< /Filter /Standard /V 2 /R 3 /Length 128 /P -4 /O <00> /U <00> >>");
+    encryptRef = ` /Encrypt ${size} 0 R /ID [<0102> <0102>]`;
+    size++;
+  }
+  const xref = (from: number, to: number, prev?: number) => {
+    const at = len;
+    let s = `xref\n${from} ${to - from}\n`;
+    for (let n = from; n < to; n++) {
+      s += n === 0 ? "0000000000 65535 f \n" : `${String(offsets[n] ?? 0).padStart(10, "0")} 00000 ${offsets[n] === undefined ? "f" : "n"} \n`;
+    }
+    push(s);
+    push(`trailer\n<< /Size ${size} /Root 1 0 R${infoRef}${encryptRef}${prev !== undefined ? ` /Prev ${prev}` : ""} >>\nstartxref\n${at}\n%%EOF\n`);
+    return at;
+  };
+  const first = xref(0, size);
+  if (spec.incremental && spec.dirty && !spec.infoInObjectStream) {
+    obj(6, `<< /Author (${DOC_EDITOR}) /ModDate (D:20240607080910Z) /Producer (${DEVICE_TEXT}) >>`);
+    const at = len;
+    push(`xref\n6 1\n${String(offsets[6]).padStart(10, "0")} 00000 n \n`);
+    push(`trailer\n<< /Size ${size} /Root 1 0 R${infoRef} /Prev ${first} >>\nstartxref\n${at}\n%%EOF\n`);
+  }
+  return l1(parts.join(""));
+}
+
+export type OfficeKind = "docx" | "xlsx" | "pptx";
+
+const CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types";
+const REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships";
+const R_COMMENTS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments";
+
+/**
+ * Office Open XML package as a map of part name → bytes (zip it with fflate's zipSync, passing a
+ * dirty mtime). `dirty` adds docProps (core / app / custom), comments and comment authors.
+ */
+export function officeParts(kind: OfficeKind, dirty: boolean): Record<string, Uint8Array> {
+  const p: Record<string, string> = {};
+  const overrides: string[] = [];
+  const rootRels: string[] = [];
+  const main = kind === "docx" ? "word/document.xml" : kind === "xlsx" ? "xl/workbook.xml" : "ppt/presentation.xml";
+  rootRels.push(`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="${main}"/>`);
+  overrides.push(`<Override PartName="/${main}" ContentType="application/vnd.main+xml"/>`);
+  if (dirty) {
+    p["docProps/core.xml"] =
+      `<?xml version="1.0"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/">` +
+      `<dc:creator>${DOC_AUTHOR}</dc:creator><cp:lastModifiedBy>${DOC_EDITOR}</cp:lastModifiedBy><dcterms:created>2024-05-06T07:08:09Z</dcterms:created></cp:coreProperties>`;
+    p["docProps/app.xml"] =
+      `<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>${DOC_COMPANY}</Company><Application>${DEVICE_TEXT}</Application></Properties>`;
+    p["docProps/custom.xml"] = `<?xml version="1.0"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"><property name="Owner"><vt:lpwstr>${DOC_AUTHOR}</vt:lpwstr></property></Properties>`;
+    rootRels.push(`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>`);
+    rootRels.push(`<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>`);
+    rootRels.push(`<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="/docProps/custom.xml"/>`);
+    overrides.push(`<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`);
+    overrides.push(`<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`);
+    overrides.push(`<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>`);
+  }
+  if (kind === "docx") {
+    const anchors = dirty ? `<w:commentRangeStart w:id="0"/>` : "";
+    const anchorsEnd = dirty ? `<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>` : "";
+    p["word/document.xml"] = `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${anchors}<w:r><w:t>${DOC_BODY}</w:t></w:r>${anchorsEnd}</w:p></w:body></w:document>`;
+    const rels = [`<Relationship Id="rIdStyles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`];
+    p["word/styles.xml"] = `<?xml version="1.0"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>`;
+    if (dirty) {
+      p["word/comments.xml"] = `<?xml version="1.0"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="${DOC_AUTHOR}" w:date="2024-05-06T07:08:09Z"><w:p><w:r><w:t>private note</w:t></w:r></w:p></w:comment></w:comments>`;
+      p["word/people.xml"] = `<?xml version="1.0"?><w15:people xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:person w15:author="${DOC_EDITOR}"/></w15:people>`;
+      rels.push(`<Relationship Id="rIdC" Type="${R_COMMENTS}" Target="comments.xml"/>`);
+      rels.push(`<Relationship Id="rIdP" Type="http://schemas.microsoft.com/office/2011/relationships/people" Target="people.xml"/>`);
+      overrides.push(`<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>`);
+      overrides.push(`<Override PartName="/word/people.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.people+xml"/>`);
+    }
+    p["word/_rels/document.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}">${rels.join("")}</Relationships>`;
+  } else if (kind === "xlsx") {
+    p["xl/workbook.xml"] = `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheets><sheet name="S" sheetId="1" r:id="rId1" xmlns:r="x"/></sheets></workbook>`;
+    p["xl/_rels/workbook.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`;
+    p["xl/worksheets/sheet1.xml"] = `<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${DOC_BODY}</t></is></c></row></sheetData></worksheet>`;
+    if (dirty) {
+      p["xl/comments1.xml"] = `<?xml version="1.0"?><comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>${DOC_AUTHOR}</author></authors></comments>`;
+      p["xl/threadedComments/threadedComment1.xml"] = `<?xml version="1.0"?><ThreadedComments><threadedComment dT="2024-05-06T07:08:09Z"/></ThreadedComments>`;
+      p["xl/persons/person.xml"] = `<?xml version="1.0"?><personList><person displayName="${DOC_EDITOR}"/></personList>`;
+      p["xl/worksheets/_rels/sheet1.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}"><Relationship Id="rId1" Type="${R_COMMENTS}" Target="../comments1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>`;
+      overrides.push(`<Override PartName="/xl/comments1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>`);
+      overrides.push(`<Override PartName="/xl/persons/person.xml" ContentType="application/vnd.ms-excel.person+xml"/>`);
+    }
+  } else {
+    p["ppt/presentation.xml"] = `<?xml version="1.0"?><p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>`;
+    p["ppt/_rels/presentation.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>${dirty ? `<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/>` : ""}</Relationships>`;
+    p["ppt/slides/slide1.xml"] = `<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><a:t xmlns:a="x">${DOC_BODY}</a:t></p:cSld>${dirty ? `<p188:commentRel xmlns:p188="y" r:id="rId9"/>` : ""}</p:sld>`;
+    if (dirty) {
+      p["ppt/commentAuthors.xml"] = `<?xml version="1.0"?><p:cmAuthorLst xmlns:p="z"><p:cmAuthor name="${DOC_AUTHOR}"/></p:cmAuthorLst>`;
+      p["ppt/authors.xml"] = `<?xml version="1.0"?><p188:authorLst xmlns:p188="y"><p188:author name="${DOC_EDITOR}"/></p188:authorLst>`;
+      p["ppt/comments/modernComment_1.xml"] = `<?xml version="1.0"?><p188:cmLst xmlns:p188="y"><p188:cm created="2024-05-06T07:08:09Z"/></p188:cmLst>`;
+      p["ppt/slides/_rels/slide1.xml.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}"><Relationship Id="rId9" Type="http://schemas.microsoft.com/office/2018/10/relationships/comments" Target="../comments/modernComment_1.xml"/></Relationships>`;
+      overrides.push(`<Override PartName="/ppt/commentAuthors.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.commentAuthors+xml"/>`);
+    }
+  }
+  p["[Content_Types].xml"] = `<?xml version="1.0"?><Types xmlns="${CT_NS}"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>${overrides.join("")}</Types>`;
+  p["_rels/.rels"] = `<?xml version="1.0"?><Relationships xmlns="${REL_NS}">${rootRels.join("")}</Relationships>`;
+  const out: Record<string, Uint8Array> = {};
+  for (const [k, v] of Object.entries(p)) out[k] = enc.encode(v);
+  return out;
+}
+
+/** Every local-file-header date/time in a ZIP (DOS format), for "no original timestamps" checks. */
+export function zipEntryDates(b: Uint8Array): { name: string; dosTime: number; dosDate: number }[] {
+  const out: { name: string; dosTime: number; dosDate: number }[] = [];
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let o = 0;
+  while (o + 30 <= b.length && dv.getUint32(o, true) === 0x04034b50) {
+    const flags = dv.getUint16(o + 6, true);
+    const dosTime = dv.getUint16(o + 10, true);
+    const dosDate = dv.getUint16(o + 12, true);
+    const csize = dv.getUint32(o + 18, true);
+    const nlen = dv.getUint16(o + 26, true);
+    const xlen = dv.getUint16(o + 28, true);
+    const name = new TextDecoder().decode(b.subarray(o + 30, o + 30 + nlen));
+    out.push({ name, dosTime, dosDate });
+    if (flags & 0x08) break; // data descriptor: sizes unknown here
+    o += 30 + nlen + xlen + csize;
+  }
+  return out;
+}

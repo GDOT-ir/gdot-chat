@@ -10,7 +10,12 @@ export type MessageStatus =
   | "download_failed";
 export type MessageDirection = "incoming" | "outgoing";
 /** "system": a line such as "X set messages to disappear after 1 day" (round 6). */
-export type LocalMessageKind = "text" | "voice" | "video" | "system";
+export type LocalMessageKind = "text" | "voice" | "video" | "image" | "file" | "system";
+/** GC-15: every kind of message that carries an attachment. */
+export type LocalMediaKind = "voice" | "video" | "image" | "file";
+export function isMediaMessageKind(kind: string | null | undefined): kind is LocalMediaKind {
+  return kind === "voice" || kind === "video" || kind === "image" || kind === "file";
+}
 export type AttachmentTransferState =
   | "pending"
   | "uploading"
@@ -39,8 +44,20 @@ export interface LocalMessage {
 export interface LocalAttachment {
   attachmentId: string;
   messageId: string;
-  kind: "voice" | "video";
+  kind: LocalMediaKind;
   mimeType: string;
+  /** GC-15: original file name (images / files); shown in the bubble and used when sharing. */
+  fileName?: string;
+  /**
+   * GC-15: small JPEG preview (images / gallery videos). Stored only inside SQLCipher and sent
+   * only inside the E2EE descriptor; removed with the row (disappearing messages, sign-out).
+   */
+  thumbnail?: Uint8Array;
+  /**
+   * GC-15: the sender confirmed sending a file type whose metadata cannot be removed. Only for
+   * kind "file"; a resumed upload honours the same choice.
+   */
+  metadataUnchecked?: boolean;
   plainSizeBytes: number;
   durationMs?: number;
   width?: number;
