@@ -36,6 +36,7 @@ import { PreKeyManager } from "@/lib/crypto/pre-key-manager";
 import { SignalService } from "@/lib/crypto/signal-service";
 import { AttachmentStore } from "@/lib/db/attachment-store";
 import { ConversationStore } from "@/lib/db/conversation-store";
+import { SqlOwnSyncStore } from "@/lib/db/own-sync-store";
 import { CryptoKeyStore } from "@/lib/db/crypto-key-store";
 // eslint-disable-next-line import/no-unresolved -- platform file (database.native.ts / database.web.ts), resolved by Metro
 import { sqlCipherDatabase } from "@/lib/db/database";
@@ -329,6 +330,7 @@ const syncService = new SyncService(
     pendingOutgoingSendStore,
     mediaBlobCache,
     messageChanges: messageChangeBus,
+    ownSyncStore: new SqlOwnSyncStore(sqlCipherDatabase),
     deviceDirectory: {
       sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
     },

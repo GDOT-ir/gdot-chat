@@ -11,6 +11,7 @@
 import { memorySenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
 import { ApiClient } from "@/lib/api/api-client";
+import { MemoryOwnSyncStore } from "@/lib/db/own-sync-store";
 import type { AuthResult } from "@/lib/api/api-types";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
 import { AuthApi } from "@/lib/api/auth-api";
@@ -413,6 +414,8 @@ export async function createClientStack(
     onRemoved: () => deviceLinkService.refresh(),
   });
 
+  // Phase 3 round 1: read marks / read-notice queue (memory, like the other stores here).
+  const ownSyncStore = new MemoryOwnSyncStore(() => messageStore.messages.values());
   const syncService = new SyncService(
     messagesApi,
     signalrStub(),
@@ -430,6 +433,9 @@ export async function createClientStack(
       sessionStore,
       outboxStore: stores.outboxStore,
       ...(inboxClock ? { clock: inboxClock } : {}),
+      // Phase 3 round 1: no random wait for read notices in tests (tests may also flushReadSync()).
+      readSyncDelayMs: () => 0,
+      ownSyncStore,
       deviceDirectory: {
         sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
       },
@@ -636,6 +642,7 @@ export async function createClientStack(
     deletedAttachmentFiles,
     mediaTransfer,
     mediaFiles,
+    ownSyncStore,
     mediaDownloads,
     senderKeyShareLog,
     controlLog,
@@ -647,6 +654,16 @@ export async function createClientStack(
     groupTexts(groupId: string): string[] {
       return [...messageStore.messages.values()]
         .filter((m) => m.conversationId === groupId && m.direction === "incoming")
+        .sort((a, b) => a.createdAt - b.createdAt)
+        .map((m) => m.plaintext);
+    },
+    /**
+     * Phase 3 round 1: group texts this ACCOUNT sent (from this device or synced from another own
+     * device — those are stored as outgoing, not incoming), oldest first.
+     */
+    groupOwnTexts(groupId: string): string[] {
+      return [...messageStore.messages.values()]
+        .filter((m) => m.conversationId === groupId && m.direction === "outgoing" && m.kind === "text")
         .sort((a, b) => a.createdAt - b.createdAt)
         .map((m) => m.plaintext);
     },

@@ -275,10 +275,15 @@ export class DisappearingService {
     await this.d.messageStore.insert(msg);
   }
 
-  /** The user saw these incoming messages: their clocks start now. */
-  async markDisplayed(messageIds: string[]): Promise<number> {
+  /**
+   * The user saw these incoming messages: their clocks start now — or, for a read notice from
+   * another own device (Phase 3 round 1), at the real read time `atMs` (never in the future).
+   */
+  async markDisplayed(messageIds: string[], atMs?: number): Promise<number> {
     if (messageIds.length === 0) return 0;
-    const changed = await this.d.store.markDisplayed(messageIds, this.now(), async (id) => {
+    const now = this.now();
+    const at = atMs == null ? now : Math.min(atMs, now);
+    const changed = await this.d.store.markDisplayed(messageIds, at, async (id) => {
       const m = await this.d.messageStore.getById(id);
       return m?.createdAt ?? null;
     });

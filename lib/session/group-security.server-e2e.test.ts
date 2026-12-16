@@ -135,7 +135,9 @@ describe("group security (server E2E)", () => {
       expect(alicePhone.groupTexts(groupId)).toContain(fromBob2);
       expect(bob.groupTexts(groupId)).toContain(fromPhone);
       expect(carol.groupTexts(groupId)).toContain(fromPhone);
-      expect(alice.groupTexts(groupId)).toContain(fromPhone);
+      // Phase 3 round 1: the linked phone is Alice's own device — stored as her outgoing message.
+      expect(alice.groupOwnTexts(groupId)).toContain(fromPhone);
+      expect(alice.groupTexts(groupId)).not.toContain(fromPhone);
     },
     T,
   );

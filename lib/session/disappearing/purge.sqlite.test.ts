@@ -293,4 +293,42 @@ describe.skipIf(!hasSqlite).each([
     expect(await r.svc.sweep()).toBe(1);
     expect((await relatedRows(r, unread)).messages).toBe(0);
   });
+
+  it("Phase 3 round 1: read on another own device → the clock starts at the real read time, never in the future", async () => {
+    const r = await rig();
+    const id = await chat(r, isGroup);
+    const mk = async () => {
+      const m: LocalMessage = {
+        id: randomUUID(),
+        clientId: randomUUID(),
+        conversationId: id,
+        direction: "incoming",
+        kind: "text",
+        plaintext: `in-${randomUUID()}`,
+        status: "delivered",
+        senderDeviceId: randomUUID(),
+        senderUserId: randomUUID(),
+        serverEnvelopeId: randomUUID(),
+        createdAt: r.now(),
+      };
+      await r.messages.insert(m);
+      await r.svc.trackIncoming({ id: m.id, conversationId: id, isGroup }, 3600, r.now());
+      return m;
+    };
+    const past = await mk();
+    const future = await mk();
+    const readElsewhereAt = r.now() + 600_000; // read on the other phone 10 min after arrival
+    r.advance(1_800_000); // the notice reaches this phone 30 min after arrival
+    expect(await r.svc.markDisplayed([past.id], readElsewhereAt)).toBe(1);
+    expect(await r.svc.markDisplayed([future.id], r.now() + 86_400_000)).toBe(1); // clamped to now
+    r.advance(3600_000 - 1_800_000 + 600_000 - 1); // 1 ms before read + 1 h
+    expect(await r.svc.sweep()).toBe(0);
+    r.advance(1);
+    expect(await r.svc.sweep()).toBe(1);
+    expect((await relatedRows(r, past)).messages).toBe(0);
+    expect((await relatedRows(r, future)).messages).toBe(1);
+    r.advance(1_800_000 - 600_000);
+    expect(await r.svc.sweep()).toBe(1);
+    expect((await relatedRows(r, future)).messages).toBe(0);
+  });
 });

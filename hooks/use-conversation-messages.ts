@@ -236,16 +236,23 @@ export function useConversationMessages(conversationId: string | undefined) {
   }, [disappearing, conversationId, messageStore, pageSize]);
 
   // Round 6: incoming messages shown on this screen start their disappearing clock now.
+  // Phase 3 round 1: showing them also marks them read (badge) and tells our other devices
+  // (batched, padded, after a random delay) — same path for 1:1 and group rooms.
   const displayedRef = useRef(new Set<string>());
   useEffect(() => {
-    if (!disappearing || !dbReady || AppState.currentState === "background") return;
-    const ids = messages
-      .filter((m) => m.direction === "incoming" && m.kind !== "system" && !displayedRef.current.has(m.id))
-      .map((m) => m.id);
-    if (ids.length === 0) return;
-    for (const id of ids) displayedRef.current.add(id);
-    void disappearing.markDisplayed(ids).catch(() => undefined);
-  }, [messages, disappearing, dbReady]);
+    if (!conversationId || !dbReady || AppState.currentState === "background") return;
+    if (!disappearing && !syncService?.markMessagesRead) return;
+    const shown = messages.filter(
+      (m) => m.direction === "incoming" && m.kind !== "system" && !displayedRef.current.has(m.id),
+    );
+    if (shown.length === 0) return;
+    for (const m of shown) displayedRef.current.add(m.id);
+    if (syncService?.markMessagesRead) {
+      void syncService.markMessagesRead(conversationId, shown).catch(() => undefined);
+      return;
+    }
+    void disappearing?.markDisplayed(shown.map((m) => m.id)).catch(() => undefined);
+  }, [messages, disappearing, syncService, conversationId, dbReady]);
 
   return {
     messages,

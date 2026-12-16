@@ -1,8 +1,8 @@
 /**
  * Server E2E (BUG-04): 1:1 media is not tied to one device. Alice sends a voice note to Bob;
  * Bob's phone AND tablet (and Alice's own tablet) download it from the real API and decrypt it.
- * The relay keeps the blob until every device of Bob that existed at send time is done, then
- * deletes it. A stranger can never read it. Every test registers its own fresh accounts.
+ * The relay keeps the blob until every device of Bob AND (Phase 3 round 1) every other device of
+ * Alice that existed at send time is done, then deletes it. A stranger can never read it. Every test registers its own fresh accounts.
  * Group media uses the same per-device tracking (group-security.server-e2e.test.ts).
  * Run with: npm run test:server-e2e
  */
@@ -105,7 +105,7 @@ async function receiveOnDevice(stack: ClientStack, sender: ClientStack, payload:
 
 describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
   it(
-    "the contact's phone and tablet and the sender's tablet all decrypt it; deleted when the contact's devices are done",
+    "the contact's phone and tablet and the sender's tablet all decrypt it; deleted when all of them are done",
     async () => {
       const alice = await createClientStack("m-alice");
       const aliceTablet = await createClientStack("m-alice-tab", { linkFrom: alice });
@@ -130,16 +130,16 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
       // A stranger cannot read it, and the sending device has no reason to.
       await expect(eve.attachmentsApi.getChunk(payload.attachmentId, 0)).rejects.toMatchObject({ status: 403 });
 
-      // The sender's other device (sent-message sync) may fetch it, but does not keep it alive.
-      expect([...(await receiveOnDevice(aliceTablet, alice, payload))]).toEqual([...plain]);
-      expect((await bob.attachmentsApi.getStatus(payload.attachmentId)).status).toBe("ready");
-
       // Bob's tablet first: the blob stays for Bob's phone.
       expect([...(await receiveOnDevice(bobTablet, alice, payload))]).toEqual([...plain]);
       expect((await bob.attachmentsApi.getStatus(payload.attachmentId)).status).toBe("ready");
 
-      // Bob's phone: last tracked device → the relay deletes the blob.
+      // Bob's phone: Bob is done, but Alice's tablet (sent-message sync) has not fetched it yet.
       expect([...(await receiveOnDevice(bob, alice, payload))]).toEqual([...plain]);
+      expect((await aliceTablet.attachmentsApi.getStatus(payload.attachmentId)).status).toBe("ready");
+
+      // Alice's tablet: last tracked device → the relay deletes the blob.
+      expect([...(await receiveOnDevice(aliceTablet, alice, payload))]).toEqual([...plain]);
       await expect(bob.attachmentsApi.getChunk(payload.attachmentId, 0)).rejects.toMatchObject({ status: 404 });
     },
     T,

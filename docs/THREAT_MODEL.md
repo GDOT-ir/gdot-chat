@@ -62,10 +62,33 @@
   the next time it is opened; there is no guarantee on iOS/Android while the app is in the
   background or not running.
 - **Limits (said in the app):** it does not stop the people you talk to from taking screenshots,
-  photos of the screen or copying text; a modified client can ignore the timer. Your other devices
-  only learn that you read a message through the 4-week cap (seen-state is not synced between own
-  devices yet). The server's own envelope retention (`Relay:EnvelopeTtlDays`, 7 days for undelivered
+  photos of the screen or copying text; a modified client can ignore the timer. Since Phase 3
+  round 1 reading a message on one of your devices starts its clock on your other devices from
+  the real read time (when they get the read notice; a device that stays offline still falls back
+  to the 4-week cap). The server's own envelope retention (`Relay:EnvelopeTtlDays`, 7 days for undelivered
   envelopes) is separate and unchanged.
+
+## Own-device sync (Phase 3 round 1)
+
+- **What it does:** messages, media and reactions you send on one device, and what you read, show
+  on your other devices of the same account. See PROTOCOL.md "Own-device sync".
+- **Who can send sync messages:** only your own devices that are ACTIVE in your verified,
+  MIK-pinned device list, over the end-to-end encrypted 1:1 channel, and never the receiving device
+  itself. A contact, a group member, a pending or removed device, or the server cannot make a
+  message appear as "sent by you" or mark your messages read: such payloads are dropped.
+- **What the server learns:** the relay already saw our devices receive a copy of each 1:1 message
+  we send (same as before). Read notices are new envelopes to our own devices; to keep the server
+  from learning *when* and *how much* you read, they are sent after a random delay of up to 30 s,
+  batched (≤ 64 per envelope) and padded to fixed sizes. It can still see that some read activity
+  happened within that window. Receipts are no longer copied to our own devices (less traffic).
+- **Media:** 1:1 media is now kept on the relay until your other devices have downloaded it too
+  (or the 7-day TTL ends), so a blob may stay up to 7 days if one of your devices stays offline.
+  It is still end-to-end encrypted; the relay never has the key.
+- **Limits:** history from before a device was linked is not copied (planned: Round 1b, opt-in,
+  phone-to-phone). Drafts, deletions, contacts, profile and settings are not synced. A device
+  that stays offline catches up from the server queue (up to the server's envelope TTL). An
+  older app version on one of your devices does not understand the new sync payloads, so every
+  device should run the new version.
 
 ## Media metadata (Phase 2 round 7)
 

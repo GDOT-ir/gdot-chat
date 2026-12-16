@@ -311,6 +311,11 @@ export class MediaTransferService {
     serverEnvelopeId: string;
     createdAt: number;
     messageType: 2 | 3 | 4;
+    /**
+     * Phase 3 round 1: media WE sent from another of our devices (1:1 transcript or group copy).
+     * Stored as outgoing, no unread; for a group the caller refreshes the group preview.
+     */
+    ownCopy?: { isGroup: boolean };
   }): Promise<void> {
     const existing = await this.messageStore.getByServerEnvelopeId(
       params.serverEnvelopeId,
@@ -345,11 +350,11 @@ export class MediaTransferService {
       id: messageId,
       clientId: params.payload.clientMessageId ?? randomUUID(),
       conversationId: params.conversation.id,
-      direction: "incoming",
+      direction: params.ownCopy ? "outgoing" : "incoming",
       kind: params.payload.kind,
       plaintext: "",
       messageType: params.messageType,
-      status: transferState === "failed" ? "download_failed" : "delivered",
+      status: transferState === "failed" ? "download_failed" : params.ownCopy ? "sent" : "delivered",
       senderDeviceId: params.senderDeviceId,
       senderUserId: params.senderUserId,
       createdAt: params.createdAt,
@@ -378,6 +383,18 @@ export class MediaTransferService {
       createdAt: Date.now(),
       updatedAt: Date.now(),
     });
+    if (params.ownCopy) {
+      if (params.ownCopy.isGroup) return;
+      const fresh = (await this.conversationStore.getById(params.conversation.id)) ?? params.conversation;
+      if (params.createdAt >= fresh.lastMessageAt) {
+        await this.conversationStore.upsert({
+          ...fresh,
+          lastMessagePreview: mediaPreviewLabel(params.payload.kind),
+          lastMessageAt: params.createdAt,
+        });
+      }
+      return;
+    }
     await this.conversationStore.upsert({
       ...params.conversation,
       lastMessagePreview: mediaPreviewLabel(params.payload.kind),
@@ -495,7 +512,11 @@ export class MediaTransferService {
           await this.resumeOutgoing(row);
           continue;
         }
-        if (useMediaStore.getState().autoDownloadPolicy === "never") continue;
+        if (useMediaStore.getState().autoDownloadPolicy === "never") {
+          // Phase 3 round 1: media we sent (synced from another own device) is always fetched.
+          const m = await this.messageStore.getById(row.messageId);
+          if (m?.direction !== "outgoing") continue;
+        }
         await this.downloadAttachment(row.attachmentId);
       } catch {
         /* resume best-effort */

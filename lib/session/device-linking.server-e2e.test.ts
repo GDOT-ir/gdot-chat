@@ -140,7 +140,9 @@ describe("QR device linking (server E2E)", () => {
       await sendDirect(phone, carol, t3);
       await pumpAll([alice, phone, carol]);
       expect(carol.groupTexts(groupId)).toContain(g3);
-      expect(alice.groupTexts(groupId)).toContain(g3);
+      // Phase 3 round 1: a group message from our other device is OUR message (outgoing) here.
+      expect(alice.groupOwnTexts(groupId)).toContain(g3);
+      expect(alice.groupTexts(groupId)).not.toContain(g3);
       expect(incomingTexts(carol)).toContain(t3);
       expect(await phone.inbound.listMessageRequests()).toHaveLength(0);
     },

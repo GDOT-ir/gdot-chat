@@ -19,6 +19,7 @@ import type { MediaTransferService } from "@/lib/media/media-transfer";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import {
   expiryOf,
+  mediaPreviewLabel as mediaLabel,
   parseSignalPlaintext,
   serializeReceiptPayload,
   type GroupControlPayload,
@@ -28,6 +29,15 @@ import {
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { useMediaStore } from "@/stores/media-store";
+import type { IOwnSyncStore } from "@/lib/db/own-sync-store";
+import {
+  clampReadAt,
+  clampSentAt,
+  isOwnSyncPlaintext,
+  parseOwnSync,
+  type ReadSyncItem,
+  type SentTranscript,
+} from "@/lib/protocol/own-sync";
 import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-service";
 
 import {
@@ -134,7 +144,21 @@ export type InboundProcessorDeps = {
   localUserId?: () => string | null | Promise<string | null>;
   /** Phase 2 round 6: disappearing messages (timer messages, expiry tracking, tombstones). */
   disappearing?: DisappearingService | null;
+  /** Phase 3 round 1: this device's id (own-device sync never accepts its own envelopes). */
+  localDeviceId?: () => Promise<string | null>;
+  /**
+   * Phase 3 round 1: own-device sync state. When set, sent transcripts and read notices from our
+   * own other devices are applied; without it they are dropped as before.
+   */
+  ownSyncStore?: IOwnSyncStore | null;
+  /** Phase 3 round 1: read marks changed for these chats (badge / list refresh). */
+  onReadStateChanged?: (conversationIds: string[]) => void;
+  /** Phase 3 round 1: a verified device of a contact (to create a chat started on another own device). */
+  resolvePeerDeviceId?: (userId: string) => Promise<string | null>;
 };
+
+/** Parked read notices / receipts wait this long for their message (the relay keeps envelopes 7 days). */
+export const OWN_SYNC_PARK_TTL_MS = 8 * 24 * 3600 * 1000;
 
 /**
  * Quarantine `messageType` for a message-request row whose `ciphertext` column
@@ -556,7 +580,7 @@ export class InboundEnvelopeProcessor {
 
   /** True if the sender shares an active local group with us (or is us). */
   private async isGroupPeer(senderUserId: string | undefined): Promise<boolean> {
-    if (senderUserId && this.deps.ingestOwnDeviceControl && this.deps.ingestSenderKeyDistribution) {
+    if (senderUserId && ((this.deps.ingestOwnDeviceControl && this.deps.ingestSenderKeyDistribution) || this.deps.ownSyncStore)) {
       const self = (await this.deps.localUserId?.()) ?? null;
       if (self && self === senderUserId) return true;
     }
@@ -646,7 +670,21 @@ export class InboundEnvelopeProcessor {
       await this.deps.messagesApi.ack(env.id);
       return;
     }
-    if (await this.deps.ingestSenderKeyDistribution!(plaintext, ctx)) {
+    if (this.deps.ingestSenderKeyDistribution && (await this.deps.ingestSenderKeyDistribution(plaintext, ctx))) {
+      await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    // Phase 3 round 1: sent transcripts and read notices. Accepted only on this direct channel,
+    // only from OUR OWN account (the Signal session address we decrypted with — the device gate
+    // already refused anything not ACTIVE in our verified, MIK-pinned list) and never from this
+    // device. Anything else claiming to be sync is consumed and dropped.
+    if (isOwnSyncPlaintext(plaintext)) {
+      const self = (await this.deps.localUserId?.()) ?? null;
+      const myDevice = (await this.deps.localDeviceId?.()) ?? null;
+      if (self && self === env.senderUserId && env.senderDeviceId !== myDevice && this.deps.ownSyncStore) {
+        const outcome = await this.handleOwnSync(plaintext, env, self);
+        if (outcome === "retry") return; // e.g. media service not ready yet: leave on the server
+      }
       await this.deps.messagesApi.ack(env.id);
       return;
     }
@@ -741,6 +779,12 @@ export class InboundEnvelopeProcessor {
         return;
       }
     }
+    // Own-device sync is only ever accepted from our own devices on the direct path without a
+    // conversation (processGroupPeerDirectEnvelope); from a contact or a group it is dropped.
+    if (isOwnSyncPlaintext(plaintext)) {
+      if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+      return;
+    }
     const parsed = parseSignalPlaintext(plaintext);
 
     if ((parsed.kind === "text" || parsed.kind === "media") && parsed.payload.kt && this.deps.ktGossip) {
@@ -792,6 +836,10 @@ export class InboundEnvelopeProcessor {
       }
     }
     const ttlSec = expiryOf(parsed);
+    // Phase 3 round 1: the relay fans our own group messages out to our other devices; such a
+    // copy is OUR message (outgoing, no unread, sent-time disappearing rules), not someone else's.
+    const selfId = isGroupChannel ? ((await this.deps.localUserId?.()) ?? null) : null;
+    const fromOwnDevice = isGroupChannel && !!selfId && !!env.groupId && env.senderUserId === selfId;
 
     if (parsed.kind === "media") {
       if (!this.deps.mediaTransfer) {
@@ -807,15 +855,23 @@ export class InboundEnvelopeProcessor {
         serverEnvelopeId: env.id,
         createdAt: Date.parse(env.createdAt) || this.clock(),
         messageType: (env.messageType === 4 ? 4 : env.messageType) as 2 | 3 | 4,
+        ...(fromOwnDevice ? { ownCopy: { isGroup: true } } : {}),
       });
+      const row = await this.deps.messageStore.getByServerEnvelopeId(env.id);
       if (disappearing && ttlSec > 0) {
-        const row = await this.deps.messageStore.getByServerEnvelopeId(env.id);
         if (row && row.direction === "incoming") {
           await disappearing.trackIncoming({ id: row.id, conversationId: row.conversationId, isGroup: isGroupChannel }, ttlSec, this.clock());
+        } else if (row && fromOwnDevice) {
+          await disappearing.trackOutgoing({ id: row.id, conversationId: row.conversationId, isGroup: true }, ttlSec, row.createdAt);
         }
       }
+      if (row && fromOwnDevice && env.groupId) {
+        await this.touchGroupPreview(env.groupId, mediaLabel(parsed.payload.kind), row.createdAt);
+      }
+      if (row) await this.applyParkedReads(row);
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
-      if (useMediaStore.getState().autoDownloadPolicy !== "never") {
+      // Decision 4: our own devices always fetch media we sent (the relay keeps it for them).
+      if (fromOwnDevice || useMediaStore.getState().autoDownloadPolicy !== "never") {
         void this.deps.mediaTransfer.downloadAttachment(
           parsed.payload.attachmentId,
         );
@@ -879,6 +935,21 @@ export class InboundEnvelopeProcessor {
       }
     }
 
+    if (fromOwnDevice && env.groupId) {
+      await this.insertOwnOutgoingText({
+        conversationId: env.groupId,
+        isGroup: true,
+        text,
+        clientId: clientMessageId,
+        createdAt: Date.parse(env.createdAt) || this.clock(),
+        ttlSec,
+        env,
+        selfId: selfId!,
+      });
+      if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+
     const msg: LocalMessage = {
       id: randomUUID(),
       clientId: clientMessageId ?? randomUUID(),
@@ -903,6 +974,7 @@ export class InboundEnvelopeProcessor {
       lastMessageAt: msg.createdAt,
       unreadCount: conversation.unreadCount + 1,
     });
+    await this.applyParkedReads(msg);
     if (clientMessageId && !env.groupId) {
       await this.maybeSendDeliveryReceipt(conversation, [clientMessageId], env.groupId);
     }
@@ -996,6 +1068,16 @@ export class InboundEnvelopeProcessor {
         });
       }
       const local = await this.deps.messageStore.getByClientId(clientMessageId);
+      if (!local && !groupId && this.deps.ownSyncStore && (kind === "delivered" || kind === "read")) {
+        // Phase 3 round 1: a contact's receipt for a message another of our devices sent can
+        // arrive before that device's transcript; keep it until the transcript lands.
+        await this.deps.ownSyncStore.park({
+          key: "rcpt:" + clientMessageId,
+          kind: "receipt",
+          data: { from: senderUserId, kind },
+          expiresAt: now + OWN_SYNC_PARK_TTL_MS,
+        });
+      }
       if (
         local &&
         local.direction === "outgoing" &&
@@ -1012,6 +1094,243 @@ export class InboundEnvelopeProcessor {
     if (outbox) {
       await outbox.purgeReceipted();
     }
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // Phase 3 round 1 — own-device sync
+  // ---------------------------------------------------------------------------------------------
+
+  private async handleOwnSync(plaintext: string, env: MessageEnvelopeDto, selfId: string): Promise<"done" | "retry"> {
+    const parsed = parseOwnSync(plaintext);
+    if (!parsed) return "done";
+    if (parsed.kind === "sent") return this.ingestSentTranscript(parsed.payload, env, selfId);
+    await this.applyReadSync(parsed.payload.items);
+    return "done";
+  }
+
+  private async ingestSentTranscript(t: SentTranscript, env: MessageEnvelopeDto, selfId: string): Promise<"done" | "retry"> {
+    if (t.to.toLowerCase() === selfId.toLowerCase()) return "done";
+    const inner = parseSignalPlaintext(t.inner);
+    if (inner.kind !== "text" && inner.kind !== "legacy-text" && inner.kind !== "media" && inner.kind !== "reaction") {
+      return "done";
+    }
+    if (inner.kind === "media" && !this.deps.mediaTransfer) return "retry";
+    const now = this.clock();
+    const sentAt = clampSentAt(t.ts, Date.parse(env.createdAt) || now, now);
+    const clientId = inner.kind === "legacy-text" || inner.kind === "reaction" ? undefined : inner.payload.clientMessageId;
+    const ttlSec = expiryOf(inner);
+    const disappearing = this.deps.disappearing ?? null;
+    if (inner.kind !== "reaction") {
+      // Already here (a resend), already disappeared here, or already expired: nothing to show.
+      if (clientId && (await this.deps.messageStore.getByClientId(clientId))) return "done";
+      if (disappearing && (await disappearing.isGone({ serverEnvelopeId: env.id, clientId }))) return "done";
+      if (ttlSec > 0 && sentAt + ttlSec * 1000 <= now) return "done";
+    }
+
+    let conversation = await this.deps.conversationStore.getByPeer(t.to);
+    if (!conversation) {
+      // A chat we started on another device: we sent the first message, so no consent is needed.
+      const deviceId = (await this.deps.resolvePeerDeviceId?.(t.to)) ?? null;
+      if (!deviceId) return "done";
+      const username = (await this.deps.resolveUsername?.(t.to)) ?? t.to.slice(0, 8);
+      conversation = {
+        id: randomUUID(),
+        peerUserId: t.to,
+        peerUsername: username,
+        peerDeviceId: deviceId,
+        lastMessagePreview: "",
+        lastMessageAt: 0,
+        unreadCount: 0,
+      };
+      await this.deps.conversationStore.upsert(conversation);
+    }
+
+    if (inner.kind === "reaction") {
+      await this.applyIncomingReaction(
+        conversation,
+        selfId,
+        inner.payload.op,
+        inner.payload.emoji,
+        inner.payload.targetServerEnvelopeId,
+        inner.payload.targetClientMessageId,
+      );
+      return "done";
+    }
+
+    if (inner.kind === "media") {
+      await this.deps.mediaTransfer!.ingestIncomingMedia({
+        conversation,
+        payload: inner.payload,
+        senderDeviceId: env.senderDeviceId,
+        senderUserId: selfId,
+        serverEnvelopeId: env.id,
+        createdAt: sentAt,
+        messageType: (env.messageType === 3 ? 3 : 2) as 2 | 3,
+        ownCopy: { isGroup: false },
+      });
+      const row = await this.deps.messageStore.getByServerEnvelopeId(env.id);
+      if (row && disappearing && ttlSec > 0) {
+        await disappearing.trackOutgoing({ id: row.id, conversationId: row.conversationId, isGroup: false }, ttlSec, row.createdAt);
+      }
+      if (row) await this.applyParkedReceipts(row);
+      // Decision 4: our own devices always fetch media we sent.
+      void this.deps.mediaTransfer!.downloadAttachment(inner.payload.attachmentId).catch(() => undefined);
+      return "done";
+    }
+
+    await this.insertOwnOutgoingText({
+      conversationId: conversation.id,
+      isGroup: false,
+      text: inner.kind === "text" ? inner.payload.text : inner.text,
+      clientId,
+      createdAt: sentAt,
+      ttlSec,
+      env,
+      selfId,
+    });
+    return "done";
+  }
+
+  /** Our own message sent from another of our devices (1:1 transcript or group copy). */
+  private async insertOwnOutgoingText(p: {
+    conversationId: string;
+    isGroup: boolean;
+    text: string;
+    clientId?: string;
+    createdAt: number;
+    ttlSec: number;
+    env: MessageEnvelopeDto;
+    selfId: string;
+  }): Promise<void> {
+    const msg: LocalMessage = {
+      id: randomUUID(),
+      clientId: p.clientId ?? randomUUID(),
+      conversationId: p.conversationId,
+      direction: "outgoing",
+      kind: "text",
+      plaintext: p.text,
+      messageType: (p.env.messageType === 4 ? 4 : p.env.messageType === 3 ? 3 : 2) as 2 | 3 | 4,
+      status: "sent",
+      senderDeviceId: p.env.senderDeviceId,
+      senderUserId: p.selfId,
+      serverEnvelopeId: p.env.id,
+      createdAt: p.createdAt,
+    };
+    await this.deps.messageStore.insert(msg);
+    if (this.deps.disappearing && p.ttlSec > 0) {
+      await this.deps.disappearing.trackOutgoing({ id: msg.id, conversationId: msg.conversationId, isGroup: p.isGroup }, p.ttlSec, p.createdAt);
+    }
+    if (p.isGroup) {
+      await this.touchGroupPreview(p.conversationId, p.text, p.createdAt);
+    } else {
+      const fresh = await this.deps.conversationStore.getById(p.conversationId);
+      if (fresh && p.createdAt >= fresh.lastMessageAt) {
+        await this.deps.conversationStore.upsert({
+          ...fresh,
+          lastMessagePreview: p.text.slice(0, 120),
+          lastMessageAt: p.createdAt,
+        });
+      }
+    }
+    await this.applyParkedReceipts(msg);
+  }
+
+  private async touchGroupPreview(groupId: string, preview: string, at: number): Promise<void> {
+    const g = await this.deps.groupStore?.getGroup(groupId);
+    if (g && at >= g.lastMessageAt) await this.deps.groupStore!.touchPreview(groupId, preview.slice(0, 120), at);
+  }
+
+  /** A contact's receipt that arrived before our transcript: apply it now. */
+  private async applyParkedReceipts(msg: LocalMessage): Promise<void> {
+    const store = this.deps.ownSyncStore;
+    if (!store || msg.direction !== "outgoing") return;
+    const rows = await store.takeParked(["rcpt:" + msg.clientId], this.clock());
+    if (rows.length > 0 && msg.status !== "delivered") {
+      await this.deps.messageStore.updateStatus(msg.id, "delivered");
+      this.deps.onMessageDelivered?.(msg.conversationId, msg.id);
+    }
+  }
+
+  /** A read notice that arrived before its message: apply it now that the message is here. */
+  private async applyParkedReads(msg: LocalMessage): Promise<void> {
+    const store = this.deps.ownSyncStore;
+    if (!store || msg.direction !== "incoming") return;
+    const rows = await store.takeParked(["read:" + msg.clientId], this.clock());
+    for (const r of rows) {
+      const item = r.data as Partial<ReadSyncItem>;
+      if (typeof item.c !== "string" || typeof item.a !== "number") continue;
+      if (!(await this.readItemMatches({ c: item.c, g: item.g === true, s: item.s, m: msg.clientId, a: item.a }, msg))) continue;
+      await this.applyReads([{ message: msg, readAtMs: clampReadAt(item.a, msg.createdAt, this.clock()) }], { isGroup: item.g === true });
+    }
+  }
+
+  private async readItemMatches(item: ReadSyncItem, msg: LocalMessage): Promise<boolean> {
+    if (msg.direction !== "incoming") return false;
+    if (item.s && msg.senderUserId && item.s !== msg.senderUserId) return false;
+    if (item.g) return msg.conversationId === item.c;
+    const conv = await this.deps.conversationStore.getById(msg.conversationId);
+    return !!conv && conv.peerUserId === item.c;
+  }
+
+  private async applyReadSync(items: ReadSyncItem[]): Promise<void> {
+    const store = this.deps.ownSyncStore;
+    if (!store) return;
+    const now = this.clock();
+    const direct: { message: LocalMessage; readAtMs: number }[] = [];
+    const group: { message: LocalMessage; readAtMs: number }[] = [];
+    for (const item of items) {
+      const msg = await this.deps.messageStore.getByClientId(item.m);
+      if (!msg) {
+        await store.park({ key: "read:" + item.m, kind: "read", data: { ...item }, expiresAt: now + OWN_SYNC_PARK_TTL_MS });
+        continue;
+      }
+      if (!(await this.readItemMatches(item, msg))) continue;
+      (item.g ? group : direct).push({ message: msg, readAtMs: clampReadAt(item.a, msg.createdAt, now) });
+    }
+    if (direct.length) await this.applyReads(direct, { isGroup: false });
+    if (group.length) await this.applyReads(group, { isGroup: true });
+  }
+
+  /**
+   * Phase 3 round 1: mark incoming messages read (here or because another own device read them):
+   * the read mark, the disappearing clock from the real read time, and the 1:1 unread badge.
+   * Returns the messages that were not read before (idempotent).
+   */
+  async applyReads(
+    entries: readonly { message: LocalMessage; readAtMs: number }[],
+    opts: { isGroup: boolean },
+  ): Promise<LocalMessage[]> {
+    const store = this.deps.ownSyncStore;
+    const incoming = entries.filter((e) => e.message.direction === "incoming" && e.message.kind !== "system");
+    if (!store || incoming.length === 0) return [];
+    const freshIds = new Set(
+      await store.markRead(
+        incoming.map((e) => ({ messageId: e.message.id, conversationId: e.message.conversationId, readAtMs: e.readAtMs })),
+      ),
+    );
+    const disappearing = this.deps.disappearing;
+    if (disappearing) {
+      const byTime = new Map<number, string[]>();
+      for (const e of incoming) {
+        const list = byTime.get(e.readAtMs) ?? [];
+        list.push(e.message.id);
+        byTime.set(e.readAtMs, list);
+      }
+      for (const [at, ids] of byTime) await disappearing.markDisplayed(ids, at);
+    }
+    const fresh = incoming.filter((e) => freshIds.has(e.message.id)).map((e) => e.message);
+    if (!opts.isGroup) {
+      const byConversation = new Map<string, number>();
+      for (const m of fresh) byConversation.set(m.conversationId, (byConversation.get(m.conversationId) ?? 0) + 1);
+      for (const [conversationId, n] of byConversation) {
+        const conv = await this.deps.conversationStore.getById(conversationId);
+        if (!conv) continue;
+        const unread = store.exactUnread ? await store.countUnread(conversationId) : Math.max(0, conv.unreadCount - n);
+        if (unread !== conv.unreadCount) await this.deps.conversationStore.upsert({ ...conv, unreadCount: unread });
+      }
+    }
+    if (fresh.length > 0) this.deps.onReadStateChanged?.([...new Set(fresh.map((m) => m.conversationId))]);
+    return fresh;
   }
 
   private async applyIncomingGroupControl(

@@ -23,6 +23,9 @@ import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { IOutboxStore, OutboxEntry } from "@/lib/db/outbox-store";
 import type { IPendingReceiptStore } from "@/lib/db/pending-receipt-store";
+import { MemoryOwnSyncStore, type IOwnSyncStore } from "@/lib/db/own-sync-store";
+import { ownCopyKind, serializeSentTranscript, type ReadSyncItem } from "@/lib/protocol/own-sync";
+import { ReadSyncService } from "@/lib/session/own-sync/read-sync-service";
 import { ReceiptRetryService } from "@/lib/session/receipt-retry";
 import {
   SendRetryService,
@@ -164,6 +167,15 @@ export type SyncServiceInboundDeps = {
   /** Step 11: throws (SendBlockedError) when this phone may not send — checked by every user send. */
   sendGuard?: (() => void) | null;
   /**
+   * Phase 3 round 1: own-device sync state (read marks, read-notice outbox, parked notices).
+   * The app passes the SQLCipher store; without one an in-memory store is used.
+   */
+  ownSyncStore?: IOwnSyncStore;
+  /** Delay before read notices go to our other devices (default: random up to 30 s). */
+  readSyncDelayMs?: () => number;
+  /** Timers for the read-notice delay (tests pass fakes). */
+  readSyncTimers?: { set: (fn: () => void, ms: number) => unknown; clear: (handle: unknown) => void };
+  /**
    * Message-change events (live chat updates). The app passes the bus its notifying stores use;
    * without one SyncService makes its own. Either way the message store SyncService writes
    * through emits on it.
@@ -222,6 +234,8 @@ export class SyncService {
   private readonly groupReceiptStore: IGroupReceiptStore | null;
   private readonly ktGossip: KtGossip | null;
   private readonly sendGuard: () => void;
+  private readonly ownSyncStore: IOwnSyncStore;
+  private readonly readSync: ReadSyncService;
 
   constructor(
     private readonly messagesApi: MessagesApi,
@@ -255,6 +269,21 @@ export class SyncService {
     this.ktGossip = inboundDeps.ktGossip ?? null;
     this.sendGuard = inboundDeps.sendGuard ?? (() => undefined);
     this.clock = inboundDeps.clock ?? systemClock;
+    {
+      const mem = messageStore as unknown as { messages?: Map<string, LocalMessage> };
+      this.ownSyncStore =
+        inboundDeps.ownSyncStore ??
+        new MemoryOwnSyncStore(mem.messages instanceof Map ? () => mem.messages!.values() : undefined);
+    }
+    this.readSync = new ReadSyncService({
+      store: this.ownSyncStore,
+      sendToOwnDevices: (plaintext) => this.postToOwnDevices(plaintext),
+      clock: this.clock,
+      ...(inboundDeps.readSyncDelayMs ? { delayMs: inboundDeps.readSyncDelayMs } : {}),
+      ...(inboundDeps.readSyncTimers
+        ? { setTimer: inboundDeps.readSyncTimers.set, clearTimer: inboundDeps.readSyncTimers.clear }
+        : {}),
+    });
     this.receiptRetry = inboundDeps.pendingReceiptStore
       ? new ReceiptRetryService({
           store: inboundDeps.pendingReceiptStore,
@@ -371,6 +400,19 @@ export class SyncService {
           ? this.groupSenderKeyService.applyVerifiedGroupControl(args)
           : Promise.resolve(),
       localUserId: () => this.authStore.getUserId(),
+      localDeviceId: async () => (await this.identityStore.getLocalIdentity())?.deviceId ?? null,
+      ownSyncStore: this.ownSyncStore,
+      onReadStateChanged: (ids) => {
+        for (const id of ids) this.messageChanges.emit(id);
+      },
+      resolvePeerDeviceId: async (userId) => {
+        if (!this.deviceDirectory) return null;
+        try {
+          return (await this.deviceDirectory.sendableDevices(userId))[0]?.deviceId ?? null;
+        } catch {
+          return null;
+        }
+      },
       logFailure: ({ envelopeId, errorClass, errorName }) => {
         if (__DEV__) {
           console.warn(
@@ -632,6 +674,9 @@ export class SyncService {
     await this.applyTransportPolicy({ syncIfConnected: true });
     // Round 6: on start / unlock, remove what expired while the app was closed or locked.
     void this.disappearing?.start().catch(() => undefined);
+    // Phase 3 round 1: read notices still queued for our other devices.
+    void this.readSync.start().catch(() => undefined);
+    void this.ownSyncStore.prune(this.clock()).catch(() => undefined);
     // Always try one inbox pull on start (covers poll-only and SignalR race).
     void this.pullPending();
     void this.receiptRetry?.flushDue();
@@ -717,6 +762,7 @@ export class SyncService {
     this.stopped = true;
     this.cancelDeferredStartup();
     this.disappearing?.stop();
+    this.readSync.stop();
     this.clearPullDebounce();
     this.stopPolling();
     this.signalr.setEnvelopeHandler(null);
@@ -1256,6 +1302,7 @@ export class SyncService {
       const result = await this.encryptAndPost(
         conversation,
         withExpiry(this.textPlaintext(text, clientId), ttlSec),
+        { sentAt: createdAt },
       );
       await this.messageStore.updateServerEnvelopeId(id, result.envelopeId);
       await this.messageStore.updateStatus(id, "sent");
@@ -1486,7 +1533,7 @@ export class SyncService {
   encryptAndPost(
     conversation: Conversation,
     plaintext: string,
-    opts?: { background?: boolean },
+    opts?: { background?: boolean; sentAt?: number },
   ): Promise<{ envelopeId: string }> {
     const run = this.encryptAndPostNow(conversation, plaintext, opts);
     if (opts?.background) {
@@ -1503,12 +1550,21 @@ export class SyncService {
   private async encryptAndPostNow(
     conversation: Conversation,
     plaintext: string,
-    opts?: { background?: boolean },
+    opts?: { background?: boolean; sentAt?: number },
   ): Promise<{ envelopeId: string }> {
     const userSend = !opts?.background;
     if (userSend) this.outboundInFlight++;
     try {
       const targets = await this.resolveFanOutTargets(conversation);
+      // Phase 3 round 1: our own other devices get a sent transcript (who it went to + the exact
+      // payload) for user content, the timer as is, and nothing for receipts / control traffic.
+      const copy = ownCopyKind(plaintext);
+      const ownPlaintext =
+        copy === "transcript"
+          ? serializeSentTranscript({ to: conversation.peerUserId, ts: opts?.sentAt ?? this.clock(), inner: plaintext })
+          : copy === "as_is"
+            ? plaintext
+            : null;
       let primaryEnvelopeId = "";
       let peerDelivered = 0;
       let peerSkipped: unknown = null;
@@ -1516,12 +1572,13 @@ export class SyncService {
         const isPeer = target.userId === conversation.peerUserId;
         // Peer devices come first; no own-device copies of a message no peer device got.
         if (!isPeer && peerDelivered === 0) break;
+        if (!isPeer && ownPlaintext === null) continue;
         let result: { envelopeId: string };
         try {
           const payload = await this.signalService.encryptOutgoing(
             target.userId,
             target.deviceId,
-            plaintext,
+            isPeer ? plaintext : ownPlaintext!,
           );
           result = await this.messagesApi.send({
             recipientUserId: payload.recipientUserId,
@@ -1623,6 +1680,74 @@ export class SyncService {
     }
 
     return [...byDevice.values()];
+  }
+
+  /**
+   * Phase 3 round 1: one plaintext to every other ACTIVE own device of the verified list (read
+   * notices). Returns how many got it; 0 when this account has no other device. A failure worth
+   * retrying throws (the caller retries every device; receivers are idempotent).
+   */
+  private async postToOwnDevices(plaintext: string): Promise<number> {
+    const local = await this.identityStore.getLocalIdentity();
+    if (!local || !this.deviceDirectory) return 0;
+    const devices = (await this.deviceDirectory.sendableDevices(local.userId)).filter(
+      (d) => d.deviceId !== local.deviceId,
+    );
+    let sent = 0;
+    let failure: unknown = null;
+    for (const d of devices) {
+      try {
+        const payload = await this.signalService.encryptOutgoing(local.userId, d.deviceId, plaintext);
+        await this.messagesApi.send({
+          recipientUserId: payload.recipientUserId,
+          recipientDeviceId: payload.recipientDeviceId,
+          messageType: payload.messageType,
+          ciphertextBase64: payload.ciphertextBase64,
+        });
+        sent++;
+      } catch (e) {
+        if (isSkippableDeviceError(e)) continue;
+        failure = e;
+      }
+    }
+    if (failure) throw failure;
+    return sent;
+  }
+
+  /**
+   * Phase 3 round 1: the user saw these messages on this device. Incoming ones are marked read
+   * (badge, disappearing clock from now) and queued as a read notice for our other devices.
+   * 1:1 (ChatRoom) and groups (GroupRoom) call this through the same hook.
+   */
+  async markMessagesRead(conversationId: string, messages: readonly LocalMessage[]): Promise<number> {
+    const incoming = messages.filter((m) => m.direction === "incoming" && m.kind !== "system" && m.senderDeviceId !== "system");
+    if (incoming.length === 0) return 0;
+    const now = this.clock();
+    const group = this.groupStore ? await this.groupStore.getGroup(conversationId) : null;
+    const chatKey = group ? group.id : (await this.conversationStore.getById(conversationId))?.peerUserId;
+    if (!chatKey) return 0;
+    const fresh = await this.inbound.applyReads(
+      incoming.map((m) => ({ message: m, readAtMs: now })),
+      { isGroup: !!group },
+    );
+    if (fresh.length === 0) return 0;
+    const items: ReadSyncItem[] = fresh.filter((m) => !!m.clientId).map((m) => {
+      const it: ReadSyncItem = { c: chatKey, m: m.clientId!, a: now };
+      if (group) it.g = true;
+      if (m.senderUserId) it.s = m.senderUserId;
+      return it;
+    });
+    try {
+      await this.readSync.enqueue(items);
+    } catch (e) {
+      if (!isQuietDbCancel(e)) throw e;
+    }
+    return fresh.length;
+  }
+
+  /** Send queued read notices now (tests; the app relies on the random-delay timer). */
+  flushReadSync(): Promise<number> {
+    return this.readSync.flush();
   }
 
   async sendReaction(input: {

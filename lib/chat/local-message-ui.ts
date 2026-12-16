@@ -12,6 +12,17 @@ export function localMessageToUi(
   const isMine = m.direction === "outgoing";
   const kind = isMediaMessageKind(m.kind) ? m.kind : "text";
   const isAttachment = kind === "image" || kind === "file";
+  // Phase 3 round 1: media we sent from ANOTHER own device arrives like received media (pending →
+  // downloading → available); until it is available it has no playable local file here.
+  const syncedOwnNotReady =
+    isMine &&
+    !!attachment &&
+    (attachment.transferState === "pending" ||
+      attachment.transferState === "downloading" ||
+      (attachment.transferState === "failed" &&
+        (!attachment.localUri || attachment.localUri.endsWith(".genc"))));
+  const usable = (a: LocalAttachment) =>
+    !syncedOwnNotReady && (m.direction === "outgoing" || a.transferState === "available");
   return {
     id: m.id,
     chatId: m.conversationId,
@@ -22,7 +33,7 @@ export function localMessageToUi(
     durationMs: attachment?.durationMs,
     mediaUri: (() => {
       if (!attachment) return undefined;
-      if (!(m.direction === "outgoing" || attachment.transferState === "available")) {
+      if (!usable(attachment)) {
         return undefined;
       }
       // At-rest ciphertext plays via native EncryptedVideo/Audio — never hand .genc to AV players.
@@ -32,7 +43,7 @@ export function localMessageToUi(
     })(),
     encryptedPlayback: (() => {
       if (!attachment) return false;
-      if (!(m.direction === "outgoing" || attachment.transferState === "available")) {
+      if (!usable(attachment)) {
         return false;
       }
       return !!(

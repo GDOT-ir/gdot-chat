@@ -11,6 +11,7 @@ import {
 import { MemoryEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
 import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import { SyncService } from "@/lib/session/sync-service";
+import { parseOwnSync } from "@/lib/protocol/own-sync";
 
 describe("Multi-device fan-out", () => {
   it("encrypts once per peer device and own other devices", async () => {
@@ -110,7 +111,16 @@ describe("Multi-device fan-out", () => {
     expect(deviceIds).toEqual(
       [aliceOther, bobDeviceA, bobDeviceB].sort(),
     );
-    expect(sent.every((s) => s.plaintext === "hello-fanout")).toBe(true);
+    // Peers get the message itself; our other device gets a sync_sent transcript (Phase 3 round 1).
+    expect(sent.filter((s) => s.userId === bobUser).every((s) => s.plaintext === "hello-fanout")).toBe(true);
+    const own = sent.filter((s) => s.userId === aliceUser);
+    expect(own).toHaveLength(1);
+    const parsed = parseOwnSync(own[0]!.plaintext);
+    expect(parsed?.kind).toBe("sent");
+    if (parsed?.kind === "sent") {
+      expect(parsed.payload.to).toBe(bobUser);
+      expect(parsed.payload.inner).toBe("hello-fanout");
+    }
     expect(sent.find((s) => s.deviceId === aliceDevice)).toBeUndefined();
   });
 });

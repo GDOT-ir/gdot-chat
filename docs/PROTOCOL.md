@@ -106,7 +106,7 @@ server `UsernameRules.cs`).
 - `POST /messages` → `{ envelopeId }`
 - `GET /messages/pending?limit=50`
 - `POST /messages/{envelopeId}/ack`
-- `POST /attachments` `{ recipientUserId, sizeBytes }` (1:1) or `{ groupId, sizeBytes }` (group) → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`. Not tied to one device: all of the contact's devices / members' devices (and the sender's other devices for 1:1) may download; see [e2ee-media.md §17](./e2ee-media.md).
+- `POST /attachments` `{ recipientUserId, sizeBytes }` (1:1) or `{ groupId, sizeBytes }` (group) → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`. Not tied to one device: all of the contact's devices / members' devices (and the sender's other devices for 1:1) may download; see [e2ee-media.md §17](./e2ee-media.md). Since Phase 3 round 1 a 1:1 blob is kept until every deliverable device of the contact **and every other deliverable device of the sender** present at creation has called `download-complete` (or the TTL ends) — our own devices show and always download media we sent.
 - `PUT /attachments/{id}/chunks/{index}` (raw `application/octet-stream`)
 - `GET /attachments/{id}`
 - `POST /attachments/{id}/complete`
@@ -126,6 +126,19 @@ Every payload is inside the end-to-end encrypted plaintext; the server sees none
 | `receipt` | `messageIds[]` (client message ids), `kind?` (`delivered` default, or `read`), `groupId?` | A group receipt is still sent pairwise. Group envelopes do not trigger an automatic delivery receipt. |
 | `group_control` | `event` (`added`, `removed`, `left`, `renamed`), `actorUserId`, `subjectUserId?`, `name?` | Sent through the group's sender-key channel. |
 | `timer` | `ttlSec` (0 = off), `rev`, `dev`, `peerUserId?`, `groupId?` | see Disappearing messages below |
+| `sync_sent` | `to` (contact user id), `ts` (sent time, ms), `inner` (the exact `text` / `media` / `reaction` / raw-text payload sent to the contact) | Phase 3 round 1, **own devices only** (see Own-device sync below). |
+| `sync_read` | `items[]` of `{ c, g?, s?, m, a }`, `p?` (zero padding) | Phase 3 round 1, **own devices only**. |
+
+### Own-device sync (Phase 3 round 1)
+
+What one of our devices sends or reads shows on our other devices. Two payloads travel only between devices of the **same account**, over the 1:1 Signal channel (never through the server in plaintext):
+
+- `sync_sent` ("sent transcript"): when we send a 1:1 text, media descriptor or reaction, our other active devices get `{ v:1, t:"sync_sent", to, ts, inner }` instead of a bare copy. They store it as **our** (outgoing) message in the chat with `to` (creating the chat if it was started elsewhere), with no unread badge; media is always downloaded. Timers still go to our devices in their own format; **receipts are no longer sent to our own devices**. Group messages need no transcript: the relay already fans group envelopes out to our other devices, which now store a group message from our own account as outgoing.
+- `sync_read` ("I read these"): `{ v:1, t:"sync_read", items:[{ c, g?, s?, m, a }], p? }` — `c` = the contact's user id (1:1) or the group id (`g: true`), `s` = original sender, `m` = clientMessageId, `a` = the real read time (ms). At most 64 items; the JSON is padded with `p` (zeros) to 512 / 2048 / 16384 bytes so the count does not show; sent after a random delay of up to 30 s, batched, queued durably (`read_sync_outbox`), dropped after 8 days. The receiver marks the messages read (badge cleared) and starts their disappearing clock from `a` (never before the message arrived, never in the future). A notice that arrives before its message is parked (`own_sync_parked`, 8 days) and applied when the message lands; the same for a contact's receipt that arrives before our transcript.
+
+Acceptance: only on the direct channel, only when the decrypting Signal address is our own user id **and** a device that is ACTIVE in our verified, MIK-pinned device list (the Step 9 device gate), and never from this device itself. A sync payload from a contact, from a group channel, or malformed is consumed and dropped. Transcripts may not wrap receipts, control traffic or another sync payload; times are clamped to ±5 min of the relay's envelope time. Drafts, history from before linking, contacts, profile, settings and deletions are **not** synced in this round.
+
+Local tables (SQLCipher migration 019): `message_reads` (message id, chat id, read time; the 1:1 badge is the number of incoming messages without a row — every message that existed before the upgrade counts as read), `read_sync_outbox`, `own_sync_parked`.
 
 ### Expiry stamp `exp` (Phase 2 round 6)
 
