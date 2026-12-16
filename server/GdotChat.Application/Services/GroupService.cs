@@ -14,6 +14,7 @@ namespace GdotChat.Application.Services;
 public class GroupService : IGroupService
 {
     private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
+    private readonly GroupMembershipHideHook? _hideHook;
     public const int DefaultMaxMembers = 256;
     public const int DefaultListPageSize = 50;
     public const int MaxListPageSize = 100;
@@ -32,9 +33,11 @@ public class GroupService : IGroupService
         IOptions<RelayOptions> relayOptions,
         IOptions<GroupOptions> groupOptions,
         ILogger<GroupService> logger,
-        GdotChat.Application.Identity.IdentityClock? identityClock = null)
+        GdotChat.Application.Identity.IdentityClock? identityClock = null,
+        GroupMembershipHideHook? hideHook = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
+        _hideHook = hideHook;
         _db = db;
         _notifier = notifier;
         _notifyQueue = notifyQueue;
@@ -335,6 +338,8 @@ public class GroupService : IGroupService
     {
         await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
         var rows = await new GroupMembershipAuthority(_db, _identityClock).ListAsync(groupId, afterEpoch, ct);
+        if (_hideHook?.MaxEpochFor(groupId, callerUserId) is int max)
+            rows = rows.Where(o => o.Epoch <= max).ToList();
         return rows.Select(o => new GroupMembershipOpDto(
             o.Epoch,
             Convert.ToBase64String(o.Body),

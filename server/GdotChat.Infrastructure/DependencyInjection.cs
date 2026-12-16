@@ -59,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<GdotChat.Application.Transparency.IKtService, GdotChat.Application.Transparency.KtService>();
         services.AddScoped<GdotChat.Application.Transparency.IKtLog>(sp => sp.GetRequiredService<GdotChat.Application.Transparency.IKtService>());
         services.AddSingleton<GdotChat.Application.Transparency.KtForkHook>();
+        services.AddSingleton<GdotChat.Application.Services.GroupMembershipHideHook>();
         services.AddSingleton<GdotChat.Application.Identity.IdentityClock>();
         services.AddScoped<GdotChat.Application.Identity.ILinkSessionService, GdotChat.Application.Identity.LinkSessionService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();

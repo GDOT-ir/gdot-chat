@@ -1,6 +1,7 @@
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Options;
+using GdotChat.Application.Services;
 using GdotChat.Application.Transparency;
 using GdotChat.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
@@ -23,13 +24,28 @@ public class TestHooksController : ControllerBase
     private readonly IdentityOptions _options;
     private readonly IdentityClock _clock;
     private readonly DbContext _db;
+    private readonly GroupMembershipHideHook _hide;
 
-    public TestHooksController(KtForkHook fork, IOptions<IdentityOptions> options, IdentityClock clock, DbContext db)
+    public TestHooksController(KtForkHook fork, IOptions<IdentityOptions> options, IdentityClock clock, DbContext db, GroupMembershipHideHook hide)
     {
+        _hide = hide;
         _fork = fork;
         _options = options.Value;
         _clock = clock;
         _db = db;
+    }
+
+    /// <summary>
+    /// Simulate a server that withholds membership changes: GET /membership for this viewer stops
+    /// at maxEpoch (null resets).
+    /// </summary>
+    [HttpPost("groups/hide-membership")]
+    public IActionResult HideMembership([FromBody] HideMembershipRequest request)
+    {
+        if (!_options.TestHooksEnabled) return NotFound();
+        if (request.MaxEpoch is int max) _hide.Hide(request.GroupId, request.ViewerUserId, max);
+        else _hide.Reset(request.GroupId, request.ViewerUserId);
+        return NoContent();
     }
 
     /// <summary>
@@ -92,3 +108,4 @@ public class TestHooksController : ControllerBase
 
 public record ClockOffsetRequest(long OffsetMs);
 public record GhostMemberRequest(Guid GroupId, Guid UserId);
+public record HideMembershipRequest(Guid GroupId, Guid ViewerUserId, int? MaxEpoch);
