@@ -1,8 +1,9 @@
 namespace GdotChat.Domain.Entities;
 
 /// <summary>
-/// Per-recipient-device download tracking for GROUP attachments (BUG-03 option B).
-/// One row per recipient device present when the attachment was created; the blob is
+/// Per-recipient-device download tracking (BUG-03 option B for groups; BUG-04 for 1:1).
+/// One row per recipient device present when the attachment was created — for 1:1 the
+/// contact's devices plus (Phase 3 round 1) the sender's OTHER devices; the blob is
 /// deleted once every still-eligible tracked device has completed, or at TTL.
 /// </summary>
 public class AttachmentDownload

@@ -72,15 +72,18 @@ public class AttachmentService : IAttachmentService
         else
         {
             // BUG-04: 1:1 media may be fetched by every device of the contact AND the sender's
-            // other devices (same fan-out as 1:1 messages), not by one recipient device. Only the
-            // contact's devices are tracked (hold the blob until done): our own other devices do
-            // not show sent messages yet, so tracking them would keep every blob until the TTL.
+            // other devices (same fan-out as 1:1 messages), not by one recipient device.
+            // Phase 3 round 1: our own other devices now show sent media (sync transcripts) and
+            // always download it, so they are tracked too: the blob is kept until every
+            // deliverable device of the contact AND every other deliverable device of the sender
+            // has downloaded it (or the TTL ends). The sending device itself is never tracked.
             var peer = request.RecipientUserId ?? throw new InvalidAttachmentRequestException("recipientUserId is required");
             if (peer == senderUserId)
                 throw new InvalidAttachmentRequestException("recipientUserId must be another user");
             recipients = (await _db.Set<Device>()
                     .Where(deliverable)
-                    .Where(d => d.UserId == peer)
+                    .Where(d => d.UserId == peer
+                                || (d.UserId == senderUserId && d.Id != senderDeviceId))
                     .Select(d => new { d.Id, d.UserId })
                     .ToListAsync(ct))
                 .Select(d => (d.Id, d.UserId))
