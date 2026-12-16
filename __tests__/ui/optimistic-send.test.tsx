@@ -2,16 +2,17 @@
  * Optimistic send on both chat screens (milestone 1, 1:1 ⇄ group parity): the composer clears
  * and the pending bubble shows up immediately from the local insert (live message-change event),
  * without waiting for the network send; rapid sends all show in order; a send that stored
- * nothing gives the text back; typing re-renders only the text box, not the screen.
+ * nothing gives the text back; typing never re-renders the screen (the action slot flips on its own).
  * Every test builds its own ids, stores and fake sync service.
  */
 import React, { useRef } from "react";
+import { Text } from "react-native";
 import { act, fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import ChatRoomScreen from "@/app/ChatRoom";
 import GroupRoomScreen from "@/app/GroupRoom";
 import { ComposerDraftInput } from "@/components/composer/composer-draft-input";
-import { useComposerDraft } from "@/hooks/use-composer-draft";
+import { useComposerDraft, useDraftHasText, type ComposerDraftHandle } from "@/hooks/use-composer-draft";
 import { MessageChangeBus, withMessageChangeNotifications } from "@/lib/chat/message-change-bus";
 import type { LocalMessage } from "@/lib/db/types";
 import { markSendNotQueued } from "@/lib/session/send-errors";
@@ -204,7 +205,7 @@ describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
 });
 
 describe("composer draft isolation", () => {
-  it("typing re-renders the text box only; the screen re-renders just on empty ⇄ non-empty", async () => {
+  it("typing re-renders the text box only; the screen never re-renders, not even on empty ⇄ non-empty", async () => {
     const conversationId = randomId("cid");
     const screenRenders = { n: 0 };
     const inputRenders = { n: 0 };
@@ -223,16 +224,18 @@ describe("composer draft isolation", () => {
 
     function FakeScreen() {
       screenRenders.n++;
-      const { draft, hasText, setDraft } = useComposerDraft(conversationId);
+      const { draft, setDraft } = useComposerDraft(conversationId);
       const ref = useRef(null);
       return (
         <>
           <MemoInput ref={ref} draft={draft} onChangeDraft={setDraft} testID="iso-input" />
-          {hasText ? <MemoMarker /> : null}
+          <HasTextMarker draft={draft} />
         </>
       );
     }
-    const MemoMarker = () => <></>;
+    function HasTextMarker({ draft }: { draft: ComposerDraftHandle }) {
+      return useDraftHasText(draft) ? <Text testID="iso-has-text">has text</Text> : null;
+    }
 
     renderWithServices(<FakeScreen />, svc);
     await waitFor(() => expect(draftStore.get).toHaveBeenCalled());
@@ -244,15 +247,16 @@ describe("composer draft isolation", () => {
       fireEvent.changeText(screen.getByTestId("iso-input"), word.slice(0, i));
     }
     expect(screen.getByTestId("iso-input").props.value).toBe(word);
-    // 11 keystrokes: the screen re-rendered for the empty → non-empty flip only (React may add
-    // one bail-out render for a repeated same-value setState), never once per keystroke.
-    expect(screenRenders.n - screenBefore).toBeLessThanOrEqual(2);
+    expect(screen.getByTestId("iso-has-text")).toBeTruthy();
+    // 11 keystrokes (incl. the empty → non-empty flip): the screen itself never re-rendered.
+    expect(screenRenders.n - screenBefore).toBe(0);
     // The memoized wrapper gets no new props per keystroke (the box subscribes on its own).
     expect(inputRenders.n - inputBefore).toBeLessThanOrEqual(2);
 
     const flipped = screenRenders.n;
     fireEvent.changeText(screen.getByTestId("iso-input"), "");
-    expect(screenRenders.n - flipped).toBeLessThanOrEqual(2);
+    expect(screenRenders.n - flipped).toBe(0);
+    expect(screen.queryByTestId("iso-has-text")).toBeNull();
     expect(screen.getByTestId("iso-input").props.value).toBe("");
   });
 });

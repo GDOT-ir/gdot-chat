@@ -220,6 +220,10 @@ export class MemoryConversationStore implements IConversationStore {
     return [...this.conversations.values()].map((c) => ({ ...c }));
   }
 
+  async count(): Promise<number> {
+    return this.conversations.size;
+  }
+
   async getByPeer(peerUserId: string): Promise<Conversation | null> {
     return (
       [...this.conversations.values()].find((c) => c.peerUserId === peerUserId) ??

@@ -23,8 +23,10 @@ export function useProfilePrefs() {
   }, [dbReady, profileStore]);
 
   useEffect(() => {
+    // Locked / signed out / DB closed: drop the decrypted profile fields from memory at once.
+    if (!dbReady) setPrefs(EMPTY);
     void reload();
-  }, [reload]);
+  }, [dbReady, reload]);
 
   const updatePrefs = useCallback(
     async (updates: Partial<LocalProfile>) => {

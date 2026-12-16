@@ -38,8 +38,8 @@ import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { AttachmentButton } from "@/components/composer/attachment-button";
 import { AttachmentMenu } from "@/components/composer/attachment-menu";
 import { ComposerDraftInput } from "@/components/composer/composer-draft-input";
+import { ComposerActionSlot } from "@/components/composer/composer-action-slot";
 import { ComposerSendButton } from "@/components/composer/composer-send-button";
-import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
 import {
   HoldRecordControls,
@@ -121,10 +121,9 @@ export default function GroupRoomScreen() {
     null,
   );
 
-  // The text itself is subscribed to by the input only; the screen re-renders on empty ⇄ non-empty.
+  // The text is subscribed to by the input (and "has text" by ComposerActionSlot) only; this screen never re-renders for typing.
   const {
     draft,
-    hasText: draftHasText,
     getDraft,
     setDraft,
     clearDraft,
@@ -721,8 +720,6 @@ export default function GroupRoomScreen() {
     return 0;
   }, [voice.isRecording, voice.elapsedMs, videoRecordingActive, video.elapsedMs, recordHudTick]);
 
-  const isSendOnly = draftHasText;
-
   const handleMessageLongPress = useCallback(
     (messageId: string, layout: { x: number; y: number }) => {
       setPickerMessageId(messageId);
@@ -1066,62 +1063,66 @@ export default function GroupRoomScreen() {
                     </View>
                   ) : null}
                   <View style={styles.actionSlot} testID="group-composer-actions">
-                    {!recordHintSeen && !isSendOnly && !recordingLive && !sendBlockMessage ? (
-                      <RecordModeHint onDismiss={markRecordHintSeen} testID="group-record-hint" />
-                    ) : null}
-                    {/* A recording already under way finishes normally (its send is then refused with the message). */}
-                    {(!sendBlockMessage || voice.isRecording || videoRecordingActive) &&
-                    !isSendOnly ? (
-                      <View testID="group-voice-controls">
-                        <HoldRecordControls
-                          ref={holdRecordControlsRef}
-                          onSwitchMode={toggleRecordMode}
-                          mode={composerMode}
-                          recording={
-                            composerMode === "voice"
-                              ? voice.isRecording
-                              : videoRecordingActive
-                          }
-                          locked={
-                            composerMode === "voice"
-                              ? voice.isLocked
-                              : videoLocked
-                          }
-                          dragY={dragY}
-                          elapsedMs={recordElapsedMs}
-                          maxDurationMs={
-                            composerMode === "video"
-                              ? VIDEO_RECORD_MAX_MS
-                              : VOICE_RECORD_MAX_MS
-                          }
-                          hideFloatingTimer={
-                            voice.isRecording || videoRecordingActive
-                          }
-                          panHandlers={recordPanResponder.panHandlers}
-                          onSendLocked={() => {
-                            if (composerMode === "voice") {
-                              void finishAndSendVoice();
-                            } else {
-                              void finishVideoCapture();
+                    <ComposerActionSlot
+                      draft={draft}
+                      recordingLive={recordingLive}
+                      sendBlockMessage={sendBlockMessage}
+                      recordHintSeen={recordHintSeen}
+                      onDismissRecordHint={markRecordHintSeen}
+                      recordHintTestID="group-record-hint"
+                      renderRecordControls={() => (
+                        <View testID="group-voice-controls">
+                          <HoldRecordControls
+                            ref={holdRecordControlsRef}
+                            onSwitchMode={toggleRecordMode}
+                            mode={composerMode}
+                            recording={
+                              composerMode === "voice"
+                                ? voice.isRecording
+                                : videoRecordingActive
                             }
-                          }}
-                          slideFabX={slideCancelFabX}
-                          accentColor={colors.primary}
-                          iconColor={colors.onPrimary}
-                        />
-                      </View>
-                    ) : (
-                      <View testID="group-composer-send">
-                        <ComposerSendButton
-                          onPress={sendTextMessage}
-                          color={colors.primary}
-                          iconColor={colors.onPrimary}
-                          disabled={!!sendBlockMessage}
-                          disabledReason={sendBlockMessage ?? undefined}
-                          testID="group-composer-send-button"
-                        />
-                      </View>
-                    )}
+                            locked={
+                              composerMode === "voice"
+                                ? voice.isLocked
+                                : videoLocked
+                            }
+                            dragY={dragY}
+                            elapsedMs={recordElapsedMs}
+                            maxDurationMs={
+                              composerMode === "video"
+                                ? VIDEO_RECORD_MAX_MS
+                                : VOICE_RECORD_MAX_MS
+                            }
+                            hideFloatingTimer={
+                              voice.isRecording || videoRecordingActive
+                            }
+                            panHandlers={recordPanResponder.panHandlers}
+                            onSendLocked={() => {
+                              if (composerMode === "voice") {
+                                void finishAndSendVoice();
+                              } else {
+                                void finishVideoCapture();
+                              }
+                            }}
+                            slideFabX={slideCancelFabX}
+                            accentColor={colors.primary}
+                            iconColor={colors.onPrimary}
+                          />
+                        </View>
+                      )}
+                      renderSendButton={() => (
+                        <View testID="group-composer-send">
+                          <ComposerSendButton
+                            onPress={sendTextMessage}
+                            color={colors.primary}
+                            iconColor={colors.onPrimary}
+                            disabled={!!sendBlockMessage}
+                            disabledReason={sendBlockMessage ?? undefined}
+                            testID="group-composer-send-button"
+                          />
+                        </View>
+                      )}
+                    />
                   </View>
                 </View>
                 <AttachmentMenu

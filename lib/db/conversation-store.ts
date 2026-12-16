@@ -4,6 +4,8 @@ import type { Conversation } from "./types";
 export interface IConversationStore {
   upsert(conversation: Conversation): Promise<void>;
   listAll(): Promise<Conversation[]>;
+  /** Number of conversations, without hydrating every row. */
+  count(): Promise<number>;
   getByPeer(peerUserId: string): Promise<Conversation | null>;
   getById(id: string): Promise<Conversation | null>;
 }
@@ -61,6 +63,13 @@ export class ConversationStore implements IConversationStore {
       `SELECT * FROM conversations ORDER BY last_message_at DESC`,
     );
     return rows.map(mapRow);
+  }
+
+  async count(): Promise<number> {
+    const row = await this.db.getFirst<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM conversations`,
+    );
+    return row?.c ?? 0;
   }
 
   async getByPeer(peerUserId: string): Promise<Conversation | null> {

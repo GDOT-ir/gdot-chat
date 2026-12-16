@@ -1,7 +1,7 @@
 import React from "react";
 import { Pressable, StyleSheet } from "react-native";
 
-import { DualIconCrossfade } from "@/components/dual-icon-crossfade";
+import { IconSymbol } from "@/components/ui/icon-symbol";
 
 /** Opacity of the greyed-out send button. */
 export const COMPOSER_SEND_DISABLED_OPACITY = 0.4;
@@ -40,7 +40,7 @@ export function ComposerSendButton({
       onPress={disabled ? undefined : onPress}
       style={[styles.button, { backgroundColor: color }, disabled && { opacity: COMPOSER_SEND_DISABLED_OPACITY }]}
     >
-      <DualIconCrossfade active="send" size={22} color={iconColor} />
+      <IconSymbol name="paperplane.fill" size={22} color={iconColor} />
     </Pressable>
   );
 }

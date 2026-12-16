@@ -8,6 +8,7 @@ import {
 } from "@privacyresearch/libsignal-protocol-typescript";
 
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
+import { DbLockedError } from "@/lib/db/db-errors";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
@@ -21,8 +22,9 @@ import {
   utf8ToArrayBuffer,
 } from "./buffer-utils";
 import { ensureSignalInitialized } from "./init-signal";
+import { yieldToEventLoop } from "./yield-to-event-loop";
 import { SignalProtocolStore } from "./signal-protocol-store";
-import type { IdentityKeyPair, PreKey, SignedPreKey } from "./types";
+import type { GeneratePreKeysOptions, IdentityKeyPair, PreKey, SignedPreKey } from "./types";
 import { SIGNAL_ADDRESS_DEVICE_ID } from "./signal-address";
 
 function addressFor(peerAddressId: string): SignalProtocolAddress {
@@ -112,10 +114,23 @@ export class SignalEngine {
     };
   }
 
-  async generatePreKeys(startId: number, count: number): Promise<PreKey[]> {
+  async generatePreKeys(
+    startId: number,
+    count: number,
+    opts?: GeneratePreKeysOptions,
+  ): Promise<PreKey[]> {
     await ensureSignalInitialized();
+    const yieldEvery = opts?.yieldEvery ?? 0;
     const keys: PreKey[] = [];
     for (let i = 0; i < count; i++) {
+      if (yieldEvery > 0 && i > 0 && i % yieldEvery === 0) {
+        // Each key is a CPU-bound curve operation on the single JS thread: give taps a turn.
+        await yieldToEventLoop();
+        if (opts?.shouldContinue && !opts.shouldContinue()) {
+          // Same quiet-cancel signal a lock mid-operation produces (callers already ignore it).
+          throw new DbLockedError();
+        }
+      }
       const pk = await KeyHelper.generatePreKey(startId + i);
       keys.push({
         keyId: pk.keyId,

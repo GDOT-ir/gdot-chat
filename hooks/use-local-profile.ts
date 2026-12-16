@@ -1,5 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   displayNameFromUsername,
@@ -7,6 +7,7 @@ import {
   formatUsernameAt,
   usernameToInitials,
 } from "@/lib/profile/display";
+import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useAuthStore } from "@/stores/auth-store";
 
@@ -44,21 +45,42 @@ const EMPTY_VIEW: LocalProfileView = {
   loading: true,
 };
 
+/**
+ * The profile shown on the Profile tab. It lives in React state only (no disk or module-level
+ * cache) and is wiped the moment the app locks, signs out or the DB closes. While unlocked, coming
+ * back to the tab keeps showing what is already loaded and refreshes quietly in the background
+ * instead of blanking to a spinner.
+ */
 export function useLocalProfile(): LocalProfileView {
   const { identityStore, conversationStore, authStore } = useAppServices();
+  const { isUnlocked, dbReady } = useAppLock();
+  const active = isUnlocked && dbReady;
   const prefs = useProfilePrefs();
   const legacyUser = useAuthStore((s) => s.user);
   const [view, setView] = useState<LocalProfileView>(EMPTY_VIEW);
+  /** Bumped on every lock / unlock change: a read that started before it is discarded. */
+  const epochRef = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  useEffect(() => {
+    epochRef.current += 1;
+    if (!active) setView(EMPTY_VIEW);
+  }, [active]);
 
   const reload = useCallback(async () => {
+    if (!activeRef.current) return;
+    const epoch = epochRef.current;
+    const isStale = () => epoch !== epochRef.current || !activeRef.current;
     try {
-      const [identity, conversations, authUserId, authDeviceId] =
+      const [identity, conversationCount, authUserId, authDeviceId] =
         await Promise.all([
           identityStore.getLocalIdentity(),
-          conversationStore.listAll(),
+          conversationStore.count(),
           authStore.getUserId(),
           authStore.getDeviceId(),
         ]);
+      if (isStale()) return;
 
       const username = identity?.username ?? "";
       const displayName =
@@ -80,14 +102,15 @@ export function useLocalProfile(): LocalProfileView {
         deviceId: identity?.deviceId ?? authDeviceId ?? "",
         registrationId: identity?.registrationId ?? null,
         memberSince: formatMemberSince(identity?.createdAt),
-        conversationCount: conversations.length,
+        conversationCount,
         bio: prefs.bio.trim() || notSet,
         phoneE164: prefs.phoneE164.trim() || legacyPhone || notSet,
         birthday: prefs.birthday.trim() || notSet,
         loading: false,
       });
     } catch {
-      setView((prev) => ({ ...prev, loading: false }));
+      if (isStale()) return;
+      setView((prev) => (prev.loading ? { ...prev, loading: false } : prev));
     }
   }, [
     identityStore,
@@ -103,10 +126,11 @@ export function useLocalProfile(): LocalProfileView {
 
   useFocusEffect(
     useCallback(() => {
-      setView((prev) => ({ ...prev, loading: true }));
+      // No `loading: true` here: an already loaded view stays on screen while this refreshes.
       void reload();
-    }, [reload]),
+    }, [reload, active]),
   );
 
-  return view;
+  // Never expose a previous session's data, not even for the render before the effect wipes it.
+  return active ? view : EMPTY_VIEW;
 }

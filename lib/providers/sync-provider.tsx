@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from "react";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import { checkLocalIdentityHealth, needsSetUpAgain } from "@/lib/identity/local-identity-health";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
+import { runAfterInteractions, type DeferredHandle } from "@/lib/session/after-interactions";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 /** GC-17: shown when this phone's identity key is missing or unreadable. */
@@ -35,6 +36,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
     let alive = true;
     let started = false;
+    let linkRefresh: DeferredHandle | null = null;
     void (async () => {
       try {
         const health = await checkLocalIdentityHealth({ identityStore, cryptoKeyStore });
@@ -53,11 +55,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       started = true;
       startedRef.current = true;
       void syncService.start();
-      void deviceLinkService?.refresh().catch(() => undefined);
+      // Not needed for the first frame: refresh linked-device state once the UI has settled.
+      if (deviceLinkService) {
+        linkRefresh = runAfterInteractions(() => {
+          if (!alive) return;
+          void deviceLinkService.refresh().catch(() => undefined);
+        });
+      }
     })();
     return () => {
       alive = false;
       startedRef.current = false;
+      linkRefresh?.cancel();
       if (!started) return;
       deviceLinkService?.reset();
       void syncService.stop();

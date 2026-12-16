@@ -6,6 +6,8 @@ import {
   SYNC_POLL_INTERVAL_MS,
   SYNC_PULL_DEBOUNCE_MS,
 } from "@/lib/config";
+import { runAfterInteractions } from "@/lib/session/after-interactions";
+import type { DeferredHandle } from "@/lib/session/deferred-handle";
 import { decideSyncTransport } from "@/lib/session/sync-transport-policy";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -180,6 +182,11 @@ export class SyncService {
   /** Local inserts of user sends, in tap order (fast, DB only; network runs on sendChain). */
   private insertChain: Promise<void> = Promise.resolve();
   private startInFlight: Promise<void> | null = null;
+  /** Non-urgent post-unlock work (pre-key top-up, media resume) waiting for the UI to settle. */
+  private deferredStartup: DeferredHandle | null = null;
+  /** The deferred startup work while it runs (stop() waits for it). */
+  private deferredStartupRun: Promise<void> | null = null;
+  private releaseDeferredStartup: (() => void) | null = null;
   /** User-initiated 1:1 sends on the wire. Background sends (receipts) never count. */
   private outboundInFlight = 0;
   /** Receipt sends in flight (fire-and-forget); see {@link whenReceiptsFlushed}. */
@@ -564,28 +571,6 @@ export class SyncService {
     if (this.started) return;
     this.started = true;
 
-    try {
-      await this.signalService.replenishLocalPreKeysIfNeeded();
-    } catch (e) {
-      if (isQuietDbCancel(e) || !this.started) {
-        this.started = false;
-        return;
-      }
-      throw e;
-    }
-    if (!this.started || !appLockStore.isUnlocked) {
-      this.started = false;
-      return;
-    }
-    void this.mediaTransfer?.resumeInterrupted().catch((e) => {
-      if (!isQuietDbCancel(e) && __DEV__) {
-        console.warn(
-          "[SyncService] resumeInterrupted failed",
-          e instanceof Error ? e.message : e,
-        );
-      }
-    });
-
     const accessToken = await this.authStore.getAccessToken();
     if (!this.started || !appLockStore.isUnlocked) {
       this.started = false;
@@ -596,6 +581,11 @@ export class SyncService {
       this.started = false;
       return;
     }
+
+    // Pre-key top-up (CPU-bound key generation) and resuming interrupted media are not needed for
+    // the first frame: run them once the unlock transition settles, never ahead of SignalR / the
+    // first inbox pull below. stop() / lock cancel them.
+    this.scheduleDeferredStartup();
 
     this.signalr.setPreKeysLowHandler(() => {
       void this.signalService.replenishLocalPreKeysIfNeeded().catch((e) => {
@@ -648,9 +638,84 @@ export class SyncService {
     void this.sendRetry?.flushDue();
   }
 
+  /**
+   * Resolves once the deferred post-unlock work has been scheduled, run and finished (or was
+   * cancelled). The app never waits on it; tests and orderly shutdown do.
+   */
+  async whenStartupIdle(): Promise<void> {
+    for (let round = 0; round < 20; round++) {
+      if (!this.deferredStartup && !this.deferredStartupRun) return;
+      if (this.deferredStartupRun) {
+        await this.deferredStartupRun.catch(() => undefined);
+      } else {
+        await new Promise<void>((resolve) => setTimeout(resolve, 5));
+      }
+    }
+  }
+
+  private scheduleDeferredStartup(): void {
+    this.cancelDeferredStartup();
+    const run = new Promise<void>((resolve) => {
+      this.releaseDeferredStartup = resolve;
+    });
+    this.deferredStartupRun = run;
+    const finish = () => {
+      if (this.deferredStartupRun !== run) return;
+      this.deferredStartupRun = null;
+      this.releaseDeferredStartup?.();
+      this.releaseDeferredStartup = null;
+    };
+    const handle = runAfterInteractions(() => {
+      if (this.deferredStartup === handle) this.deferredStartup = null;
+      if (!this.started || this.stopped || !appLockStore.isUnlocked) {
+        finish();
+        return;
+      }
+      void this.runDeferredStartupWork().finally(finish);
+    });
+    this.deferredStartup = handle;
+  }
+
+  private async runDeferredStartupWork(): Promise<void> {
+    const alive = () => this.started && !this.stopped && appLockStore.isUnlocked;
+    try {
+      await this.signalService.replenishLocalPreKeysIfNeeded();
+    } catch (e) {
+      if (!isQuietDbCancel(e) && alive()) {
+        console.warn(
+          "[SyncService] startup pre-key replenish failed",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    }
+    if (!alive()) return;
+    try {
+      await this.mediaTransfer?.resumeInterrupted();
+    } catch (e) {
+      if (!isQuietDbCancel(e) && __DEV__) {
+        console.warn(
+          "[SyncService] resumeInterrupted failed",
+          e instanceof Error ? e.message : e,
+        );
+      }
+    }
+  }
+
+  /** Drop deferred work that has not started; work already running keeps its own run promise. */
+  private cancelDeferredStartup(): void {
+    const handle = this.deferredStartup;
+    this.deferredStartup = null;
+    if (!handle) return;
+    handle.cancel();
+    this.deferredStartupRun = null;
+    this.releaseDeferredStartup?.();
+    this.releaseDeferredStartup = null;
+  }
+
   async stop(): Promise<void> {
     this.started = false;
     this.stopped = true;
+    this.cancelDeferredStartup();
     this.disappearing?.stop();
     this.clearPullDebounce();
     this.stopPolling();
@@ -671,6 +736,10 @@ export class SyncService {
       await this.startInFlight.catch(() => undefined);
     }
     await this.pullChain.catch(() => undefined);
+    // Deferred startup work already running (pre-key batch) stops at its next yield / DB call.
+    if (this.deferredStartupRun) {
+      await this.deferredStartupRun.catch(() => undefined);
+    }
     // Receipts now go out in the background instead of inside the pull: let the ones already
     // started finish too, so nothing writes to the stores after stop() (sign-out wipes them).
     this.pullDeferred = false;

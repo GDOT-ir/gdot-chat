@@ -5,6 +5,7 @@ import type { ISessionStore } from "@/lib/db/session-store";
 
 import type {
   CiphertextResult,
+  GeneratePreKeysOptions,
   IdentityKeyPair,
   PreKey,
   SessionRecord,
@@ -20,7 +21,11 @@ export interface ICryptoEngine {
     identity: IdentityKeyPair,
     keyId: number,
   ): Promise<SignedPreKey>;
-  generatePreKeys(startId: number, count: number): Promise<PreKey[]>;
+  generatePreKeys(
+    startId: number,
+    count: number,
+    opts?: GeneratePreKeysOptions,
+  ): Promise<PreKey[]>;
   encrypt(
     peerAddressId: string,
     plaintext: string,
@@ -71,8 +76,12 @@ export class LibSignalAdapter implements ICryptoEngine {
     return this.engine.generateSignedPreKey(identity, keyId);
   }
 
-  generatePreKeys(startId: number, count: number): Promise<PreKey[]> {
-    return this.engine.generatePreKeys(startId, count);
+  generatePreKeys(
+    startId: number,
+    count: number,
+    opts?: GeneratePreKeysOptions,
+  ): Promise<PreKey[]> {
+    return this.engine.generatePreKeys(startId, count, opts);
   }
 
   hasSession(peerAddressId: string): Promise<boolean> {

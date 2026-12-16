@@ -41,8 +41,8 @@ import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { AttachmentButton } from "@/components/composer/attachment-button";
 import { AttachmentMenu } from "@/components/composer/attachment-menu";
 import { ComposerDraftInput } from "@/components/composer/composer-draft-input";
+import { ComposerActionSlot } from "@/components/composer/composer-action-slot";
 import { ComposerSendButton } from "@/components/composer/composer-send-button";
-import { RecordModeHint } from "@/components/composer/record-mode-hint";
 import { ErrorHandlerButton } from "@/components/error-handler-button";
 import {
   HoldRecordControls,
@@ -98,10 +98,9 @@ export default function ChatRoomScreen() {
     (state) => state.setActivePlayback,
   );
 
-  // The text itself is subscribed to by the input only; the screen re-renders on empty ⇄ non-empty.
+  // The text is subscribed to by the input (and "has text" by ComposerActionSlot) only; this screen never re-renders for typing.
   const {
     draft,
-    hasText: draftHasText,
     getDraft,
     setDraft,
     clearDraft,
@@ -824,8 +823,6 @@ export default function ChatRoomScreen() {
   const showVoiceRecordingMeter = voiceRecordingActive;
   const showVideoRecordingMeter = videoRecordingActive && !voiceRecordingActive;
 
-  const isSendOnly = draftHasText;
-
   return (
     <View
       testID="chat-bottom-inset"
@@ -1024,52 +1021,56 @@ export default function ChatRoomScreen() {
                     </View>
                   ) : null}
                   <View style={styles.actionSlot}>
-                    {!recordHintSeen && !isSendOnly && !recordingLive && !sendBlockMessage ? (
-                      <RecordModeHint onDismiss={markRecordHintSeen} testID="chat-record-hint" />
-                    ) : null}
-                    {/* A recording already under way finishes normally (its send is then refused with the message). */}
-                    {(!sendBlockMessage || recordingLive) &&
-                    !isSendOnly ? (
-                      <HoldRecordControls
-                        ref={holdRecordControlsRef}
-                        onSwitchMode={toggleRecordMode}
-                        mode={composerMode}
-                        recording={recordingLive}
-                        locked={
-                          composerMode === "voice" ? voiceLocked : videoLocked
-                        }
-                        dragY={dragY}
-                        elapsedMs={recordElapsedMs}
-                        maxDurationMs={
-                          composerMode === "video"
-                            ? VIDEO_RECORD_MAX_MS
-                            : VOICE_RECORD_MAX_MS
-                        }
-                        hideFloatingTimer={
-                          showVoiceRecordingMeter || showVideoRecordingMeter
-                        }
-                        panHandlers={recordPanResponder.panHandlers}
-                        onSendLocked={() => {
-                          if (composerMode === "voice") {
-                            void finishVoiceCapture();
-                          } else {
-                            void finishVideoCapture();
+                    <ComposerActionSlot
+                      draft={draft}
+                      recordingLive={recordingLive}
+                      sendBlockMessage={sendBlockMessage}
+                      recordHintSeen={recordHintSeen}
+                      onDismissRecordHint={markRecordHintSeen}
+                      recordHintTestID="chat-record-hint"
+                      renderRecordControls={() => (
+                        <HoldRecordControls
+                          ref={holdRecordControlsRef}
+                          onSwitchMode={toggleRecordMode}
+                          mode={composerMode}
+                          recording={recordingLive}
+                          locked={
+                            composerMode === "voice" ? voiceLocked : videoLocked
                           }
-                        }}
-                        slideFabX={slideCancelFabX}
-                        accentColor={colors.primary}
-                        iconColor={colors.onPrimary}
-                      />
-                    ) : (
-                      <ComposerSendButton
-                        onPress={sendTextMessage}
-                        color={colors.primary}
-                        iconColor={colors.onPrimary}
-                        disabled={!!sendBlockMessage}
-                        disabledReason={sendBlockMessage ?? undefined}
-                        testID="chat-composer-send"
-                      />
-                    )}
+                          dragY={dragY}
+                          elapsedMs={recordElapsedMs}
+                          maxDurationMs={
+                            composerMode === "video"
+                              ? VIDEO_RECORD_MAX_MS
+                              : VOICE_RECORD_MAX_MS
+                          }
+                          hideFloatingTimer={
+                            showVoiceRecordingMeter || showVideoRecordingMeter
+                          }
+                          panHandlers={recordPanResponder.panHandlers}
+                          onSendLocked={() => {
+                            if (composerMode === "voice") {
+                              void finishVoiceCapture();
+                            } else {
+                              void finishVideoCapture();
+                            }
+                          }}
+                          slideFabX={slideCancelFabX}
+                          accentColor={colors.primary}
+                          iconColor={colors.onPrimary}
+                        />
+                      )}
+                      renderSendButton={() => (
+                        <ComposerSendButton
+                          onPress={sendTextMessage}
+                          color={colors.primary}
+                          iconColor={colors.onPrimary}
+                          disabled={!!sendBlockMessage}
+                          disabledReason={sendBlockMessage ?? undefined}
+                          testID="chat-composer-send"
+                        />
+                      )}
+                    />
                   </View>
                 </View>
                 <AttachmentMenu

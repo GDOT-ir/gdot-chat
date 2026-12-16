@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -7,9 +7,10 @@ const DRAFT_SAVE_MS = 400;
 
 /**
  * The composer text lives outside React state of the chat screen: only the text box subscribes
- * to every keystroke ({@link useDraftText}); the screen subscribes to `hasText` alone (it flips
- * the morphing send / record button). Typing therefore re-renders the input, not the whole chat
- * screen and its message list.
+ * to every keystroke ({@link useDraftText}); the small action slot subscribes to
+ * {@link useDraftHasText} alone (it flips the morphing send / record button). The chat screen
+ * itself subscribes to neither, so typing (including the first character) never re-renders the
+ * whole chat screen and its message list.
  */
 export type ComposerDraftHandle = {
   get(): string;
@@ -42,20 +43,21 @@ export function useDraftText(handle: ComposerDraftHandle): string {
   return useSyncExternalStore(handle.subscribe, handle.get, handle.get);
 }
 
+/**
+ * Subscribe a component to "is the draft non-blank" only. The snapshot is a boolean, so the
+ * component re-renders solely when the draft flips between empty and non-empty.
+ */
+export function useDraftHasText(handle: ComposerDraftHandle): boolean {
+  const getSnapshot = useCallback(() => handle.get().trim().length > 0, [handle]);
+  return useSyncExternalStore(handle.subscribe, getSnapshot, getSnapshot);
+}
+
 /** Composer draft backed by SQLCipher (not AsyncStorage). */
 export function useComposerDraft(conversationId: string) {
   const { draftStore } = useAppServices();
   const { dbReady } = useAppLock();
   const cell = useMemo(() => createDraftCell(), []);
-  const [hasText, setHasText] = useState(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // The screen only re-renders when the draft goes empty ⇄ non-empty.
-  useEffect(() => {
-    const sync = () => setHasText(cell.get().trim().length > 0);
-    sync();
-    return cell.subscribe(sync);
-  }, [cell]);
 
   useEffect(() => {
     if (!dbReady || !conversationId) {
@@ -104,5 +106,5 @@ export function useComposerDraft(conversationId: string) {
 
   const getDraft = useCallback(() => cell.get(), [cell]);
 
-  return { draft: cell as ComposerDraftHandle, hasText, getDraft, setDraft, clearDraft };
+  return { draft: cell as ComposerDraftHandle, getDraft, setDraft, clearDraft };
 }

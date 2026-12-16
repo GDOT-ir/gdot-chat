@@ -49,3 +49,11 @@ export interface RemoteIdentity {
   verified: boolean;
   lastSeenKeyFingerprint: string;
 }
+
+/** Options for generating a batch of one-time pre-keys without freezing the UI thread. */
+export type GeneratePreKeysOptions = {
+  /** Yield to the event loop after every N keys (0 / unset: never yield). */
+  yieldEvery?: number;
+  /** Checked at every yield: returning false aborts the batch with the quiet DB_LOCKED cancel. */
+  shouldContinue?: () => boolean;
+};

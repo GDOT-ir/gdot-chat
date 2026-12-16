@@ -7,6 +7,8 @@ import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ICryptoEngine } from "./libsignal-adapter";
 
 const REPLENISH_COUNT = 50;
+/** Yield to the event loop after this many generated keys so taps are never starved. */
+export const PREKEY_YIELD_EVERY = 5;
 
 /** The phone has no usable local identity / identity key (GC-17): retrying cannot help. */
 export class LocalIdentityUnusableError extends Error {
@@ -24,6 +26,8 @@ export class PreKeyManager {
     private readonly cryptoKeyStore: ICryptoKeyStore,
     private readonly identityStore: IIdentityStore,
     private readonly devicesApi: DevicesApi,
+    /** False once the app locked / signed out: a running batch stops at its next yield. */
+    private readonly isActive?: () => boolean,
   ) {}
 
   /**
@@ -53,6 +57,7 @@ export class PreKeyManager {
     const oneTimePreKeys = await this.crypto.generatePreKeys(
       startId,
       REPLENISH_COUNT,
+      { yieldEvery: PREKEY_YIELD_EVERY, shouldContinue: this.isActive },
     );
     await this.cryptoKeyStore.saveOneTimePreKeys(oneTimePreKeys);
     await this.cryptoKeyStore.setNextOtkKeyId(startId + REPLENISH_COUNT);

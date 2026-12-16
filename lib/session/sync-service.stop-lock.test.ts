@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MemoryEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
 import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
@@ -11,6 +11,7 @@ import {
   MemoryReactionStore,
   MemorySessionStore,
 } from "@/lib/test/memory-stores";
+import { appLockStore } from "@/lib/session/app-lock-store";
 import { SyncService } from "@/lib/session/sync-service";
 
 function delay(ms: number): Promise<void> {
@@ -18,7 +19,10 @@ function delay(ms: number): Promise<void> {
 }
 
 describe("SyncService stop during start / lock", () => {
-  it("awaits in-flight start and treats DB_LOCKED replenish as quiet cancel", async () => {
+  afterEach(() => appLockStore.lock());
+
+  it("stop() waits for an in-flight deferred replenish and treats DB_LOCKED as a quiet cancel", async () => {
+    appLockStore.unlock();
     let replenishStarted = false;
     let replenishFinished = false;
 
@@ -71,11 +75,13 @@ describe("SyncService stop during start / lock", () => {
       },
     );
 
-    const startPromise = sync.start();
-    await delay(5);
+    await sync.start();
+    // start() no longer waits for the pre-key top-up: it runs once the UI has settled.
+    expect(replenishStarted).toBe(false);
+    await delay(15);
     expect(replenishStarted).toBe(true);
+    expect(replenishFinished).toBe(false);
     await sync.stop();
-    await expect(startPromise).resolves.toBeUndefined();
     expect(replenishFinished).toBe(true);
     expect(abortBackground).toHaveBeenCalled();
     expect(disconnect).toHaveBeenCalled();

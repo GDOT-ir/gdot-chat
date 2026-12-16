@@ -181,6 +181,7 @@ const preKeyManager = new PreKeyManager(
   cryptoKeyStore,
   identityStore,
   devicesApi,
+  () => appLockStore.isUnlocked,
 );
 const signalService = new SignalService(
   crypto,
