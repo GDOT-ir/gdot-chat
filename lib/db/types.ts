@@ -22,7 +22,9 @@ export type AttachmentTransferState =
   | "ready"
   | "downloading"
   | "available"
-  | "failed";
+  | "failed"
+  /** Chat-history import: the media is gone for good (not on the old phone, server copy expired or deleted). */
+  | "unavailable";
 
 export interface LocalMessage {
   id: string;

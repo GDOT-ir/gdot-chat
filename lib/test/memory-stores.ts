@@ -234,6 +234,11 @@ export class MemoryConversationStore implements IConversationStore {
   async getById(id: string): Promise<Conversation | null> {
     return this.conversations.get(id) ?? null;
   }
+
+  /** Memory stores have no messages table: the caller checks emptiness first. */
+  async deleteIfEmpty(id: string): Promise<void> {
+    this.conversations.delete(id);
+  }
 }
 
 export class MemoryReactionStore implements IReactionStore {

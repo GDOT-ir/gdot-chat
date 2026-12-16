@@ -78,6 +78,10 @@ import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { PeerDirectory } from "@/lib/identity/peer-directory";
 import { softwareFallbackGuard } from "@/lib/identity/send-block";
+import { HistoryBlobsApi } from "@/lib/api/history-blobs-api";
+import { MemoryHistoryTransferStore } from "@/lib/db/history-transfer-store";
+import { createMissingMediaFetcher } from "@/lib/history/fetch-missing-media";
+import { HistoryTransferService } from "@/lib/history/history-transfer-service";
 import { KtVerifier, MemoryKtStateStore, ktGossipFor } from "@/lib/identity/kt-verifier";
 import {
   HardwareWrappedSenderKeyStore,
@@ -459,7 +463,9 @@ export async function createClientStack(
       // Step 11: like the app — a real software fallback blocks every user send.
       sendGuard: hardwareKeys ? softwareFallbackGuard(hardwareKeys) : null,
       ingestOwnDeviceControl: async (plaintext, ctx) =>
-        (await ownDeviceControl.handle(plaintext, ctx)) || (await contactTrust.handleControl(plaintext, ctx)),
+        (await ownDeviceControl.handle(plaintext, ctx)) ||
+        (await historyTransfer.handleControl(plaintext, ctx)) ||
+        (await contactTrust.handleControl(plaintext, ctx)),
       ktGossip: ktVerifier.enabled ? ktGossipFor(ktVerifier) : null,
     },
   );
@@ -523,6 +529,68 @@ export async function createClientStack(
     syncService.setMediaTransfer(mediaTransfer);
     mediaTransfer.setDisappearing(disappearing);
   }
+  // Phase 3 round 1b: chat-history transfer, wired like the app (memory transfer store, the real
+  // history-blob API; the app PIN is a test value; media files live in the maps above).
+  const historyPin = { value: "2468" };
+  const historyStore = new MemoryHistoryTransferStore();
+  const historyBlobsApi = new HistoryBlobsApi(apiClient);
+  const memFile = async (uri: string) => {
+    const b = mediaFiles.get(uri);
+    if (b) return new MemoryRandomAccessFile(b);
+    const id = uri.split("/").pop() ?? "";
+    const f = mediaDownloads.get(id);
+    if (f && uri === `mem://${label}/${id}`) return new MemoryRandomAccessFile(f.bytes().slice());
+    throw new Error(`no test file ${uri}`);
+  };
+  const historyTransfer: HistoryTransferService = new HistoryTransferService({
+    ownIdentityStore: stores.ownIdentityStore,
+    accountsApi,
+    hardwareKeys: signingKeys!,
+    distribute: sendSignal,
+    blobs: historyBlobsApi,
+    store: historyStore,
+    confirmPin: async (pin) => {
+      if (pin !== historyPin.value) throw new Error("AUTH_FAILED");
+    },
+    exportDeps: {
+      conversationStore,
+      groupStore,
+      messageStore,
+      reactionStore: stores.reactionStore,
+      attachmentStore: stores.attachmentStore,
+      groupReceiptStore: stores.groupReceiptStore,
+      ownSyncStore,
+      disappearingStore,
+      openFile: memFile,
+      // Like the app: fetch media this phone never downloaded (only phones with media wired).
+      fetchMissingMedia: mediaTransfer
+        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, getStatus: (id) => attachmentsApi.getStatus(id) })
+        : null,
+    },
+    importDeps: {
+      conversationStore,
+      groupStore,
+      messageStore,
+      reactionStore: stores.reactionStore,
+      attachmentStore: stores.attachmentStore,
+      groupReceiptStore: stores.groupReceiptStore,
+      ownSyncStore,
+      disappearingStore,
+      createOutputFile: async (id, _e, size) => {
+        const f = new MemoryRandomAccessFile(new Uint8Array(size));
+        mediaDownloads.set(id, f);
+        return { file: f, uri: `mem://${label}/${id}` };
+      },
+      deleteFile: async (uri) => {
+        mediaDownloads.delete(uri.split("/").pop() ?? "");
+      },
+    },
+    now: () => Date.now() + disappearingClock.offsetMs,
+    chunkBytes: 4096,
+    chunksPerSegment: 4,
+    ackTimeoutMs: 20_000,
+  });
+
   const caughtUp = new Set<string>();
   const deviceLinkService: DeviceLinkService = new DeviceLinkService({
     accountsApi,
@@ -644,6 +712,11 @@ export async function createClientStack(
     mediaFiles,
     ownSyncStore,
     mediaDownloads,
+    /** Phase 3 round 1b: chat-history transfer (small chunks / segments so tests cross boundaries). */
+    historyTransfer,
+    historyStore,
+    historyPin,
+    historyBlobsApi,
     senderKeyShareLog,
     controlLog,
     /** The real inbound processor inside SyncService (to inject crafted envelopes). */

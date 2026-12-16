@@ -59,7 +59,12 @@ import { ProfileStore } from "@/lib/db/profile-store";
 import { SessionStore } from "@/lib/db/session-store";
 import { MediaTransferService } from "@/lib/media/media-transfer";
 import { MediaBlobCacheStore } from "@/lib/media/media-blob-cache";
-import { createNativeVaultFileAccess, wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
+import { createNativeVaultFileAccess, createOutputFile, deleteLocalFile, openExistingFile, wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
+import { HistoryBlobsApi } from "@/lib/api/history-blobs-api";
+import { SqlHistoryTransferStore } from "@/lib/db/history-transfer-store";
+import { freeDiskBytes } from "@/lib/history/free-disk";
+import { createMissingMediaFetcher } from "@/lib/history/fetch-missing-media";
+import { HistoryTransferService } from "@/lib/history/history-transfer-service";
 import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import { SqlDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
 import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
@@ -363,7 +368,9 @@ const syncService = new SyncService(
     // Step 11: a real software fallback (keys in software on a phone with secure hardware) blocks sending.
     sendGuard: softwareFallbackGuard(appHardwareKeys),
     ingestOwnDeviceControl: async (plaintext, ctx) =>
-      (await ownDeviceControl.handle(plaintext, ctx)) || (await contactTrust.handleControl(plaintext, ctx)),
+      (await ownDeviceControl.handle(plaintext, ctx)) ||
+      (await historyTransfer.handleControl(plaintext, ctx)) ||
+      (await contactTrust.handleControl(plaintext, ctx)),
   },
 );
 const deviceLinkService = new DeviceLinkService({
@@ -444,6 +451,52 @@ const disappearing = new DisappearingService({
 syncService.setDisappearing(disappearing);
 mediaTransfer.setDisappearing(disappearing);
 
+// Phase 3 round 1b: full chat-history transfer to another own ACTIVE device (QR + PIN on the
+// sending phone; encrypted segments relayed through /v1/history-blobs).
+const historyOwnSyncStore = new SqlOwnSyncStore(sqlCipherDatabase);
+const historyTransfer: HistoryTransferService = new HistoryTransferService({
+  ownIdentityStore,
+  accountsApi,
+  hardwareKeys: appHardwareKeys,
+  distribute: sendSignal,
+  blobs: new HistoryBlobsApi(apiClient),
+  store: new SqlHistoryTransferStore(sqlCipherDatabase),
+  confirmPin: (pin) => kekManager.confirmPin(pin),
+  exportDeps: {
+    conversationStore,
+    groupStore,
+    messageStore,
+    reactionStore,
+    attachmentStore,
+    groupReceiptStore,
+    ownSyncStore: historyOwnSyncStore,
+    disappearingStore,
+    openFile: openExistingFile,
+    // Follow-up: media never downloaded on this phone is fetched from the relay before it is copied.
+    fetchMissingMedia: createMissingMediaFetcher({
+      downloadAttachment: (id) => mediaTransfer.downloadAttachment(id),
+      attachmentStore,
+      getStatus: (id) => attachmentsApi.getStatus(id),
+    }),
+  },
+  importDeps: {
+    conversationStore,
+    groupStore,
+    messageStore,
+    reactionStore,
+    attachmentStore,
+    groupReceiptStore,
+    ownSyncStore: historyOwnSyncStore,
+    disappearingStore,
+    createOutputFile,
+    deleteFile: deleteLocalFile,
+  },
+  freeDiskBytes,
+  onHistoryImported: () => disappearing.schedule(),
+});
+// Continue an interrupted transfer once the database is open again.
+appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
+
 export const appServices = {
   authStore,
   disappearing,
@@ -457,6 +510,7 @@ export const appServices = {
   accountsApi,
   linkSessionsApi,
   ownDeviceControl,
+  historyTransfer,
   removalCosignService,
   deviceLinkService,
   identityAlerts,

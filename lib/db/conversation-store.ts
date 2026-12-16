@@ -24,6 +24,8 @@ export interface IConversationStore {
    * have no foreign keys.
    */
   ensureGroupAnchor?(groupId: string): Promise<void>;
+  /** Round 1b (history import rollback): remove a chat row that has no messages left. */
+  deleteIfEmpty?(id: string): Promise<void>;
 }
 
 type ConversationRow = {
@@ -102,6 +104,13 @@ export class ConversationStore implements IConversationStore {
       [id],
     );
     return row ? mapRow(row) : null;
+  }
+
+  async deleteIfEmpty(id: string): Promise<void> {
+    await this.db.run(
+      `DELETE FROM conversations WHERE id = ? AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id = ?)`,
+      [id, id],
+    );
   }
 
   async ensureGroupAnchor(groupId: string): Promise<void> {

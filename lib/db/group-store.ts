@@ -30,6 +30,8 @@ export interface IGroupStore {
   /** Group ids where `userId` is an active (not left) local member. */
   listActiveGroupIdsForMember(userId: string): Promise<string[]>;
   touchPreview(groupId: string, preview: string, at: number): Promise<void>;
+  /** Round 1b (history import rollback): remove a group row the import created, with its members. */
+  deleteGroup?(id: string): Promise<void>;
 }
 
 type GroupRow = {
@@ -175,6 +177,11 @@ export class GroupStore implements IGroupStore {
     return rows.map((r) => r.group_id);
   }
 
+  async deleteGroup(id: string): Promise<void> {
+    await this.db.run(`DELETE FROM local_group_members WHERE group_id=?`, [id]);
+    await this.db.run(`DELETE FROM local_groups WHERE id=?`, [id]);
+  }
+
   async touchPreview(groupId: string, preview: string, at: number): Promise<void> {
     const g = await this.getGroup(groupId);
     if (!g) return;
@@ -222,6 +229,11 @@ export class MemoryGroupStore implements IGroupStore {
     return [...this.members.values()]
       .filter((m) => m.userId === userId && m.leftAt == null)
       .map((m) => m.groupId);
+  }
+
+  async deleteGroup(id: string): Promise<void> {
+    this.groups.delete(id);
+    for (const [k, m] of this.members) if (m.groupId === id) this.members.delete(k);
   }
 
   async touchPreview(groupId: string, preview: string, at: number): Promise<void> {

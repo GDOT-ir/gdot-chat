@@ -136,6 +136,12 @@ export interface IKekManager {
   setDuressPin(realPin: string, duressPin: string): Promise<void>;
   /** Replace the duress record with a random one (needs the real app PIN). */
   removeDuressPin(realPin: string): Promise<void>;
+  /**
+   * Phase 3 round 1b: re-check the app PIN before a sensitive action (sending the chat history to
+   * another device). Same rules as an unlock — counts toward the lockout and the attempt limit, and
+   * the duress PIN wipes silently — but nothing else changes. Throws on a wrong PIN.
+   */
+  confirmPin(pin: string): Promise<void>;
 }
 
 /** Why the silent wipe ran: the Nth wrong PIN, or the duress PIN. */
@@ -561,6 +567,11 @@ export class KekManager implements IKekManager {
       key.fill(0);
       pinKey?.fill(0);
     }
+  }
+
+  async confirmPin(pin: string): Promise<void> {
+    if ((await this.getLockMode()) === "biometric_only") throw new AppAuthError("PIN_REQUIRED");
+    await this.unwrapWithPin(pin);
   }
 
   async setDuressPin(realPin: string, duressPin: string): Promise<void> {
