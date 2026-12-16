@@ -2,8 +2,10 @@ using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Options;
 using GdotChat.Application.Transparency;
+using GdotChat.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace GdotChat.Api.Controllers;
@@ -20,12 +22,42 @@ public class TestHooksController : ControllerBase
     private readonly KtForkHook _fork;
     private readonly IdentityOptions _options;
     private readonly IdentityClock _clock;
+    private readonly DbContext _db;
 
-    public TestHooksController(KtForkHook fork, IOptions<IdentityOptions> options, IdentityClock clock)
+    public TestHooksController(KtForkHook fork, IOptions<IdentityOptions> options, IdentityClock clock, DbContext db)
     {
         _fork = fork;
         _options = options.Value;
         _clock = clock;
+        _db = db;
+    }
+
+    /// <summary>
+    /// Simulate a malicious server: put a user into a group's member rows WITHOUT any signed
+    /// membership statement (the "ghost member" attack). Clients must refuse to trust it.
+    /// </summary>
+    [HttpPost("groups/ghost-member")]
+    public async Task<IActionResult> GhostMember([FromBody] GhostMemberRequest request, CancellationToken ct)
+    {
+        if (!_options.TestHooksEnabled) return NotFound();
+        var row = await _db.Set<GroupMember>().FirstOrDefaultAsync(m => m.GroupId == request.GroupId && m.UserId == request.UserId, ct);
+        if (row is null)
+        {
+            _db.Set<GroupMember>().Add(new GroupMember
+            {
+                Id = Guid.NewGuid(),
+                GroupId = request.GroupId,
+                UserId = request.UserId,
+                Role = GroupMemberRole.Member,
+                JoinedAt = DateTimeOffset.UtcNow,
+            });
+        }
+        else
+        {
+            row.LeftAt = null;
+        }
+        await _db.SaveChangesAsync(ct);
+        return NoContent();
     }
 
     /// <summary>
@@ -59,3 +91,4 @@ public class TestHooksController : ControllerBase
 }
 
 public record ClockOffsetRequest(long OffsetMs);
+public record GhostMemberRequest(Guid GroupId, Guid UserId);

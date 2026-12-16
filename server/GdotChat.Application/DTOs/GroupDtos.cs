@@ -2,7 +2,8 @@ namespace GdotChat.Application.DTOs;
 
 public record CreateGroupRequest(
     IReadOnlyList<Guid> MemberUserIds,
-    string? EncryptedMetadataBase64);
+    string? EncryptedMetadataBase64,
+    string? SignedMembershipBase64 = null);
 
 public record GroupSummaryDto(
     Guid Id,
@@ -20,9 +21,15 @@ public record GroupMemberDto(
     DateTimeOffset JoinedAt,
     DateTimeOffset? LeftAt);
 
-public record AddGroupMembersRequest(IReadOnlyList<Guid> UserIds);
+public record AddGroupMembersRequest(IReadOnlyList<Guid> UserIds, IReadOnlyList<string>? SignedMembershipBase64 = null);
 
-public record RemoveGroupMemberRequest(Guid UserId);
+public record RemoveGroupMemberRequest(Guid UserId, string? SignedMembershipBase64 = null);
+
+public record LeaveGroupRequest(string? SignedMembershipBase64);
+
+public record ConfirmGroupMembershipRequest(string SignedMembershipBase64);
+
+public record GroupMembershipOpDto(int Epoch, string BodyBase64, string SignatureBase64, Guid SignerUserId, Guid SignerDeviceId);
 
 public record SendGroupMessageRequest(
     int MessageType,

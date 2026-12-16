@@ -1,0 +1,4 @@
+{
+  "description": "Phase 3 round 2 group membership genesis body. Produced by lib/identity/group-membership.test.ts (fixed ids). C# GroupMembershipCodec must encode the same bytes.",
+  "genesisHex": "011111111111114111811111111111111100000001000000000000000000000000000000000000000000000000000000000000000001aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaadddddddddddd4ddd8ddddddddddddddd000000030002aaaaaaaaaaaa4aaa8aaaaaaaaaaaaaaa010102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20bbbbbbbbbbbb4bbb8bbbbbbbbbbbbbbb0202030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021"
+}

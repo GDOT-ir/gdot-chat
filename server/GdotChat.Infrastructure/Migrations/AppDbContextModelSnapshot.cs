@@ -244,6 +244,44 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("group_members", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.GroupMembershipOpRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Body")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Epoch")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("SignerDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SignerUserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId", "Epoch")
+                        .IsUnique();
+
+                    b.ToTable("group_membership_ops", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.HistoryBlob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -740,6 +778,17 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Navigation("Group");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.GroupMembershipOpRecord", b =>
+                {
+                    b.HasOne("GdotChat.Domain.Entities.ChatGroup", "Group")
+                        .WithMany()
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Group");
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.HistoryBlob", b =>

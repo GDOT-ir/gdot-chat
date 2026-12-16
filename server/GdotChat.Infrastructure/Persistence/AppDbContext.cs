@@ -17,6 +17,7 @@ public class AppDbContext : DbContext
     public DbSet<AttachmentDownload> AttachmentDownloads => Set<AttachmentDownload>();
     public DbSet<ChatGroup> ChatGroups => Set<ChatGroup>();
     public DbSet<GroupMember> GroupMembers => Set<GroupMember>();
+    public DbSet<GroupMembershipOpRecord> GroupMembershipOps => Set<GroupMembershipOpRecord>();
     public DbSet<StoredDeviceList> DeviceLists => Set<StoredDeviceList>();
     public DbSet<KtLeaf> KtLeaves => Set<KtLeaf>();
     public DbSet<KtTreeHead> KtTreeHeads => Set<KtTreeHead>();

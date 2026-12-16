@@ -61,15 +61,38 @@ public class GroupsController : ControllerBase
         CancellationToken ct)
     {
         await _groups.RemoveMemberAsync(
-            User.GetUserId(), User.GetDeviceId(), groupId, request.UserId, ct);
+            User.GetUserId(), User.GetDeviceId(), groupId, request.UserId, request.SignedMembershipBase64, ct);
         return NoContent();
     }
 
     [EnableRateLimiting("groups-mutate")]
     [HttpPost("{groupId:guid}/leave")]
-    public async Task<IActionResult> LeaveAsync(Guid groupId, CancellationToken ct)
+    public async Task<IActionResult> LeaveAsync(
+        Guid groupId,
+        [FromBody] LeaveGroupRequest request,
+        CancellationToken ct)
     {
-        await _groups.LeaveAsync(User.GetUserId(), User.GetDeviceId(), groupId, ct);
+        await _groups.LeaveAsync(User.GetUserId(), User.GetDeviceId(), groupId, request.SignedMembershipBase64, ct);
+        return NoContent();
+    }
+
+    [HttpGet("{groupId:guid}/membership")]
+    public async Task<ActionResult<IReadOnlyList<GroupMembershipOpDto>>> ListOpsAsync(
+        Guid groupId,
+        [FromQuery] int afterEpoch = 0,
+        CancellationToken ct = default) =>
+        Ok(await _groups.ListOpsAsync(User.GetUserId(), groupId, afterEpoch, ct));
+
+    [EnableRateLimiting("groups-mutate")]
+    [RequireActiveDevice]
+    [HttpPost("{groupId:guid}/membership")]
+    public async Task<IActionResult> ConfirmAsync(
+        Guid groupId,
+        [FromBody] ConfirmGroupMembershipRequest request,
+        CancellationToken ct)
+    {
+        await _groups.ConfirmLegacyAsync(
+            User.GetUserId(), User.GetDeviceId(), groupId, request.SignedMembershipBase64, ct);
         return NoContent();
     }
 

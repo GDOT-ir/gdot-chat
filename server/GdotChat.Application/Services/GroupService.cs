@@ -1,4 +1,5 @@
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Mapping;
 using GdotChat.Application.Options;
@@ -60,11 +61,25 @@ public class GroupService : IGroupService
         if (memberIds.Count + 1 > MaxMembers)
             throw new GroupFullException();
 
+        if (string.IsNullOrWhiteSpace(request.SignedMembershipBase64))
+            throw new InvalidMessageRequestException("Signed membership is required");
+
         foreach (var uid in memberIds)
         {
             _ = await _db.Set<User>().FirstOrDefaultAsync(u => u.Id == uid, ct)
                 ?? throw new UserNotFoundException();
         }
+
+        var authority = new GroupMembershipAuthority(_db, _identityClock);
+        var verified = await authority.VerifyGenesisAsync(request.SignedMembershipBase64, ct);
+        if (verified.Op.SignerUserId != callerUserId || verified.Op.SignerDeviceId != callerDeviceId)
+            throw new GroupForbiddenException("Genesis must be signed by this device");
+        var claimed = memberIds.Append(callerUserId).ToHashSet();
+        var signedIds = verified.State.Members.Select(m => m.UserId).ToHashSet();
+        if (!claimed.SetEquals(signedIds))
+            throw new InvalidMessageRequestException("Member list does not match the signed genesis");
+        if (await _db.Set<ChatGroup>().AnyAsync(g => g.Id == verified.Op.GroupId, ct))
+            throw new InvalidMessageRequestException("Group id already exists");
 
         byte[]? meta = null;
         if (!string.IsNullOrWhiteSpace(request.EncryptedMetadataBase64))
@@ -79,35 +94,15 @@ public class GroupService : IGroupService
         var now = DateTimeOffset.UtcNow;
         var group = new ChatGroup
         {
-            Id = Guid.NewGuid(),
+            Id = verified.Op.GroupId,
             EncryptedMetadata = meta,
             CreatedByUserId = callerUserId,
             CreatedAt = now,
             LastActivityAt = now,
         };
         _db.Set<ChatGroup>().Add(group);
-
-        _db.Set<GroupMember>().Add(new GroupMember
-        {
-            Id = Guid.NewGuid(),
-            GroupId = group.Id,
-            UserId = callerUserId,
-            Role = GroupMemberRole.Admin,
-            JoinedAt = now,
-        });
-
-        foreach (var uid in memberIds)
-        {
-            _db.Set<GroupMember>().Add(new GroupMember
-            {
-                Id = Guid.NewGuid(),
-                GroupId = group.Id,
-                UserId = uid,
-                Role = GroupMemberRole.Member,
-                JoinedAt = now,
-            });
-        }
-
+        // One SaveChanges → the group, its genesis statement and its members commit together.
+        await authority.PersistAsync(group.Id, verified, now, ct);
         await _db.SaveChangesAsync(ct);
 
         await NotifyMembershipAsync(
@@ -224,50 +219,57 @@ public class GroupService : IGroupService
         if (me.Role != GroupMemberRole.Admin)
             throw new GroupForbiddenException("Only admins can add members");
 
-        var ids = (request.UserIds ?? Array.Empty<Guid>()).Distinct().ToList();
+        var ids = (request.UserIds ?? Array.Empty<Guid>()).ToList();
         if (ids.Count == 0)
             throw new InvalidMessageRequestException("UserIds required");
+
+        var sigs = request.SignedMembershipBase64 ?? Array.Empty<string>();
+        if (sigs.Count != ids.Count)
+            throw new InvalidMessageRequestException("Each added member needs a signed statement");
 
         var currentCount = await _db.Set<GroupMember>()
             .CountAsync(m => m.GroupId == groupId && m.LeftAt == null, ct);
 
+        var authority = new GroupMembershipAuthority(_db, _identityClock);
         var now = DateTimeOffset.UtcNow;
-        foreach (var uid in ids)
+        // A multi-add is one chained batch: all statements apply, or none do.
+        await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        var added = new List<Guid>();
+        for (var i = 0; i < ids.Count; i++)
         {
+            var uid = ids[i];
             _ = await _db.Set<User>().FirstOrDefaultAsync(u => u.Id == uid, ct)
                 ?? throw new UserNotFoundException();
 
             var existing = await _db.Set<GroupMember>()
-                .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == uid, ct);
-
-            if (existing is { LeftAt: null })
-                continue; // already member
+                .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == uid && m.LeftAt == null, ct);
+            if (existing is not null)
+                continue;
 
             if (currentCount + 1 > MaxMembers)
                 throw new GroupFullException();
 
-            if (existing is null)
-            {
-                _db.Set<GroupMember>().Add(new GroupMember
-                {
-                    Id = Guid.NewGuid(),
-                    GroupId = groupId,
-                    UserId = uid,
-                    Role = GroupMemberRole.Member,
-                    JoinedAt = now,
-                });
-            }
-            else
-            {
-                existing.LeftAt = null;
-                existing.JoinedAt = now;
-                existing.Role = GroupMemberRole.Member;
-            }
+            var verified = await authority.VerifyNextAsync(groupId, sigs[i], ct);
+            var expect = existing is null && await _db.Set<GroupMember>().AnyAsync(m => m.GroupId == groupId && m.UserId == uid, ct)
+                ? GroupMembershipCodec.Op.Rejoin
+                : GroupMembershipCodec.Op.Add;
+            if (verified.Op.Op != expect && verified.Op.Op != GroupMembershipCodec.Op.Add && verified.Op.Op != GroupMembershipCodec.Op.Rejoin)
+                throw new InvalidMessageRequestException("Signed statement is not an add");
+            if (verified.Op.SubjectUserId != uid)
+                throw new InvalidMessageRequestException("Signed statement names a different member");
+            if (verified.Op.SignerUserId != callerUserId || verified.Op.SignerDeviceId != callerDeviceId)
+                throw new GroupForbiddenException("Add must be signed by this device");
+            if (verified.Op.Op != GroupMembershipCodec.Op.Add && verified.Op.Op != GroupMembershipCodec.Op.Rejoin)
+                throw new InvalidMessageRequestException("Signed statement is not an add");
 
-            currentCount += 1;
+            await authority.PersistAsync(groupId, verified, now, ct);
             await _db.SaveChangesAsync(ct);
-            await NotifyMembershipAsync(groupId, "added", callerUserId, uid, now, ct);
+            currentCount += 1;
+            added.Add(uid);
         }
+        await tx.CommitAsync(ct);
+        foreach (var uid in added)
+            await NotifyMembershipAsync(groupId, "added", callerUserId, uid, now, ct);
     }
 
     public async Task RemoveMemberAsync(
@@ -275,6 +277,7 @@ public class GroupService : IGroupService
         Guid callerDeviceId,
         Guid groupId,
         Guid subjectUserId,
+        string? signedMembershipBase64,
         CancellationToken ct = default)
     {
         var me = await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
@@ -282,13 +285,21 @@ public class GroupService : IGroupService
             throw new GroupForbiddenException("Only admins can remove members");
         if (subjectUserId == callerUserId)
             throw new GroupForbiddenException("Use leave to remove yourself");
-
-        var subject = await _db.Set<GroupMember>()
+        _ = await _db.Set<GroupMember>()
             .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == subjectUserId && m.LeftAt == null, ct)
             ?? throw new NotGroupMemberException();
+        if (string.IsNullOrWhiteSpace(signedMembershipBase64))
+            throw new InvalidMessageRequestException("Signed membership is required");
+
+        var authority = new GroupMembershipAuthority(_db, _identityClock);
+        var verified = await authority.VerifyNextAsync(groupId, signedMembershipBase64, ct);
+        if (verified.Op.Op != GroupMembershipCodec.Op.Remove || verified.Op.SubjectUserId != subjectUserId)
+            throw new InvalidMessageRequestException("Signed statement is not this removal");
+        if (verified.Op.SignerUserId != callerUserId || verified.Op.SignerDeviceId != callerDeviceId)
+            throw new GroupForbiddenException("Removal must be signed by this device");
 
         var now = DateTimeOffset.UtcNow;
-        subject.LeftAt = now;
+        await authority.PersistAsync(groupId, verified, now, ct);
         await _db.SaveChangesAsync(ct);
         await NotifyMembershipAsync(groupId, "removed", callerUserId, subjectUserId, now, ct);
     }
@@ -297,35 +308,69 @@ public class GroupService : IGroupService
         Guid callerUserId,
         Guid callerDeviceId,
         Guid groupId,
+        string? signedMembershipBase64,
+        CancellationToken ct = default)
+    {
+        _ = await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
+        if (string.IsNullOrWhiteSpace(signedMembershipBase64))
+            throw new InvalidMessageRequestException("Signed membership is required");
+        var authority = new GroupMembershipAuthority(_db, _identityClock);
+        var verified = await authority.VerifyNextAsync(groupId, signedMembershipBase64, ct);
+        if (verified.Op.Op != GroupMembershipCodec.Op.Leave || verified.Op.SubjectUserId != callerUserId)
+            throw new InvalidMessageRequestException("Signed statement is not this leave");
+        if (verified.Op.SignerUserId != callerUserId || verified.Op.SignerDeviceId != callerDeviceId)
+            throw new GroupForbiddenException("Leave must be signed by this device");
+
+        var now = DateTimeOffset.UtcNow;
+        await authority.PersistAsync(groupId, verified, now, ct);
+        await _db.SaveChangesAsync(ct);
+        await NotifyMembershipAsync(groupId, "left", callerUserId, callerUserId, now, ct);
+    }
+
+    public async Task<IReadOnlyList<GroupMembershipOpDto>> ListOpsAsync(
+        Guid callerUserId,
+        Guid groupId,
+        int afterEpoch,
+        CancellationToken ct = default)
+    {
+        await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
+        var rows = await new GroupMembershipAuthority(_db, _identityClock).ListAsync(groupId, afterEpoch, ct);
+        return rows.Select(o => new GroupMembershipOpDto(
+            o.Epoch,
+            Convert.ToBase64String(o.Body),
+            Convert.ToBase64String(o.Signature),
+            o.SignerUserId,
+            o.SignerDeviceId)).ToList();
+    }
+
+    public async Task ConfirmLegacyAsync(
+        Guid callerUserId,
+        Guid callerDeviceId,
+        Guid groupId,
+        string signedMembershipBase64,
         CancellationToken ct = default)
     {
         var me = await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
+        if (me.Role != GroupMemberRole.Admin)
+            throw new GroupForbiddenException("Only admins can confirm membership");
+        if (await _db.Set<GroupMembershipOpRecord>().AnyAsync(o => o.GroupId == groupId, ct))
+            throw new InvalidMessageRequestException("This group already has a signed membership");
+        var authority = new GroupMembershipAuthority(_db, _identityClock);
+        var verified = await authority.VerifyGenesisAsync(signedMembershipBase64, ct);
+        if (verified.Op.GroupId != groupId)
+            throw new InvalidMessageRequestException("Membership statement is for a different group");
+        if (verified.Op.SignerUserId != callerUserId || verified.Op.SignerDeviceId != callerDeviceId)
+            throw new GroupForbiddenException("Confirmation must be signed by this device");
+        var current = await _db.Set<GroupMember>()
+            .Where(m => m.GroupId == groupId && m.LeftAt == null)
+            .Select(m => m.UserId)
+            .ToListAsync(ct);
+        var signedIds = verified.State.Members.Select(m => m.UserId).ToHashSet();
+        if (!signedIds.Contains(callerUserId) || signedIds.Any(id => !current.Contains(id)))
+            throw new InvalidMessageRequestException("Confirmation can only include current members");
         var now = DateTimeOffset.UtcNow;
-        me.LeftAt = now;
-
-        // If last admin leaves, promote oldest remaining member.
-        if (me.Role == GroupMemberRole.Admin)
-        {
-            var otherAdmins = await _db.Set<GroupMember>()
-                .AnyAsync(
-                    m => m.GroupId == groupId
-                         && m.LeftAt == null
-                         && m.UserId != callerUserId
-                         && m.Role == GroupMemberRole.Admin,
-                    ct);
-            if (!otherAdmins)
-            {
-                var next = await _db.Set<GroupMember>()
-                    .Where(m => m.GroupId == groupId && m.LeftAt == null && m.UserId != callerUserId)
-                    .OrderBy(m => m.JoinedAt)
-                    .FirstOrDefaultAsync(ct);
-                if (next is not null)
-                    next.Role = GroupMemberRole.Admin;
-            }
-        }
-
+        await authority.PersistAsync(groupId, verified, now, ct);
         await _db.SaveChangesAsync(ct);
-        await NotifyMembershipAsync(groupId, "left", callerUserId, callerUserId, now, ct);
     }
 
     public async Task<SendGroupMessageResponse> SendAsync(
