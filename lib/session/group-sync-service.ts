@@ -1,9 +1,17 @@
 import type {
   GroupListPage,
   GroupMember,
+  GroupMembershipOp,
   GroupSummary,
 } from "@/lib/api/groups-api";
 import type { IGroupStore, LocalGroup, LocalGroupMember } from "@/lib/db/group-store";
+import type { ChainState } from "@/lib/identity/group-membership";
+import {
+  verifyMembershipChain,
+  type MembershipRejectReason,
+  type MembershipVerifyResult,
+  type SignerKeyLookup,
+} from "@/lib/identity/group-membership-verify";
 import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 
@@ -19,10 +27,24 @@ export type GroupSyncDeps = {
   groupsApi: {
     listMine(opts?: { limit?: number; after?: string | null }): Promise<GroupListPage>;
     listMembers(groupId: string): Promise<GroupMember[]>;
+    listMembership?(groupId: string): Promise<GroupMembershipOp[]>;
   };
   groupStore: IGroupStore;
   senderKeys: GroupSyncSenderKeys;
   localUserId: () => string | null | Promise<string | null>;
+  /**
+   * Phase 3 round 2: signer-key lookup over verified device lists. With `groupsApi.listMembership`
+   * it turns on signed membership: the verified chain, not GET /members, decides who is in.
+   * A fresh lookup per sync (it caches device-list refreshes for that run only).
+   */
+  membershipSignerKey?: () => SignerKeyLookup;
+  /** A served chain did not verify (rollback, fork, bad signature…); the last verified state stays. */
+  onMembershipRejected?: (
+    groupId: string,
+    info: { reason: MembershipRejectReason; epoch: number; detail: string },
+  ) => Promise<void>;
+  /** System lines for members who just became active. */
+  onMembersAdded?: (groupId: string, userIds: string[]) => Promise<void>;
   clock?: Clock;
   pageSize?: number;
   /** Hard cap on /groups pages per syncAll (defensive). */
@@ -60,6 +82,13 @@ function isMembershipDenied(e: unknown): boolean {
  *  - we just joined (created / added / first sync) → distribute own key + request others'
  *  - someone left or was removed                   → rotate own key (to remaining members)
  *  - someone was added                             → share own key with their devices
+ *
+ * Phase 3 round 2: for a group with a signed membership chain the server's member rows are only
+ * a hint. Every statement is verified on this phone (DSK signature against the signer's verified
+ * device list, group id, epoch, prev-hash chain, admin rules); the verified chain is stored and
+ * decides who is a member. Server-only members are quarantined (no sender key, their messages
+ * are shown as unauthorized) on every sync. A shorter (rollback) or different (fork) chain, a bad
+ * signature or a load error never falls back to the server list: the last verified state stays.
  *
  * Runs on SyncService.start(), on group-list load and on every SignalR
  * GroupMembershipChanged event (including "created"). Calls for the same group
@@ -168,6 +197,29 @@ export class GroupSyncService {
     return null;
   }
 
+  /** Verified chain for the group, "unavailable" to keep the last local state, "denied" when not a member. */
+  private async loadVerifiedChain(groupId: string): Promise<ChainState | "unavailable" | "denied"> {
+    let served: GroupMembershipOp[];
+    try {
+      served = await this.deps.groupsApi.listMembership!(groupId);
+    } catch (e) {
+      return isMembershipDenied(e) ? "denied" : "unavailable";
+    }
+    const stored = (await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [];
+    let v: MembershipVerifyResult;
+    try {
+      v = await verifyMembershipChain({ groupId, stored, served, signerKey: this.deps.membershipSignerKey!() });
+    } catch {
+      return "unavailable";
+    }
+    if (!v.ok) {
+      await this.deps.onMembershipRejected?.(groupId, { reason: v.reason, epoch: v.epoch, detail: v.detail })?.catch(() => undefined);
+      return v.state.epoch === 0 ? "unavailable" : v.state;
+    }
+    if (v.appended.length > 0) await this.deps.groupStore.appendMembershipOps?.(groupId, v.appended);
+    return v.state;
+  }
+
   private async syncGroupInner(
     groupId: string,
     summary?: GroupSummary,
@@ -185,10 +237,18 @@ export class GroupSyncService {
 
     const now = this.clock();
     const before = await this.deps.groupStore.listMembers(groupId, false);
+    const prevById = new Map(before.map((m) => [m.userId, m]));
+    // Quarantined rows never count as members (they get no key and their messages are blocked).
     const beforeActive = new Set(
-      before.filter((m) => m.leftAt == null).map((m) => m.userId),
+      before.filter((m) => m.leftAt == null && m.authState !== "quarantine").map((m) => m.userId),
     );
     const existingGroup = await this.deps.groupStore.getGroup(groupId);
+
+    const markSelfLeft = async () => {
+      if (beforeActive.has(me)) await this.deps.groupStore.markMemberLeft(groupId, me, now);
+      result.status = "not_member";
+      return result;
+    };
 
     let serverMembers: GroupMember[];
     try {
@@ -196,71 +256,149 @@ export class GroupSyncService {
     } catch (e) {
       if (!isMembershipDenied(e)) throw e;
       // We were removed / left / group gone: stop treating ourselves as a member.
-      if (beforeActive.has(me)) {
-        await this.deps.groupStore.markMemberLeft(groupId, me, now);
-      }
-      result.status = "not_member";
-      return result;
+      return markSelfLeft();
     }
 
+    const signed = !!(this.deps.groupsApi.listMembership && this.deps.membershipSignerKey);
+    let chain: ChainState | null = null;
+    if (signed) {
+      const loaded = await this.loadVerifiedChain(groupId);
+      if (loaded === "denied") return markSelfLeft();
+      if (loaded === "unavailable") {
+        // Never fall back to the server's list: keep what this phone last verified.
+        result.status = beforeActive.has(me) ? "synced" : "not_member";
+        return result;
+      }
+      chain = loaded.epoch > 0 ? loaded : null;
+    }
+
+    const joinedNow = !beforeActive.has(me);
+    const rows: LocalGroupMember[] = [];
     const serverById = new Map(serverMembers.map((m) => [m.userId, m]));
-    const meRow = serverById.get(me);
-    const meActive = !!meRow && meRow.leftAt == null;
+    const quarantineRow = (m: GroupMember): LocalGroupMember => ({
+      groupId,
+      userId: m.userId,
+      username: m.username,
+      role: m.role,
+      joinedAt: parseTime(m.joinedAt, now),
+      leftAt: null,
+      authState: "quarantine",
+      reviewState: prevById.get(m.userId)?.reviewState === "reviewed" ? "reviewed" : "pending",
+    });
+    let myRole: string | null = null;
 
-    const resolvedSummary =
-      summary ?? (existingGroup ? null : await this.findSummary(groupId));
-    const firstAdmin = serverMembers
-      .filter((m) => m.role === "admin")
-      .sort((a, b) => parseTime(a.joinedAt, 0) - parseTime(b.joinedAt, 0))[0];
+    if (chain) {
+      for (const cm of chain.members) {
+        const prev = prevById.get(cm.userId);
+        const srv = serverById.get(cm.userId);
+        const username = srv?.username || prev?.username || cm.userId.slice(0, 8);
+        if (cm.userId === me && cm.active) myRole = cm.role;
+        if (cm.active) {
+          const wasActive = beforeActive.has(cm.userId);
+          rows.push({
+            groupId,
+            userId: cm.userId,
+            username,
+            role: cm.role,
+            joinedAt: wasActive && prev ? prev.joinedAt : parseTime(srv?.joinedAt, now),
+            leftAt: null,
+            authState: "member",
+            reviewState: wasActive
+              ? (prev?.reviewState ?? "legacy")
+              : joinedNow || cm.userId === me
+                ? "legacy"
+                : "pending",
+            joinedEpoch: cm.joinedEpoch,
+            leftEpoch: null,
+            pinnedMik: cm.mik,
+          });
+        } else {
+          const serverSaysActive = !!srv && srv.leftAt == null && cm.userId !== me;
+          rows.push({
+            groupId,
+            userId: cm.userId,
+            username,
+            role: cm.role,
+            joinedAt: prev?.joinedAt ?? parseTime(srv?.joinedAt, now),
+            leftAt: serverSaysActive ? null : (prev?.leftAt ?? (srv?.leftAt ? parseTime(srv.leftAt, now) : now)),
+            authState: serverSaysActive ? "quarantine" : "member",
+            reviewState: prev?.reviewState ?? "legacy",
+            joinedEpoch: cm.joinedEpoch,
+            leftEpoch: cm.leftEpoch,
+            pinnedMik: cm.mik,
+          });
+        }
+      }
+      const inChain = new Set(chain.members.map((m) => m.userId));
+      for (const s of serverMembers) {
+        if (s.leftAt == null && !inChain.has(s.userId) && s.userId !== me) rows.push(quarantineRow(s));
+      }
+    } else {
+      // No signed chain yet (legacy group, or wiring without membership signing).
+      const guard = signed && beforeActive.size > 0;
+      for (const s of serverMembers) {
+        const prev = prevById.get(s.userId);
+        if (guard && s.leftAt == null && !beforeActive.has(s.userId)) {
+          // Not in the set this phone already had and not signed by anyone: quarantine.
+          if (s.userId !== me) rows.push(quarantineRow(s));
+          continue;
+        }
+        if (s.userId === me && s.leftAt == null) myRole = s.role;
+        rows.push({
+          groupId,
+          userId: s.userId,
+          username: s.username,
+          role: s.role,
+          joinedAt: parseTime(s.joinedAt, now),
+          leftAt: s.leftAt ? parseTime(s.leftAt, now) : null,
+          authState: prev?.authState === "member" ? "member" : "legacy",
+          reviewState: prev?.reviewState ?? "legacy",
+        });
+      }
+    }
 
+    const meActive = myRole !== null;
+    const resolvedSummary = summary ?? (existingGroup ? null : await this.findSummary(groupId));
+    const admins = rows
+      .filter((m) => m.role === "admin" && m.authState !== "quarantine")
+      .sort((a, b) => a.joinedAt - b.joinedAt);
     const group: LocalGroup = {
       id: groupId,
       encryptedMetadata:
         resolvedSummary?.encryptedMetadataBase64 ?? existingGroup?.encryptedMetadata ?? null,
       createdByUserId:
-        existingGroup?.createdByUserId ??
-        resolvedSummary?.createdByUserId ??
-        firstAdmin?.userId ??
-        "",
-      createdAt:
-        existingGroup?.createdAt ?? parseTime(resolvedSummary?.createdAt, now),
-      myRole: meRow?.role ?? existingGroup?.myRole ?? "member",
+        existingGroup?.createdByUserId ?? resolvedSummary?.createdByUserId ?? admins[0]?.userId ?? "",
+      createdAt: existingGroup?.createdAt ?? parseTime(resolvedSummary?.createdAt, now),
+      myRole: myRole ?? existingGroup?.myRole ?? "member",
       lastMessagePreview: existingGroup?.lastMessagePreview ?? "",
-      lastMessageAt: Math.max(
-        existingGroup?.lastMessageAt ?? 0,
-        parseTime(resolvedSummary?.lastActivityAt, 0),
-      ),
+      lastMessageAt: Math.max(existingGroup?.lastMessageAt ?? 0, parseTime(resolvedSummary?.lastActivityAt, 0)),
       unreadCount: existingGroup?.unreadCount ?? 0,
+      membershipEpoch: chain?.epoch ?? 0,
+      membershipConfirmed: !!chain,
     };
     await this.deps.groupStore.upsertGroup(group);
 
-    for (const m of serverMembers) {
-      const row: LocalGroupMember = {
-        groupId,
-        userId: m.userId,
-        username: m.username,
-        role: m.role,
-        joinedAt: parseTime(m.joinedAt, now),
-        leftAt: m.leftAt ? parseTime(m.leftAt, now) : null,
-      };
-      await this.deps.groupStore.upsertMember(row);
-    }
-    // Local rows the server no longer knows about → left.
+    for (const row of rows) await this.deps.groupStore.upsertMember(row);
+    const written = new Set(rows.map((r) => r.userId));
+    // Local rows nobody lists any more (or ourselves when the chain left us out) → left.
     for (const m of before) {
-      if (m.leftAt == null && !serverById.has(m.userId)) {
+      if (m.leftAt == null && (!written.has(m.userId) || (m.userId === me && !meActive))) {
         await this.deps.groupStore.markMemberLeft(groupId, m.userId, now);
       }
     }
 
     const afterActive = new Set(
-      serverMembers.filter((m) => m.leftAt == null).map((m) => m.userId),
+      rows.filter((m) => m.leftAt == null && m.authState !== "quarantine").map((m) => m.userId),
     );
     result.added = [...afterActive].filter((u) => !beforeActive.has(u) && u !== me);
     result.removed = [...beforeActive].filter((u) => !afterActive.has(u) && u !== me);
     result.status = meActive ? "synced" : "not_member";
     if (!meActive) return result;
+    if (!joinedNow && result.added.length > 0) {
+      await this.deps.onMembersAdded?.(groupId, result.added);
+    }
 
-    if (!beforeActive.has(me)) {
+    if (joinedNow) {
       // Created / invited / re-added / first sync after upgrade on this device.
       result.joined = true;
       await this.deps.senderKeys.distributeOwnKey(groupId);

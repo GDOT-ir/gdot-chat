@@ -75,10 +75,18 @@ export const settingsSections: SettingsSection[] = [
         icon: "person",
       },
       {
+        id: "group-unverified-block",
+        title: "Don't send to groups with unverified new members",
+        subtitle: "Off by default. When on, this phone shares no group key with a new member, and does not send, until you verify their safety number.",
+        icon: "verified-user",
+        hasToggle: true,
+        enabled: false,
+      },
+      {
         id: "privacy",
         title: "Privacy and safety",
         subtitle: "Blocked contacts, last seen, and calls",
-        icon: "verified-user",
+        icon: "shield",
         value: "Strict",
       },
       {

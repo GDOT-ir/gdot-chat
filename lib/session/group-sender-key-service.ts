@@ -88,7 +88,8 @@ export type SenderKeyRejectReason =
   | "self_not_member"
   | "own_key"
   | "conflicting_key"
-  | "rate_limited";
+  | "rate_limited"
+  | "not_reviewed";
 
 export type SecurityEventLogFn = (event: {
   kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext";
@@ -110,6 +111,10 @@ export type GroupSenderKeyServiceDeps = {
   groupsApi: GroupsApi;
   localUserId: string;
   localDeviceId: string;
+  /** When this returns a message, group sends are refused (strict unverified-member setting). */
+  assertCanSend?: (groupId: string) => Promise<string | null>;
+  /** Return false to skip sharing the sender key with that user (same setting, before review). */
+  shouldShareWith?: (groupId: string, userId: string) => Promise<boolean>;
   distribute: DistributeFn;
   listMemberDevices: ListMemberDevicesFn;
   clock?: Clock;
@@ -289,6 +294,8 @@ export class GroupSenderKeyService {
     const posted: string[] = [];
     try {
       for (const m of members) {
+        // Strict setting: an unreviewed, unverified newcomer gets nothing (not logged → shared later).
+        if (!(await this.mayShareWith(groupId, m.userId))) continue;
         const devices = await this.memberDevicesOrNone(m.userId);
         for (const d of devices) {
           if (
@@ -343,6 +350,7 @@ export class GroupSenderKeyService {
       const posted: string[] = [];
       try {
         for (const m of members) {
+          if (!(await this.mayShareWith(groupId, m.userId))) continue;
           for (const d of await this.memberDevicesOrNone(m.userId)) {
             if (m.userId === this.deps.localUserId && d.deviceId === this.deps.localDeviceId) continue;
             const ref = shareLogDeviceRef(m.userId, d.deviceId);
@@ -412,6 +420,7 @@ export class GroupSenderKeyService {
 
   /** Share current own key with every device of one (newly added) member. */
   async shareOwnKeyWithUser(groupId: string, userId: string): Promise<void> {
+    if (!(await this.mayShareWith(groupId, userId))) return;
     const devices = await this.memberDevicesOrNone(userId);
     for (const d of devices) {
       try {
@@ -443,6 +452,16 @@ export class GroupSenderKeyService {
     return n;
   }
 
+  /**
+   * Phase 3 round 2: false when `userId` must not get our sender key in this group (quarantined,
+   * or an unreviewed unverified newcomer while "Don't send to groups with unverified new members"
+   * is on). Our own other devices always may.
+   */
+  private async mayShareWith(groupId: string, userId: string): Promise<boolean> {
+    if (userId === this.deps.localUserId || !this.deps.shouldShareWith) return true;
+    return this.deps.shouldShareWith(groupId, userId);
+  }
+
   /** Share current own key to one device (catch-up / request response). */
   async shareOwnKeyWithDevice(
     groupId: string,
@@ -455,6 +474,7 @@ export class GroupSenderKeyService {
     ) {
       return;
     }
+    if (!(await this.mayShareWith(groupId, recipientUserId))) return;
     const own = await this.ensureOwnSendingKey(groupId);
     const dist = serializeDistribution(
       toDistribution(
@@ -571,6 +591,9 @@ export class GroupSenderKeyService {
     }
     if (!(await this.isActiveMember(req.groupId, req.requesterUserId, true))) {
       return { replied: false, reason: "sender_not_member" };
+    }
+    if (!(await this.mayShareWith(req.groupId, req.requesterUserId))) {
+      return { replied: false, reason: "not_reviewed" };
     }
     const rlKey = `${req.groupId}|${req.requesterUserId}|${req.requesterDeviceId}`;
     const now = this.clock();
@@ -701,6 +724,8 @@ export class GroupSenderKeyService {
     groupId: string,
     plaintext: string,
   ): Promise<{ envelopeIds: string[] }> {
+    const blocked = await this.deps.assertCanSend?.(groupId);
+    if (blocked) throw new Error(blocked);
     const state = await this.ensureOwnSendingKey(groupId);
     const { wire, nextState } = await encryptSenderKey(
       state,
@@ -940,10 +965,18 @@ export class GroupSenderKeyService {
     await this.insertSystemRow(args.groupId, text, args.serverEnvelopeId);
   }
 
+  async insertSystemNotice(groupId: string, text: string, dedupeKey: string): Promise<void> {
+    if (!this.deps.messageStore) return;
+    const existing = await this.deps.messageStore.getByClientId(dedupeKey);
+    if (existing) return;
+    await this.insertSystemRow(groupId, text, undefined, dedupeKey);
+  }
+
   private async insertSystemRow(
     groupId: string,
     text: string,
     serverEnvelopeId?: string,
+    clientId?: string,
   ): Promise<void> {
     if (!this.deps.messageStore) return;
     if (serverEnvelopeId) {
@@ -955,7 +988,7 @@ export class GroupSenderKeyService {
     const now = this.clock();
     const row: LocalMessage = {
       id: randomUUID(),
-      clientId: randomUUID(),
+      clientId: clientId ?? randomUUID(),
       conversationId: groupId,
       direction: "incoming",
       kind: "text",

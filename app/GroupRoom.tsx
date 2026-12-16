@@ -80,6 +80,7 @@ import {
 import { useMessagesStore } from "@/stores/messages-store";
 import { useRecordingStore } from "@/stores/recording-store";
 import { useColors } from "@/stores/theme-store";
+import { useSettingsStore } from "@/stores/settings-store";
 
 const HOLD_MS = 320;
 const TAP_MAX_MS = 260;
@@ -93,12 +94,15 @@ export default function GroupRoomScreen() {
   const groupId = id || "";
   const title = name || "Group";
 
-  const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys } = useAppServices();
+  const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys, groupSenderKeyService } = useAppServices();
+  const strictGroups = useSettingsStore((s) => s.toggles["group-unverified-block"] === true);
+  const [unverifiedBlock, setUnverifiedBlock] = useState<string | null>(null);
+  const [needsConfirm, setNeedsConfirm] = useState(false);
   // Phase 2 round 0: this phone may not send (app gate, software-key fallback) → send + record are
   // greyed out and disabled. A member whose identity changed does not block the group (the
   // sender-key fan-out skips them), so no peer block here.
   const composerBlocked = useComposerBlock(hardwareKeys);
-  const sendBlockMessage = composerBlocked?.message ?? null;
+  const sendBlockMessage = unverifiedBlock ?? composerBlocked?.message ?? null;
   const router = useRouter();
   const colors = useColors();
   const insets = useSafeAreaInsets();
@@ -182,6 +186,47 @@ export default function GroupRoomScreen() {
       text: more > 0 ? { ...text, body: `${text.body} (${more} more ${more === 1 ? "member" : "members"} also changed.)` } : text,
     };
   }, [memberAlerts, memberList]);
+
+  useEffect(() => {
+    if (!groupId) return;
+    let cancelled = false;
+    void (async () => {
+      const group = await groupStore.getGroup(groupId).catch(() => null);
+      const mine = (await groupStore.listMembers(groupId, true).catch(() => [])) ?? [];
+      if (cancelled) return;
+      setNeedsConfirm(!!group && group.membershipConfirmed === false && group.myRole === "admin" && mine.length > 0);
+      if (!strictGroups) {
+        setUnverifiedBlock(null);
+        return;
+      }
+      for (const m of mine) {
+        if (m.userId === currentUserId || m.reviewState !== "pending") continue;
+        const status = await contactTrust.status(m.userId).catch(() => null);
+        if (!status?.verified) {
+          if (!cancelled) setUnverifiedBlock(`Review ${m.username || "the new member"} before sending. Their safety number is not verified.`);
+          return;
+        }
+      }
+      if (!cancelled) setUnverifiedBlock(null);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [contactTrust, currentUserId, groupId, groupStore, memberList, strictGroups]);
+
+  useEffect(() => {
+    if (!groupId || typeof groupSenderKeyService.insertSystemNotice !== "function") return;
+    for (const m of memberList) {
+      const alerts = memberAlerts[m.userId] ?? [];
+      const changed = alerts.find((a) => a.kind === "contact_mik_changed" || a.kind === "contact_identity_key_changed");
+      if (!changed) continue;
+      void groupSenderKeyService.insertSystemNotice(
+        groupId,
+        `${m.username || "A member"}'s safety number changed.`,
+        `keychg:${groupId}:${m.userId}:${changed.key}`,
+      );
+    }
+  }, [groupId, groupSenderKeyService, memberAlerts, memberList]);
 
   const activePlaybackId = useMessagesStore((s) => s.activePlaybackId);
   const setActivePlayback = useMessagesStore((s) => s.setActivePlayback);
@@ -829,6 +874,18 @@ export default function GroupRoomScreen() {
                   active={videoSessionActive}
                   elapsedMs={recordElapsedMs}
                 />
+              ) : null}
+
+              {needsConfirm ? (
+                <ScalePressable
+                  testID="group-confirm-members"
+                  onPress={() => router.push({ pathname: "/group-membership-confirm", params: { id: groupId } })}
+                  style={{ padding: 12 }}
+                >
+                  <ThemedText style={{ color: colors.error, fontWeight: "700" }}>
+                    Confirm who is in this group. Unverified members are highlighted before you sign.
+                  </ThemedText>
+                </ScalePressable>
               ) : null}
 
               {memberBanner ? (

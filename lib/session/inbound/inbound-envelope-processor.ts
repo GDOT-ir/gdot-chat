@@ -4,6 +4,7 @@ import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import type { SessionResetApi } from "@/lib/api/session-reset-api";
 import { base64ToBytes, bytesToText, textToBytes } from "@/lib/crypto/encoding";
 import { randomUUID } from "@/lib/crypto/random-id";
+import { UNAUTHORIZED_MEMBER_TEXT } from "@/lib/identity/group-membership";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import type { IConversationStore } from "@/lib/db/conversation-store";
 import type { IEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
@@ -1428,6 +1429,35 @@ export class InboundEnvelopeProcessor {
 
   private async processGroupEnvelope(env: MessageEnvelopeDto): Promise<void> {
     const groupId = env.groupId!;
+    if (this.deps.groupStore) {
+      const members = await this.deps.groupStore.listMembers(groupId, false);
+      const row = members.find((m) => m.userId === env.senderUserId);
+      if (row?.authState === "quarantine") {
+        const clientId = `unauth:${groupId}:${env.senderUserId}`;
+        const existing = await this.deps.messageStore.getByClientId(clientId);
+        if (!existing) {
+          await this.deps.conversationStore.ensureGroupAnchor?.(groupId);
+          const now = this.clock();
+          await this.deps.messageStore.insert({
+            id: randomUUID(),
+            clientId,
+            conversationId: groupId,
+            direction: "incoming",
+            kind: "text",
+            plaintext: UNAUTHORIZED_MEMBER_TEXT,
+            status: "delivered",
+            senderDeviceId: "system",
+            senderUserId: env.senderUserId,
+            serverEnvelopeId: env.id,
+            createdAt: now,
+          });
+          await this.deps.groupStore.touchPreview(groupId, UNAUTHORIZED_MEMBER_TEXT, now);
+        }
+        await this.deps.attemptStore.clear(env.id);
+        await this.deps.messagesApi.ack(env.id);
+        return;
+      }
+    }
     if (!this.deps.decryptGroupCiphertext) {
       return;
     }

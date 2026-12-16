@@ -6,25 +6,48 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { GroupMember } from "@/lib/api/groups-api";
+import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+function verificationLabel(status: ContactTrustStatus | undefined): "Verified" | "Not verified" | "Key changed" {
+  if (!status) return "Not verified";
+  if (status.mikChanged) return "Key changed";
+  return status.verified ? "Verified" : "Not verified";
+}
+
 export default function GroupInfoScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { syncService, groupsApi, groupSyncService } = useAppServices();
+  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore } = useAppServices();
   const colors = useColors();
   const router = useRouter();
   const [members, setMembers] = useState<GroupMember[]>([]);
+  const [trust, setTrust] = useState<Record<string, ContactTrustStatus>>({});
+  /** Server-listed members this phone has no signed statement for (quarantined). */
+  const [unauthorized, setUnauthorized] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!id) return;
     try {
-      setMembers(await groupsApi.listMembers(id));
+      const list = await groupsApi.listMembers(id);
+      setMembers(list);
+      const next: Record<string, ContactTrustStatus> = {};
+      for (const m of list) {
+        if (m.leftAt) continue;
+        next[m.userId] = await contactTrust.status(m.userId);
+      }
+      setTrust(next);
+      try {
+        const local = await groupStore.listMembers(id, false);
+        setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
+      } catch {
+        setUnauthorized(new Set());
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [groupsApi, id]);
+  }, [groupsApi, contactTrust, groupStore, id]);
 
   useEffect(() => {
     void refresh();
@@ -49,10 +72,27 @@ export default function GroupInfoScreen() {
                 },
               ]}
             >
-              <ThemedText>
-                {item.username} · {item.role}
-              </ThemedText>
               <ScalePressable
+                testID={`member-safety-${item.username}`}
+                onPress={() => router.push({ pathname: "/safety-number", params: { peerUserId: item.userId } })}
+              >
+                <ThemedText>
+                  {item.username} · {item.role}
+                </ThemedText>
+                {unauthorized.has(item.userId) ? (
+                  <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
+                    Unauthorized member · not signed in by an admin · gets no messages
+                  </ThemedText>
+                ) : (
+                  <ThemedText
+                    testID={`member-verify-${item.username}`}
+                    style={{ color: verificationLabel(trust[item.userId]) === "Verified" ? "#059669" : colors.error, fontWeight: "700" }}
+                  >
+                    {verificationLabel(trust[item.userId])}
+                  </ThemedText>
+                )}
+              </ScalePressable>
+              {unauthorized.has(item.userId) ? null : <ScalePressable
                 testID={`remove-member-${item.username}`}
                 onPress={() => {
                   void (async () => {
@@ -75,7 +115,7 @@ export default function GroupInfoScreen() {
                 }}
               >
                 <ThemedText style={{ color: colors.error }}>Remove</ThemedText>
-              </ScalePressable>
+              </ScalePressable>}
             </View>
           )}
         />
@@ -86,12 +126,19 @@ export default function GroupInfoScreen() {
           testID="leave-group"
           onPress={() => {
             void (async () => {
+              setError(null);
               try {
-                await syncService.sendGroupControl(id!, "left");
-              } catch {
-                // best-effort
+                try {
+                  await syncService.sendGroupControl(id!, "left");
+                } catch {
+                  // best-effort
+                }
+                await groupsApi.leave(id!);
+              } catch (e) {
+                // e.g. the members are not confirmed yet → stay here and say why.
+                setError(e instanceof Error ? e.message : String(e));
+                return;
               }
-              await groupsApi.leave(id!);
               void groupSyncService?.syncGroup(id!).catch(() => undefined);
               router.replace("/(tabs)/chats");
             })();

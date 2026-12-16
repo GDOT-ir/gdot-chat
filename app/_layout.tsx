@@ -69,6 +69,7 @@ function RootNavigation() {
         <Stack.Screen name="CreateGroup" options={{ title: "Create Group" }} />
         <Stack.Screen name="GroupRoom" options={{ title: "Group" }} />
         <Stack.Screen name="GroupInfo" options={{ title: "Group info" }} />
+        <Stack.Screen name="group-membership-confirm" options={{ title: "Confirm members" }} />
         <Stack.Screen
           name="safety-number"
           options={{ title: "Safety number" }}

@@ -27,7 +27,11 @@ import { MessagesApi } from "@/lib/api/messages-api";
 import { SessionResetApi } from "@/lib/api/session-reset-api";
 import { SignalRClient } from "@/lib/api/signalr-client";
 import { UsersApi } from "@/lib/api/users-api";
+import { randomUUID } from "@/lib/crypto/random-id";
 import { GroupsApi } from "@/lib/api/groups-api";
+import { useSettingsStore } from "@/stores/settings-store";
+import { installMembershipSigning } from "@/lib/session/group-membership-sign";
+import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
 import { GroupStore } from "@/lib/db/group-store";
 import { GroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { SenderKeyStore } from "@/lib/db/sender-key-store";
@@ -225,6 +229,28 @@ const peerDirectory = new PeerDirectory({
   },
 });
 signalService.setDeviceGate(peerDirectory);
+// Phase 3 round 2: create / add / remove / leave are always signed on top of the verified chain.
+installMembershipSigning(groupsApi, {
+  signer: async () => {
+    const own = await ownIdentityStore.get();
+    if (!own) throw new Error("This phone cannot sign group membership yet");
+    return {
+      own,
+      hardwareKeys: appHardwareKeys,
+      deviceListStore,
+      mikOf: async (userId: string) => {
+        await peerDirectory.verifiedDevices(userId, { force: true });
+        const row = await deviceListStore.latest(userId);
+        if (!row) throw new Error("This member's device list could not be verified");
+        return row.signed.list.mikPublic;
+      },
+      localOps: (groupId: string) => groupStore.listMembershipOps(groupId),
+      isVerified: async (userId: string) => !!(await contactTrust.status(userId)).verified,
+    };
+  },
+  syncGroup: (groupId) => groupSyncService.syncGroup(groupId),
+  newGroupId: () => randomUUID(),
+});
 const sendSignal = async (args: { recipientUserId: string; recipientDeviceId: string; plaintext: string }) => {
   const payload = await signalService.encryptOutgoing(args.recipientUserId, args.recipientDeviceId, args.plaintext);
   await messagesApi.send({
@@ -254,6 +280,28 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   groupsApi,
   localUserId: "",
   localDeviceId: "",
+  assertCanSend: async (groupId) => {
+    if (!useSettingsStore.getState().getToggle("group-unverified-block")) return null;
+    const me = (await ownIdentityStore.get())?.userId;
+    const members = await groupStore.listMembers(groupId, true);
+    for (const m of members) {
+      if (m.userId === me || m.reviewState !== "pending") continue;
+      const status = await contactTrust.status(m.userId).catch(() => null);
+      if (!status?.verified) {
+        return `Review ${m.username || "the new member"} before sending. Their safety number is not verified.`;
+      }
+    }
+    return null;
+  },
+  shouldShareWith: async (groupId, userId) => {
+    const members = await groupStore.listMembers(groupId, false);
+    const m = members.find((x) => x.userId === userId);
+    if (m?.authState === "quarantine") return false;
+    if (!useSettingsStore.getState().getToggle("group-unverified-block")) return true;
+    if (!m || m.reviewState !== "pending") return true;
+    const status = await contactTrust.status(userId).catch(() => null);
+    return !!status?.verified;
+  },
   // BUG-08: app open only shares / requests the sender keys that are still missing.
   shareLog: keyValueSenderKeyShareLog(),
   listMemberDevices: async (userId) =>
@@ -309,6 +357,32 @@ const groupSyncService = new GroupSyncService({
   senderKeys: groupSenderKeyService,
   // Null until SyncService.start() sets the identity → sync is a no-op before that.
   localUserId: () => groupSenderKeyService.getLocalUserId(),
+  membershipSignerKey: () =>
+    deviceListSignerKey({
+      deviceListStore,
+      refresh: (userId) => peerDirectory.verifiedDevices(userId, { force: true }),
+      now: Date.now,
+    }),
+  onMembershipRejected: async (groupId, info) => {
+    await groupSenderKeyService.insertSystemNotice(
+      groupId,
+      "The server sent a member list for this group that is not properly signed. The last verified members stay in use.",
+      `gm-reject:${groupId}:${info.reason}:${info.epoch}`,
+    );
+  },
+  onMembersAdded: async (groupId, userIds) => {
+    const members = await groupStore.listMembers(groupId, false);
+    for (const id of userIds) {
+      const name = members.find((m) => m.userId === id)?.username || "A member";
+      const status = await contactTrust.status(id).catch(() => null);
+      const state = status?.mikChanged ? "safety number changed" : status?.verified ? "verified" : "not verified";
+      await groupSenderKeyService.insertSystemNotice(
+        groupId,
+        `${name} joined the group. Safety number: ${state}.`,
+        `join:${groupId}:${id}:${members.find((m) => m.userId === id)?.joinedAt ?? 0}`,
+      );
+    }
+  },
 });
 // SEC-01/06: unknown senders trigger one throttled server-truth membership refresh.
 groupSenderKeyService.setMembershipRefresher(async (groupId) => {

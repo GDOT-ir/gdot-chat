@@ -1,4 +1,9 @@
+import type { StoredMembershipOp } from "@/lib/identity/group-membership";
+
 import type { IDatabase } from "./database-types";
+
+export type MemberAuthState = "legacy" | "member" | "quarantine";
+export type MemberReviewState = "legacy" | "pending" | "reviewed";
 
 export type LocalGroup = {
   id: string;
@@ -9,6 +14,10 @@ export type LocalGroup = {
   lastMessagePreview: string;
   lastMessageAt: number;
   unreadCount: number;
+  /** Highest signed epoch verified on this phone. 0 until a chain exists. */
+  membershipEpoch?: number;
+  /** True once a verified signed genesis is stored. */
+  membershipConfirmed?: boolean;
 };
 
 export type LocalGroupMember = {
@@ -18,20 +27,34 @@ export type LocalGroupMember = {
   role: string;
   joinedAt: number;
   leftAt: number | null;
+  joinedEpoch?: number | null;
+  leftEpoch?: number | null;
+  /** Master identity key the admitting statement pinned. */
+  pinnedMik?: Uint8Array | null;
+  reviewState?: MemberReviewState;
+  /** quarantine: the server listed this user with no verified member signature. */
+  authState?: MemberAuthState;
 };
 
 export interface IGroupStore {
   upsertGroup(group: LocalGroup): Promise<void>;
   getGroup(id: string): Promise<LocalGroup | null>;
   listGroups(): Promise<LocalGroup[]>;
+  /** Fields left undefined keep their stored value (auth / review state, epochs, pinned key). */
   upsertMember(member: LocalGroupMember): Promise<void>;
+  /** activeOnly: not left and not quarantined. */
   listMembers(groupId: string, activeOnly?: boolean): Promise<LocalGroupMember[]>;
   markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void>;
-  /** Group ids where `userId` is an active (not left) local member. */
+  setMemberAuth?(groupId: string, userId: string, authState: MemberAuthState, reviewState?: MemberReviewState): Promise<void>;
+  /** Group ids where `userId` is an active (not left, not quarantined) local member. */
   listActiveGroupIdsForMember(userId: string): Promise<string[]>;
   touchPreview(groupId: string, preview: string, at: number): Promise<void>;
   /** Round 1b (history import rollback): remove a group row the import created, with its members. */
   deleteGroup?(id: string): Promise<void>;
+  /** Phase 3 round 2: the membership statements this phone verified, oldest first. */
+  listMembershipOps?(groupId: string): Promise<StoredMembershipOp[]>;
+  /** Append statements that just verified (epochs continue the stored chain). */
+  appendMembershipOps?(groupId: string, ops: StoredMembershipOp[]): Promise<void>;
 }
 
 type GroupRow = {
@@ -43,6 +66,8 @@ type GroupRow = {
   last_message_preview: string;
   last_message_at: number;
   unread_count: number;
+  gm_epoch: number | null;
+  gm_confirmed: number | null;
 };
 
 type MemberRow = {
@@ -52,6 +77,11 @@ type MemberRow = {
   role: string;
   joined_at: number;
   left_at: number | null;
+  auth_state: string | null;
+  review_state: string | null;
+  joined_epoch: number | null;
+  left_epoch: number | null;
+  pinned_mik: Uint8Array | null;
 };
 
 function mapGroup(r: GroupRow): LocalGroup {
@@ -64,6 +94,8 @@ function mapGroup(r: GroupRow): LocalGroup {
     lastMessagePreview: r.last_message_preview,
     lastMessageAt: r.last_message_at,
     unreadCount: r.unread_count,
+    membershipEpoch: r.gm_epoch ?? 0,
+    membershipConfirmed: (r.gm_confirmed ?? 0) === 1,
   };
 }
 
@@ -75,8 +107,20 @@ function mapMember(r: MemberRow): LocalGroupMember {
     role: r.role,
     joinedAt: r.joined_at,
     leftAt: r.left_at,
+    joinedEpoch: r.joined_epoch ?? null,
+    leftEpoch: r.left_epoch ?? null,
+    pinnedMik: r.pinned_mik ? new Uint8Array(r.pinned_mik) : null,
+    reviewState: (r.review_state as MemberReviewState | null) ?? "legacy",
+    authState: (r.auth_state as MemberAuthState | null) ?? "legacy",
   };
 }
+
+const GROUP_SELECT = `SELECT g.*, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
+  FROM local_groups g LEFT JOIN group_membership_state s ON s.group_id = g.id`;
+const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik
+  FROM local_group_members m
+  LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id`;
+const NOT_QUARANTINED = `COALESCE(a.auth_state, 'legacy') <> 'quarantine'`;
 
 export class GroupStore implements IGroupStore {
   constructor(private readonly db: IDatabase) {}
@@ -104,19 +148,25 @@ export class GroupStore implements IGroupStore {
         group.unreadCount,
       ],
     );
+    if (group.membershipEpoch !== undefined || group.membershipConfirmed !== undefined) {
+      const e = group.membershipEpoch ?? null;
+      const c = group.membershipConfirmed === undefined ? null : group.membershipConfirmed ? 1 : 0;
+      await this.db.run(
+        `INSERT INTO group_membership_state (group_id, epoch, confirmed) VALUES (?, COALESCE(?, 0), COALESCE(?, 0))
+         ON CONFLICT(group_id) DO UPDATE SET epoch = COALESCE(?, epoch), confirmed = COALESCE(?, confirmed)`,
+        [group.id, e, c, e, c],
+      );
+    }
   }
 
   async getGroup(id: string): Promise<LocalGroup | null> {
-    const row = await this.db.getFirst<GroupRow>(
-      `SELECT * FROM local_groups WHERE id=?`,
-      [id],
-    );
+    const row = await this.db.getFirst<GroupRow>(`${GROUP_SELECT} WHERE g.id=?`, [id]);
     return row ? mapGroup(row) : null;
   }
 
   async listGroups(): Promise<LocalGroup[]> {
     const rows = await this.db.getAll<GroupRow>(
-      `SELECT * FROM local_groups ORDER BY last_message_at DESC, created_at DESC`,
+      `${GROUP_SELECT} ORDER BY g.last_message_at DESC, g.created_at DESC`,
     );
     return rows.map(mapGroup);
   }
@@ -131,53 +181,66 @@ export class GroupStore implements IGroupStore {
          role=excluded.role,
          joined_at=excluded.joined_at,
          left_at=excluded.left_at`,
-      [
-        member.groupId,
-        member.userId,
-        member.username,
-        member.role,
-        member.joinedAt,
-        member.leftAt,
-      ],
+      [member.groupId, member.userId, member.username, member.role, member.joinedAt, member.leftAt],
+    );
+    const fields = [member.authState, member.reviewState, member.joinedEpoch, member.leftEpoch, member.pinnedMik];
+    if (fields.every((f) => f === undefined)) return;
+    const a = member.authState ?? null;
+    const r = member.reviewState ?? null;
+    const je = member.joinedEpoch ?? null;
+    const le = member.leftEpoch === undefined ? null : member.leftEpoch;
+    const clearLeft = member.leftEpoch === null ? 1 : 0;
+    const mik = member.pinnedMik ?? null;
+    await this.db.run(
+      `INSERT INTO group_member_auth (group_id, user_id, auth_state, review_state, joined_epoch, left_epoch, pinned_mik)
+       VALUES (?, ?, COALESCE(?, 'legacy'), COALESCE(?, 'legacy'), ?, ?, ?)
+       ON CONFLICT(group_id, user_id) DO UPDATE SET
+         auth_state = COALESCE(?, auth_state),
+         review_state = COALESCE(?, review_state),
+         joined_epoch = COALESCE(?, joined_epoch),
+         left_epoch = CASE WHEN ? = 1 THEN NULL ELSE COALESCE(?, left_epoch) END,
+         pinned_mik = COALESCE(?, pinned_mik)`,
+      [member.groupId, member.userId, a, r, je, le, mik, a, r, je, clearLeft, le, mik],
     );
   }
 
-  async listMembers(
-    groupId: string,
-    activeOnly = true,
-  ): Promise<LocalGroupMember[]> {
+  async listMembers(groupId: string, activeOnly = true): Promise<LocalGroupMember[]> {
     const rows = activeOnly
       ? await this.db.getAll<MemberRow>(
-          `SELECT * FROM local_group_members WHERE group_id=? AND left_at IS NULL ORDER BY joined_at ASC`,
+          `${MEMBER_SELECT} WHERE m.group_id=? AND m.left_at IS NULL AND ${NOT_QUARANTINED} ORDER BY m.joined_at ASC`,
           [groupId],
         )
-      : await this.db.getAll<MemberRow>(
-          `SELECT * FROM local_group_members WHERE group_id=? ORDER BY joined_at ASC`,
-          [groupId],
-        );
+      : await this.db.getAll<MemberRow>(`${MEMBER_SELECT} WHERE m.group_id=? ORDER BY m.joined_at ASC`, [groupId]);
     return rows.map(mapMember);
   }
 
-  async markMemberLeft(
-    groupId: string,
-    userId: string,
-    leftAt: number,
-  ): Promise<void> {
+  async markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void> {
+    await this.db.run(`UPDATE local_group_members SET left_at=? WHERE group_id=? AND user_id=?`, [leftAt, groupId, userId]);
+  }
+
+  async setMemberAuth(groupId: string, userId: string, authState: MemberAuthState, reviewState?: MemberReviewState): Promise<void> {
+    const r = reviewState ?? null;
     await this.db.run(
-      `UPDATE local_group_members SET left_at=? WHERE group_id=? AND user_id=?`,
-      [leftAt, groupId, userId],
+      `INSERT INTO group_member_auth (group_id, user_id, auth_state, review_state) VALUES (?, ?, ?, COALESCE(?, 'legacy'))
+       ON CONFLICT(group_id, user_id) DO UPDATE SET auth_state = ?, review_state = COALESCE(?, review_state)`,
+      [groupId, userId, authState, r, authState, r],
     );
   }
 
   async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
     const rows = await this.db.getAll<{ group_id: string }>(
-      `SELECT group_id FROM local_group_members WHERE user_id=? AND left_at IS NULL`,
+      `SELECT m.group_id FROM local_group_members m
+       LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id
+       WHERE m.user_id=? AND m.left_at IS NULL AND ${NOT_QUARANTINED}`,
       [userId],
     );
     return rows.map((r) => r.group_id);
   }
 
   async deleteGroup(id: string): Promise<void> {
+    await this.db.run(`DELETE FROM group_member_auth WHERE group_id=?`, [id]);
+    await this.db.run(`DELETE FROM group_membership_ops WHERE group_id=?`, [id]);
+    await this.db.run(`DELETE FROM group_membership_state WHERE group_id=?`, [id]);
     await this.db.run(`DELETE FROM local_group_members WHERE group_id=?`, [id]);
     await this.db.run(`DELETE FROM local_groups WHERE id=?`, [id]);
   }
@@ -191,18 +254,68 @@ export class GroupStore implements IGroupStore {
       lastMessageAt: at,
     });
   }
+
+  async listMembershipOps(groupId: string): Promise<StoredMembershipOp[]> {
+    const rows = await this.db.getAll<{
+      epoch: number;
+      body: Uint8Array;
+      signature: Uint8Array;
+      signer_user_id: string;
+      signer_device_id: string;
+    }>(
+      `SELECT epoch, body, signature, signer_user_id, signer_device_id FROM group_membership_ops WHERE group_id=? ORDER BY epoch ASC`,
+      [groupId],
+    );
+    return rows.map((r) => ({
+      epoch: r.epoch,
+      body: new Uint8Array(r.body),
+      signature: new Uint8Array(r.signature),
+      signerUserId: r.signer_user_id,
+      signerDeviceId: r.signer_device_id,
+    }));
+  }
+
+  async appendMembershipOps(groupId: string, ops: StoredMembershipOp[]): Promise<void> {
+    if (ops.length === 0) return;
+    await this.db.withTransaction(async () => {
+      for (const o of ops) {
+        await this.db.run(
+          `INSERT INTO group_membership_ops (group_id, epoch, body, signature, signer_user_id, signer_device_id, applied_at)
+           VALUES (?,?,?,?,?,?,?)`,
+          [groupId, o.epoch, o.body, o.signature, o.signerUserId, o.signerDeviceId, Date.now()],
+        );
+      }
+    });
+  }
 }
 
 export class MemoryGroupStore implements IGroupStore {
   private groups = new Map<string, LocalGroup>();
   private members = new Map<string, LocalGroupMember>();
+  private ops = new Map<string, StoredMembershipOp[]>();
 
   private mk(groupId: string, userId: string) {
     return `${groupId}|${userId}`;
   }
 
+  private withDefaults(m: LocalGroupMember): LocalGroupMember {
+    return {
+      ...m,
+      authState: m.authState ?? "legacy",
+      reviewState: m.reviewState ?? "legacy",
+      joinedEpoch: m.joinedEpoch ?? null,
+      leftEpoch: m.leftEpoch ?? null,
+      pinnedMik: m.pinnedMik ?? null,
+    };
+  }
+
   async upsertGroup(group: LocalGroup): Promise<void> {
-    this.groups.set(group.id, { ...group });
+    const prev = this.groups.get(group.id);
+    this.groups.set(group.id, {
+      ...group,
+      membershipEpoch: group.membershipEpoch ?? prev?.membershipEpoch ?? 0,
+      membershipConfirmed: group.membershipConfirmed ?? prev?.membershipConfirmed ?? false,
+    });
   }
   async getGroup(id: string): Promise<LocalGroup | null> {
     return this.groups.get(id) ?? null;
@@ -213,26 +326,40 @@ export class MemoryGroupStore implements IGroupStore {
     );
   }
   async upsertMember(member: LocalGroupMember): Promise<void> {
-    this.members.set(this.mk(member.groupId, member.userId), { ...member });
+    const key = this.mk(member.groupId, member.userId);
+    const prev = this.members.get(key);
+    const merged: LocalGroupMember = { ...member };
+    for (const k of ["authState", "reviewState", "joinedEpoch", "pinnedMik"] as const) {
+      if (merged[k] === undefined || merged[k] === null) (merged as Record<string, unknown>)[k] = prev?.[k];
+    }
+    if (merged.leftEpoch === undefined) merged.leftEpoch = prev?.leftEpoch;
+    this.members.set(key, this.withDefaults(merged));
   }
   async listMembers(groupId: string, activeOnly = true): Promise<LocalGroupMember[]> {
     return [...this.members.values()]
-      .filter((m) => m.groupId === groupId && (!activeOnly || m.leftAt == null))
-      .sort((a, b) => a.joinedAt - b.joinedAt);
+      .filter((m) => m.groupId === groupId && (!activeOnly || (m.leftAt == null && m.authState !== "quarantine")))
+      .sort((a, b) => a.joinedAt - b.joinedAt)
+      .map((m) => ({ ...m }));
   }
   async markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void> {
     const m = this.members.get(this.mk(groupId, userId));
     if (m) this.members.set(this.mk(groupId, userId), { ...m, leftAt });
   }
+  async setMemberAuth(groupId: string, userId: string, authState: MemberAuthState, reviewState?: MemberReviewState): Promise<void> {
+    const m = this.members.get(this.mk(groupId, userId));
+    if (!m) return;
+    this.members.set(this.mk(groupId, userId), { ...m, authState, reviewState: reviewState ?? m.reviewState });
+  }
 
   async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
     return [...this.members.values()]
-      .filter((m) => m.userId === userId && m.leftAt == null)
+      .filter((m) => m.userId === userId && m.leftAt == null && m.authState !== "quarantine")
       .map((m) => m.groupId);
   }
 
   async deleteGroup(id: string): Promise<void> {
     this.groups.delete(id);
+    this.ops.delete(id);
     for (const [k, m] of this.members) if (m.groupId === id) this.members.delete(k);
   }
 
@@ -244,5 +371,19 @@ export class MemoryGroupStore implements IGroupStore {
       lastMessagePreview: preview.slice(0, 120),
       lastMessageAt: at,
     });
+  }
+
+  async listMembershipOps(groupId: string): Promise<StoredMembershipOp[]> {
+    return (this.ops.get(groupId) ?? []).map((o) => ({ ...o, body: o.body.slice(), signature: o.signature.slice() }));
+  }
+
+  async appendMembershipOps(groupId: string, ops: StoredMembershipOp[]): Promise<void> {
+    const cur = this.ops.get(groupId) ?? [];
+    for (const o of ops) {
+      if (cur.some((c) => c.epoch === o.epoch)) throw new Error(`membership epoch ${o.epoch} already stored`);
+      cur.push({ ...o, body: o.body.slice(), signature: o.signature.slice() });
+    }
+    cur.sort((a, b) => a.epoch - b.epoch);
+    this.ops.set(groupId, cur);
   }
 }

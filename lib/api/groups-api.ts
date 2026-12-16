@@ -16,6 +16,14 @@ export type GroupListPage = {
   nextCursor: string | null;
 };
 
+export type GroupMembershipOp = {
+  epoch: number;
+  bodyBase64: string;
+  signatureBase64: string;
+  signerUserId: string;
+  signerDeviceId: string;
+};
+
 export type GroupMember = {
   userId: string;
   username: string;
@@ -38,10 +46,12 @@ export class GroupsApi {
   create(body: {
     memberUserIds: string[];
     encryptedMetadataBase64?: string | null;
+    signedMembershipBase64?: string | null;
   }): Promise<GroupSummary> {
     return this.api.post<GroupSummary>("/groups", {
       memberUserIds: body.memberUserIds,
       encryptedMetadataBase64: body.encryptedMetadataBase64 ?? null,
+      signedMembershipBase64: body.signedMembershipBase64 ?? null,
     });
   }
 
@@ -60,18 +70,27 @@ export class GroupsApi {
     return this.api.get<GroupMember[]>(`/groups/${groupId}/members`);
   }
 
-  addMembers(groupId: string, userIds: string[]): Promise<void> {
-    return this.api.post<void>(`/groups/${groupId}/members`, { userIds });
+  listMembership(groupId: string): Promise<GroupMembershipOp[]> {
+    return this.api.get<GroupMembershipOp[]>(`/groups/${groupId}/membership`);
   }
 
-  removeMember(groupId: string, userId: string): Promise<void> {
+  addMembers(groupId: string, userIds: string[], signedMembershipBase64?: string[]): Promise<void> {
+    return this.api.post<void>(`/groups/${groupId}/members`, { userIds, signedMembershipBase64: signedMembershipBase64 ?? null });
+  }
+
+  removeMember(groupId: string, userId: string, signedMembershipBase64?: string): Promise<void> {
     return this.api.post<void>(`/groups/${groupId}/members/remove`, {
       userId,
+      signedMembershipBase64: signedMembershipBase64 ?? null,
     });
   }
 
-  leave(groupId: string): Promise<void> {
-    return this.api.post<void>(`/groups/${groupId}/leave`);
+  leave(groupId: string, signedMembershipBase64?: string): Promise<void> {
+    return this.api.post<void>(`/groups/${groupId}/leave`, { signedMembershipBase64: signedMembershipBase64 ?? null });
+  }
+
+  confirmMembership(groupId: string, signedMembershipBase64: string): Promise<void> {
+    return this.api.post<void>(`/groups/${groupId}/membership`, { signedMembershipBase64 });
   }
 
   send(
