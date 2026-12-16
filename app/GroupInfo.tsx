@@ -25,6 +25,8 @@ export default function GroupInfoScreen() {
   const [trust, setTrust] = useState<Record<string, ContactTrustStatus>>({});
   /** Server-listed members this phone has no signed statement for (quarantined). */
   const [unauthorized, setUnauthorized] = useState<Set<string>>(new Set());
+  /** Members whose current identity key is not the one the signed chain pinned (paused). */
+  const [mismatched, setMismatched] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -41,8 +43,10 @@ export default function GroupInfoScreen() {
       try {
         const local = await groupStore.listMembers(id, false);
         setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
+        setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
       } catch {
         setUnauthorized(new Set());
+        setMismatched(new Set());
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -83,6 +87,10 @@ export default function GroupInfoScreen() {
                   <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
                     Unauthorized member · not signed in by an admin · gets no messages
                   </ThemedText>
+                ) : mismatched.has(item.userId) ? (
+                  <ThemedText testID={`member-mik-changed-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
+                    Identity key changed · messages paused until you check the safety number
+                  </ThemedText>
                 ) : (
                   <ThemedText
                     testID={`member-verify-${item.username}`}
@@ -96,15 +104,17 @@ export default function GroupInfoScreen() {
                 testID={`remove-member-${item.username}`}
                 onPress={() => {
                   void (async () => {
+                    setError(null);
                     try {
+                      // Server (signed removal) first; on failure nothing is announced.
+                      await groupsApi.removeMember(id!, item.userId);
                       try {
                         await syncService.sendGroupControl(id!, "removed", {
                           subjectUserId: item.userId,
                         });
                       } catch {
-                        // best-effort authenticated notice before membership cut
+                        // best-effort notice; members also see the signed removal on sync
                       }
-                      await groupsApi.removeMember(id!, item.userId);
                       // Server-truth sync marks them left locally and rotates our key.
                       void groupSyncService?.syncGroup(id!).catch(() => undefined);
                       await refresh();
@@ -128,11 +138,9 @@ export default function GroupInfoScreen() {
             void (async () => {
               setError(null);
               try {
-                try {
-                  await syncService.sendGroupControl(id!, "left");
-                } catch {
-                  // best-effort
-                }
+                // Server (signed leave) first; on failure nothing is announced. After leaving we can
+                // no longer post to the group, so the remaining members write "… left the group"
+                // themselves from the signed leave statement (GroupSyncService.onMembersLeft).
                 await groupsApi.leave(id!);
               } catch (e) {
                 // e.g. the members are not confirmed yet → stay here and say why.
