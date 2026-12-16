@@ -244,6 +244,57 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("group_members", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.HistoryBlob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ChunkCount")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ChunkSizeBytes")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("RecipientDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SenderDeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("RecipientDeviceId", "ExpiresAt");
+
+                    b.HasIndex("SenderDeviceId", "ExpiresAt");
+
+                    b.ToTable("history_blobs", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.KtLeaf", b =>
                 {
                     b.Property<long>("LeafIndex")
@@ -689,6 +740,27 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Navigation("Group");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.HistoryBlob", b =>
+                {
+                    b.HasOne("GdotChat.Domain.Entities.Device", null)
+                        .WithMany()
+                        .HasForeignKey("RecipientDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GdotChat.Domain.Entities.Device", null)
+                        .WithMany()
+                        .HasForeignKey("SenderDeviceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("GdotChat.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.MessageEnvelope", b =>

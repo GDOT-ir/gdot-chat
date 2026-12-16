@@ -33,6 +33,7 @@ if (builder.Environment.IsStaging()
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
 builder.Services.Configure<RelayOptions>(builder.Configuration.GetSection(RelayOptions.SectionName));
 builder.Services.Configure<AttachmentOptions>(builder.Configuration.GetSection(AttachmentOptions.SectionName));
+builder.Services.Configure<HistoryBlobOptions>(builder.Configuration.GetSection(HistoryBlobOptions.SectionName));
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupOptions.SectionName));
@@ -54,6 +55,8 @@ builder.Services.AddSingleton<GdotChat.Application.Transparency.IKtSigner>(new G
 
 var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.SectionName).Get<AttachmentOptions>()
     ?? new AttachmentOptions();
+var historyBlobOptions = builder.Configuration.GetSection(HistoryBlobOptions.SectionName).Get<HistoryBlobOptions>()
+    ?? new HistoryBlobOptions();
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.Limits.MaxRequestBodySize = Math.Max(
@@ -351,6 +354,27 @@ builder.Services.AddRateLimiter(options =>
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = attachmentOptions.ChunkPermitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    // Phase 3 round 1b: chat-history segments (own limits, separate from media).
+    options.AddPolicy("history-create", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = historyBlobOptions.CreatePermitLimit,
+                Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("history-chunk", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = historyBlobOptions.ChunkPermitLimit,
                 Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             }));

@@ -53,6 +53,7 @@ public static class DependencyInjection
         services.AddScoped<IGroupService, GroupService>();
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();
+        services.AddScoped<IHistoryBlobService, HistoryBlobService>();
         // Phase 1 identity (IKtSigner is registered by the API host).
         services.AddScoped<GdotChat.Application.Identity.IDeviceListService, GdotChat.Application.Identity.DeviceListService>();
         services.AddScoped<GdotChat.Application.Transparency.IKtService, GdotChat.Application.Transparency.KtService>();
@@ -75,6 +76,7 @@ public static class DependencyInjection
 
         services.AddHostedService<EnvelopePurgeWorker>();
         services.AddHostedService<AttachmentPurgeWorker>();
+        services.AddHostedService<HistoryBlobPurgeWorker>();
         services.AddHostedService<EnvelopeNotifyWorker>();
 
         RegisterAttachmentStorage(services, configuration, isTesting);
