@@ -27,10 +27,7 @@ public sealed class GroupAttachmentTests
         using var outsiderClient = _factory.CreateClient();
         outsiderClient.SetBearer(outsider.AccessToken);
 
-        var group = (await (await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([bob.UserId], null))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [bob]);
 
         const int plainSize = 32;
         var create = await adminClient.PostAsJsonAsync(
@@ -60,9 +57,7 @@ public sealed class GroupAttachmentTests
             $"/v1/attachments/{created.AttachmentId}/chunks/0");
         Assert.Equal(HttpStatusCode.Forbidden, outDl.StatusCode);
 
-        await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(bob.UserId));
+        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, bob.UserId)).EnsureSuccessStatusCode();
 
         var bobAfter = await bobClient.GetAsync(
             $"/v1/attachments/{created.AttachmentId}/chunks/0");

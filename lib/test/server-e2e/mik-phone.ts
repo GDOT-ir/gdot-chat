@@ -129,6 +129,8 @@ export function newMikAccount(baseUrl?: string) {
   const acct = {
     accountId,
     username,
+    mikPublic: ed25519PublicFromSeed(mik),
+    uskPublic: ed25519PublicFromSeed(usk),
     get version() {
       return version;
     },
@@ -233,6 +235,22 @@ export async function signInMikPhone(label: string, acct: MikAccount, p: MikPhon
     registrationId: p.registrationId,
     identityKeyPublic: p.identityKey,
   });
+  // Like a real phone after setup / linking: its own identity record (it signs group membership
+  // with its DSK). An empty USK blob is the app's "USK not on this phone yet" state.
+  if (!(await p.stores.ownIdentityStore.get())) {
+    await p.stores.ownIdentityStore.save({
+      userId: auth.userId,
+      deviceId: auth.deviceId,
+      accountId: acct.accountId,
+      mikPublic: acct.mikPublic,
+      uskPublic: acct.uskPublic,
+      uskPrivateWrapped: new Uint8Array(0),
+      dskAlias: DSK_ALIAS,
+      dskPublic: p.dskPublic,
+      hwLevel: p.hwLevel,
+      createdAt: Date.now(),
+    });
+  }
   const stack = await createClientStack(label, {
     baseUrl: opts?.baseUrl,
     existing: { stores: p.stores, authStore, auth, username: acct.username },

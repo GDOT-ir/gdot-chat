@@ -39,10 +39,7 @@ public sealed class GroupChatE2ETests
         var (bob, bobC) = await Reg();
         var (carol, carolC) = await Reg();
 
-        var group = (await (await adminC.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([bob.UserId, carol.UserId], Cipher()))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminC, admin, [bob, carol], Cipher());
 
         // Concurrent-ish sends during "rotation window" (membership stable): both succeed.
         var t1 = adminC.PostAsJsonAsync(
@@ -52,9 +49,7 @@ public sealed class GroupChatE2ETests
         var r = await Task.WhenAll(t1, t2);
         Assert.All(r, x => x.EnsureSuccessStatusCode());
 
-        await adminC.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(bob.UserId));
+        (await SignedGroup.RemoveAsync(adminC, admin, group.Id, bob.UserId)).EnsureSuccessStatusCode();
 
         var bobDenied = await bobC.PostAsJsonAsync(
             $"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, Cipher()));
@@ -75,9 +70,7 @@ public sealed class GroupChatE2ETests
         Assert.Contains(carolPending!, e => e.GroupId == group.Id);
 
         // Re-add bob — can receive again.
-        await adminC.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members",
-            new AddGroupMembersRequest([bob.UserId]));
+        (await SignedGroup.AddAsync(adminC, admin, group.Id, bob)).EnsureSuccessStatusCode();
         await adminC.PostAsJsonAsync(
             $"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, Cipher()));
         var bobBack = await bobC.GetFromJsonAsync<List<MessageEnvelopeDto>>("/v1/messages/pending?limit=20");

@@ -231,7 +231,7 @@ public sealed class ChallengeAuthTests
         Assert.Equal(HttpStatusCode.NotFound, (await TestFlows.SendOpaqueAsync(aClient, bAuth)).StatusCode); // own devices too
         Assert.Equal(HttpStatusCode.NotFound, (await carolClient.PostAsJsonAsync("/v1/session-resets", new SessionResetRequest(b.Id))).StatusCode);
 
-        var create = await carolClient.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([acct.AccountId], null));
+        var create = await carolClient.PostAsJsonAsync("/v1/groups", SignedGroup.FromKits(carolAcct, carolPhone, [(acct.AccountId, acct.MikPublic)], null));
         create.EnsureSuccessStatusCode();
         var group = (await create.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
         var send = await carolClient.PostAsJsonAsync($"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, Convert.ToBase64String(Encoding.UTF8.GetBytes("g1"))));

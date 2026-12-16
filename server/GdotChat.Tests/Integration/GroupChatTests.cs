@@ -35,11 +35,7 @@ public sealed class GroupChatTests
         var (m1, m1Client) = await RegisterClientAsync();
         var (m2, _) = await RegisterClientAsync();
 
-        var create = await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([m1.UserId, m2.UserId], Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))));
-        create.EnsureSuccessStatusCode();
-        var group = (await create.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [m1, m2], Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
         Assert.Equal(3, group.MemberCount);
         Assert.Equal("admin", group.MyRole);
 
@@ -51,21 +47,17 @@ public sealed class GroupChatTests
         Assert.Equal(3, members!.Count(m => m.LeftAt is null));
 
         var (m3, m3Client) = await RegisterClientAsync();
-        var add = await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members",
-            new AddGroupMembersRequest([m3.UserId]));
+        var add = await SignedGroup.AddAsync(adminClient, admin, group.Id, m3);
         Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
 
-        var remove = await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(m1.UserId));
+        var remove = await SignedGroup.RemoveAsync(adminClient, admin, group.Id, m1.UserId);
         Assert.Equal(HttpStatusCode.NoContent, remove.StatusCode);
 
         // Removed member cannot list members
         var forbidden = await m1Client.GetAsync($"/v1/groups/{group.Id}/members");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
 
-        var leave = await m3Client.PostAsync($"/v1/groups/{group.Id}/leave", null);
+        var leave = await SignedGroup.LeaveAsync(m3Client, m3, group.Id);
         Assert.Equal(HttpStatusCode.NoContent, leave.StatusCode);
     }
 
@@ -77,10 +69,7 @@ public sealed class GroupChatTests
         var (carol, carolClient) = await RegisterClientAsync();
         var (outsider, outsiderClient) = await RegisterClientAsync();
 
-        var group = (await (await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([bob.UserId, carol.UserId], null))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [bob, carol]);
 
         var cipher = RandomCipherB64();
         var send = await adminClient.PostAsJsonAsync(
@@ -100,9 +89,7 @@ public sealed class GroupChatTests
         Assert.Equal(HttpStatusCode.Forbidden, reject.StatusCode);
 
         // After remove, bob cannot send; new message not delivered to bob
-        await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(bob.UserId));
+        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, bob.UserId)).EnsureSuccessStatusCode();
 
         var bobSend = await bobClient.PostAsJsonAsync(
             $"/v1/groups/{group.Id}/messages",
@@ -128,17 +115,10 @@ public sealed class GroupChatTests
         var (admin, adminClient) = await RegisterClientAsync();
         var (bob, bobClient) = await RegisterClientAsync();
 
-        var group = (await (await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([bob.UserId], null))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [bob]);
 
-        await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(bob.UserId));
-        await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members",
-            new AddGroupMembersRequest([bob.UserId]));
+        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, bob.UserId)).EnsureSuccessStatusCode();
+        (await SignedGroup.AddAsync(adminClient, admin, group.Id, bob)).EnsureSuccessStatusCode();
 
         var send = await adminClient.PostAsJsonAsync(
             $"/v1/groups/{group.Id}/messages",
@@ -166,10 +146,7 @@ public sealed class GroupChatTests
         var bob2Client = _factory.CreateClient();
         bob2Client.SetBearer(bob2.AccessToken);
 
-        var group = (await (await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([bob1.UserId], null))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [bob1]);
 
         var sent = (await (await adminClient.PostAsJsonAsync(
             $"/v1/groups/{group.Id}/messages",
@@ -192,14 +169,17 @@ public sealed class GroupChatTests
         var (c, _) = await RegisterClientAsync();
 
         // Temporarily not overriding max — just ensure create with many distinct users works under 256.
-        var group = (await (await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([a.UserId, b.UserId], null))).Content
-            .ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [a, b]);
         Assert.Equal(3, group.MemberCount);
-        var add = await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members",
-            new AddGroupMembersRequest([c.UserId]));
+        var add = await SignedGroup.AddAsync(adminClient, admin, group.Id, c);
         Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
+    }
+
+    [Fact]
+    public async Task Create_WithoutSignature_IsRejected()
+    {
+        var (_, adminClient) = await RegisterClientAsync();
+        var res = await adminClient.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([], null));
+        Assert.Equal(HttpStatusCode.BadRequest, res.StatusCode);
     }
 }

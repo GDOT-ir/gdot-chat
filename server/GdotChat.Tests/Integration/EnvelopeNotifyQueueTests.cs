@@ -38,12 +38,12 @@ public sealed class EnvelopeNotifyQueueTests
             NullLogger<EnvelopeNotifyWorker>.Instance,
             batchSize: 100);
 
-        using var cts = new CancellationTokenSource();
-        var run = worker.StartAsync(cts.Token);
-
         var devices = Enumerable.Range(0, 250).Select(_ => Guid.NewGuid()).ToList();
         foreach (var d in devices)
             Assert.True(q.TryEnqueue(new EnvelopeNotifyItem(d, Guid.NewGuid())));
+
+        using var cts = new CancellationTokenSource();
+        var run = worker.StartAsync(cts.Token);
 
         var sw = Stopwatch.StartNew();
         while (notifier.ManyCalls.Count < 3 && sw.Elapsed < TimeSpan.FromSeconds(5))
@@ -101,6 +101,8 @@ public sealed class EnvelopeNotifyQueueTests
             });
         }
         await db.SaveChangesAsync();
+        // Compile the in-memory model before the budget. The budget is "send does not wait for the notifier".
+        _ = await db.Set<GroupMember>().CountAsync();
 
         var q = new ChannelEnvelopeNotifyQueue(NullLogger<ChannelEnvelopeNotifyQueue>.Instance, capacity: 1000);
         var slow = new SlowNotifier(TimeSpan.FromSeconds(2));

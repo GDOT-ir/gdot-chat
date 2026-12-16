@@ -228,7 +228,7 @@ public sealed class DeviceLinkingTests
         Assert.Equal(HttpStatusCode.OK, (await carol.GetAsync($"/v1/users/{acct.AccountId}/devices/{a.Id}/prekey-bundle")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await carol.GetAsync($"/v1/users/{acct.AccountId}/devices/{b.Id}/prekey-bundle")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await TestFlows.SendOpaqueAsync(carol, bAuth)).StatusCode);
-        var group = (await (await carol.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([acct.AccountId], null))).Content.ReadFromJsonAsync<GroupSummaryDto>())!;
+        var group = (await (await carol.PostAsJsonAsync("/v1/groups", SignedGroup.FromKits(carolAcct, carolPhone, [(acct.AccountId, acct.MikPublic)], null))).Content.ReadFromJsonAsync<GroupSummaryDto>())!;
         var send = await carol.PostAsJsonAsync($"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, Convert.ToBase64String("g"u8.ToArray())));
         Assert.Equal(1, (await send.Content.ReadFromJsonAsync<SendGroupMessageResponse>())!.FanOutCount);
         Assert.Empty((await bClient.GetFromJsonAsync<List<MessageEnvelopeDto>>("/v1/messages/pending"))!);
@@ -414,7 +414,7 @@ public sealed class DeviceLinkingTests
             using var ca = carolAcct;
             var carolAuth = await ChallengeKit.LoginAsync(host, carolPhone);
             using var carol = ChallengeKit.Authed(host, carolAuth);
-            (await carol.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([acct.AccountId], null))).EnsureSuccessStatusCode();
+            (await carol.PostAsJsonAsync("/v1/groups", SignedGroup.FromKits(carolAcct, carolPhone, [(acct.AccountId, acct.MikPublic)], null))).EnsureSuccessStatusCode();
 
             // Unapproved links die after the approve window.
             var stale = await CreateLinkAsync(host, acct.NewPhone());

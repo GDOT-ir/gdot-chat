@@ -40,12 +40,8 @@ public sealed class GroupAttachmentDownloadTrackingTests
         return (auth, client);
     }
 
-    private static async Task<GroupSummaryDto> CreateGroupAsync(HttpClient admin, params Guid[] members)
-    {
-        var res = await admin.PostAsJsonAsync("/v1/groups", new CreateGroupRequest(members, null));
-        res.EnsureSuccessStatusCode();
-        return (await res.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
-    }
+    private static Task<GroupSummaryDto> CreateGroupAsync(HttpClient admin, AuthResultDto adminAuth, params AuthResultDto[] members) =>
+        SignedGroup.CreateAsync(admin, adminAuth, members);
 
     private static async Task<Guid> UploadGroupAttachmentAsync(HttpClient sender, AuthResultDto auth, Guid groupId)
     {
@@ -92,7 +88,7 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (bob, bobClient) = await NewUserAsync();
         var (carol, carolClient) = await NewUserAsync();
         var (dave, daveClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, bob.UserId, carol.UserId, dave.UserId);
+        var group = await CreateGroupAsync(adminClient, admin, bob, carol, dave);
 
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
         var tracked = await TrackedAsync(id);
@@ -129,7 +125,7 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (bob, bobClient) = await NewUserAsync();
         var (bobTablet, bobTabletClient) = await LinkDeviceAsync(bob);
         var (carol, carolClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, bob.UserId, carol.UserId);
+        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
 
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
         Assert.Equal(4, (await TrackedAsync(id)).Count); // adminPhone, bob×2, carol
@@ -151,16 +147,14 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (bob, bobClient) = await NewUserAsync();
         var (carol, carolClient) = await NewUserAsync();
         var (outsider, outsiderClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, bob.UserId, carol.UserId);
+        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
 
         Assert.Equal(HttpStatusCode.Forbidden,
             (await outsiderClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
         Assert.True(await ExistsAsync(id));
 
-        (await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members/remove",
-            new RemoveGroupMemberRequest(carol.UserId))).EnsureSuccessStatusCode();
+        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, carol.UserId)).EnsureSuccessStatusCode();
         Assert.Equal(HttpStatusCode.Forbidden,
             (await carolClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
 
@@ -175,12 +169,10 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (admin, adminClient) = await NewUserAsync();
         var (bob, bobClient) = await NewUserAsync();
         var (late, lateClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, bob.UserId);
+        var group = await CreateGroupAsync(adminClient, admin, bob);
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
 
-        (await adminClient.PostAsJsonAsync(
-            $"/v1/groups/{group.Id}/members",
-            new AddGroupMembersRequest([late.UserId]))).EnsureSuccessStatusCode();
+        (await SignedGroup.AddAsync(adminClient, admin, group.Id, late)).EnsureSuccessStatusCode();
         await DownloadAndCompleteAsync(lateClient, id);
         Assert.True(await ExistsAsync(id));
 
@@ -285,7 +277,7 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (admin, adminClient) = await NewUserAsync();
         var (bob, _) = await NewUserAsync();
         var (carol, _) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, bob.UserId, carol.UserId);
+        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
         Assert.Equal(2, (await TrackedAsync(id)).Count);
 
@@ -312,7 +304,7 @@ public sealed class GroupAttachmentDownloadTrackingTests
         var (admin, adminClient) = await NewUserAsync();
         var members = new List<(AuthResultDto Auth, HttpClient Client)>();
         for (var i = 0; i < 4; i++) members.Add(await NewUserAsync());
-        var group = await CreateGroupAsync(adminClient, members.Select(m => m.Auth.UserId).ToArray());
+        var group = await CreateGroupAsync(adminClient, admin, members.Select(m => m.Auth).ToArray());
         var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
 
         foreach (var m in members)

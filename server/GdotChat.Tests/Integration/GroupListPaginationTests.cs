@@ -51,15 +51,11 @@ public sealed class GroupListPaginationTests
     [Fact]
     public async Task ListMyGroups_Pages_ByLastActivityAtCursor_WithoutOverlap()
     {
-        var (_, adminClient) = await RegisterClientAsync();
+        var (admin, adminClient) = await RegisterClientAsync();
         var created = new List<Guid>();
         for (var i = 0; i < 7; i++)
         {
-            var res = await adminClient.PostAsJsonAsync(
-                "/v1/groups",
-                new CreateGroupRequest([], Convert.ToBase64String(RandomNumberGenerator.GetBytes(8))));
-            res.EnsureSuccessStatusCode();
-            var g = (await res.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
+            var g = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(8)));
             created.Add(g.Id);
             await Task.Delay(5);
         }
@@ -101,20 +97,12 @@ public sealed class GroupListPaginationTests
     [Fact]
     public async Task ListMyGroups_OrdersByLastActivityAt_AfterSend()
     {
-        var (_, adminClient) = await RegisterClientAsync();
+        var (admin, adminClient) = await RegisterClientAsync();
 
-        var olderRes = await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4))));
-        olderRes.EnsureSuccessStatusCode();
-        var older = (await olderRes.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
+        var older = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4)));
         await Task.Delay(20);
 
-        var newerRes = await adminClient.PostAsJsonAsync(
-            "/v1/groups",
-            new CreateGroupRequest([], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4))));
-        newerRes.EnsureSuccessStatusCode();
-        var newer = (await newerRes.Content.ReadFromJsonAsync<GroupSummaryDto>())!;
+        var newer = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4)));
 
         var before = await adminClient.GetFromJsonAsync<GroupListPageDto>("/v1/groups?limit=10");
         Assert.NotNull(before);
@@ -151,8 +139,7 @@ public sealed class GroupListPaginationTests
     {
         var (auth, userClient) = await RegisterClientAsync();
         for (var i = 0; i < 5; i++)
-            (await userClient.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([], null)))
-                .EnsureSuccessStatusCode();
+            (await SignedGroup.CreateAsync(userClient, auth, [])).Id.ToString();
 
         await using var scope = _factory.Services.CreateAsyncScope();
         var existing = scope.ServiceProvider.GetRequiredService<AppDbContext>();

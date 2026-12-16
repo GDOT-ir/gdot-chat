@@ -56,7 +56,11 @@ export class FakeGroupServer {
 
   clock = () => this.now;
 
-  addDevice(name: string, userId?: string, opts?: { shareLog?: SenderKeyShareLog }): HarnessDevice {
+  addDevice(
+    name: string,
+    userId?: string,
+    opts?: { shareLog?: SenderKeyShareLog; shouldShareWith?: (groupId: string, userId: string) => Promise<boolean> },
+  ): HarnessDevice {
     const uid = userId ?? crypto.randomUUID();
     const deviceId = crypto.randomUUID();
     const groupStore = new MemoryGroupStore();
@@ -86,6 +90,7 @@ export class FakeGroupServer {
       },
       resolveUsername: async () => name,
       ...(opts?.shareLog ? { shareLog: opts.shareLog } : {}),
+      ...(opts?.shouldShareWith ? { shouldShareWith: opts.shouldShareWith } : {}),
     });
     const sync = new GroupSyncService({
       groupsApi: this.apiFor(dev),

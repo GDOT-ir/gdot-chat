@@ -30,7 +30,10 @@ import {
   type ControlIngestOutcome,
   type ControlPlaintextContext,
 } from "@/lib/session/group-sender-key-service";
+import { randomUUID } from "@/lib/crypto/random-id";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
+import { installMembershipSigning } from "@/lib/session/group-membership-sign";
+import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
 import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 import { SyncService } from "@/lib/session/sync-service";
 import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
@@ -122,6 +125,16 @@ export async function setE2eClockOffset(apiUrl: string, offsetMs: number): Promi
   });
   if (res.status !== 204 && res.status !== 200) throw new Error(`test clock hook failed: ${res.status}`);
   e2eClock.offsetMs = offsetMs;
+}
+
+/** Malicious-server simulation: add `userId` to the group's member rows with no signed statement. */
+export async function addGhostGroupMember(apiUrl: string, groupId: string, userId: string): Promise<void> {
+  const res = await fetch(`${apiUrl}/test-hooks/groups/ghost-member`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [CLIENT_VERSION_HEADER]: CLIENT_VERSION },
+    body: JSON.stringify({ groupId, userId }),
+  });
+  if (res.status !== 204) throw new Error(`ghost member hook failed: ${res.status}`);
 }
 
 /** Approver-side deps (step 8) of an existing, signed-in stack. */
@@ -365,12 +378,16 @@ export async function createClientStack(
 
   // BUG-08: like the app (AsyncStorage there), persisted across a simulated app restart.
   const senderKeyShareLog = memorySenderKeyShareLog();
+  const membershipRejections: { groupId: string; reason: string; epoch: number; detail: string }[] = [];
   const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
     store: senderKeyStore,
     groupStore,
     groupsApi,
     localUserId: "",
     localDeviceId: "",
+    // Like the app: a quarantined (server-only) member never gets our sender key.
+    shouldShareWith: async (groupId, userId) =>
+      (await groupStore.listMembers(groupId, false)).find((m) => m.userId === userId)?.authState !== "quarantine",
     shareLog: senderKeyShareLog,
     listMemberDevices: async (userId) =>
       (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
@@ -391,6 +408,16 @@ export async function createClientStack(
     groupStore,
     senderKeys: groupSenderKeyService,
     localUserId: () => groupSenderKeyService.getLocalUserId(),
+    // Phase 3 round 2, like the app: the verified signed chain decides who is in the group.
+    membershipSignerKey: () =>
+      deviceListSignerKey({
+        deviceListStore: stores.deviceListStore,
+        refresh: (userId) => peerDirectory.verifiedDevices(userId, { force: true }),
+        now: e2eClock.now,
+      }),
+    onMembershipRejected: async (groupId, info) => {
+      membershipRejections.push({ groupId, ...info });
+    },
   });
   groupSenderKeyService.setMembershipRefresher(async (groupId) => {
     await groupSyncService.syncGroup(groupId);
@@ -608,9 +635,33 @@ export async function createClientStack(
     clearTimer: () => undefined,
   });
 
+  installMembershipSigning(groupsApi, {
+    signer: async () => {
+      const own = await stores.ownIdentityStore.get();
+      if (!own || !signingKeys) throw new Error(`${label} cannot sign group membership`);
+      return {
+        own,
+        hardwareKeys: signingKeys,
+        deviceListStore: stores.deviceListStore,
+        mikOf: async (userId: string) => {
+          await peerDirectory.verifiedDevices(userId, { force: true });
+          const row = await stores.deviceListStore.latest(userId);
+          if (!row) throw new Error(`no device list for ${userId}`);
+          return row.signed.list.mikPublic;
+        },
+        localOps: (groupId: string) => groupStore.listMembershipOps!(groupId),
+        isVerified: async (userId: string) => !!(await contactTrust.status(userId)).verified,
+      };
+    },
+    syncGroup: (groupId) => groupSyncService.syncGroup(groupId),
+    newGroupId: () => randomUUID(),
+  });
+
   const stack = {
     label,
     username,
+    /** Served membership chains this phone refused (rollback, fork, bad signature…). */
+    membershipRejections,
     userId: auth.userId,
     deviceId: auth.deviceId,
     authStore,
