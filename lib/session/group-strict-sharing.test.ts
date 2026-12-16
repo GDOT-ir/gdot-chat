@@ -49,6 +49,16 @@ describe("strict group key sharing", () => {
     expect(queuedTo(server, alice, carol)).toBe(0);
   });
 
+  it("released-device sharing counts only devices that actually got the key", async () => {
+    const { server, alice, bob, carol, blocked } = await setup();
+    await alice.sync.syncAll();
+    await server.flushDirect();
+    expect(await alice.keys.shareOwnKeysWithReleasedDevices(carol.userId, [carol.deviceId])).toBe(0);
+    expect(await alice.keys.shareOwnKeysWithReleasedDevices(bob.userId, [bob.deviceId])).toBe(1);
+    blocked.delete(carol.userId);
+    expect(await alice.keys.shareOwnKeysWithReleasedDevices(carol.userId, [carol.deviceId])).toBe(1);
+  });
+
   it("a key request from the gated member is refused with not_reviewed", async () => {
     const { server, alice, carol, groupId } = await setup();
     await alice.sync.syncAll();

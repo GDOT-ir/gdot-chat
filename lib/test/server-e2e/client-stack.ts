@@ -34,6 +34,8 @@ import { randomUUID } from "@/lib/crypto/random-id";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { installMembershipSigning } from "@/lib/session/group-membership-sign";
 import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
+import { GroupMikGuard } from "@/lib/session/group-mik-guard";
+import { memberLeftNotice, membershipWarningNotice } from "@/lib/session/group-membership-notices";
 import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 import { SyncService } from "@/lib/session/sync-service";
 import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
@@ -125,6 +127,16 @@ export async function setE2eClockOffset(apiUrl: string, offsetMs: number): Promi
   });
   if (res.status !== 204 && res.status !== 200) throw new Error(`test clock hook failed: ${res.status}`);
   e2eClock.offsetMs = offsetMs;
+}
+
+/** Withholding simulation: GET /membership for `viewerUserId` stops at `maxEpoch` (null resets). */
+export async function hideGroupMembership(apiUrl: string, groupId: string, viewerUserId: string, maxEpoch: number | null): Promise<void> {
+  const res = await fetch(`${apiUrl}/test-hooks/groups/hide-membership`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [CLIENT_VERSION_HEADER]: CLIENT_VERSION },
+    body: JSON.stringify({ groupId, viewerUserId, maxEpoch }),
+  });
+  if (res.status !== 204) throw new Error(`hide membership hook failed: ${res.status}`);
 }
 
 /** Malicious-server simulation: add `userId` to the group's member rows with no signed statement. */
@@ -371,6 +383,11 @@ export async function createClientStack(
     identityStore,
     distribute: sendSignal,
     onDevicesReleased: (userId, deviceIds) => groupSenderKeyService.shareOwnKeysWithReleasedDevices(userId, deviceIds),
+    onIdentityAccepted: async (userId) => {
+      for (const groupId of await groupMikGuard.accept(userId)) {
+        await groupSenderKeyService.shareOwnKeyWithUser(groupId, userId).catch(() => undefined);
+      }
+    },
     now: e2eClock.now,
   });
   contactTrustRef.current = contactTrust;
@@ -385,10 +402,18 @@ export async function createClientStack(
     groupsApi,
     localUserId: "",
     localDeviceId: "",
-    // Like the app: a quarantined (server-only) member never gets our sender key.
-    shouldShareWith: async (groupId, userId) =>
-      (await groupStore.listMembers(groupId, false)).find((m) => m.userId === userId)?.authState !== "quarantine",
+    // Like the app: a quarantined (server-only) member, or one whose identity key does not match
+    // the signed chain, never gets our sender key.
+    shouldShareWith: async (groupId, userId) => {
+      const m = (await groupStore.listMembers(groupId, false)).find((x) => x.userId === userId);
+      return m?.authState !== "quarantine" && !m?.mikMismatch;
+    },
     shareLog: senderKeyShareLog,
+    onPeerMembershipHead: (groupId, userId, head) => groupSyncService.handlePeerMembershipHead(groupId, userId, head),
+    checkMemberIdentity: async (groupId, userId) => {
+      const r = await groupMikGuard.checkMember(groupId, userId);
+      if (r.newMismatch) await groupSenderKeyService.rotateOwnSenderKey(groupId);
+    },
     listMemberDevices: async (userId) =>
       (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
     distribute: sendSignal,
@@ -403,6 +428,17 @@ export async function createClientStack(
     },
   });
   groupKeysRef.current = groupSenderKeyService;
+  const groupMikGuard = new GroupMikGuard({
+    groupStore,
+    currentMik: async (userId) => {
+      await peerDirectory.verifiedDevices(userId).catch(() => null);
+      const trust = await stores.contactTrustStore.get(userId);
+      return trust ? (trust.mikChangedTo ?? trust.mikPublic) : null;
+    },
+    localUserId: () => groupSenderKeyService.getLocalUserId(),
+    notice: (groupId, text, key) => groupSenderKeyService.insertSystemNotice(groupId, text, key),
+  });
+  const membershipWarnings: { groupId: string; kind: string; epoch: number }[] = [];
   const groupSyncService = new GroupSyncService({
     groupsApi,
     groupStore,
@@ -418,6 +454,19 @@ export async function createClientStack(
     onMembershipRejected: async (groupId, info) => {
       membershipRejections.push({ groupId, ...info });
     },
+    onMembershipWarning: async (groupId, info) => {
+      membershipWarnings.push({ groupId, kind: info.kind, epoch: info.epoch });
+      const n = membershipWarningNotice(groupId, info);
+      await groupSenderKeyService.insertSystemNotice(groupId, n.text, n.key);
+    },
+    onMembersLeft: async (groupId, departures) => {
+      const members = await groupStore.listMembers(groupId, false);
+      for (const d of departures) {
+        const n = memberLeftNotice(groupId, d.userId, d.epoch, members.find((m) => m.userId === d.userId)?.username || "A member");
+        await groupSenderKeyService.insertSystemNotice(groupId, n.text, n.key);
+      }
+    },
+    mikGuard: { checkGroup: (groupId) => groupMikGuard.checkGroup(groupId) },
   });
   groupSenderKeyService.setMembershipRefresher(async (groupId) => {
     await groupSyncService.syncGroup(groupId);
@@ -662,6 +711,8 @@ export async function createClientStack(
     username,
     /** Served membership chains this phone refused (rollback, fork, bad signature…). */
     membershipRejections,
+    /** Possible-withholding warnings this phone raised (hidden changes, diverged, stale signer). */
+    membershipWarnings,
     userId: auth.userId,
     deviceId: auth.deviceId,
     authStore,

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { emptyChain } from "@/lib/identity/group-membership";
-import { deviceListSignerKey, verifyMembershipChain } from "@/lib/identity/group-membership-verify";
+import { deviceListSignerKey, RECENT_SIGNER_CHECK, verifyMembershipChain } from "@/lib/identity/group-membership-verify";
 import { p256PublicFromPrivate } from "@/lib/identity/signatures";
 import { fakeAccount } from "@/lib/test/chain-fixtures";
 import { chainBuilder, keys, rnd, user } from "@/lib/test/membership-fixtures";
@@ -29,8 +29,11 @@ describe("verifyMembershipChain", () => {
     if (!first.ok) return;
     expect(first.appended.map((o) => o.epoch)).toEqual([1, 2, 3]);
     expect(activeIds(first.state)).toEqual([a.userId, c.userId].sort());
-    // A fresh phone checks history against the named version only.
-    expect(k.calls.every((x) => x.requireCurrent === false)).toBe(true);
+    // A fresh phone verifies history against the named version, then re-checks the recent
+    // signers against their current lists (only to flag, not to reject).
+    expect(k.calls.slice(0, 3).every((x) => x.requireCurrent === false)).toBe(true);
+    expect(k.calls.slice(3).every((x) => x.requireCurrent === true)).toBe(true);
+    expect(first.staleSigners).toEqual([]);
 
     const k2 = keys([a, b, c]);
     const again = await verifyMembershipChain({ groupId: g, stored: ch.stored(2), served: ch.served(), signerKey: k2.lookup });
@@ -159,6 +162,43 @@ describe("verifyMembershipChain", () => {
     const r = await verifyMembershipChain({ groupId: randomUUID(), stored: [], served: [], signerKey: keys([]).lookup });
     expect(r.ok).toBe(true);
     expect(r.state).toEqual(emptyChain());
+  });
+});
+
+describe("first-sync recent signer check", () => {
+  it("flags (not rejects) recent statements whose signer device has since been removed", async () => {
+    const g = randomUUID();
+    const [a, b, c] = [user(), user(), user()];
+    const ch = chainBuilder(g);
+    ch.genesis(a, [b]);
+    ch.add(a, c);
+    const r = await verifyMembershipChain({ groupId: g, stored: [], served: ch.served(), signerKey: keys([a, b, c], new Set([a.deviceId])).lookup });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.staleSigners.map((s) => s.epoch)).toEqual([1, 2]);
+    expect(r.staleSigners[0]).toMatchObject({ userId: a.userId, deviceId: a.deviceId });
+  });
+
+  it("only the newest RECENT_SIGNER_CHECK statements are re-checked", async () => {
+    const g = randomUUID();
+    const [a, b] = [user(), user()];
+    const others = Array.from({ length: RECENT_SIGNER_CHECK + 2 }, () => user());
+    const ch = chainBuilder(g);
+    ch.genesis(a, [b]);
+    for (const o of others) ch.add(a, o);
+    const r = await verifyMembershipChain({ groupId: g, stored: [], served: ch.served(), signerKey: keys([a, b], new Set([a.deviceId])).lookup });
+    expect(r.ok && r.staleSigners.length).toBe(RECENT_SIGNER_CHECK);
+    expect(r.ok && r.staleSigners[0]!.epoch).toBe(ch.ops.length - RECENT_SIGNER_CHECK + 1);
+  });
+
+  it("a chain extending stored statements reports no stale signers (it is checked strictly)", async () => {
+    const g = randomUUID();
+    const [a, b, c] = [user(), user(), user()];
+    const ch = chainBuilder(g);
+    ch.genesis(a, [b]);
+    ch.add(a, c);
+    const r = await verifyMembershipChain({ groupId: g, stored: ch.stored(1), served: ch.served(), signerKey: keys([a, b, c]).lookup });
+    expect(r.ok && r.staleSigners).toEqual([]);
   });
 });
 

@@ -25,7 +25,7 @@ import { MemoryIdentityStore } from "@/lib/test/memory-stores";
 
 type Sent = { recipientUserId: string; recipientDeviceId: string; plaintext: string };
 
-async function phone(me: FakeAccount, deviceId: string, server: ReturnType<typeof fakeListServer>, opts: { withUsk?: boolean; released?: { userId: string; deviceIds: string[] }[] } = {}) {
+async function phone(me: FakeAccount, deviceId: string, server: ReturnType<typeof fakeListServer>, opts: { withUsk?: boolean; released?: { userId: string; deviceIds: string[] }[]; accepted?: string[] } = {}) {
   const hardwareKeys = new HardwareKeys({ native: new MemoryNativeKeyBackend("STRONGBOX"), software: new SoftwareKeyBackend(new MemorySecretStorage()) });
   const wrapped = opts.withUsk === false ? new Uint8Array(0) : await hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, me.usk.seed.slice(), USK_PRIVATE_AAD);
   const own = new MemoryOwnIdentityStore();
@@ -51,6 +51,7 @@ async function phone(me: FakeAccount, deviceId: string, server: ReturnType<typeo
     identityStore,
     distribute: async (m) => void sent.push(m),
     onDevicesReleased: opts.released ? async (userId, deviceIds) => void opts.released!.push({ userId, deviceIds }) : undefined,
+    onIdentityAccepted: opts.accepted ? async (userId) => void opts.accepted!.push(userId) : undefined,
     now: () => 1_700_000_000_000,
   });
   return { deviceId, own, trustStore, alerts, identityStore, directory, service, sent, hardwareKeys };
@@ -112,6 +113,22 @@ describe("ContactTrustService", () => {
     const otherMik = await fakeAccount(1);
     await a.trustStore.save({ ...trust, crossSig: signContact((await fakeAccount(1)).usk.seed, own.userId, bob.userId, otherMik.mik.publicKey, 5), crossSignedAt: 5 });
     expect((await a.service.status(bob.userId)).verified).toBe(false);
+  });
+
+  it("accepting a key change or verifying reports the accepted identity (groups re-check their pins)", async () => {
+    const me = await fakeAccount(2);
+    const bob = await fakeAccount(1);
+    const server = fakeListServer(me, bob);
+    const accepted: string[] = [];
+    const a = await phone(me, me.devices[0]!.deviceId, server, { accepted });
+    await a.service.markVerified(bob.userId);
+    expect(accepted).toEqual([bob.userId]);
+    server.override(bob.userId, (await fakeAccount(3, { userId: bob.userId })).chain);
+    await a.service.status(bob.userId);
+    await expect(a.service.markVerified(bob.userId)).rejects.toThrow(/new identity/);
+    expect(accepted).toEqual([bob.userId]); // a refused verify reports nothing
+    await a.service.acceptMikChange(bob.userId);
+    expect(accepted).toEqual([bob.userId, bob.userId]);
   });
 
   it("a MIK change voids verification and blocks; accepting it re-pins unverified", async () => {

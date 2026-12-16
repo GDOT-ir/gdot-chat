@@ -62,7 +62,8 @@ describe.skipIf(!hasSqlite)("migration 022 + GroupStore membership (sqlite)", ()
     const tables = await db.getAll<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'group_member%' ORDER BY name",
     );
-    expect(tables.map((t) => t.name)).toEqual(["group_member_auth", "group_membership_ops", "group_membership_state"]);
+    // 023 adds group_member_mik (identity-key check) next to the 022 tables.
+    expect(tables.map((t) => t.name)).toEqual(["group_member_auth", "group_member_mik", "group_membership_ops", "group_membership_state"]);
     const store = new GroupStore(db);
     const members = await store.listMembers(g, true);
     expect(members.map((m) => m.userId).sort()).toEqual([a, b].sort());

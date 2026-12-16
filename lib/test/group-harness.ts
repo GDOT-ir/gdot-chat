@@ -14,6 +14,7 @@ import {
   GroupSenderKeyService,
   type ControlIngestOutcome,
   type ControlPlaintextContext,
+  type GroupSenderKeyServiceDeps,
 } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { SenderKeyShareLog } from "@/lib/session/sender-key-share-log";
@@ -59,7 +60,12 @@ export class FakeGroupServer {
   addDevice(
     name: string,
     userId?: string,
-    opts?: { shareLog?: SenderKeyShareLog; shouldShareWith?: (groupId: string, userId: string) => Promise<boolean> },
+    opts?: {
+      shareLog?: SenderKeyShareLog;
+      shouldShareWith?: (groupId: string, userId: string) => Promise<boolean>;
+      /** Extra sender-key deps (membership-head / identity hooks) for focused tests. */
+      keyDeps?: Pick<GroupSenderKeyServiceDeps, "onPeerMembershipHead" | "checkMemberIdentity">;
+    },
   ): HarnessDevice {
     const uid = userId ?? crypto.randomUUID();
     const deviceId = crypto.randomUUID();
@@ -91,6 +97,7 @@ export class FakeGroupServer {
       resolveUsername: async () => name,
       ...(opts?.shareLog ? { shareLog: opts.shareLog } : {}),
       ...(opts?.shouldShareWith ? { shouldShareWith: opts.shouldShareWith } : {}),
+      ...(opts?.keyDeps ?? {}),
     });
     const sync = new GroupSyncService({
       groupsApi: this.apiFor(dev),
