@@ -34,6 +34,13 @@ export type LocalGroupMember = {
   reviewState?: MemberReviewState;
   /** quarantine: the server listed this user with no verified member signature. */
   authState?: MemberAuthState;
+  /**
+   * The member's current verified master identity key differs from pinnedMik (and from any key
+   * the user accepted for them): no sender key until the user accepts the new safety number.
+   */
+  mikMismatch?: boolean;
+  /** Master identity key the user explicitly accepted for this member (safety-number screen). */
+  acceptedMik?: Uint8Array | null;
 };
 
 export interface IGroupStore {
@@ -46,6 +53,8 @@ export interface IGroupStore {
   listMembers(groupId: string, activeOnly?: boolean): Promise<LocalGroupMember[]>;
   markMemberLeft(groupId: string, userId: string, leftAt: number): Promise<void>;
   setMemberAuth?(groupId: string, userId: string, authState: MemberAuthState, reviewState?: MemberReviewState): Promise<void>;
+  /** Identity-key check result; `acceptedMik` undefined keeps the stored accepted key. */
+  setMemberMik?(groupId: string, userId: string, v: { mismatch: boolean; acceptedMik?: Uint8Array | null }): Promise<void>;
   /** Group ids where `userId` is an active (not left, not quarantined) local member. */
   listActiveGroupIdsForMember(userId: string): Promise<string[]>;
   touchPreview(groupId: string, preview: string, at: number): Promise<void>;
@@ -82,6 +91,8 @@ type MemberRow = {
   joined_epoch: number | null;
   left_epoch: number | null;
   pinned_mik: Uint8Array | null;
+  mik_mismatch: number | null;
+  accepted_mik: Uint8Array | null;
 };
 
 function mapGroup(r: GroupRow): LocalGroup {
@@ -112,14 +123,18 @@ function mapMember(r: MemberRow): LocalGroupMember {
     pinnedMik: r.pinned_mik ? new Uint8Array(r.pinned_mik) : null,
     reviewState: (r.review_state as MemberReviewState | null) ?? "legacy",
     authState: (r.auth_state as MemberAuthState | null) ?? "legacy",
+    mikMismatch: (r.mik_mismatch ?? 0) === 1,
+    acceptedMik: r.accepted_mik ? new Uint8Array(r.accepted_mik) : null,
   };
 }
 
 const GROUP_SELECT = `SELECT g.*, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
   FROM local_groups g LEFT JOIN group_membership_state s ON s.group_id = g.id`;
-const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik
+const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
+    k.mismatch AS mik_mismatch, k.accepted_mik
   FROM local_group_members m
-  LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id`;
+  LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id
+  LEFT JOIN group_member_mik k ON k.group_id = m.group_id AND k.user_id = m.user_id`;
 const NOT_QUARANTINED = `COALESCE(a.auth_state, 'legacy') <> 'quarantine'`;
 
 export class GroupStore implements IGroupStore {
@@ -227,6 +242,18 @@ export class GroupStore implements IGroupStore {
     );
   }
 
+  async setMemberMik(groupId: string, userId: string, v: { mismatch: boolean; acceptedMik?: Uint8Array | null }): Promise<void> {
+    const keep = v.acceptedMik === undefined ? 1 : 0;
+    const acc = v.acceptedMik ?? null;
+    await this.db.run(
+      `INSERT INTO group_member_mik (group_id, user_id, accepted_mik, mismatch) VALUES (?, ?, ?, ?)
+       ON CONFLICT(group_id, user_id) DO UPDATE SET
+         mismatch = ?,
+         accepted_mik = CASE WHEN ? = 1 THEN accepted_mik ELSE ? END`,
+      [groupId, userId, acc, v.mismatch ? 1 : 0, v.mismatch ? 1 : 0, keep, acc],
+    );
+  }
+
   async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
     const rows = await this.db.getAll<{ group_id: string }>(
       `SELECT m.group_id FROM local_group_members m
@@ -239,6 +266,7 @@ export class GroupStore implements IGroupStore {
 
   async deleteGroup(id: string): Promise<void> {
     await this.db.run(`DELETE FROM group_member_auth WHERE group_id=?`, [id]);
+    await this.db.run(`DELETE FROM group_member_mik WHERE group_id=?`, [id]);
     await this.db.run(`DELETE FROM group_membership_ops WHERE group_id=?`, [id]);
     await this.db.run(`DELETE FROM group_membership_state WHERE group_id=?`, [id]);
     await this.db.run(`DELETE FROM local_group_members WHERE group_id=?`, [id]);
@@ -306,6 +334,8 @@ export class MemoryGroupStore implements IGroupStore {
       joinedEpoch: m.joinedEpoch ?? null,
       leftEpoch: m.leftEpoch ?? null,
       pinnedMik: m.pinnedMik ?? null,
+      mikMismatch: m.mikMismatch ?? false,
+      acceptedMik: m.acceptedMik ?? null,
     };
   }
 
@@ -329,7 +359,7 @@ export class MemoryGroupStore implements IGroupStore {
     const key = this.mk(member.groupId, member.userId);
     const prev = this.members.get(key);
     const merged: LocalGroupMember = { ...member };
-    for (const k of ["authState", "reviewState", "joinedEpoch", "pinnedMik"] as const) {
+    for (const k of ["authState", "reviewState", "joinedEpoch", "pinnedMik", "mikMismatch", "acceptedMik"] as const) {
       if (merged[k] === undefined || merged[k] === null) (merged as Record<string, unknown>)[k] = prev?.[k];
     }
     if (merged.leftEpoch === undefined) merged.leftEpoch = prev?.leftEpoch;
@@ -349,6 +379,15 @@ export class MemoryGroupStore implements IGroupStore {
     const m = this.members.get(this.mk(groupId, userId));
     if (!m) return;
     this.members.set(this.mk(groupId, userId), { ...m, authState, reviewState: reviewState ?? m.reviewState });
+  }
+  async setMemberMik(groupId: string, userId: string, v: { mismatch: boolean; acceptedMik?: Uint8Array | null }): Promise<void> {
+    const m = this.members.get(this.mk(groupId, userId));
+    if (!m) return;
+    this.members.set(this.mk(groupId, userId), {
+      ...m,
+      mikMismatch: v.mismatch,
+      acceptedMik: v.acceptedMik === undefined ? m.acceptedMik : (v.acceptedMik?.slice() ?? null),
+    });
   }
 
   async listActiveGroupIdsForMember(userId: string): Promise<string[]> {

@@ -5,13 +5,15 @@ import type {
   GroupSummary,
 } from "@/lib/api/groups-api";
 import type { IGroupStore, LocalGroup, LocalGroupMember } from "@/lib/db/group-store";
-import type { ChainState } from "@/lib/identity/group-membership";
+import { bytesEqual } from "@/lib/identity/bytes";
+import { decodeMembershipBody, membershipHash, type ChainState } from "@/lib/identity/group-membership";
 import {
   verifyMembershipChain,
   type MembershipRejectReason,
   type MembershipVerifyResult,
   type SignerKeyLookup,
 } from "@/lib/identity/group-membership-verify";
+import type { GroupMikGuard } from "@/lib/session/group-mik-guard";
 import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 
@@ -45,6 +47,22 @@ export type GroupSyncDeps = {
   ) => Promise<void>;
   /** System lines for members who just became active. */
   onMembersAdded?: (groupId: string, userIds: string[]) => Promise<void>;
+  /**
+   * Members whose departure was their own signed `leave` statement (a leaver cannot send a group
+   * notice after the server removed them, so the remaining members write the line from the chain).
+   */
+  onMembersLeft?: (groupId: string, departures: { userId: string; epoch: number }[]) => Promise<void>;
+  /**
+   * Possible withholding by the server: a member reported a newer membership epoch than this phone
+   * can fetch, or a different statement at the same epoch; or (first sync) a recent statement was
+   * signed by a device its owner has since removed.
+   */
+  onMembershipWarning?: (
+    groupId: string,
+    info: { kind: "hidden_changes" | "diverged" | "stale_signer"; epoch: number; userId?: string },
+  ) => Promise<void>;
+  /** Pinned-vs-current master identity key check for members (round 2b). */
+  mikGuard?: Pick<GroupMikGuard, "checkGroup">;
   clock?: Clock;
   pageSize?: number;
   /** Hard cap on /groups pages per syncAll (defensive). */
@@ -98,6 +116,8 @@ export class GroupSyncService {
   private readonly clock: Clock;
   private readonly chains = new Map<string, Promise<unknown>>();
   private syncAllInFlight: Promise<GroupSyncResult[]> | null = null;
+  /** groupId:epoch heads a peer reported that we already refetched for (no refetch loops). */
+  private readonly headRefetched = new Set<string>();
 
   constructor(private readonly deps: GroupSyncDeps) {
     this.clock = deps.clock ?? systemClock;
@@ -217,6 +237,11 @@ export class GroupSyncService {
       return v.state.epoch === 0 ? "unavailable" : v.state;
     }
     if (v.appended.length > 0) await this.deps.groupStore.appendMembershipOps?.(groupId, v.appended);
+    for (const s of v.staleSigners) {
+      await this.deps
+        .onMembershipWarning?.(groupId, { kind: "stale_signer", epoch: s.epoch, userId: s.userId })
+        ?.catch(() => undefined);
+    }
     return v.state;
   }
 
@@ -397,6 +422,18 @@ export class GroupSyncService {
     if (!joinedNow && result.added.length > 0) {
       await this.deps.onMembersAdded?.(groupId, result.added);
     }
+    if (!joinedNow && chain && result.removed.length > 0 && this.deps.onMembersLeft) {
+      const ops = (await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [];
+      const departures: { userId: string; epoch: number }[] = [];
+      for (const u of result.removed) {
+        const epoch = chain.members.find((m) => m.userId === u)?.leftEpoch;
+        const op = epoch ? ops.find((o) => o.epoch === epoch) : undefined;
+        if (op && decodeMembershipBody(op.body).op === "leave") departures.push({ userId: u, epoch: epoch! });
+      }
+      if (departures.length > 0) await this.deps.onMembersLeft(groupId, departures).catch(() => undefined);
+    }
+    // Round 2b: a member whose current identity key is not the one the chain pinned gets no key.
+    const newlyMismatched = (await this.deps.mikGuard?.checkGroup(groupId).catch(() => [] as string[])) ?? [];
 
     if (joinedNow) {
       // Created / invited / re-added / first sync after upgrade on this device.
@@ -405,8 +442,8 @@ export class GroupSyncService {
       await this.deps.senderKeys.requestCatchUp(groupId);
       return result;
     }
-    if (result.removed.length > 0) {
-      // Rotation redistributes to all current members (incl. newly added).
+    if (result.removed.length > 0 || newlyMismatched.length > 0) {
+      // Rotation redistributes to all current members (incl. newly added, minus withheld ones).
       await this.deps.senderKeys.rotateOwnSenderKey(groupId);
       result.rotated = true;
       return result;
@@ -415,5 +452,42 @@ export class GroupSyncService {
       await this.deps.senderKeys.shareOwnKeyWithUser(groupId, u);
     }
     return result;
+  }
+
+  /**
+   * Round 2b: a member's group message said which membership head (epoch + hash of the newest
+   * statement) THEY verified. A newer epoch → refetch; if the server still does not deliver it, or
+   * the statement at the same epoch differs from ours, warn once (the server may be hiding changes).
+   */
+  async handlePeerMembershipHead(
+    groupId: string,
+    fromUserId: string,
+    head: { epoch: number; hash: Uint8Array },
+  ): Promise<"ok" | "refetched" | "hidden_changes" | "diverged" | "ignored"> {
+    if (!this.deps.groupsApi.listMembership || head.epoch < 1) return "ignored";
+    const local = (await this.deps.groupStore.getGroup(groupId))?.membershipEpoch ?? 0;
+    if (head.epoch > local) {
+      const key = `${groupId}:${head.epoch}`;
+      if (this.headRefetched.has(key)) return "ignored";
+      this.headRefetched.add(key);
+      await this.syncGroup(groupId).catch(() => undefined);
+      const after = (await this.deps.groupStore.getGroup(groupId))?.membershipEpoch ?? 0;
+      if (after < head.epoch) {
+        await this.deps
+          .onMembershipWarning?.(groupId, { kind: "hidden_changes", epoch: head.epoch, userId: fromUserId })
+          ?.catch(() => undefined);
+        return "hidden_changes";
+      }
+    }
+    const ops = (await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [];
+    const mine = ops.find((o) => o.epoch === head.epoch);
+    if (!mine) return head.epoch > local ? "refetched" : "ignored";
+    if (!bytesEqual(membershipHash(mine.body), head.hash)) {
+      await this.deps
+        .onMembershipWarning?.(groupId, { kind: "diverged", epoch: head.epoch, userId: fromUserId })
+        ?.catch(() => undefined);
+      return "diverged";
+    }
+    return head.epoch > local ? "refetched" : "ok";
   }
 }

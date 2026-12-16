@@ -60,6 +60,11 @@ export type ContactTrustDeps = {
    * strict mode off or accepted a new identity (wired to: share our group sender keys with them).
    */
   onDevicesReleased?: (userId: string, deviceIds: string[]) => Promise<unknown>;
+  /**
+   * The user accepted this contact's current identity (accepted a new identity key or marked the
+   * safety number verified). Round 2b: groups record that key as accepted for the member.
+   */
+  onIdentityAccepted?: (userId: string) => Promise<unknown>;
   now?: () => number;
 };
 
@@ -128,6 +133,7 @@ export class ContactTrustService {
     await this.d.trustStore.save({ ...trust, crossSig: sig, crossSignedAt: at, ackVersion: Math.max(trust.ackVersion, version), legacyChecked: true });
     this.d.alerts.markSeenFor(userId, ["contact_device_added", "contact_device_removed", "unknown_sender_device", "contact_policy_changed"]);
     await this.broadcast(own, { t: CONTACT_VERIFIED_TYPE, peerUserId: userId, mikBase64: bytesToBase64(trust.mikPublic), at, sigBase64: bytesToBase64(sig) });
+    await this.d.onIdentityAccepted?.(userId)?.catch(() => undefined);
   }
 
   async unverify(userId: string): Promise<void> {
@@ -146,8 +152,9 @@ export class ContactTrustService {
     return this.releasing(userId, () => this.d.directory.setStrict(userId, strict));
   }
 
-  acceptMikChange(userId: string) {
-    return this.releasing(userId, () => this.d.directory.acceptMikChange(userId));
+  async acceptMikChange(userId: string): Promise<void> {
+    await this.releasing(userId, () => this.d.directory.acceptMikChange(userId));
+    await this.d.onIdentityAccepted?.(userId)?.catch(() => undefined);
   }
 
   /** Runs `fn`, then reports devices that were not sendable before and are now. */

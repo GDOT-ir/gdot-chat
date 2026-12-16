@@ -24,6 +24,7 @@ import {
   textToBytes,
 } from "@/lib/crypto/encoding";
 import type { IGroupStore } from "@/lib/db/group-store";
+import { membershipHash } from "@/lib/identity/group-membership";
 import type { ISenderKeyStore, StoredSenderKey } from "@/lib/db/sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { LocalMessage } from "@/lib/db/types";
@@ -132,7 +133,49 @@ export type GroupSenderKeyServiceDeps = {
    * missing part ({@link GroupSenderKeyService.catchUpMissing}). Absent → app open re-shares all.
    */
   shareLog?: SenderKeyShareLog;
+  /**
+   * Round 2b: a member's message reported the membership head (epoch + hash of the newest signed
+   * statement) they verified (GroupSyncService.handlePeerMembershipHead).
+   */
+  onPeerMembershipHead?: (groupId: string, senderUserId: string, head: { epoch: number; hash: Uint8Array }) => Promise<unknown>;
+  /**
+   * Round 2b: a group message from `userId` decrypted → re-check their pinned vs current identity
+   * key (GroupMikGuard; a new mismatch rotates our key away from them).
+   */
+  checkMemberIdentity?: (groupId: string, userId: string) => Promise<unknown>;
 };
+
+/**
+ * Round 2b: structured (JSON object) group plaintexts carry the sender's verified membership head
+ * as `"gm":{"e":<epoch>,"h":"<base64 SHA-256 of the newest statement>"}`, inside the Sender Keys
+ * encryption and signature. Older parsers ignore the unknown key; raw-text payloads are unchanged.
+ */
+export function withMembershipHead(plaintext: string, head: { epoch: number; hash: Uint8Array } | null): string {
+  if (!head || head.epoch < 1) return plaintext;
+  const trimmed = plaintext.trim();
+  if (!trimmed.startsWith("{") || trimmed === "{}") return plaintext;
+  try {
+    const raw = JSON.parse(trimmed) as unknown;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || "gm" in (raw as object)) return plaintext;
+  } catch {
+    return plaintext;
+  }
+  return `{"gm":${JSON.stringify({ e: head.epoch, h: bytesToBase64(head.hash) })},${trimmed.slice(1)}`;
+}
+
+export function readMembershipHead(plaintext: string): { epoch: number; hash: Uint8Array } | null {
+  if (!plaintext.startsWith('{"gm":')) return null;
+  try {
+    const raw = JSON.parse(plaintext) as { gm?: { e?: unknown; h?: unknown } };
+    const e = raw.gm?.e;
+    const h = raw.gm?.h;
+    if (typeof e !== "number" || !Number.isInteger(e) || e < 1 || typeof h !== "string") return null;
+    const hash = base64ToBytes(h);
+    return hash.length === 32 ? { epoch: e, hash } : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * BUG-08: app open asks a member device for its key again (when we still hold none from it) at
@@ -163,6 +206,7 @@ export class GroupSenderKeyService {
   private readonly lastReplyAt = new Map<string, number>();
   private readonly lastAutoRequestAt = new Map<string, number>();
   private readonly lastRefreshAt = new Map<string, number>();
+  private readonly headCache = new Map<string, { epoch: number; hash: Uint8Array }>();
 
   constructor(deps: GroupSenderKeyServiceDeps) {
     this.deps = deps;
@@ -442,8 +486,8 @@ export class GroupSenderKeyService {
       if (!(await this.hasOwnSendingKey(groupId))) continue;
       for (const deviceId of deviceIds) {
         try {
-          await this.shareOwnKeyWithDevice(groupId, userId, deviceId);
-          n++;
+          // Only devices that actually got the key count (strict / quarantine / key-check gates skip).
+          if (await this.shareOwnKeyWithDevice(groupId, userId, deviceId)) n++;
         } catch (e) {
           if (!isUnverifiedDevice(e)) throw e;
         }
@@ -462,19 +506,19 @@ export class GroupSenderKeyService {
     return this.deps.shouldShareWith(groupId, userId);
   }
 
-  /** Share current own key to one device (catch-up / request response). */
+  /** Share current own key to one device (catch-up / request response). True when it was sent. */
   async shareOwnKeyWithDevice(
     groupId: string,
     recipientUserId: string,
     recipientDeviceId: string,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (
       recipientUserId === this.deps.localUserId &&
       recipientDeviceId === this.deps.localDeviceId
     ) {
-      return;
+      return false;
     }
-    if (!(await this.mayShareWith(groupId, recipientUserId))) return;
+    if (!(await this.mayShareWith(groupId, recipientUserId))) return false;
     const own = await this.ensureOwnSendingKey(groupId);
     const dist = serializeDistribution(
       toDistribution(
@@ -490,6 +534,21 @@ export class GroupSenderKeyService {
       plaintext: dist,
     });
     await this.recordShared(groupId, own.keyId, [shareLogDeviceRef(recipientUserId, recipientDeviceId)]);
+    return true;
+  }
+
+  /** This phone's verified membership head for the group (newest stored signed statement). */
+  async membershipHead(groupId: string): Promise<{ epoch: number; hash: Uint8Array } | null> {
+    const g = await this.deps.groupStore.getGroup(groupId);
+    const epoch = g?.membershipEpoch ?? 0;
+    if (!g?.membershipConfirmed || epoch < 1 || !this.deps.groupStore.listMembershipOps) return null;
+    const cached = this.headCache.get(groupId);
+    if (cached?.epoch === epoch) return cached;
+    const last = (await this.deps.groupStore.listMembershipOps(groupId)).find((o) => o.epoch === epoch);
+    if (!last) return null;
+    const head = { epoch, hash: membershipHash(last.body) };
+    this.headCache.set(groupId, head);
+    return head;
   }
 
   /** Decrypt-path request: at most one per (group, sender device) every SK_AUTO_REQUEST_MIN_INTERVAL_MS. */
@@ -727,9 +786,10 @@ export class GroupSenderKeyService {
     const blocked = await this.deps.assertCanSend?.(groupId);
     if (blocked) throw new Error(blocked);
     const state = await this.ensureOwnSendingKey(groupId);
+    const head = await this.membershipHead(groupId).catch(() => null);
     const { wire, nextState } = await encryptSenderKey(
       state,
-      textToBytes(plaintext),
+      textToBytes(withMembershipHead(plaintext, head)),
     );
     await this.persistOwn(groupId, nextState);
     const wireJson = serializeSenderKeyCiphertext(wire);
@@ -824,7 +884,20 @@ export class GroupSenderKeyService {
         chainKey: nextState.chainKey,
         updatedAt: this.clock(),
       });
-      return { text: bytesToText(plaintext) };
+      const text = bytesToText(plaintext);
+      const head = this.deps.onPeerMembershipHead ? readMembershipHead(text) : null;
+      if (head) {
+        // Off the decrypt path: a refetch may take a while and must not block this envelope.
+        void Promise.resolve()
+          .then(() => this.deps.onPeerMembershipHead!(args.groupId, args.senderUserId, head))
+          .catch(() => undefined);
+      }
+      if (this.deps.checkMemberIdentity && args.senderUserId !== this.deps.localUserId) {
+        void Promise.resolve()
+          .then(() => this.deps.checkMemberIdentity!(args.groupId, args.senderUserId))
+          .catch(() => undefined);
+      }
+      return { text };
     } catch (e) {
       if (e instanceof SenderKeyError && e.code === "UNKNOWN_KEY_ID") {
         this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);

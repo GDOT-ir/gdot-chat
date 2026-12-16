@@ -32,6 +32,8 @@ import { GroupsApi } from "@/lib/api/groups-api";
 import { useSettingsStore } from "@/stores/settings-store";
 import { installMembershipSigning } from "@/lib/session/group-membership-sign";
 import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
+import { GroupMikGuard } from "@/lib/session/group-mik-guard";
+import { MEMBERSHIP_REJECTED_TEXT, memberLeftNotice, membershipWarningNotice } from "@/lib/session/group-membership-notices";
 import { GroupStore } from "@/lib/db/group-store";
 import { GroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { SenderKeyStore } from "@/lib/db/sender-key-store";
@@ -270,6 +272,12 @@ const contactTrust = new ContactTrustService({
   distribute: sendSignal,
   // Strict-mode acknowledgement / accepted identity: the released devices get our group keys.
   onDevicesReleased: (userId, deviceIds) => groupSenderKeyService.shareOwnKeysWithReleasedDevices(userId, deviceIds),
+  // Round 2b: accepting a member's new identity releases them in groups where it did not match.
+  onIdentityAccepted: async (userId) => {
+    for (const groupId of await groupMikGuard.accept(userId)) {
+      await groupSenderKeyService.shareOwnKeyWithUser(groupId, userId).catch(() => undefined);
+    }
+  },
 });
 contactTrustRef.current = contactTrust;
 const mediaTransferRef: { current: MediaTransferService | null } = { current: null };
@@ -296,7 +304,7 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   shouldShareWith: async (groupId, userId) => {
     const members = await groupStore.listMembers(groupId, false);
     const m = members.find((x) => x.userId === userId);
-    if (m?.authState === "quarantine") return false;
+    if (m?.authState === "quarantine" || m?.mikMismatch) return false;
     if (!useSettingsStore.getState().getToggle("group-unverified-block")) return true;
     if (!m || m.reviewState !== "pending") return true;
     const status = await contactTrust.status(userId).catch(() => null);
@@ -304,6 +312,12 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   },
   // BUG-08: app open only shares / requests the sender keys that are still missing.
   shareLog: keyValueSenderKeyShareLog(),
+  // Round 2b: membership heads in members' messages, and the identity-key check on inbound.
+  onPeerMembershipHead: (groupId, userId, head) => groupSyncService.handlePeerMembershipHead(groupId, userId, head),
+  checkMemberIdentity: async (groupId, userId) => {
+    const r = await groupMikGuard.checkMember(groupId, userId);
+    if (r.newMismatch) await groupSenderKeyService.rotateOwnSenderKey(groupId);
+  },
   listMemberDevices: async (userId) =>
     (await peerDirectory.sendableDevices(userId)).map((d) => ({ deviceId: d.deviceId })),
   distribute: async ({ recipientUserId, recipientDeviceId, plaintext }) => {
@@ -329,6 +343,17 @@ const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   },
 });
 groupKeysRef.current = groupSenderKeyService;
+// Round 2b: pinned (signed chain) vs current verified master identity key of each group member.
+const groupMikGuard = new GroupMikGuard({
+  groupStore,
+  currentMik: async (userId) => {
+    await peerDirectory.verifiedDevices(userId).catch(() => null);
+    const trust = await contactTrustStore.get(userId);
+    return trust ? (trust.mikChangedTo ?? trust.mikPublic) : null;
+  },
+  localUserId: () => groupSenderKeyService.getLocalUserId(),
+  notice: (groupId, text, key) => groupSenderKeyService.insertSystemNotice(groupId, text, key),
+});
 
 // Step 8: USK request / share between this account's own devices (Signal-encrypted).
 const ownDeviceControl: OwnDeviceControl = new OwnDeviceControl({
@@ -366,10 +391,23 @@ const groupSyncService = new GroupSyncService({
   onMembershipRejected: async (groupId, info) => {
     await groupSenderKeyService.insertSystemNotice(
       groupId,
-      "The server sent a member list for this group that is not properly signed. The last verified members stay in use.",
+      MEMBERSHIP_REJECTED_TEXT,
       `gm-reject:${groupId}:${info.reason}:${info.epoch}`,
     );
   },
+  onMembershipWarning: async (groupId, info) => {
+    const n = membershipWarningNotice(groupId, info);
+    await groupSenderKeyService.insertSystemNotice(groupId, n.text, n.key);
+  },
+  onMembersLeft: async (groupId, departures) => {
+    const members = await groupStore.listMembers(groupId, false);
+    for (const d of departures) {
+      const name = members.find((m) => m.userId === d.userId)?.username || "A member";
+      const n = memberLeftNotice(groupId, d.userId, d.epoch, name);
+      await groupSenderKeyService.insertSystemNotice(groupId, n.text, n.key);
+    }
+  },
+  mikGuard: { checkGroup: (groupId) => groupMikGuard.checkGroup(groupId) },
   onMembersAdded: async (groupId, userIds) => {
     const members = await groupStore.listMembers(groupId, false);
     for (const id of userIds) {

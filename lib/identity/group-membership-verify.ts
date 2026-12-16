@@ -41,7 +41,17 @@ export type MembershipRejectReason =
   | "bad_signature";
 
 export type MembershipVerifyResult =
-  | { ok: true; state: ChainState; appended: StoredMembershipOp[] }
+  | {
+      ok: true;
+      state: ChainState;
+      appended: StoredMembershipOp[];
+      /**
+       * First sync only (nothing stored yet): recent statements (the last RECENT_SIGNER_CHECK) whose
+       * signing device is no longer active, with the same key, in its owner's current verified
+       * device list. They still verify against the version they cite; the caller flags them.
+       */
+      staleSigners: { epoch: number; userId: string; deviceId: string }[];
+    }
   | { ok: false; state: ChainState; reason: MembershipRejectReason; epoch: number; detail: string };
 
 /**
@@ -55,6 +65,9 @@ export type SignerKeyLookup = (args: {
   listVersion: number;
   requireCurrent: boolean;
 }) => Promise<Uint8Array | null>;
+
+/** How many of the newest statements a first sync re-checks against the signers' current lists. */
+export const RECENT_SIGNER_CHECK = 5;
 
 export async function verifyMembershipChain(opts: {
   groupId: string;
@@ -133,7 +146,20 @@ export async function verifyMembershipChain(opts: {
     }
     appended.push({ epoch, body, signature: sig, signerUserId: op.signerUserId, signerDeviceId: op.signerDeviceId });
   }
-  return { ok: true, state, appended };
+  const staleSigners: { epoch: number; userId: string; deviceId: string }[] = [];
+  if (!extending) {
+    for (const a of appended.slice(-RECENT_SIGNER_CHECK)) {
+      const op = decodeMembershipBody(a.body);
+      const cur = await opts.signerKey({
+        userId: op.signerUserId,
+        deviceId: op.signerDeviceId,
+        listVersion: op.signerListVersion,
+        requireCurrent: true,
+      });
+      if (!cur) staleSigners.push({ epoch: a.epoch, userId: op.signerUserId, deviceId: op.signerDeviceId });
+    }
+  }
+  return { ok: true, state, appended, staleSigners };
 }
 
 /**
