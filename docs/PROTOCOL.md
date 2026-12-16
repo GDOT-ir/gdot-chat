@@ -140,6 +140,70 @@ Acceptance: only on the direct channel, only when the decrypting Signal address 
 
 Local tables (SQLCipher migration 019): `message_reads` (message id, chat id, read time; the 1:1 badge is the number of incoming messages without a row — every message that existed before the upgrade counts as read), `read_sync_outbox`, `own_sync_parked`.
 
+### Chat-history transfer (Phase 3 round 1b)
+
+Copies every 1:1 chat and group from one ACTIVE device to another ACTIVE device of the same
+account. Started from Devices on either phone; the old phone always confirms with the app PIN.
+
+**QR (shown by the receiving phone, scanned by the sending phone; 10 min, one use, wiped after use
+or when the screen closes):** `gdot-hist:v1:{transferId}:{newDeviceId}:{ephPubX25519 b64url}:{secret32 b64url}`.
+
+**Key agreement.** The sender makes its own X25519 key and a 32-byte salt.
+`transcript = "gdot/history/transcript/v1" ‖ tid ‖ src ‖ dst ‖ ephS ‖ ephN ‖ salt ‖ u32 listVersion ‖ u8 mediaMode`.
+`root = HKDF-SHA256(X25519(ephS, ephN), salt = SHA256("gdot/history/qr/v1" ‖ secret ‖ salt), info = "gdot/history/root/v1" ‖ SHA256(transcript))`.
+`proof = HMAC-SHA256(HKDF(secret, salt, "gdot/history/proof/v1"), transcript)` proves the sender saw the QR.
+Each side signs `"gdot/history/sig/{source|target}/v1" ‖ SHA256(transcript)` with its DSK (P-256);
+the other side checks it against the signed own-device list (`verifiedOwnChain`, both must be ACTIVE).
+
+**Control messages** (own-device Signal session, never to contacts; strict parser):
+`gdot.own.hist_key.v1` (tid, dst, eph, salt, lv, mode, proof, sig, est) → `hist_accept.v1` (sig) →
+`hist_segment.v1` (seg, blob, size, chunks, psz, digest) ⇄ `hist_ack.v1` (seg, digest | resume) →
+`hist_done.v1` (signed SHA256 over the list of (seg, digest)) → `hist_result.v1`; `hist_cancel.v1` any time.
+
+**Segments.** The archive is framed records (u8 type + u32 length: 1 chat, 2 group, 3 message with
+reactions/read/expiry/receipts, 4 attachment row, 5 attachment data = the at-rest media cipher
+chunk unchanged). Records are cut into fixed 256 KiB chunks (0 = padding to the chunk end),
+32 chunks per segment, segments end on record boundaries.
+`segKey = HKDF(root, info = "gdot/history/seg/v1" ‖ u32 seg)`; each chunk AES-256-GCM with
+nonce `u32 seg ‖ u32 idx ‖ u32 0` and AAD `domain ‖ tid ‖ seg ‖ idx ‖ count`. Segment numbers only
+grow (also after a resume), so no key/nonce pair repeats. Two segments may be in flight.
+
+**Relay: `/v1/history-blobs`** (ActiveDevice only; rate limits `history-create` 600/h, `history-chunk` 600/min):
+`POST` {recipientDeviceId, sizeBytes} (same account, another device, both deliverable; 400 same device /
+empty, 403 other account or pending device, 413 > 64 MiB, 409 > 6 open) → {blobId, chunkSizeBytes, chunkCount, expiresAt};
+`PUT …/chunks/{i}` and `POST …/complete` (creator only); `GET …/chunks/{i}` (recipient only);
+`POST …/download-complete` (recipient; deletes the blob); `DELETE` (either side).
+Unfinished or unfetched blobs are deleted after 24 h (purge worker every 15 min). Table `history_blobs`.
+
+**Receiver.** Imports idempotently by message client id (merges reactions/receipts, keeps the
+earlier expiry, never brings back tombstoned or expired messages), verifies every media chunk with
+its own media key before writing it, logs every created row in `history_import_items` and removes
+exactly those rows if the transfer is cancelled or fails. State survives restarts (client
+migration 021: `history_transfers`, `history_import_items`); after unlock both phones resume
+from the last confirmed segment. Media modes: `all`, `recent` (30 days), `previews`.
+
+#### Follow-up (Dec 16, 2026): media the old phone never downloaded
+
+While exporting (not for the size estimate), for each media item the chosen mode includes
+(`all`; `recent` = last 30 days; never `previews`) that is not on the old phone, the old phone
+downloads it first through its normal download path (`MediaTransferService.downloadAttachment`, its
+own relay access, chunks authenticated, stored at rest encrypted), with a 60 s timeout per item.
+The copied data is then the at-rest cipher chunks, verified on import like any other media.
+If the relay answers 404 (expired / deleted) the attachment record carries `gone: true` and the new
+phone stores it as transfer state `unavailable` ("No longer available", no download button). Any
+other failure or timeout copies the descriptor only, as before; the transfer continues.
+The estimate counts such media, so the new phone's free-space check covers it.
+
+#### Follow-up (Dec 16, 2026): screen on while copying, PIN to leave
+
+The progress screen keeps the screen awake (expo-keep-awake, own tag) only while the transfer is
+running (`waiting`, `sending`, `receiving`, `finishing`) and the screen is focused. It releases it
+when the transfer pauses, ends, fails or is cancelled, and when the screen loses focus or unmounts.
+Leaving the progress screen while a transfer runs (back button / gesture) asks for the app PIN
+(`confirmPin`: lockout and duress rules as unlock); leaving does not stop the transfer. The app
+lock is never held up: when the app locks, the screen is replaced without asking. The progress
+screen shows only counts and sizes, never chat content.
+
 ### Expiry stamp `exp` (Phase 2 round 6)
 
 `text`, `media` and `reaction` payloads may carry `"exp": { "ttlSec": <1..2419200> }` (at most 4 weeks). It is the timer the message was sent with; the receiver starts the clock when the message is first shown. A missing, zero, non-integer or too large value is ignored (no expiry). A message keeps the timer it was sent with, so a device that missed a timer change still applies the right one.

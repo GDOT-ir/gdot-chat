@@ -90,6 +90,42 @@
   older app version on one of your devices does not understand the new sync payloads, so every
   device should run the new version.
 
+## Chat-history transfer (Phase 3 round 1b)
+
+- **What the server sees:** that two devices of one account exchanged N encrypted blobs of given
+  sizes and when. Never keys, messages, media or chat names. Blobs are deleted as soon as the
+  receiving device confirms them, and after 24 h at most.
+- **Who can start it:** only from an ACTIVE device to another ACTIVE device of the same account
+  (checked by both phones against the signed device list and again by the server). A pending
+  device gets nothing until it is active.
+- **Why the QR:** the receiving phone shows a fresh one-time QR (10 min) with an ephemeral key and a
+  32-byte secret. The secret is mixed into the key and an HMAC proof, so a stolen account session
+  or a malicious server that cannot see the screen cannot start or read a transfer, and a
+  man-in-the-middle on the key exchange fails. The QR secret and ephemeral key are wiped after use,
+  on expiry and when the screen closes.
+- **Why the PIN:** the sending phone asks for the app PIN (wrong PINs count toward the lockout;
+  the duress PIN wipes as usual), so someone holding an unlocked old phone briefly cannot
+  silently copy everything to their own linked device.
+- **Integrity:** every chunk is AEAD-bound to the transfer, segment and position; every segment
+  has a digest the receiver acks; the final list is signed by the sender's device key. Missing,
+  reordered, replayed or altered segments fail the transfer, which rolls back everything imported.
+- **Limits:** no keep-awake while transferring (screen lock pauses; it resumes after unlock). The
+  free-space check is an estimate. Media the old phone never downloaded is sent as a descriptor
+  only (downloadable later only if the sender's relay copy still exists). The relay can delay or
+  drop blobs (availability, not confidentiality).
+
+### Follow-ups (Dec 16, 2026)
+
+- **Screen stays on while copying:** only while a transfer runs and the progress screen is in front.
+  Someone picking up the phone then sees only progress (counts and sizes), not chats. Leaving that
+  screen while copying needs the app PIN. The power button, device lock and app lock still lock the
+  app as before (database closed, keys wiped from memory, lock screen), and locking releases
+  keep-awake.
+- **Media fetched before copying:** the old phone downloads media it never opened from the relay,
+  with its own access, exactly as if the user had tapped download (the relay sees a normal
+  download). It stays encrypted at rest and is copied and checked like other media. Media the
+  server no longer has is marked "no longer available" on the new phone.
+
 ## Media metadata (Phase 2 round 7)
 
 - **What it protects against:** a recipient (or anyone who later gets a received file) learning
