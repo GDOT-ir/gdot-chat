@@ -1,6 +1,7 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useState } from "react";
 
+import { isGroupAnchor } from "@/lib/db/conversation-store";
 import type { Conversation } from "@/lib/db/types";
 import { useAppServices } from "@/lib/services/app-services-context";
 
@@ -12,7 +13,9 @@ export function useConversations() {
   const reload = useCallback(async () => {
     try {
       const list = await conversationStore.listAll();
-      setConversations(list);
+      // Group messages need a parent row in `conversations` (foreign key); those anchor rows are
+      // not chats and are listed from the group store instead.
+      setConversations(list.filter((c) => !isGroupAnchor(c)));
     } finally {
       setLoading(false);
     }

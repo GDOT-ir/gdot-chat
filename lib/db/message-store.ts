@@ -1,6 +1,7 @@
 import { MESSAGE_FULL_SELECT, MESSAGE_LIST_SELECT } from "./message-list-columns";
 import type { IDatabase } from "./database-types";
 import { isMediaMessageKind, type LocalMessage, type MessageStatus } from "./types";
+import { GROUP_ANCHOR_PREFIX } from "./conversation-store";
 
 export interface IMessageStore {
   insert(message: LocalMessage): Promise<void>;
@@ -67,7 +68,32 @@ function mapRow(row: MessageRow): LocalMessage {
 export class MessageStore implements IMessageStore {
   constructor(private readonly db: IDatabase) {}
 
+  /**
+   * Group messages live in `messages` with conversation_id = group id, and the foreign key needs a
+   * parent row in `conversations`. Create that anchor (peer_user_id "group:<id>") when the id is a
+   * known group and the parent is missing; convert an anchor left by the old path. No-op for 1:1.
+   */
+  private async ensureGroupParent(conversationId: string): Promise<void> {
+    const parent = await this.db.getFirst<{ id: string }>(`SELECT id FROM conversations WHERE id = ?`, [conversationId]);
+    const anchor = GROUP_ANCHOR_PREFIX + conversationId;
+    if (parent) {
+      await this.db.run(
+        `UPDATE conversations SET peer_user_id = ?, peer_username = 'group', peer_device_id = 'group'
+          WHERE id = ? AND peer_user_id <> ? AND id IN (SELECT id FROM local_groups)`,
+        [anchor, conversationId, anchor],
+      );
+      return;
+    }
+    await this.db.run(
+      `INSERT OR IGNORE INTO conversations (id, peer_user_id, peer_username, peer_device_id,
+         last_message_preview, last_message_at, unread_count)
+       SELECT id, ?, 'group', 'group', '', 0, 0 FROM local_groups WHERE id = ?`,
+      [anchor, conversationId],
+    );
+  }
+
   async insert(m: LocalMessage): Promise<void> {
+    await this.ensureGroupParent(m.conversationId);
     await this.db.run(
       `INSERT INTO messages (id, client_id, conversation_id, direction, kind, plaintext,
         ciphertext, message_type, status, sender_device_id, sender_user_id, server_envelope_id, created_at, attachment_id)

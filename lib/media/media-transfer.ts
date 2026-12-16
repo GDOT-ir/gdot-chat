@@ -395,6 +395,20 @@ export class MediaTransferService {
       }
       return;
     }
+    if (params.messageType === 4) {
+      // Group media: the preview lives in local_groups (caller: touchGroupPreview). Writing the
+      // stand-in conversation (id = group id, peer = sender) collided with the sender's 1:1 chat.
+      // Only refresh preview/time of an existing row, keeping its peer fields.
+      const existing = await this.conversationStore.getById(params.conversation.id);
+      if (existing && params.createdAt >= existing.lastMessageAt) {
+        await this.conversationStore.upsert({
+          ...existing,
+          lastMessagePreview: mediaPreviewLabel(params.payload.kind),
+          lastMessageAt: params.createdAt,
+        });
+      }
+      return;
+    }
     await this.conversationStore.upsert({
       ...params.conversation,
       lastMessagePreview: mediaPreviewLabel(params.payload.kind),

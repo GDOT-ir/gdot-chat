@@ -19,6 +19,7 @@ import { MIGRATION_016_SQL } from "./migrations/016-contact-trust";
 import { MIGRATION_017_SQL } from "./migrations/017-disappearing";
 import { MIGRATION_018_SQL } from "./migrations/018-attachments";
 import { MIGRATION_019_SQL } from "./migrations/019-own-device-sync";
+import { MIGRATION_020_SQL } from "./migrations/020-group-conversation-anchor";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -41,6 +42,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 17, sql: MIGRATION_017_SQL },
   { version: 18, sql: MIGRATION_018_SQL },
   { version: 19, sql: MIGRATION_019_SQL },
+  { version: 20, sql: MIGRATION_020_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */

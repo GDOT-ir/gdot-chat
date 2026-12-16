@@ -801,7 +801,7 @@ export class InboundEnvelopeProcessor {
     }
 
     if (isInvalidStructuredPayload(plaintext, parsed)) {
-      await this.insertPlaceholder(conversation, env);
+      await this.insertPlaceholder(conversation, env, opts?.channel === "group" && !!env.groupId);
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
       return;
     }
@@ -865,7 +865,7 @@ export class InboundEnvelopeProcessor {
           await disappearing.trackOutgoing({ id: row.id, conversationId: row.conversationId, isGroup: true }, ttlSec, row.createdAt);
         }
       }
-      if (row && fromOwnDevice && env.groupId) {
+      if (row && isGroupChannel && env.groupId) {
         await this.touchGroupPreview(env.groupId, mediaLabel(parsed.payload.kind), row.createdAt);
       }
       if (row) await this.applyParkedReads(row);
@@ -968,12 +968,17 @@ export class InboundEnvelopeProcessor {
     if (disappearing && ttlSec > 0) {
       await disappearing.trackIncoming({ id: msg.id, conversationId: msg.conversationId, isGroup: isGroupChannel }, ttlSec, this.clock());
     }
-    await this.deps.conversationStore.upsert({
-      ...conversation,
-      lastMessagePreview: text.slice(0, 120),
-      lastMessageAt: msg.createdAt,
-      unreadCount: conversation.unreadCount + 1,
-    });
+    if (isGroupChannel && env.groupId) {
+      // Group previews live in local_groups, not in the 1:1 conversations table.
+      await this.touchGroupPreview(env.groupId, text, msg.createdAt);
+    } else {
+      await this.deps.conversationStore.upsert({
+        ...conversation,
+        lastMessagePreview: text.slice(0, 120),
+        lastMessageAt: msg.createdAt,
+        unreadCount: conversation.unreadCount + 1,
+      });
+    }
     await this.applyParkedReads(msg);
     if (clientMessageId && !env.groupId) {
       await this.maybeSendDeliveryReceipt(conversation, [clientMessageId], env.groupId);
@@ -987,6 +992,7 @@ export class InboundEnvelopeProcessor {
       MessageEnvelopeDto,
       "id" | "senderDeviceId" | "messageType" | "createdAt"
     > & { senderUserId?: string },
+    isGroup = false,
   ): Promise<void> {
     const existing = await this.deps.messageStore.getByServerEnvelopeId(env.id);
     if (existing) return;
@@ -1008,6 +1014,10 @@ export class InboundEnvelopeProcessor {
       createdAt,
     };
     await this.deps.messageStore.insert(msg);
+    if (isGroup) {
+      await this.touchGroupPreview(conversation.id, UNDISPLAYABLE_MESSAGE_PLACEHOLDER, createdAt);
+      return;
+    }
     await this.deps.conversationStore.upsert({
       ...conversation,
       lastMessagePreview: UNDISPLAYABLE_MESSAGE_PLACEHOLDER.slice(0, 120),
@@ -1443,6 +1453,10 @@ export class InboundEnvelopeProcessor {
       return;
     }
     await this.deps.attemptStore.clear(env.id);
+    // Group messages are stored with conversation_id = group id; the foreign key needs a parent
+    // row. Use the group's anchor (peer_user_id "group:<id>"), never a row keyed by the sender —
+    // that collided with UNIQUE(peer_user_id) when the sender also had a 1:1 chat.
+    await this.deps.conversationStore.ensureGroupAnchor?.(groupId);
     const conversation: Conversation = {
       id: groupId,
       peerUserId: env.senderUserId,

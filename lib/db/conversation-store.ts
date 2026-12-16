@@ -1,6 +1,14 @@
 import type { IDatabase } from "./database-types";
 import type { Conversation } from "./types";
 
+/** peer_user_id prefix of a group's anchor row in `conversations` (never shown as a chat). */
+export const GROUP_ANCHOR_PREFIX = "group:";
+
+/** True for the anchor row of a group (not a 1:1 chat). */
+export function isGroupAnchor(c: Pick<Conversation, "peerUserId">): boolean {
+  return typeof c.peerUserId === "string" && c.peerUserId.startsWith(GROUP_ANCHOR_PREFIX);
+}
+
 export interface IConversationStore {
   upsert(conversation: Conversation): Promise<void>;
   listAll(): Promise<Conversation[]>;
@@ -8,6 +16,14 @@ export interface IConversationStore {
   count(): Promise<number>;
   getByPeer(peerUserId: string): Promise<Conversation | null>;
   getById(id: string): Promise<Conversation | null>;
+  /**
+   * Make sure the parent row a group message needs exists (messages.conversation_id →
+   * conversations.id, foreign keys ON). The anchor is keyed by the group id and uses
+   * peer_user_id "group:<id>", so it never collides with a 1:1 chat of any member. An anchor left
+   * by the old incoming-group path (peer_user_id = a sender) is converted. Optional: memory stores
+   * have no foreign keys.
+   */
+  ensureGroupAnchor?(groupId: string): Promise<void>;
 }
 
 type ConversationRow = {
@@ -86,5 +102,20 @@ export class ConversationStore implements IConversationStore {
       [id],
     );
     return row ? mapRow(row) : null;
+  }
+
+  async ensureGroupAnchor(groupId: string): Promise<void> {
+    const anchor = GROUP_ANCHOR_PREFIX + groupId;
+    await this.db.run(
+      `UPDATE conversations SET peer_user_id = ?, peer_username = 'group', peer_device_id = 'group'
+        WHERE id = ? AND peer_user_id <> ?`,
+      [anchor, groupId, anchor],
+    );
+    await this.db.run(
+      `INSERT OR IGNORE INTO conversations (id, peer_user_id, peer_username, peer_device_id,
+         last_message_preview, last_message_at, unread_count)
+       VALUES (?, ?, 'group', 'group', '', 0, 0)`,
+      [groupId, anchor],
+    );
   }
 }
