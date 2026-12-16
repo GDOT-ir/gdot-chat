@@ -82,7 +82,7 @@ export function ImageMessageBubble({
   );
   const size = imageBubbleSize(row?.width ?? width, row?.height ?? height);
   const state = row?.transferState ?? transferState;
-  const ready = !!row && (row.transferState === "available" || (isMine && row.transferState !== "failed"));
+  const ready = !!row && (row.transferState === "available" || (isMine && row.transferState !== "failed" && row.transferState !== "unavailable"));
   const rowKey = row ? `${row.attachmentId}:${row.localUri ?? ""}:${row.atRestEncrypted ? 1 : 0}` : "";
 
   useEffect(() => {
@@ -139,7 +139,7 @@ export function ImageMessageBubble({
         onPress={onPress}
         accessibilityRole="imagebutton"
         accessibilityLabel={
-          needsDownload ? "Photo — tap to download" : transferring ? "Photo — transferring" : "Photo — tap to open"
+          state === "unavailable" ? "Photo — no longer available" : needsDownload ? "Photo — tap to download" : transferring ? "Photo — transferring" : "Photo — tap to open"
         }
         testID={`image-bubble-${messageId}`}
         style={[styles.frame, size, { backgroundColor: colors.surfaceElevated }]}
@@ -164,6 +164,10 @@ export function ImageMessageBubble({
             <View style={styles.badge}>
               <Ionicons name="arrow-down" size={24} color="#fff" />
             </View>
+          </View>
+        ) : state === "unavailable" ? (
+          <View style={styles.overlay} testID={"image-bubble-unavailable-" + messageId}>
+            <ThemedText style={styles.failText}>No longer available</ThemedText>
           </View>
         ) : state === "failed" && isMine ? (
           <View style={styles.overlay}>

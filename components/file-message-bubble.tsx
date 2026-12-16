@@ -99,9 +99,11 @@ export function FileMessageBubble({
       ? state === "pending"
         ? "Tap to download"
         : "Tap to retry download"
-      : state === "failed" && isMine
-        ? "Not sent"
-        : "Tap to open";
+      : state === "unavailable"
+        ? "No longer available"
+        : state === "failed" && isMine
+          ? "Not sent"
+          : "Tap to open";
 
   const fg = isMine ? colors.onPrimary : colors.text;
   return (

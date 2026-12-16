@@ -23,8 +23,10 @@ import { formatActivation, formatCountdown } from "@/lib/identity/device-name";
 import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import type { HistoryPhase } from "@/lib/history/history-transfer-service";
 
 const TICK_MS = 30_000;
+const HISTORY_RUNNING: HistoryPhase[] = ["waiting", "sending", "receiving", "finishing", "paused"];
 
 export default function DevicesScreen() {
   const router = useRouter();
@@ -40,6 +42,7 @@ export default function DevicesScreen() {
   const [rotating, setRotating] = useState(false);
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
+  const history = useStore(services.historyTransfer.ui);
 
   useEffect(() => {
     void svc.refresh();
@@ -175,6 +178,16 @@ export default function DevicesScreen() {
   };
 
   const thisActive = state.thisDevice?.state === "ACTIVE";
+  // Round 1b: chat history can move between two ACTIVE devices, started from either phone.
+  const otherActive = state.devices.filter((d) => !d.isThisDevice && d.state === "ACTIVE");
+  const openHistory = (mode: "send" | "receive", device?: string) =>
+    router.push({ pathname: "/history-transfer", params: device ? { mode, device } : { mode } } as unknown as Href);
+  const historyRunning = HISTORY_RUNNING.includes(history.phase);
+  const onCancelHistory = () =>
+    Alert.alert("Stop copying chats?", "Chats already copied to the new phone are removed again. You can start over later.", [
+      { text: "Keep going", style: "cancel" },
+      { text: "Stop", style: "destructive", onPress: () => void services.historyTransfer.cancel() },
+    ]);
 
   return (
     <ScrollView contentContainerStyle={styles.container} refreshControl={<RefreshControl refreshing={!state.loaded} onRefresh={() => void svc.refresh()} />}>
@@ -183,6 +196,26 @@ export default function DevicesScreen() {
         <View style={styles.notice} testID="devices-this-pending">
           <ThemedText type="defaultSemiBold">This phone is pending</ThemedText>
           <ThemedText style={styles.sub}>{`It becomes active on ${formatActivation(state.thisDevice.activatesAt)} (in ${formatCountdown(state.thisDevice.activatesAt, now)}). Until then it receives no messages.`}</ThemedText>
+        </View>
+      ) : null}
+
+      {historyRunning ? (
+        <View style={styles.notice} testID="devices-history-banner">
+          <ThemedText type="defaultSemiBold">{history.phase === "paused" ? "Copying chats is paused" : history.role === "source" ? "Copying chats to your other phone…" : "Copying chats from your other phone…"}</ThemedText>
+          {history.phase === "paused" ? (
+            <>
+              <ScalePressable testID="devices-history-resume" style={styles.smallButton} onPress={() => void services.historyTransfer.resume()}>
+                <ThemedText style={styles.buttonText}>Continue</ThemedText>
+              </ScalePressable>
+              <ScalePressable testID="devices-history-cancel" style={styles.secondaryButton} onPress={onCancelHistory}>
+                <ThemedText>Stop</ThemedText>
+              </ScalePressable>
+            </>
+          ) : (
+            <ScalePressable testID="devices-history-open" style={styles.smallButton} onPress={() => openHistory(history.role === "source" ? "send" : "receive")}>
+              <ThemedText style={styles.buttonText}>Show progress</ThemedText>
+            </ScalePressable>
+          )}
         </View>
       ) : null}
 
@@ -222,6 +255,11 @@ export default function DevicesScreen() {
               <ThemedText>Rotate key</ThemedText>
             </ScalePressable>
           ) : null}
+          {!d.isThisDevice && thisActive && d.state === "ACTIVE" ? (
+            <ScalePressable testID={`history-send-${d.deviceId}`} style={styles.secondaryButton} disabled={busy || historyRunning} onPress={() => openHistory("send", d.deviceId)}>
+              <ThemedText>Send chats</ThemedText>
+            </ScalePressable>
+          ) : null}
           {!d.isThisDevice ? (
             <ScalePressable testID={`remove-${d.deviceId}`} style={styles.secondaryButton} disabled={busy} onPress={() => setRemoveTarget(d)}>
               <ThemedText>Remove</ThemedText>
@@ -233,6 +271,11 @@ export default function DevicesScreen() {
       {thisActive ? (
         <ScalePressable testID="devices-link-new" style={styles.button} disabled={busy} onPress={() => router.push("/link-approve" as Href)}>
           <ThemedText style={styles.buttonText}>Link a new device</ThemedText>
+        </ScalePressable>
+      ) : null}
+      {thisActive && otherActive.length > 0 ? (
+        <ScalePressable testID="devices-history-receive" style={styles.secondaryButton} disabled={busy || historyRunning} onPress={() => openHistory("receive")}>
+          <ThemedText>Get chats from another phone</ThemedText>
         </ScalePressable>
       ) : null}
       {thisActive || state.loaded ? (

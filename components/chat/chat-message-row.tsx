@@ -206,9 +206,12 @@ function ChatMessageRowImpl({
                 ? "Uploading media"
                 : item.transferState === "downloading"
                   ? "Downloading media"
-                  : "Download media"
+                  : item.transferState === "unavailable"
+                    ? "Media no longer available"
+                    : "Download media"
             }
             testID={`media-transfer-${item.id}`}
+            disabled={item.transferState === "unavailable"}
             onPress={() => {
               if (!item.attachmentId) return;
               if (
@@ -230,10 +233,12 @@ function ChatMessageRowImpl({
                 ? "Uploading…"
                 : item.transferState === "downloading"
                   ? "Downloading…"
-                  : item.transferState === "failed" ||
-                      item.transferState === "download_failed"
-                    ? "Tap to retry download"
-                    : item.kind === "voice"
+                  : item.transferState === "unavailable"
+                    ? "No longer available"
+                    : item.transferState === "failed" ||
+                        item.transferState === "download_failed"
+                      ? "Tap to retry download"
+                      : item.kind === "voice"
                       ? "Voice message — tap to download"
                       : "Video message — tap to download"}
             </ThemedText>

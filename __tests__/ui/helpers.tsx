@@ -5,6 +5,7 @@ import { createStore } from "zustand/vanilla";
 
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import type { DeviceLinkState } from "@/lib/identity/device-link-service";
+import type { HistoryUiState } from "@/lib/history/history-transfer-service";
 import { DEFAULT_POLICY } from "@/lib/identity/types";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
@@ -40,6 +41,37 @@ export function mockRemovalCosignService(incoming: { requestId: string; targetDe
 }
 
 /** A DeviceLinkService stand-in: a real zustand store (tests set state) + jest fns. */
+/** A HistoryTransferService stand-in (round 1b): the real zustand UI store + jest fns. */
+export function mockHistoryTransfer(state: Partial<HistoryUiState> = {}) {
+  return {
+    ui: createStore<HistoryUiState>(() => ({ ...IDLE_HISTORY_UI, ...state })),
+    startReceive: jest.fn(async () => "gdot-hist:v1:test"),
+    stopReceive: jest.fn(),
+    inspectQr: jest.fn(),
+    discardScan: jest.fn(),
+    approveSend: jest.fn(async () => undefined),
+    cancel: jest.fn(async () => undefined),
+    resume: jest.fn(async () => undefined),
+    dismiss: jest.fn(),
+    whenIdle: jest.fn(async () => undefined),
+  };
+}
+
+export const IDLE_HISTORY_UI: HistoryUiState = {
+  phase: "idle",
+  role: null,
+  transferId: null,
+  peerDeviceId: null,
+  qrText: null,
+  qrExpiresAt: null,
+  mediaMode: null,
+  segments: 0,
+  messages: 0,
+  bytes: 0,
+  estimateBytes: 0,
+  error: null,
+};
+
 export function mockDeviceLinkService(state: Partial<DeviceLinkState> = {}) {
   return {
     store: createStore<DeviceLinkState>(() => ({ ...EMPTY_DEVICE_LINK_STATE, ...state })),
@@ -200,6 +232,7 @@ export function mockAppServices(
     },
     deviceLinkService: mockDeviceLinkService(),
     removalCosignService: mockRemovalCosignService(),
+    historyTransfer: mockHistoryTransfer(),
     contactTrust: mockContactTrust(),
     identityAlerts: mockIdentityAlerts(),
     peerDirectory: { subscribe: jest.fn(() => () => undefined) },

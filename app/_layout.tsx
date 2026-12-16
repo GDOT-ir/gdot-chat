@@ -85,6 +85,10 @@ function RootNavigation() {
           options={{ title: "Link a new device" }}
         />
         <Stack.Screen
+          name="history-transfer"
+          options={{ title: "Copy chats" }}
+        />
+        <Stack.Screen
           name="modal"
           options={{
             presentation: "modal",
