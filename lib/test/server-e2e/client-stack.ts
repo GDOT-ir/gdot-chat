@@ -87,6 +87,11 @@ import { HistoryBlobsApi } from "@/lib/api/history-blobs-api";
 import { MemoryHistoryTransferStore } from "@/lib/db/history-transfer-store";
 import { createMissingMediaFetcher } from "@/lib/history/fetch-missing-media";
 import { HistoryTransferService } from "@/lib/history/history-transfer-service";
+import { BackupService } from "@/lib/backup/backup-service";
+import { sha256 } from "@noble/hashes/sha256";
+import { concatBytes } from "@/lib/identity/bytes";
+import type { BackupSettings } from "@/lib/backup/backup-records";
+import { MemoryBackupStore } from "@/lib/db/backup-store";
 import { KtVerifier, MemoryKtStateStore, ktGossipFor } from "@/lib/identity/kt-verifier";
 import {
   HardwareWrappedSenderKeyStore,
@@ -665,7 +670,110 @@ export async function createClientStack(
     chunkBytes: 4096,
     chunksPerSegment: 4,
     ackTimeoutMs: 20_000,
+    otherJobBusy: () => backupRef.current?.isBusy() ?? false,
   });
+
+  // Phase 3 round 3: encrypted backup file (files in memory; a fast stand-in KDF — the real
+  // Argon2id parameters and vectors are covered by the unit tests).
+  const backupRef: { current: BackupService | null } = { current: null };
+  const backupFiles = new Map<string, MemoryRandomAccessFile>();
+  const backupSettings: { value: BackupSettings | null; applied: BackupSettings | null } = { value: null, applied: null };
+  const backupStore = new MemoryBackupStore();
+  const backupService = new BackupService({
+    store: backupStore,
+    exportDeps: {
+      conversationStore,
+      groupStore,
+      messageStore,
+      reactionStore: stores.reactionStore,
+      attachmentStore: stores.attachmentStore,
+      groupReceiptStore: stores.groupReceiptStore,
+      ownSyncStore,
+      disappearingStore,
+      openFile: memFile,
+      fetchMissingMedia: mediaTransfer
+        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, getStatus: (id) => attachmentsApi.getStatus(id) })
+        : null,
+      trustStore: stores.contactTrustStore,
+      deviceListStore: stores.deviceListStore,
+      alerts: identityAlerts,
+      settings: () => backupSettings.value,
+    },
+    importDeps: {
+      conversationStore,
+      groupStore,
+      messageStore,
+      reactionStore: stores.reactionStore,
+      attachmentStore: stores.attachmentStore,
+      groupReceiptStore: stores.groupReceiptStore,
+      ownSyncStore,
+      disappearingStore,
+      createOutputFile: async (id, _e, size) => {
+        const f = new MemoryRandomAccessFile(new Uint8Array(size));
+        mediaDownloads.set(id, f);
+        return { file: f, uri: `mem://${label}/${id}` };
+      },
+      deleteFile: async (uri) => {
+        mediaDownloads.delete(uri.split("/").pop() ?? "");
+      },
+      now: () => Date.now() + disappearingClock.offsetMs,
+      trustStore: stores.contactTrustStore,
+      deviceListStore: stores.deviceListStore,
+      alerts: identityAlerts,
+      ownUskPublic: async () => (await stores.ownIdentityStore.get())?.uskPublic ?? null,
+      membershipSignerKey: () =>
+        deviceListSignerKey({
+          deviceListStore: stores.deviceListStore,
+          refresh: (userId) => peerDirectory.verifiedDevices(userId, { force: true }),
+          now: Date.now,
+        }),
+    },
+    ownIdentity: async () => {
+      const own = await stores.ownIdentityStore.get();
+      return own ? { userId: own.userId, deviceId: own.deviceId } : null;
+    },
+    confirmPin: async (pin) => {
+      if (pin !== historyPin.value) throw new Error("AUTH_FAILED");
+    },
+    sweep: () => disappearing.sweep(),
+    historyBusy: () => historyTransfer.transferBusy(),
+    files: {
+      createTemp: async (name) => {
+        const uri = `backup://${label}/${name}`;
+        const f = new MemoryRandomAccessFile(new Uint8Array(0));
+        backupFiles.set(uri, f);
+        let off = 0;
+        return {
+          uri,
+          sink: {
+            write: async (b: Uint8Array) => {
+              await f.write(off, b);
+              off += b.length;
+            },
+            close: async () => undefined,
+          },
+        };
+      },
+      open: async (uri) => {
+        const f = backupFiles.get(uri);
+        if (!f) throw new Error(`no backup file ${uri}`);
+        return new MemoryRandomAccessFile(f.bytes().slice());
+      },
+      deleteFile: async (uri) => {
+        backupFiles.delete(uri);
+      },
+    },
+    applySettings: (s) => {
+      backupSettings.applied = s;
+    },
+    onRestored: () => {
+      disappearing.schedule();
+    },
+    now: () => Date.now() + disappearingClock.offsetMs,
+    app: "gdot-e2e",
+    deriveFn: async (pw, salt) => sha256(concatBytes(pw, salt)),
+  });
+  backupRef.current = backupService;
 
   const caughtUp = new Set<string>();
   const deviceLinkService: DeviceLinkService = new DeviceLinkService({
@@ -817,6 +925,11 @@ export async function createClientStack(
     /** Phase 3 round 1b: chat-history transfer (small chunks / segments so tests cross boundaries). */
     historyTransfer,
     historyStore,
+    /** Phase 3 round 3: encrypted backup file (in-memory files keyed by uri). */
+    backupService,
+    backupStore,
+    backupFiles,
+    backupSettings,
     historyPin,
     historyBlobsApi,
     senderKeyShareLog,

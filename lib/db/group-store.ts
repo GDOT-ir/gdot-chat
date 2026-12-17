@@ -64,6 +64,10 @@ export interface IGroupStore {
   listMembershipOps?(groupId: string): Promise<StoredMembershipOp[]>;
   /** Append statements that just verified (epochs continue the stored chain). */
   appendMembershipOps?(groupId: string, ops: StoredMembershipOp[]): Promise<void>;
+  /** Round 3 (undo of a restore): forget the stored statements of a group. */
+  deleteMembershipOps?(groupId: string): Promise<void>;
+  /** Round 3 / 1b (undo of an import): remove one member row it created. */
+  deleteMember?(groupId: string, userId: string): Promise<void>;
 }
 
 type GroupRow = {
@@ -303,6 +307,16 @@ export class GroupStore implements IGroupStore {
     }));
   }
 
+  async deleteMembershipOps(groupId: string): Promise<void> {
+    await this.db.run(`DELETE FROM group_membership_ops WHERE group_id=?`, [groupId]);
+  }
+
+  async deleteMember(groupId: string, userId: string): Promise<void> {
+    await this.db.run(`DELETE FROM group_member_auth WHERE group_id=? AND user_id=?`, [groupId, userId]);
+    await this.db.run(`DELETE FROM group_member_mik WHERE group_id=? AND user_id=?`, [groupId, userId]);
+    await this.db.run(`DELETE FROM local_group_members WHERE group_id=? AND user_id=?`, [groupId, userId]);
+  }
+
   async appendMembershipOps(groupId: string, ops: StoredMembershipOp[]): Promise<void> {
     if (ops.length === 0) return;
     await this.db.withTransaction(async () => {
@@ -414,6 +428,14 @@ export class MemoryGroupStore implements IGroupStore {
 
   async listMembershipOps(groupId: string): Promise<StoredMembershipOp[]> {
     return (this.ops.get(groupId) ?? []).map((o) => ({ ...o, body: o.body.slice(), signature: o.signature.slice() }));
+  }
+
+  async deleteMembershipOps(groupId: string): Promise<void> {
+    this.ops.delete(groupId);
+  }
+
+  async deleteMember(groupId: string, userId: string): Promise<void> {
+    this.members.delete(this.mk(groupId, userId));
   }
 
   async appendMembershipOps(groupId: string, ops: StoredMembershipOp[]): Promise<void> {

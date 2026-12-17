@@ -57,6 +57,14 @@ export type ExportOptions = {
   cursor?: ExportCursor | null;
   /** Do not read media bytes; yield { estimate } with their size instead (disk-space estimate). */
   dryRun?: boolean;
+  /**
+   * Phase 3 round 3 (encrypted backup file) — extension points; the 1b transfer leaves them unset.
+   *  - skipDisappearing: never write a message that has a disappearing timer running (nor its
+   *    media, reactions, receipts or read state), nor one sent while the chat's timer is on.
+   *  - includeEmptyChats: also write 1:1 chats without messages (the contact list).
+   *  - memberDetails: also write each group member's signed-membership / quarantine state.
+   */
+  backup?: { skipDisappearing?: boolean; includeEmptyChats?: boolean; memberDetails?: boolean };
 };
 
 const PAGE = 500;
@@ -170,16 +178,29 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
   for (const e of order) {
     if (o.cursor && e.key < o.cursor.conv) continue;
     const messages = (await allMessages(d.messageStore, e.id)).filter((m) => afterCursor(o.cursor, e.key, m));
-    if (messages.length === 0) continue;
+    const keepEmpty = !!o.backup?.includeEmptyChats && !e.isGroup && !o.cursor;
+    if (messages.length === 0 && !keepEmpty) continue;
     const timer = (await d.disappearingStore?.getTimer(e.id)) ?? undefined;
     if (e.isGroup) {
       const g = groupById.get(e.id)!;
+      const details = !!o.backup?.memberDetails;
       const members = (await d.groupStore.listMembers(e.id, false)).map((m) => ({
         userId: m.userId,
         username: m.username,
         role: m.role,
         joinedAt: m.joinedAt,
         leftAt: m.leftAt,
+        ...(details
+          ? {
+              auth: m.authState ?? "legacy",
+              rv: m.reviewState ?? "legacy",
+              je: m.joinedEpoch ?? null,
+              le: m.leftEpoch ?? null,
+              pin: m.pinnedMik ? bytesToBase64(m.pinnedMik) : null,
+              acc: m.acceptedMik ? bytesToBase64(m.acceptedMik) : null,
+              mm: !!m.mikMismatch,
+            }
+          : {}),
       }));
       yield { record: { k: "group", v: { id: g.id, meta: g.encryptedMetadata, by: g.createdByUserId, at: g.createdAt, role: g.myRole, members, ...(timer ? { timer } : {}) } } };
     } else {
@@ -190,6 +211,11 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
     for (const m of messages) {
       const exp = (await d.disappearingStore?.get(m.id)) ?? null;
       if (exp && exp.expiresAtMs <= o.now) continue; // already gone (or about to be): never copied
+      if (o.backup?.skipDisappearing) {
+        // Round 3 (D3): disappearing content never goes into a backup file.
+        if (exp) continue;
+        if (timer && timer.ttlSec > 0 && m.kind !== "system" && m.createdAt >= timer.updatedAt) continue;
+      }
       const rec: MsgRec = {
         conv: e.id,
         g: e.isGroup,

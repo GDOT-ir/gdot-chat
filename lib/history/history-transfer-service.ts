@@ -124,6 +124,8 @@ export type HistoryTransferDeps = {
   chunksPerSegment?: number;
   /** How long the sender waits for the receiver before pausing. */
   ackTimeoutMs?: number;
+  /** Round 3: a backup / restore is running (one chat-history job at a time). */
+  otherJobBusy?: () => boolean;
   /** Segments uploaded but not yet confirmed (upload-ahead window). */
   window?: number;
 };
@@ -188,6 +190,12 @@ export class HistoryTransferService {
   }
 
   private async busy(): Promise<boolean> {
+    if (this.d.otherJobBusy?.()) return true;
+    return this.transferBusy();
+  }
+
+  /** A transfer is set up or running on this phone (Round 3 backup checks this before it starts). */
+  async transferBusy(): Promise<boolean> {
     return this.qrSession !== null || (await this.d.store.list()).length > 0;
   }
 

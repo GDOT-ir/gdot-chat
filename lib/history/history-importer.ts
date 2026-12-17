@@ -13,7 +13,7 @@ import { randomUUID } from "@/lib/crypto/random-id";
 import type { IAttachmentStore } from "@/lib/db/attachment-store";
 import type { IConversationStore } from "@/lib/db/conversation-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
-import type { IGroupStore } from "@/lib/db/group-store";
+import type { IGroupStore, LocalGroupMember } from "@/lib/db/group-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { IOwnSyncStore } from "@/lib/db/own-sync-store";
 import type { IReactionStore } from "@/lib/db/reaction-store";
@@ -26,9 +26,9 @@ import { mediaPreviewLabel } from "@/lib/protocol/payload";
 import type { IDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
 import { isNewerTimer, tombstoneKeys, type TimerState } from "@/lib/session/disappearing/timer-policy";
 
-import type { ArchiveRecord, AttRec, ConvRec, GroupRec, MsgRec } from "./history-archive";
+import type { ArchiveRecord, AttRec, ConvRec, GroupMemberRec, GroupRec, MsgRec } from "./history-archive";
 
-export type ImportItemKind = "msg" | "att" | "conv" | "group";
+export type ImportItemKind = "msg" | "att" | "conv" | "group" | "member" | "member_auth" | "member_mik";
 export type ImportItem = { kind: ImportItemKind; id: string; extra?: string };
 
 export type HistoryImportDeps = {
@@ -66,6 +66,26 @@ export function previewOf(m: Pick<LocalMessage, "kind" | "plaintext">): string {
   return mediaPreviewLabel(m.kind);
 }
 
+/** A group member row from an archive (Round 3 backups carry the signed-membership state too). */
+function memberFromRec(groupId: string, m: GroupMemberRec): LocalGroupMember {
+  const row: LocalGroupMember = { groupId, userId: m.userId, username: m.username, role: m.role, joinedAt: m.joinedAt, leftAt: m.leftAt };
+  if (m.auth === "legacy" || m.auth === "member" || m.auth === "quarantine") row.authState = m.auth;
+  if (m.rv === "legacy" || m.rv === "pending" || m.rv === "reviewed") row.reviewState = m.rv;
+  if (typeof m.je === "number") row.joinedEpoch = m.je;
+  if (typeof m.le === "number") row.leftEpoch = m.le;
+  const b64 = (x: unknown) => {
+    if (typeof x !== "string") return null;
+    try {
+      return base64ToBytes(x);
+    } catch {
+      return null;
+    }
+  };
+  if (m.pin !== undefined) row.pinnedMik = b64(m.pin);
+  if (m.mm === true) row.mikMismatch = true;
+  return row;
+}
+
 type MsgCtx = { id: string; conversationId: string; isNew: boolean; dir: "incoming" | "outgoing" } | null;
 type AttCtx = { skip: true } | { skip: false; row: LocalAttachment; file: RandomAccessFile | null; uri: string | null; received: Set<number> } | null;
 
@@ -97,6 +117,8 @@ export class HistoryImporter {
         return this.applyAttachment(r.v);
       case "attdata":
         return this.applyChunk(r.index, r.bytes);
+      case "ext":
+        return; // Round 3 backup records: handled by the backup importer
     }
   }
 
@@ -144,9 +166,23 @@ export class HistoryImporter {
       });
       await this.log([{ kind: "group", id: groupId }]);
     }
-    const have = new Set((await this.d.groupStore.listMembers(groupId, false)).map((m) => m.userId));
+    const haveRows = new Map((await this.d.groupStore.listMembers(groupId, false)).map((m) => [m.userId, m]));
     for (const m of rec.members) {
-      if (!have.has(m.userId)) await this.d.groupStore.upsertMember({ groupId, ...m });
+      const cur = haveRows.get(m.userId);
+      const key = groupId + "\n" + m.userId;
+      if (!cur) {
+        await this.d.groupStore.upsertMember(memberFromRec(groupId, m));
+        if (m.mm === true) await this.d.groupStore.setMemberMik?.(groupId, m.userId, { mismatch: true });
+        await this.log([{ kind: "member", id: key }]);
+      } else if (m.auth === "quarantine" && (cur.authState ?? "legacy") === "legacy" && this.d.groupStore.setMemberAuth) {
+        // Round 3: a quarantine the backup knew about is never lost (only a verified member row wins).
+        await this.log([{ kind: "member_auth", id: key, extra: JSON.stringify({ a: cur.authState ?? "legacy", r: cur.reviewState ?? "legacy" }) }]);
+        await this.d.groupStore.setMemberAuth(groupId, m.userId, "quarantine", m.rv === "reviewed" ? "reviewed" : "pending");
+      }
+      if (cur && m.mm === true && !cur.mikMismatch && !cur.acceptedMik && this.d.groupStore.setMemberMik) {
+        await this.log([{ kind: "member_mik", id: key }]);
+        await this.d.groupStore.setMemberMik(groupId, m.userId, { mismatch: true });
+      }
     }
     // The parent row group messages need (migration 020); never a 1:1 chat.
     await this.d.conversationStore.ensureGroupAnchor?.(groupId);
@@ -340,6 +376,14 @@ export class HistoryImporter {
     }
   }
 
+  /** Round 3 backup: create the 1:1 chats the stream listed that had no message (contacts). */
+  async ensureConversations(): Promise<void> {
+    for (const id of this.convRecs.keys()) {
+      const local = await this.conversationFor(id);
+      if (local) this.touched.set(local, false);
+    }
+  }
+
   /** End of the stream (or of this run): close what is open and refresh previews and badges. */
   async finish(): Promise<void> {
     await this.closeAttachment();
@@ -389,6 +433,31 @@ export async function refreshChats(
  */
 export async function rollbackImport(d: HistoryImportDeps, items: ImportItem[]): Promise<void> {
   const byKind = (k: ImportItemKind) => items.filter((i) => i.kind === k);
+  const memberKey = (id: string) => {
+    const i = id.indexOf("\n");
+    return i < 0 ? null : { groupId: id.slice(0, i), userId: id.slice(i + 1) };
+  };
+  for (const it of byKind("member_auth")) {
+    const k = memberKey(it.id);
+    if (!k) continue;
+    let prev: { a?: string; r?: string } = {};
+    try {
+      prev = JSON.parse(it.extra ?? "{}") as typeof prev;
+    } catch {
+      /* keep defaults */
+    }
+    const a = prev.a === "member" || prev.a === "quarantine" ? prev.a : "legacy";
+    const r = prev.r === "pending" || prev.r === "reviewed" ? prev.r : "legacy";
+    await d.groupStore.setMemberAuth?.(k.groupId, k.userId, a, r).catch(() => undefined);
+  }
+  for (const it of byKind("member_mik")) {
+    const k = memberKey(it.id);
+    if (k) await d.groupStore.setMemberMik?.(k.groupId, k.userId, { mismatch: false }).catch(() => undefined);
+  }
+  for (const it of byKind("member")) {
+    const k = memberKey(it.id);
+    if (k) await d.groupStore.deleteMember?.(k.groupId, k.userId).catch(() => undefined);
+  }
   for (const a of byKind("att")) {
     await d.attachmentStore.delete(a.id).catch(() => undefined);
     if (a.extra) await d.deleteFile?.(a.extra).catch(() => undefined);

@@ -15,11 +15,33 @@ export const REC_GROUP = 2;
 export const REC_MSG = 3;
 export const REC_ATT = 4;
 export const REC_ATTDATA = 5;
+/**
+ * Phase 3 round 3 (encrypted backup file): extension records 16–31 carry JSON for data only a
+ * backup contains (contact trust, device lists, membership chains, alerts, settings). A reader
+ * accepts them only when created with { allowExtensions: true }; the 1b transfer never does.
+ */
+export const REC_EXT_MIN = 16;
+export const REC_EXT_MAX = 31;
 /** Largest record a reader accepts (one media chunk is ≤ 4 MiB + tag). */
 export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
 
 export type ConvRec = { id: string; peer: string; name: string; pdev: string; timer?: TimerState };
-export type GroupMemberRec = { userId: string; username: string; role: string; joinedAt: number; leftAt: number | null };
+export type GroupMemberRec = {
+  userId: string;
+  username: string;
+  role: string;
+  joinedAt: number;
+  leftAt: number | null;
+  /** Round 3 backup only: signed-membership state of the row (quarantine is never lost). */
+  auth?: "legacy" | "member" | "quarantine";
+  rv?: "legacy" | "pending" | "reviewed";
+  je?: number | null;
+  le?: number | null;
+  /** Pinned / accepted master identity key (base64) and the identity-mismatch flag. */
+  pin?: string | null;
+  acc?: string | null;
+  mm?: boolean;
+};
 export type GroupRec = { id: string; meta: string | null; by: string; at: number; role: string; members: GroupMemberRec[]; timer?: TimerState };
 export type MsgRec = {
   /** Source conversation id (1:1) or group id. */
@@ -69,7 +91,8 @@ export type ArchiveRecord =
   | { k: "group"; v: GroupRec }
   | { k: "msg"; v: MsgRec }
   | { k: "att"; v: AttRec }
-  | { k: "attdata"; index: number; bytes: Uint8Array };
+  | { k: "attdata"; index: number; bytes: Uint8Array }
+  | { k: "ext"; t: number; v: Record<string, unknown> };
 
 export class ArchiveFormatError extends Error {
   constructor(message: string) {
@@ -78,7 +101,7 @@ export class ArchiveFormatError extends Error {
   }
 }
 
-const TYPE_OF: Record<Exclude<ArchiveRecord["k"], "attdata">, number> = { conv: REC_CONV, group: REC_GROUP, msg: REC_MSG, att: REC_ATT };
+const TYPE_OF: Record<Exclude<ArchiveRecord["k"], "attdata" | "ext">, number> = { conv: REC_CONV, group: REC_GROUP, msg: REC_MSG, att: REC_ATT };
 
 export function encodeRecord(r: ArchiveRecord): Uint8Array {
   let type: number;
@@ -88,6 +111,10 @@ export function encodeRecord(r: ArchiveRecord): Uint8Array {
     payload = new Uint8Array(4 + r.bytes.length);
     new DataView(payload.buffer).setUint32(0, r.index);
     payload.set(r.bytes, 4);
+  } else if (r.k === "ext") {
+    if (!Number.isInteger(r.t) || r.t < REC_EXT_MIN || r.t > REC_EXT_MAX) throw new ArchiveFormatError("bad extension record type");
+    type = r.t;
+    payload = new TextEncoder().encode(JSON.stringify(r.v));
   } else {
     type = TYPE_OF[r.k];
     payload = new TextEncoder().encode(JSON.stringify(r.v));
@@ -116,6 +143,7 @@ function decodeRecord(type: number, body: Uint8Array): ArchiveRecord {
   const o = v as Record<string, unknown>;
   const str = (x: unknown) => typeof x === "string";
   const num = (x: unknown) => typeof x === "number" && Number.isFinite(x);
+  if (type >= REC_EXT_MIN && type <= REC_EXT_MAX) return { k: "ext", t: type, v: o };
   switch (type) {
     case REC_CONV:
       if (!str(o.id) || !str(o.peer) || !str(o.name) || !str(o.pdev)) throw new ArchiveFormatError("bad conversation");
@@ -184,6 +212,8 @@ export class ArchiveWriter {
 
 /** Reads records back from chunks, in order. A record may span chunks but never segments. */
 export class ArchiveReader {
+  constructor(private readonly opts: { allowExtensions?: boolean } = {}) {}
+
   private hdr = new Uint8Array(5);
   private hdrFill = 0;
   private body: Uint8Array | null = null;
@@ -203,7 +233,8 @@ export class ArchiveReader {
         if (this.hdrFill < 5) continue;
         this.type = this.hdr[0]!;
         const len = new DataView(this.hdr.buffer).getUint32(1);
-        if (this.type < REC_CONV || this.type > REC_ATTDATA) throw new ArchiveFormatError("unknown record type");
+        const ext = this.opts.allowExtensions === true && this.type >= REC_EXT_MIN && this.type <= REC_EXT_MAX;
+        if (!ext && (this.type < REC_CONV || this.type > REC_ATTDATA)) throw new ArchiveFormatError("unknown record type");
         if (len > MAX_RECORD_BYTES) throw new ArchiveFormatError("record too large");
         this.body = new Uint8Array(len);
         this.bodyFill = 0;

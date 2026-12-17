@@ -6,6 +6,11 @@ import { ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN } from "@/lib/config
 import { KtApi } from "@/lib/api/kt-api";
 import { base64ToBytes } from "@/lib/crypto/encoding";
 import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
+import { BackupStore } from "@/lib/db/backup-store";
+import { backupFilesIo, wipeTempBackups } from "@/lib/backup/backup-file-io";
+import { BackupService } from "@/lib/backup/backup-service";
+import { defaultDestinationPolicy } from "@/lib/backup/backup-destinations";
+import { applyBackupSettings, readBackupSettings } from "@/lib/backup/backup-settings";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { IdentityAlertStore, SqlIdentityAlertPersistence } from "@/lib/identity/identity-alerts";
 import { KtVerifier } from "@/lib/identity/kt-verifier";
@@ -605,7 +610,75 @@ const historyTransfer: HistoryTransferService = new HistoryTransferService({
   },
   freeDiskBytes,
   onHistoryImported: () => disappearing.schedule(),
+  otherJobBusy: () => backupService.isBusy(),
 });
+
+// Phase 3 round 3: encrypted backup file (create / restore; share sheet or kept in the app).
+const backupService: BackupService = new BackupService({
+  store: new BackupStore(sqlCipherDatabase),
+  exportDeps: {
+    conversationStore,
+    groupStore,
+    messageStore,
+    reactionStore,
+    attachmentStore,
+    groupReceiptStore,
+    ownSyncStore: historyOwnSyncStore,
+    disappearingStore,
+    openFile: openExistingFile,
+    fetchMissingMedia: createMissingMediaFetcher({
+      downloadAttachment: (id) => mediaTransfer.downloadAttachment(id),
+      attachmentStore,
+      getStatus: (id) => attachmentsApi.getStatus(id),
+    }),
+    trustStore: contactTrustStore,
+    deviceListStore,
+    alerts: identityAlerts,
+    settings: readBackupSettings,
+  },
+  importDeps: {
+    conversationStore,
+    groupStore,
+    messageStore,
+    reactionStore,
+    attachmentStore,
+    groupReceiptStore,
+    ownSyncStore: historyOwnSyncStore,
+    disappearingStore,
+    createOutputFile,
+    deleteFile: deleteLocalFile,
+    now: Date.now,
+    trustStore: contactTrustStore,
+    deviceListStore,
+    alerts: identityAlerts,
+    ownUskPublic: async () => (await ownIdentityStore.get())?.uskPublic ?? null,
+    membershipSignerKey: () =>
+      deviceListSignerKey({
+        deviceListStore,
+        refresh: (userId) => peerDirectory.verifiedDevices(userId, { force: true }),
+        now: Date.now,
+      }),
+  },
+  ownIdentity: async () => {
+    const own = await ownIdentityStore.get();
+    return own ? { userId: own.userId, deviceId: own.deviceId } : null;
+  },
+  confirmPin: (pin) => kekManager.confirmPin(pin),
+  sweep: () => disappearing.sweep(),
+  historyBusy: () => historyTransfer.transferBusy(),
+  files: backupFilesIo,
+  freeDiskBytes,
+  applySettings: applyBackupSettings,
+  onRestored: () => {
+    disappearing.schedule();
+    void groupSyncService.syncAll?.().catch(() => undefined);
+  },
+  now: Date.now,
+  app: "gdot-chat",
+});
+// An interrupted restore is undone (all or nothing) once the database is open again.
+appLockStore.onUnlock(() => void backupService.resumeOrRollback().catch(() => undefined));
+void wipeTempBackups();
 // Continue an interrupted transfer once the database is open again.
 appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
 
@@ -623,6 +696,8 @@ export const appServices = {
   linkSessionsApi,
   ownDeviceControl,
   historyTransfer,
+  backupService,
+  backupDestinationPolicy: defaultDestinationPolicy,
   removalCosignService,
   deviceLinkService,
   identityAlerts,

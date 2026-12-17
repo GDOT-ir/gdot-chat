@@ -30,7 +30,11 @@ export type IdentityAlertKind =
   /** A message came from a device that is not an active device in the sender's verified list. */
   | "unknown_sender_device"
   /** Round 9: a contact changed how new devices are approved (stricter = info, weaker = warning). */
-  | "contact_policy_changed";
+  | "contact_policy_changed"
+  /** Round 3: a restored backup pinned another identity for this contact than this phone has. */
+  | "backup_identity_conflict"
+  /** Round 3: the contact was verified in the backup, but that check could not be carried over. */
+  | "backup_verify_again";
 
 export const IDENTITY_ALERT_TITLES: Record<IdentityAlertKind, string> = {
   kt_fork: "transparency log fork",
@@ -43,6 +47,8 @@ export const IDENTITY_ALERT_TITLES: Record<IdentityAlertKind, string> = {
   contact_chain_invalid: "device list could not be verified",
   unknown_sender_device: "message from an unknown device",
   contact_policy_changed: "device approval rules changed",
+  backup_identity_conflict: "identity differs from your backup",
+  backup_verify_again: "was verified, verify again",
 };
 
 export type IdentityAlertSeverity = "info" | "warning" | "critical";
@@ -77,6 +83,8 @@ export interface IdentityAlertPersistence {
   loadAll(): Promise<IdentityAlert[]>;
   insert(alert: IdentityAlert): Promise<void>;
   markSeen(ids: string[], at: number): Promise<void>;
+  /** Round 3: undo alerts a rolled-back restore added. */
+  delete?(ids: string[]): Promise<void>;
 }
 
 const DEFAULT_SEVERITY: Record<IdentityAlertKind, IdentityAlertSeverity> = {
@@ -90,6 +98,8 @@ const DEFAULT_SEVERITY: Record<IdentityAlertKind, IdentityAlertSeverity> = {
   contact_chain_invalid: "critical",
   unknown_sender_device: "warning",
   contact_policy_changed: "info",
+  backup_identity_conflict: "critical",
+  backup_verify_again: "info",
 };
 
 export class IdentityAlertStore {
@@ -159,6 +169,44 @@ export class IdentityAlertStore {
     }
     this.emit(alert);
     return alert;
+  }
+
+  /**
+   * Round 3 restore: add alerts from a backup that this phone does not have yet (same kind + key
+   * = same alert). Keeps their time and seen state. Returns the ids it added.
+   */
+  async restore(rows: IdentityAlert[]): Promise<string[]> {
+    await this.hydrate();
+    const added: IdentityAlert[] = [];
+    for (const r of rows) {
+      if (!KINDS.has(r.kind)) continue;
+      if (this.alerts.some((a) => a.id === r.id || (a.kind === r.kind && a.key === r.key))) continue;
+      const a: IdentityAlert = { ...r, title: IDENTITY_ALERT_TITLES[r.kind] };
+      this.alerts.push(a);
+      added.push(a);
+    }
+    if (added.length === 0) return [];
+    this.alerts.sort((a, b) => a.createdAt - b.createdAt);
+    if (this.persistence) {
+      const p = this.persistence;
+      for (const a of added) this.queue(() => p.insert(a));
+      await this.flush();
+    }
+    this.emit(null);
+    return added.map((a) => a.id);
+  }
+
+  /** Round 3: remove alerts by id (a rolled-back restore). */
+  async remove(ids: string[]): Promise<void> {
+    if (ids.length === 0) return;
+    const set = new Set(ids);
+    for (let i = this.alerts.length - 1; i >= 0; i--) if (set.has(this.alerts[i]!.id)) this.alerts.splice(i, 1);
+    if (this.persistence?.delete) {
+      const p = this.persistence;
+      this.queue(() => p.delete!(ids));
+      await this.flush();
+    }
+    this.emit(null);
   }
 
   list(kind?: IdentityAlertKind): IdentityAlert[] {
@@ -268,6 +316,10 @@ export class SqlIdentityAlertPersistence implements IdentityAlertPersistence {
     );
   }
 
+  async delete(ids: string[]): Promise<void> {
+    for (const id of ids) await this.db.run(`DELETE FROM identity_alerts WHERE id = ?`, [id]);
+  }
+
   async markSeen(ids: string[], at: number): Promise<void> {
     for (const id of ids) await this.db.run(`UPDATE identity_alerts SET seen_at = ? WHERE id = ?`, [at, id]);
   }
@@ -282,6 +334,9 @@ export class MemoryIdentityAlertPersistence implements IdentityAlertPersistence 
   async insert(a: IdentityAlert): Promise<void> {
     if ([...this.rows.values()].some((x) => x.kind === a.kind && x.key === a.key)) return;
     this.rows.set(a.id, { ...a });
+  }
+  async delete(ids: string[]): Promise<void> {
+    for (const id of ids) this.rows.delete(id);
   }
   async markSeen(ids: string[], at: number): Promise<void> {
     for (const id of ids) {
