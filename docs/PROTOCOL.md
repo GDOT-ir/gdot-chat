@@ -264,6 +264,66 @@ The setting "Don't send to groups with unverified new members" is off by default
 
 Remaining limits: the server can still withhold a statement from every member (nobody then reports a newer head), and can withhold service entirely; a phone that has never seen a group trusts the first validly signed chain (beyond the recent-signer check above); a group member can send a false head and cause a warning (heads are authenticated as that member's, not as true); messages sent as raw text carry no head.
 
+### Encrypted backup file (Phase 3 round 3)
+
+A backup is one file the user keeps (share sheet or "keep in this app"); the server never sees it.
+Code: lib/backup/*. Settings → Chat backup (app/backup*.tsx); after account recovery the app opens
+/backup-restore?fresh=1 (can be skipped).
+
+**File layout** (extension .gdotbk):
+
+    "GDOTBK01" | u32 headerLen | header JSON (canonical) | headerMac (32)
+    frame*     : u8 type | u32 len | body
+      type 1 chunk : u8 flags | AES-256-GCM(1 MiB plaintext, maybe deflated)
+      type 2 footer: AES-256-GCM({n, counts, h, c})   — must be the last bytes of the file
+
+Header fields: format, app, created, acct, kdf{alg:"argon2id", m, t, p, salt(16)}, aead
+"aes-256-gcm", chunk 1048576, zip "deflate", id (backup id, 16), np (nonce prefix, 8). acct is
+base64url of the first 16 bytes of SHA-256("gdot/backup/acct/v1" ‖ accountId); the raw account id
+is only inside the encrypted META record.
+
+**Keys.** master = Argon2id(NFKC-trimmed passphrase, salt, m/t/p). Default m 64 MiB, t 3, p 1.
+A reader refuses anything outside floor {m 32 MiB, t 3, p 1} … max {m 256 MiB, t 10, p 4}
+(BAD_PARAMS) before deriving. Sub-keys: HKDF-SHA256(master, info "gdot/backup/{header|chunk|
+footer|commit}/v1" ‖ id). headerMac = HMAC(k_header, header bytes) — a wrong passphrase fails here.
+
+**Chunks.** nonce = np ‖ u32 index (index 0xFFFFFFFF is reserved for the footer, which also has its
+own key). AAD = "gdot/backup/chunk/v1" ‖ SHA-256(header) ‖ u32 index ‖ u8 flags (bit0 compressed,
+bit1 last). Each chunk is exactly 1 MiB of plaintext except the last; inflate is bounded to 1 MiB.
+Footer: n = chunk count, counts, h = SHA-256 of all plaintext, c = HMAC(k_commit,
+"gdot/backup/commit/v1" ‖ hh ‖ u32 n ‖ h). The reader checks chunk order, exactly one "last"
+flag on the final chunk, the footer n / h / c, and that nothing follows the footer (TRUNCATED /
+CORRUPT otherwise).
+
+**Records.** The plaintext is the Round 1b archive stream (conversations, groups, messages, media,
+reactions, receipts, timers) plus extension records 16–31 that only a backup reader accepts:
+16 META {acct, dev, at, app}, 17 TRUST (contact pin, strict, cross-signature), 18 DEVLIST (signed
+device-list wires), 19 MEMBERSHIP (signed membership ops), 20 ALERT (security-alert history),
+21 SETTINGS (theme, chat options, toggles).
+
+**Never exported (D3).** Any message with an expiry row, and any non-system message sent while the
+chat's timer was on, together with its media, reactions, receipts and read state.
+
+**Restore.** Pass 1 reads and verifies the whole file without changing anything (header MAC, every
+chunk, footer, META account == this account, free space ≥ media bytes + 200 MB). Pass 2 imports with
+a journal (tables backup_state, backup_restore_items, migration 024); any error, cancel or crash is
+rolled back (automatically on the next unlock). The app PIN is always asked. Rules:
+- messages merge by account-wide id (no duplicates); one system line per restored chat
+  ("Chat history restored from a backup." + "New messages use a new secure session." on a fresh
+  install), on the restoring phone only;
+- contact pin: restored only when this phone has none; a different pin keeps the local one and
+  raises backup_identity_conflict; a cross-signature is kept only if it verifies with the current
+  USK, otherwise it is dropped and backup_verify_again is raised; strict is only switched on;
+  ackVersion is never changed on existing rows;
+- device lists: only when the local chain is empty and the chain verifies against the pinned MIK;
+- membership ops: only when none exist locally and verifyMembershipChain accepts them; otherwise
+  skipped (normal group sync fetches them);
+- quarantine and MIK-mismatch flags are never cleared; acceptedMik is never restored;
+- settings: only if ticked (default on after recovery), only after the import committed; security
+  toggles (group-unverified-block) are never turned off.
+Wrong passphrase: after 3 failures a local wait of 30 s·2^(n−3), max 15 min. Backup and the 1b
+transfer never run at the same time (BUSY).
+
 ## SignalR (server → client)
 
 - `EnvelopeAvailable` — `{ envelopeId: string }`
@@ -277,6 +337,7 @@ Remaining limits: the server can still withhold a statement from every member (n
 - **Hermes polyfill:** `index.ts` → `lib/polyfills.ts` (`@borewit/text-codec`) — required on iOS/Android for `utf-16le` TextDecoder support
 - **Native libsignal** (`LibSignalClient` / Rust core): **deferred**; not required for T2 MVP
 - Pre-key upload: `PUT /v1/devices/{deviceId}/prekeys` on sync start and when replenishing
+- Backup files (Round 3): temporary copies in `cache/gdot-backup-tmp` (wiped on start and when the screen closes); "kept in this app" copies in `document/gdot-backups`. Restore journal in `backup_state` / `backup_restore_items` (migration 024).
 
 ## SignalR security note
 

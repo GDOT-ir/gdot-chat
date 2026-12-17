@@ -126,6 +126,35 @@
   download). It stays encrypted at rest and is copied and checked like other media. Media the
   server no longer has is marked "no longer available" on the new phone.
 
+## Encrypted backup file (Phase 3 round 3)
+
+**Protects:** chats, chosen media, contacts with their trust state, device lists, signed group
+membership, security-alert history and settings, in a file the user stores anywhere (share sheet
+or in the app). Confidentiality and integrity rest on the passphrase only (Argon2id ≥ 32 MiB / t 3
+enforced on read, AES-256-GCM per 1 MiB chunk, header MAC, footer commitment). Reordering, cutting,
+appending, swapping chunks between files or editing the header is detected; nothing is changed
+until the whole file verified, and a failed / cancelled / killed restore is rolled back.
+
+**A restore can't weaken trust:** pins are never replaced, a stale cross-signature is not accepted
+(contact shows "verify again"), strict mode only goes on, device lists and membership chains are
+only taken when nothing exists locally and they verify, quarantine and mismatch flags stay, the
+security toggle stays on. A backup of another account is refused.
+
+**Not protected / known limits:**
+- An attacker with the file can guess passphrases offline; the wait after wrong tries only slows
+  guessing inside the app. That is why weak passphrases are refused, fair ones need confirmation,
+  and a 6-word generated passphrase (~62 bits) is offered.
+- The header shows, without the passphrase: that it is a gdot backup, the creation time, the app
+  name, a 16-byte account tag (lets someone who knows an account id link a file to it) and the KDF
+  settings. Chunk ciphertext sizes show roughly how compressible the content is; the file size
+  shows roughly how much was backed up.
+- A forgotten passphrase cannot be reset by anyone.
+- Where the user puts the file (cloud, chat, e-mail) is outside the app's control; the temporary
+  copy is wiped when the screen closes and on app start.
+- Disappearing messages are never included, so they cannot be restored.
+- Old sessions are not restored: after a fresh-install restore new messages use new sessions.
+- AES-GCM runs in JavaScript (noble); large backups are slow on phones (see real-phone checks).
+
 ## Media metadata (Phase 2 round 7)
 
 - **What it protects against:** a recipient (or anyone who later gets a received file) learning
