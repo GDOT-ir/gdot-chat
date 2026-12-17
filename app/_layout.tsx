@@ -89,6 +89,9 @@ function RootNavigation() {
           name="history-transfer"
           options={{ title: "Copy chats" }}
         />
+        <Stack.Screen name="backup" options={{ title: "Chat backup" }} />
+        <Stack.Screen name="backup-create" options={{ title: "Create backup" }} />
+        <Stack.Screen name="backup-restore" options={{ title: "Restore chats" }} />
         <Stack.Screen
           name="modal"
           options={{

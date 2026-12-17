@@ -37,10 +37,16 @@ export function identityBannerText(name: string, alerts: IdentityAlert[], mikCha
   }
   if (kinds.has("contact_chain_invalid")) parts.push(`${name}'s device list could not be verified. Their last verified devices are still used.`);
   if (kinds.has("unknown_sender_device")) parts.push(`A message from a device ${name} doesn't have was blocked.`);
+  if (kinds.has("backup_identity_conflict")) parts.push(`${name}'s identity on this phone is different from the one in your restored backup. Check their safety number with them.`);
+  if (kinds.has("backup_verify_again")) parts.push(`You had verified ${name} before. After restoring a backup, verify their safety number again.`);
   if (kinds.has("kt_inclusion_failed")) parts.push(`${name}'s device list is missing from the transparency log and was not used.`);
   if (parts.length === 0) return null;
   if (added && !kinds.has("contact_chain_invalid")) parts.push("If you didn't expect this, check the safety number with them.");
   const critical = alerts.some((a) => a.severity === "critical");
+  const onlyBackup = [...kinds].every((k) => k === "backup_identity_conflict" || k === "backup_verify_again");
+  if (onlyBackup) {
+    return { title: kinds.has("backup_identity_conflict") ? "Identity differs from your backup" : "Verify this contact again", body: parts.join(" "), blocking: false };
+  }
   return { title: critical ? "Check this contact's devices" : "Contact's devices changed", body: parts.join(" "), blocking: false };
 }
 

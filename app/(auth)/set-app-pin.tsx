@@ -128,7 +128,8 @@ export default function SetAppPinScreen() {
       await refresh();
       // DB already open + KEK cached — mark unlocked so /lock skips a second PIN.
       await unlock();
-      router.replace("/lock" as Href);
+      // Round 3: after account recovery, offer to restore chats from a backup file (can be skipped).
+      router.replace((pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/lock") as Href);
     } catch (e) {
       const status = (e as { status?: unknown })?.status;
       if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
