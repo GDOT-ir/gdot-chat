@@ -158,6 +158,14 @@ export function mockAppServices(
     groupsApi: { listMine: jest.fn(async () => ({ items: [], nextCursor: null })) },
     groupStore: { upsertGroup: jest.fn(), upsertMember: jest.fn(), getGroup: jest.fn(async () => null), touchPreview: jest.fn(), listMembers: jest.fn(async () => []) },
     groupSenderKeyService: { setLocalIdentity: jest.fn(), rotateOwnSenderKey: jest.fn() },
+    // Phase 3 round 3: backup service stand-in (screen tests that need more pass their own).
+    backupService: {
+      ui: createStore(() => ({ phase: "idle", messages: 0, bytes: 0, estimateBytes: 0, error: null, errorCode: null, report: null })),
+      status: jest.fn(async () => ({ lastBackupAt: null, lastBackupBytes: null })),
+      retryAt: jest.fn(async () => null),
+      resetUi: jest.fn(),
+      cancel: jest.fn(),
+    },
     groupSyncService: {
       syncAll: jest.fn(async () => undefined),
       syncGroup: jest.fn(async () => undefined),

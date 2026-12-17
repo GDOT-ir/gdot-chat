@@ -395,4 +395,23 @@ describe("history export → import", () => {
     expect(b.files.size).toBe(0);
     expect(await b.conversationStore.getById(bc.id)).not.toBeNull(); // existed before, still has a message
   });
+  it("cancel rollback also removes member rows the import added to a group this phone already had (Round 3 journal)", async () => {
+    const a = memPhone("a");
+    const b = memPhone("b");
+    const now = Date.now();
+    const me = randomUUID();
+    const newcomer = randomUUID();
+    const g = await group(a, me, newcomer);
+    await msg(a, g, { at: 3 });
+    // B already has the group with only "me".
+    await b.groupStore.upsertGroup({ id: g, encryptedMetadata: "m", createdByUserId: me, createdAt: 1000, myRole: "admin", lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
+    await b.groupStore.upsertMember({ groupId: g, userId: me, username: "me", role: "admin", joinedAt: 1000, leftAt: null });
+    const items: ImportItem[] = [];
+    await transfer(a, b, { now, items });
+    expect((await b.groupStore.listMembers(g, false)).map((m) => m.userId).sort()).toEqual([me, newcomer].sort());
+    expect(items.some((i) => i.kind === "member")).toBe(true);
+    await rollbackImport(b.importDeps(() => now, []), items);
+    expect((await b.groupStore.listMembers(g, false)).map((m) => m.userId)).toEqual([me]);
+    expect(await b.groupStore.getGroup(g)).not.toBeNull();
+  });
 });
