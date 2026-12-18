@@ -295,3 +295,20 @@ The server is an **honest relay**:
 ## Verification tests
 
 See E2EE plan §8: T1–T4, T6 (server integration tests + two-device manual T2).
+
+
+## Metadata Protection & Split-View Defense (Phase 3 Round 6)
+
+### Sealed Sender (Part 6a)
+
+- **What Sealed Sender hides from the server:** On `POST /v1/sealed/messages`, `POST /v1/sealed/groups/{groupId}/messages`, and anonymous attachment uploads, the server does not receive a sender JWT, stores `SenderDeviceId = null`, and emits zero sender identifiers in server logs. Group fan-out includes the sender's own device (which drops its own copy locally) and encrypts each recipient envelope with a fresh ephemeral key so copies cannot be correlated.
+- **What Sealed Sender does NOT hide (honest limitations):**
+  - The server still learns the **recipient** device/user, message timestamp, padded envelope bucket size, and (for group sends) the `groupId` and membership graph.
+  - The server sees the sender's **network IP address** at the transport layer unless the user routes traffic through a VPN/Tor/proxy.
+  - During the backward-compatible dual-accept window, strangers messaging a `contacts`-only recipient fall back to identified sends.
+
+### Key Transparency Witnesses (Part 6b)
+
+- **Split-view defense:** Independent witnesses (`tools/kt-witness/`) verify STH signatures and RFC 9162 consistency proofs before cosigning (`gdot/kt-witness/v1`). A compromised server cannot show a targeted user a forked key log without also compromising at least `M` independent witnesses.
+- **Fail-closed new trust:** When `M > 0` and witness quorum fails or cosignatures are stale (> 24h), the client refuses to adopt the unwitnessed head, displays a warning, keeps existing verified chats working, and **blocks new trust decisions** (new contacts and newly added devices) until witnesses confirm the log.
+- **Intranet `M = 0` trade-off:** Single-operator LAN/intranet servers may explicitly set `M = 0` ("no independent witnesses"). This is clearly labeled in Settings and Server Detail; in `M = 0` mode, split-view detection relies solely on peer E2EE head gossip.

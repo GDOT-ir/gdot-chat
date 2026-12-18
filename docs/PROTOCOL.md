@@ -384,3 +384,28 @@ Details: [server/README.md](../server/README.md).
   - `PUT /v1/devices/me/push-token` registers or clears an optional per-device push token (cleared automatically in Direct/Off modes and on sign-out).
   - `POST /v1/push/probe` dispatches a silent, content-free wake/probe tick when `Push:FcmEnabled=true` (strict 4s timeout), or immediately returns `{ fcmConfigured: false, fcmReachable: false, reason: "fcm_not_configured" }` by default (`NoOpPushDispatcher`).
   - Client modes: `auto` (default), `direct` (Intranet / zero Google), `off`. In `auto`, whenever FCM is unconfigured, server->Google fails, or phone->Google times out (8s), the client automatically starts the Android `dataSync` foreground service (`GdotBackgroundSyncService`) keeping a Round-4 TLS-pinned WebSocket to the active server profile, triggers `pullPending()` on switchover, and shows lock-screen-private `"New encrypted message"` notifications (`VISIBILITY_PRIVATE`).
+
+
+## Sealed Sender & Key Transparency Witnesses (Phase 3 Round 6)
+
+### Sealed Sender (`gdot/sender-cert/v1` & `gdot/sealed-sender/v1`)
+
+- **Sender certificates (`gdot/sender-cert/v1`):** Issued at `GET /v1/sealed/sender-certificate` (authenticated), signed by a dedicated server Ed25519 key (`SealedSender:CertSigningKey`, advertised on `GET /v1/server/info` as `senderCertPublicKey` and pinned per server profile). Certificates bind `(senderUserId, senderDeviceId, senderIdentityKey, expiresAt)` with a 24-hour lifetime.
+- **Sealed envelope (`gdot/sealed-sender/v1`):** Outer ephemeral X25519 + HKDF-SHA-256 + AES-256-GCM layer addressed to the recipient device's public identity key, wrapping `(senderCertificate, innerSignalMessageType, innerSignalCiphertext)` padded to fixed size buckets. Existing Signal sessions remain unchanged.
+- **Unidentified delivery routes:** `POST /v1/sealed/messages` (1:1, receipts, sender-key distribution, own-device sync) and `POST /v1/sealed/groups/{groupId}/messages` (group fan-out, including the sender's own device so omission does not leak the sender) accept envelopes without a sender JWT and persist `SenderDeviceId = null` with `Sealed = true`.
+- **Delivery access keys:** Each device generates a 16-byte random delivery access key, registers only its SHA-256 hash on the server (`PUT /v1/devices/me/delivery-access-key`), and shares the raw key inside E2EE payloads (`dk` / `gdk`). Policy defaults to `contacts` (access key required) with an opt-in `anyone` mode for message requests; strangers otherwise fall back to identified sends during the dual-accept rollout window.
+- **Anonymous attachment uploads:** Clients request a short-lived one-time upload token (`POST /v1/sealed/attachments/token`) and upload chunks anonymously (`POST /v1/sealed/attachments`) so `attachments.SenderDeviceId` stays `null`.
+
+### Key Transparency Witnesses (`gdot/kt-witness/v1`)
+
+- **Cosignature payload:** Ed25519 signature over:
+  `"gdot/kt-witness/v1" || serverId(16, RFC 4122) || treeSize(u64 BE) || root(32) || sthIssuedAt(i64 BE) || cosignedAt(i64 BE)`
+  (identical to the C2SP cosigned checkpoint model, using GDOT-chat's binary domain-separator convention).
+- **Standalone witness (`tools/kt-witness/`):** Verifies the server's STH Ed25519 signature, rejects rollbacks (`treeSize < lastSeen`), verifies RFC 9162 Merkle consistency proofs, rejects split-view conflicts (same `treeSize`, different `root`), persists state + conflict evidence, and emits signed cosignatures.
+- **Server endpoints:**
+  - `GET /v1/kt/checkpoint` (authenticated): returns `{ head, cosignatures: [{ witnessId, cosignedAt, signatureBase64 }] }`.
+  - `POST /v1/witnesses/cosignatures` (cryptographically authenticated by witness Ed25519 signature against `Kt:Witnesses`): verifies and persists cosignatures in `kt_witness_cosignatures`.
+  - `GET /v1/kt/public-head` and `GET /v1/kt/public-consistency`: unauthenticated read-only endpoints for standalone witnesses.
+  - `GET /v1/kt/inclusion`: includes matching checkpoint cosignatures for the proven tree head.
+  - `GET /v1/server/info`: advertises `ktWitnesses` and `ktWitnessQuorum`.
+- **Client verification & gossip:** Each `ServerProfile` pins `ktWitnesses` and `ktWitnessQuorum` (`M`); changes require explicit user confirmation. When `M > 0`, `KtVerifier` requires `>= M` distinct fresh cosignatures (within 24h) before adopting a new head, failing closed for new trust decisions while allowing existing chats to continue with a warning. `KtGossipHead` optionally carries `w` (witness cosignatures) inside E2EE payloads.
