@@ -284,6 +284,8 @@ The server is an **honest relay**:
 - **Real-phone testing:** the Phase 2 features that depend on hardware (StrongBox/TEE/Secure Enclave, native Argon2id, wipe, duress, auto-lock, disappearing in the background, metadata of real recordings) are covered by tests with stubs only; the device test plan is in the Phase 2 device-test report and had not been run when this was written. iOS is untested (no iPhone).
 - **Unknown senders**: inbound envelopes from devices without a local conversation are skipped until the user adds a contact.
 
+- **Server profiles & native TLS pinning (Phase 3 round 4):** pinned profiles verify the server's certificate chain natively against the profile's SPKI pins (`anchor` mode pins an intermediate CA + backup intermediate CA while keeping the root CA offline or on a hardware token; `leaf` mode is opt-in for public-CA servers with a renewal warning) with **no fallback to the OS trust store**. This protects against rogue/compelled public CAs, state-level interception certificates installed in the OS trust store, cross-host or HTTP-downgrade redirects from pinned hosts, accidental cross-server data mixing, and restoring a backup into the wrong server's account. Limits: pinning protects transport only (a malicious server still sees metadata until sealed sender in Round 6); a stolen intermediate key allows impersonation until rotated out; if both pinned keys are lost, manual pin re-entry is required; inactive profiles do not receive background messages in this round; iOS native pinning is built and wired cleanly but unverified on physical hardware; real-phone Android verification requires rebuilding the dev client.
+
 ## Verification tests
 
 See E2EE plan §8: T1–T4, T6 (server integration tests + two-device manual T2).

@@ -356,3 +356,17 @@ dotnet run --project GdotChat.Api
 ```
 
 Details: [server/README.md](../server/README.md).
+
+## Server Profiles, Native TLS Pinning & Pin Rotation (Phase 3 Round 4)
+
+- **Server profiles:** the app stores a list of server profiles in the keychain (`gdot.profiles.v1`). Each profile records its base URL, display name, server id, pinned SPKI set + backup pins, pin mode (`anchor` or `leaf`), trust mode (`pinned`, `unconfirmed`, `system`, or `dev-http`), rotation sequence, key-transparency public key, login origin, and minimum client version.
+- **Per-profile isolation:** the `default` profile keeps legacy storage names (`gdot.db`, legacy keychain/hardware-key aliases, and media folder) so existing installs upgrade without moving secret material. Every additional profile uses its own isolated SQLCipher database, derived DB passphrase (from the single app PIN), keychain namespace, hardware-key aliases, and media directory. Migration `025` (`profile_meta`) binds each database to its `profile_id` and `server_id`.
+- **Server metadata endpoint:** `GET /v1/server/info` (behind the `X-Gdot-Client` version gate) returns `serverId`, `name`, `minClientVersion`, `ktPublicKey`, `loginOrigin`, `pinRotations`, and informational `caPins`.
+- **Native SPKI certificate pinning (`modules/gdot-tls-pinning`):**
+  - Android hooks React Native's `OkHttpClientProvider` (`PinnedTrustManager` extending `X509ExtendedTrustManager`, `PinnedHostnameVerifier`, and `PinnedRedirectInterceptor`) so every HTTPS call and SignalR WebSocket verifies the certificate chain against the profile's SPKI pins without ever falling back to the OS trust store.
+  - iOS provides a matching `URLSessionDelegate` / `URLSessionTaskDelegate` implementation (`platformStatus = "unverified"` until tested on physical iPhone hardware).
+  - Plain HTTP (e.g. port 5066) is allowed in development builds only.
+  - Existing installs without baked-in pins confirm their server's fingerprint once via a bare TLS probe (`TlsProbe`). After a pin mismatch, a new pin can only be accepted by typing or scanning it (never one tap).
+- **Offline-signed pin rotation (`gdot/pin-rotation/v1`):** operators sign rotation JSON statements offline with a currently pinned P-256 CA key (`tools/ca/sign-pin-rotation.sh`). The server only serves the signed JSON on `GET /v1/server/info` and never holds a CA private key.
+- **Backup format 2 & QR server binding:** encrypted backups bump `format` to `2` with an authenticated header tag `srv = SHA-256("gdot/backup/srv/v1" || serverId)[0..16]` and full `serverId` inside encrypted metadata; format-1 backups restore only on the `default` profile. Device-linking and history-transfer QR codes emit `v2` with an optional server tag (`gdot/qr/srv/v1`) while continuing to read `v1` for the default profile.
+- **Operator CA scripts:** `tools/ca/` (`init-ca.sh`, `issue-server-cert.sh`, `sign-pin-rotation.sh`, `print-pin.sh`, `make-test-ca.sh`) and Kestrel `Tls:CertificatePath` / `Tls:KeyPath` / `Tls:CertificatePassword` / `Tls:HttpsPort` configuration.
