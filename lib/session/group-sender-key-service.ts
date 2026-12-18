@@ -1,3 +1,4 @@
+import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import type { GroupsApi } from "@/lib/api/groups-api";
 import { shareLogDeviceRef, type SenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import {
@@ -779,6 +780,17 @@ export class GroupSenderKeyService {
   /**
    * Encrypt arbitrary plaintext + fan-out via Groups API (Sender Keys).
    */
+  private sealedSender: SealedSenderService | null = null;
+  private resolveSealedTargets: ((groupId: string) => Promise<{ userId: string; deviceId: string }[]>) | null = null;
+
+  setSealedSender(
+    svc: SealedSenderService | null,
+    resolveTargets: ((groupId: string) => Promise<{ userId: string; deviceId: string }[]>) | null,
+  ): void {
+    this.sealedSender = svc;
+    this.resolveSealedTargets = resolveTargets;
+  }
+
   async encryptAndSendGroupPlaintext(
     groupId: string,
     plaintext: string,
@@ -793,9 +805,22 @@ export class GroupSenderKeyService {
     );
     await this.persistOwn(groupId, nextState);
     const wireJson = serializeSenderKeyCiphertext(wire);
+    const ctBase64 = bytesToBase64(textToBytes(wireJson));
+    if (this.sealedSender?.isConfigured() && this.resolveSealedTargets) {
+      const targets = await this.resolveSealedTargets(groupId).catch(() => []);
+      if (targets.length > 0) {
+        const sealedRes = await this.sealedSender.trySendSealedGroupMessage({
+          groupId,
+          targets,
+          messageType: SENDER_KEY_MESSAGE_TYPE,
+          ciphertextBase64: ctBase64,
+        });
+        if (sealedRes) return { envelopeIds: [] };
+      }
+    }
     const result = await this.deps.groupsApi.send(groupId, {
       messageType: SENDER_KEY_MESSAGE_TYPE,
-      ciphertextBase64: bytesToBase64(textToBytes(wireJson)),
+      ciphertextBase64: ctBase64,
     });
     return { envelopeIds: result.envelopeIds };
   }

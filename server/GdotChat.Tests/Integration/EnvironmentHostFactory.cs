@@ -49,6 +49,7 @@ internal sealed class EnvironmentHostFactory : WebApplicationFactory<Program>
         // The KT key is required in every environment since the step-11 cutover; tests that check the
         // missing-key failure override it with "".
         builder.UseSetting("Kt:SigningKey", GdotChatWebApplicationFactory.TestKtSeedBase64);
+        builder.UseSetting("SealedSender:CertSigningKey", GdotChatWebApplicationFactory.TestKtSeedBase64);
         GdotChatWebApplicationFactory.ApplyUnlimitedAspNetRateLimits(builder);
         foreach (var (key, value) in _settings)
             builder.UseSetting(key, value ?? "");

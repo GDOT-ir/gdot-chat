@@ -4,6 +4,7 @@ using System.Text.Json;
 using GdotChat.Api.Middleware;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
+using GdotChat.Application.SealedSender;
 using GdotChat.Application.Transparency;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -30,6 +31,8 @@ public sealed class ServerInfoController : ControllerBase
     private readonly UpdatesOptions _updates;
     private readonly IPushDispatcher _pushDispatcher;
     private readonly IKtSigner _ktSigner;
+    private readonly ISenderCertSigner _senderCertSigner;
+    private readonly SealedSenderOptions _sealedSender;
     private readonly string _minClientVersion;
     private readonly string _resolvedServerId;
 
@@ -39,6 +42,8 @@ public sealed class ServerInfoController : ControllerBase
         IOptions<UpdatesOptions> updates,
         IPushDispatcher pushDispatcher,
         IKtSigner ktSigner,
+        ISenderCertSigner senderCertSigner,
+        IOptions<SealedSenderOptions> sealedSender,
         IConfiguration config)
     {
         _server = server.Value;
@@ -46,6 +51,8 @@ public sealed class ServerInfoController : ControllerBase
         _updates = updates.Value;
         _pushDispatcher = pushDispatcher;
         _ktSigner = ktSigner;
+        _senderCertSigner = senderCertSigner;
+        _sealedSender = sealedSender.Value;
         _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
             ? v
             : ClientVersionGateMiddleware.DefaultMinVersion;
@@ -53,7 +60,6 @@ public sealed class ServerInfoController : ControllerBase
     }
 
     public sealed record SignedPinRotationDto(string Statement, string SignerSpki, string Signature);
-
     public sealed record ServerInfoDto(
         string ServerId,
         string Name,
@@ -63,7 +69,10 @@ public sealed class ServerInfoController : ControllerBase
         IReadOnlyList<SignedPinRotationDto> PinRotations,
         IReadOnlyList<string> CaPins,
         bool PushFcmConfigured,
-        bool UpdatesAvailable);
+        bool UpdatesAvailable,
+        bool SealedSender = false,
+        string? SenderCertPublicKey = null
+);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -86,7 +95,9 @@ public sealed class ServerInfoController : ControllerBase
             PinRotations: rotations,
             CaPins: caPins,
             PushFcmConfigured: _pushDispatcher.IsConfigured,
-            UpdatesAvailable: updatesAvailable));
+            UpdatesAvailable: updatesAvailable,
+            SealedSender: _sealedSender.Enabled,
+            SenderCertPublicKey: _sealedSender.Enabled ? Convert.ToBase64String(_senderCertSigner.PublicKey) : null));
     }
 
     private List<SignedPinRotationDto> LoadRotations()

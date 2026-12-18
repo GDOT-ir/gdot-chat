@@ -5,11 +5,20 @@ namespace GdotChat.Domain.Entities;
 public class Attachment
 {
     public Guid Id { get; set; }
-    public Guid SenderDeviceId { get; set; }
-    public Device SenderDevice { get; set; } = null!;
+    /// <summary>Null for anonymous sealed-sender attachment uploads (Round 6).</summary>
+    public Guid? SenderDeviceId { get; set; }
+    public Device? SenderDevice { get; set; }
+    /// <summary>True when uploaded with a one-time anonymous upload token.</summary>
+    public bool Anonymous { get; set; }
     /// <summary>
-    /// 1:1 attachments: the contact. Every device of this user, and every other device of the
-    /// sender's user, may download (BUG-04: not tied to one device). Null for group attachments.
+    /// SHA-256("gdot/upload-token/v1" || token) while Status == Uploading for anonymous uploads;
+    /// cleared on Complete so no upload credential remains persisted.
+    /// </summary>
+    public byte[]? UploadTokenHash { get; set; }
+    /// <summary>
+    /// 1:1 attachment recipient user (BUG-04: every device of this user may download;
+    /// for identified uploads, the sender's other devices may also download).
+    /// Null for group attachments.
     /// </summary>
     public Guid? RecipientUserId { get; set; }
     public User? RecipientUser { get; set; }

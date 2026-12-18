@@ -51,6 +51,8 @@ public static class DependencyInjection
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IMessageRelayService, MessageRelayService>();
+        services.AddScoped<ISealedSenderService, SealedSenderService>();
+        services.AddSingleton<ISealedRecipientRateLimiter, SealedRecipientRateLimiter>();
         services.AddScoped<IGroupService, GroupService>();
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();

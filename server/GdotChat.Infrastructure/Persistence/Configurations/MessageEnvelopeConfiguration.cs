@@ -9,7 +9,6 @@ public class MessageEnvelopeConfiguration : IEntityTypeConfiguration<MessageEnve
     public void Configure(EntityTypeBuilder<MessageEnvelope> builder)
     {
         builder.ToTable("message_envelopes");
-        builder.Property(e => e.GroupId);
         builder.HasOne(e => e.Group)
             .WithMany()
             .HasForeignKey(e => e.GroupId)
@@ -17,9 +16,10 @@ public class MessageEnvelopeConfiguration : IEntityTypeConfiguration<MessageEnve
         builder.HasIndex(e => e.GroupId);
         builder.HasKey(e => e.Id);
         builder.Property(e => e.MessageType).IsRequired();
+        builder.Property(e => e.Sealed).HasDefaultValue(false).IsRequired();
         builder.Property(e => e.Ciphertext).IsRequired();
         builder.HasIndex(e => new { e.RecipientDeviceId, e.CreatedAt });
-        builder.HasOne(e => e.SenderDevice).WithMany().HasForeignKey(e => e.SenderDeviceId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(e => e.SenderDevice).WithMany().HasForeignKey(e => e.SenderDeviceId).IsRequired(false).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(e => e.RecipientDevice).WithMany().HasForeignKey(e => e.RecipientDeviceId).OnDelete(DeleteBehavior.Restrict);
     }
 }

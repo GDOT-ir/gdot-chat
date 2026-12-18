@@ -13,8 +13,15 @@ namespace GdotChat.Api.Controllers;
 public class DevicesController : ControllerBase
 {
     private readonly IDeviceService _deviceService;
+    private readonly ISealedSenderService _sealedSenderService;
 
-    public DevicesController(IDeviceService deviceService) => _deviceService = deviceService;
+    public DevicesController(
+        IDeviceService deviceService,
+        ISealedSenderService sealedSenderService)
+    {
+        _deviceService = deviceService;
+        _sealedSenderService = sealedSenderService;
+    }
 
     [Authorize(Policy = ScopePolicies.Prekeys)]
     [HttpPut("{deviceId:guid}/prekeys")]
@@ -32,4 +39,20 @@ public class DevicesController : ControllerBase
     [HttpGet("me")]
     public async Task<ActionResult<IReadOnlyList<DeviceSummaryDto>>> ListMyDevicesAsync(CancellationToken ct) =>
         Ok(await _deviceService.ListDevicesForUserAsync(User.GetUserId(), ct));
+
+    /// <summary>Round 6: register/rotate this device's sealed-delivery access key hash and policy.</summary>
+    [RequireActiveDevice]
+    [HttpPut("me/delivery-access")]
+    public async Task<IActionResult> UpdateDeliveryAccessAsync(
+        [FromBody] UpdateDeliveryAccessRequest request,
+        CancellationToken ct)
+    {
+        await _sealedSenderService.UpdateDeviceDeliveryAccessAsync(User.GetDeviceId(), request, ct);
+        return NoContent();
+    }
+
+    /// <summary>Round 6: read this device's sealed-delivery configuration.</summary>
+    [HttpGet("me/delivery-access")]
+    public async Task<ActionResult<DeliveryAccessStatusDto>> GetDeliveryAccessAsync(CancellationToken ct) =>
+        Ok(await _sealedSenderService.GetDeviceDeliveryAccessAsync(User.GetDeviceId(), ct));
 }

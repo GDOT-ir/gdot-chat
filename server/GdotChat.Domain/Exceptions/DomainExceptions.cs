@@ -149,3 +149,21 @@ public class LinkSessionGoneException : Exception
 {
     public LinkSessionGoneException(string detail) : base(detail) { }
 }
+
+/// <summary>Wrong/missing delivery access key or unknown recipient on sealed send — indistinguishable (401).</summary>
+public class SealedAccessDeniedException : Exception
+{
+    public SealedAccessDeniedException() : base("Sealed delivery access denied") { }
+}
+
+/// <summary>Per-recipient sealed delivery rate limit or pending inbox cap exceeded (429).</summary>
+public class SealedRateLimitedException : Exception
+{
+    public SealedRateLimitedException(string detail) : base(detail) { }
+}
+
+/// <summary>Missing, invalid, expired, or already-used anonymous attachment upload token (401).</summary>
+public class InvalidUploadTokenException : Exception
+{
+    public InvalidUploadTokenException() : base("Invalid or expired upload token") { }
+}

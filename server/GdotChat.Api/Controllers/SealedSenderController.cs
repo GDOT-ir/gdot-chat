@@ -1,0 +1,178 @@
+using GdotChat.Api.Authorization;
+using GdotChat.Api.Extensions;
+using GdotChat.Application.DTOs;
+using GdotChat.Application.Interfaces;
+using GdotChat.Application.Options;
+using GdotChat.Domain.Exceptions;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
+
+namespace GdotChat.Api.Controllers;
+
+/// <summary>
+/// Round 6 Part 6a: Sealed Sender certificate issuance, anonymous 1:1 &amp; group delivery,
+/// and anonymous one-time-token attachment uploads.
+/// </summary>
+[ApiController]
+[Route("v1/sealed")]
+public sealed class SealedSenderController : ControllerBase
+{
+    public const string UploadTokenHeader = "X-Gdot-Upload-Token";
+
+    private readonly ISealedSenderService _sealedSender;
+    private readonly IAttachmentService _attachments;
+    private readonly AttachmentOptions _attachmentOptions;
+    private readonly SealedSenderOptions _sealedOptions;
+
+    public SealedSenderController(
+        ISealedSenderService sealedSender,
+        IAttachmentService attachments,
+        IOptions<AttachmentOptions> attachmentOptions,
+        IOptions<SealedSenderOptions> sealedOptions)
+    {
+        _sealedSender = sealedSender;
+        _attachments = attachments;
+        _attachmentOptions = attachmentOptions.Value;
+        _sealedOptions = sealedOptions.Value;
+    }
+
+    private void EnsureEnabled()
+    {
+        if (!_sealedOptions.Enabled)
+            throw new InvalidMessageRequestException("Sealed sender is disabled on this server");
+    }
+
+    [Authorize(Policy = ScopePolicies.Messages)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("sealed-cert")]
+    [HttpGet("sender-certificate")]
+    [HttpGet("/v1/sealed-sender/certificate")]
+    public async Task<ActionResult<SenderCertificateDto>> GetSenderCertificateAsync(CancellationToken ct)
+    {
+        EnsureEnabled();
+        var dto = await _sealedSender.IssueCertificateAsync(User.GetUserId(), User.GetDeviceId(), ct);
+        Response.Headers.CacheControl = "no-store";
+        return Ok(dto);
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-send-ip")]
+    [HttpPost("messages")]
+    public async Task<ActionResult<SendMessageResponse>> SendSealedMessageAsync(
+        [FromBody] SendSealedMessageRequest request,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var envelopeId = await _sealedSender.SendSealedMessageAsync(request, ct);
+        return Created(string.Empty, new SendMessageResponse(envelopeId));
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-group-send-ip")]
+    [HttpPost("groups/{groupId:guid}/messages")]
+    public async Task<ActionResult<SendSealedGroupMessageResponse>> SendSealedGroupMessageAsync(
+        Guid groupId,
+        [FromBody] SendSealedGroupMessageRequest request,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var res = await _sealedSender.SendSealedGroupMessageAsync(groupId, request, ct);
+        return Created(string.Empty, res);
+    }
+
+    [Authorize(Policy = ScopePolicies.Attachments)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("sealed-upload-token")]
+    [HttpPost("attachments/upload-token")]
+    public async Task<ActionResult<IssueUploadTokenResponse>> IssueUploadTokenAsync(
+        [FromBody] IssueUploadTokenRequest request,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var res = await _attachments.IssueAnonymousUploadTokenAsync(
+            User.GetUserId(),
+            User.GetDeviceId(),
+            request,
+            ct);
+        Response.Headers.CacheControl = "no-store";
+        return Ok(res);
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-attachments-ip")]
+    [HttpPost("attachments")]
+    public async Task<ActionResult<CreateAttachmentResponse>> CreateAnonymousAttachmentAsync(
+        [FromBody] CreateAttachmentRequest request,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var token = RequireUploadTokenHeader();
+        var created = await _attachments.CreateAnonymousAsync(token, request, ct);
+        return Created(string.Empty, created);
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-attachments-ip")]
+    [HttpPut("attachments/{attachmentId:guid}/chunks/{index:int}")]
+    [DisableRequestSizeLimit]
+    public async Task<IActionResult> PutAnonymousChunkAsync(
+        Guid attachmentId,
+        int index,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var token = RequireUploadTokenHeader();
+        var max = _attachmentOptions.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 65_536;
+        var feature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
+        if (feature is { IsReadOnly: false })
+            feature.MaxRequestBodySize = max;
+
+        await _attachments.PutAnonymousChunkAsync(
+            token,
+            attachmentId,
+            index,
+            Request.Body,
+            Request.ContentLength,
+            ct);
+        return NoContent();
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-attachments-ip")]
+    [HttpPost("attachments/{attachmentId:guid}/complete")]
+    public async Task<IActionResult> CompleteAnonymousAttachmentAsync(
+        Guid attachmentId,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var token = RequireUploadTokenHeader();
+        await _attachments.CompleteAnonymousAsync(token, attachmentId, ct);
+        return NoContent();
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-attachments-ip")]
+    [HttpDelete("attachments/{attachmentId:guid}")]
+    public async Task<IActionResult> DeleteAnonymousAttachmentAsync(
+        Guid attachmentId,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var token = RequireUploadTokenHeader();
+        await _attachments.DeleteAnonymousAsync(token, attachmentId, ct);
+        return NoContent();
+    }
+
+    private string RequireUploadTokenHeader()
+    {
+        if (!Request.Headers.TryGetValue(UploadTokenHeader, out var vals))
+            throw new InvalidUploadTokenException();
+        var token = vals.ToString().Trim();
+        if (string.IsNullOrEmpty(token))
+            throw new InvalidUploadTokenException();
+        return token;
+    }
+}

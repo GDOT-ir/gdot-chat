@@ -22,11 +22,54 @@ namespace GdotChat.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.AnonymousUploadToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("MaxSizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid?>("RecipientUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("UsedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("anonymous_upload_tokens", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.Attachment", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("Anonymous")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<int>("ChunkCount")
                         .HasColumnType("integer");
@@ -55,13 +98,16 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<Guid?>("RecipientUserId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("SenderDeviceId")
+                    b.Property<Guid?>("SenderDeviceId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<byte[]>("UploadTokenHash")
+                        .HasColumnType("bytea");
 
                     b.HasKey("Id");
 
@@ -144,6 +190,9 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
 
+                    b.Property<byte[]>("DeliveryAccessKeyHash")
+                        .HasColumnType("bytea");
+
                     b.Property<byte[]>("EncryptedMetadata")
                         .HasColumnType("bytea");
 
@@ -171,8 +220,16 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<long?>("AddedInVersion")
                         .HasColumnType("bigint");
 
+                    b.Property<bool>("AllowUnidentifiedFromAnyone")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("DeliveryAccessKeyHash")
+                        .HasColumnType("bytea");
 
                     b.Property<byte[]>("DskPublic")
                         .HasMaxLength(65)
@@ -195,6 +252,11 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.Property<int>("RegistrationId")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("SealedSenderSupported")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<short>("State")
                         .ValueGeneratedOnAdd()
@@ -497,7 +559,12 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<Guid>("RecipientDeviceId")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid>("SenderDeviceId")
+                    b.Property<bool>("Sealed")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid?>("SenderDeviceId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
@@ -710,8 +777,7 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasOne("GdotChat.Domain.Entities.Device", "SenderDevice")
                         .WithMany()
                         .HasForeignKey("SenderDeviceId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Group");
 
@@ -828,8 +894,7 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasOne("GdotChat.Domain.Entities.Device", "SenderDevice")
                         .WithMany()
                         .HasForeignKey("SenderDeviceId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.Navigation("Group");
 

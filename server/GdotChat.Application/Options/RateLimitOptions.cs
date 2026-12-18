@@ -36,4 +36,28 @@ public class RateLimitOptions
     /// <summary>Anonymous username pre-check (registration), per IP.</summary>
     public int UsernameCheckPermitLimit { get; set; } = 30;
     public int UsernameCheckWindowSeconds { get; set; } = 60;
+
+    /// <summary>Round 6: sealed-sender certificate issuance per device per hour.</summary>
+    public int SealedCertPermitLimit { get; set; } = 20;
+    public int SealedCertWindowSeconds { get; set; } = 3600;
+
+    /// <summary>Round 6: anonymous sealed 1:1 send per IP per minute.</summary>
+    public int SealedSendIpPermitLimit { get; set; } = 120;
+    public int SealedSendIpWindowSeconds { get; set; } = 60;
+
+    /// <summary>Round 6: anonymous sealed 1:1 send per recipient device per minute (in-memory).</summary>
+    public int SealedSendRecipientPermitLimit { get; set; } = 60;
+    public int SealedSendRecipientWindowSeconds { get; set; } = 60;
+
+    /// <summary>Round 6: anonymous sealed group send per IP per minute.</summary>
+    public int SealedGroupSendIpPermitLimit { get; set; } = 60;
+    public int SealedGroupSendIpWindowSeconds { get; set; } = 60;
+
+    /// <summary>Round 6: authenticated anonymous attachment upload token issuance per device per hour.</summary>
+    public int SealedUploadTokenPermitLimit { get; set; } = 60;
+    public int SealedUploadTokenWindowSeconds { get; set; } = 3600;
+
+    /// <summary>Round 6: anonymous attachment upload requests per IP per minute.</summary>
+    public int SealedAttachmentIpPermitLimit { get; set; } = 120;
+    public int SealedAttachmentIpWindowSeconds { get; set; } = 60;
 }

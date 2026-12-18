@@ -46,6 +46,7 @@ function opts(environment: StartApiOptions["environment"], env: Record<string, s
     env: {
       Database__MigrateOnStartup: "false",
       Kt__SigningKey: randomBytes(32).toString("base64"),
+      SealedSender__CertSigningKey: randomBytes(32).toString("base64"),
       ...env,
     },
   };

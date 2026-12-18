@@ -42,6 +42,17 @@ public interface IMessageRelayService
     Task<int> PurgeExpiredAsync(CancellationToken ct = default);
 }
 
+public interface ISealedSenderService
+{
+    Task<SenderCertificateDto> IssueCertificateAsync(Guid callerUserId, Guid callerDeviceId, CancellationToken ct = default);
+    Task UpdateDeviceDeliveryAccessAsync(Guid callerDeviceId, UpdateDeliveryAccessRequest request, CancellationToken ct = default);
+    Task<DeliveryAccessStatusDto> GetDeviceDeliveryAccessAsync(Guid callerDeviceId, CancellationToken ct = default);
+    Task<IReadOnlyList<DeviceSealedCapabilityDto>> GetUserSealedCapabilitiesAsync(Guid targetUserId, CancellationToken ct = default);
+    Task UpdateGroupDeliveryAccessAsync(Guid callerUserId, Guid groupId, UpdateGroupDeliveryAccessRequest request, CancellationToken ct = default);
+    Task<Guid> SendSealedMessageAsync(SendSealedMessageRequest request, CancellationToken ct = default);
+    Task<SendSealedGroupMessageResponse> SendSealedGroupMessageAsync(Guid groupId, SendSealedGroupMessageRequest request, CancellationToken ct = default);
+}
+
 public interface IJwtTokenService
 {
     string CreateAccessToken(User user, Device device, IReadOnlyCollection<string>? scopes = null);
@@ -87,6 +98,37 @@ public interface IAttachmentService
 
     Task DeleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default);
 
+    /// <summary>Round 6: issue a one-time upload token without recording the caller on the token row.</summary>
+    Task<IssueUploadTokenResponse> IssueAnonymousUploadTokenAsync(
+        Guid callerUserId,
+        Guid callerDeviceId,
+        IssueUploadTokenRequest request,
+        CancellationToken ct = default);
+
+    /// <summary>Round 6: anonymous attachment creation using a one-time upload token (SenderDeviceId = null).</summary>
+    Task<CreateAttachmentResponse> CreateAnonymousAsync(
+        string uploadTokenBase64,
+        CreateAttachmentRequest request,
+        CancellationToken ct = default);
+
+    Task PutAnonymousChunkAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        int chunkIndex,
+        Stream body,
+        long? contentLength,
+        CancellationToken ct = default);
+
+    Task CompleteAnonymousAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default);
+
+    Task DeleteAnonymousAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default);
+
     Task<int> PurgeExpiredAsync(CancellationToken ct = default);
 }
 
@@ -127,34 +169,26 @@ public interface IMessageNotifier
         GroupMembershipChangedPayload payload,
         CancellationToken ct = default);
 
-    /// <summary>
-    /// Wake many devices with one SignalR Groups call (same EnvelopeAvailable payload).
-    /// Clients treat this as a poll trigger; the specific envelope id is not required.
-    /// </summary>
     Task NotifyEnvelopeAvailableManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         Guid envelopeIdForPayload,
         CancellationToken ct = default);
 
-    /// <summary>One Groups call for the same membership payload.</summary>
     Task NotifyGroupMembershipChangedManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         GroupMembershipChangedPayload payload,
         CancellationToken ct = default);
 
-    /// <summary>Step 8: a signed device list changed (own devices + users sharing a group).</summary>
     Task NotifyDeviceListChangedManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         DeviceListChangedPayload payload,
         CancellationToken ct = default) => Task.CompletedTask;
 
-    /// <summary>Step 8: a device was added PENDING (own devices only, so they can veto).</summary>
     Task NotifyPendingDeviceAddedManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         PendingDeviceAddedPayload payload,
         CancellationToken ct = default) => Task.CompletedTask;
 
-    /// <summary>Step 8: another own device asks to co-approve an instant link (two devices).</summary>
     Task NotifyCosignRequestedManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         CosignRequestedPayload payload,

@@ -172,6 +172,85 @@ export class ApiClient {
     return this.request<T>("DELETE", path, undefined, false, "priority");
   }
 
+  /** Round 6: anonymous JSON POST — NEVER attaches an Authorization header. */
+  async postAnonymous<T>(
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> {
+    const url = this.baseUrl + path;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Connection: "close",
+      ...extraHeaders,
+    };
+    const res = await httpFetch(url, {
+      method: "POST",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      responseType: "text",
+    });
+    const text = await res.text();
+    if (res.status < 200 || res.status >= 300) {
+      let message = "Request failed (" + res.status + ")";
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.error === "string") message = parsed.error;
+      } catch {}
+      throw new ApiError(message, res.status);
+    }
+    if (res.status === 204 || !text) return undefined as T;
+    return JSON.parse(text) as T;
+  }
+
+  /** Round 6: anonymous DELETE — NEVER attaches an Authorization header. */
+  async deleteAnonymous(
+    path: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<void> {
+    const url = this.baseUrl + path;
+    const res = await httpFetch(url, {
+      method: "DELETE",
+      headers: { Accept: "application/json", Connection: "close", ...extraHeaders },
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      responseType: "text",
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new ApiError("Request failed (" + res.status + ")", res.status);
+    }
+  }
+
+  /** Round 6: anonymous binary PUT — NEVER attaches an Authorization header. */
+  async putAnonymousOctetStream(
+    path: string,
+    body: Uint8Array,
+    extraHeaders: Record<string, string>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = this.baseUrl + path;
+    const headers: Record<string, string> = {
+      Accept: "application/octet-stream",
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(body.byteLength),
+      Connection: "close",
+      ...extraHeaders,
+    };
+    const res = await httpFetch(url, {
+      method: "PUT",
+      headers,
+      body,
+      signal,
+      timeoutMs,
+      responseType: "bytes",
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new ApiError("Request failed (" + res.status + ")", res.status);
+    }
+  }
+
   async putOctetStream(
     path: string,
     body: Uint8Array,

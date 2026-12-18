@@ -14,8 +14,13 @@ namespace GdotChat.Api.Controllers;
 public class GroupsController : ControllerBase
 {
     private readonly IGroupService _groups;
+    private readonly ISealedSenderService _sealedSender;
 
-    public GroupsController(IGroupService groups) => _groups = groups;
+    public GroupsController(IGroupService groups, ISealedSenderService sealedSender)
+    {
+        _groups = groups;
+        _sealedSender = sealedSender;
+    }
 
     [EnableRateLimiting("groups-create")]
     [RequireActiveDevice]
@@ -107,5 +112,18 @@ public class GroupsController : ControllerBase
         var result = await _groups.SendAsync(
             User.GetUserId(), User.GetDeviceId(), groupId, request, ct);
         return Created(string.Empty, result);
+    }
+
+    /// <summary>Round 6: set or rotate the group's sealed-delivery access key hash.</summary>
+    [EnableRateLimiting("groups-mutate")]
+    [RequireActiveDevice]
+    [HttpPut("{groupId:guid}/delivery-access")]
+    public async Task<IActionResult> UpdateDeliveryAccessAsync(
+        Guid groupId,
+        [FromBody] UpdateGroupDeliveryAccessRequest request,
+        CancellationToken ct)
+    {
+        await _sealedSender.UpdateGroupDeliveryAccessAsync(User.GetUserId(), groupId, request, ct);
+        return NoContent();
     }
 }

@@ -54,6 +54,8 @@ export type ServerProfile = {
   /** Highest pin-rotation statement sequence applied. */
   rotationSeq: number;
   ktPublicKey: string | null;
+  /** Round 6: pinned Ed25519 public key (base64, 32 bytes) for gdot/sender-cert/v1. */
+  senderCertPublicKey?: string | null;
   loginOrigin: string;
   minClientVersion: string | null;
   createdAt: number;

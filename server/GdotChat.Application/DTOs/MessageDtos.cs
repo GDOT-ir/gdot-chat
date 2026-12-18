@@ -8,12 +8,13 @@ public record SendMessageRequest(
 
 public record MessageEnvelopeDto(
     Guid Id,
-    Guid SenderDeviceId,
-    Guid SenderUserId,
+    Guid? SenderDeviceId,
+    Guid? SenderUserId,
     int MessageType,
     string CiphertextBase64,
     DateTimeOffset CreatedAt,
-    Guid? GroupId = null);
+    Guid? GroupId = null,
+    bool Sealed = false);
 
 public record SessionResetRequest(Guid TargetDeviceId);
 
@@ -24,4 +25,3 @@ public record SendMessageResponse(Guid EnvelopeId);
 public record EnvelopeAvailablePayload(Guid EnvelopeId);
 
 public record PreKeysLowPayload(int RemainingCount);
-

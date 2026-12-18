@@ -4,6 +4,7 @@ import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BackupCard } from "@/components/backup/backup-card";
+import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { BackgroundDeliveryCard } from "@/components/push/background-delivery-card";
 import { ServersCard } from "@/components/servers/servers-card";
 import { UpdateCard } from "@/components/updates/update-card";
@@ -150,6 +151,7 @@ export default function SettingsScreen() {
         <StorageSummaryCard />
         <BackupCard />
         <ServersCard />
+        <SealedSenderCard />
         <BackgroundDeliveryCard />
         <UpdateCard />
 

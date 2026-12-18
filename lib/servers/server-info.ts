@@ -12,6 +12,8 @@ export type ServerInfo = {
   name: string;
   minClientVersion: string | null;
   ktPublicKey: string | null;
+  sealedSender?: boolean;
+  senderCertPublicKey?: string | null;
   loginOrigin: string;
   pinRotations: SignedRotation[];
   caPins: string[];
@@ -49,6 +51,8 @@ export function parseServerInfo(raw: unknown): ServerInfo {
     name: o.name,
     minClientVersion: (o.minClientVersion as string | null | undefined) ?? null,
     ktPublicKey: (o.ktPublicKey as string | null | undefined) ?? null,
+    sealedSender: Boolean(o.sealedSender),
+    senderCertPublicKey: (o.senderCertPublicKey as string | null | undefined) ?? null,
     loginOrigin: o.loginOrigin,
     pinRotations,
     caPins,

@@ -24,7 +24,7 @@ public static class DtoMapper
             ToDto(spk),
             otk is null ? null : ToOtkDto(otk));
 
-    public static MessageEnvelopeDto ToDto(MessageEnvelope entity, Guid senderUserId) =>
+    public static MessageEnvelopeDto ToDto(MessageEnvelope entity, Guid? senderUserId) =>
         new(
             entity.Id,
             entity.SenderDeviceId,
@@ -32,7 +32,8 @@ public static class DtoMapper
             entity.MessageType,
             ToBase64(entity.Ciphertext),
             entity.CreatedAt,
-            entity.GroupId);
+            entity.GroupId,
+            entity.Sealed);
 
     public static UserSummaryDto ToDto(User user) => new(user.Id, user.Username);
 

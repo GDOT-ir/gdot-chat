@@ -1,3 +1,4 @@
+import type { SealedSenderApi } from "@/lib/api/sealed-sender-api";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { ApiError } from "@/lib/api/api-client";
 import { base64UrlToBytes, bytesToBase64Url } from "@/lib/crypto/encoding";
@@ -144,6 +145,50 @@ export class MediaTransferService {
   private disappearing: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null = null;
 
   /** Phase 2 round 6: stamp the chat's timer into media descriptors and track their expiry. */
+  private sealedSenderApi: SealedSenderApi | null = null;
+  private isSealedSenderEnabled: () => boolean = () => false;
+  private anonymousUploadTokens = new Map<string, string>();
+
+  setSealedSender(api: SealedSenderApi | null, isEnabled: () => boolean): void {
+    this.sealedSenderApi = api;
+    this.isSealedSenderEnabled = isEnabled;
+  }
+
+  private async createAttachmentMaybeAnonymous(
+    req: { recipientUserId: string; sizeBytes: number } | { groupId: string; sizeBytes: number },
+  ) {
+    if (this.sealedSenderApi && this.isSealedSenderEnabled()) {
+      try {
+        const { uploadTokenBase64 } = await this.sealedSenderApi.issueAttachmentUploadToken(req);
+        const created = await this.sealedSenderApi.createAnonymousAttachment(uploadTokenBase64, req);
+        this.anonymousUploadTokens.set(created.attachmentId, uploadTokenBase64);
+        return created;
+      } catch {
+        // Fall back to identified attachment upload if unsupported.
+      }
+    }
+    return this.attachmentsApi.create(req);
+  }
+
+  private async putChunkMaybeAnonymous(attachmentId: string, index: number, bytes: Uint8Array, signal?: AbortSignal): Promise<void> {
+    const token = this.anonymousUploadTokens.get(attachmentId);
+    if (token && this.sealedSenderApi) {
+      await this.sealedSenderApi.putAnonymousAttachmentChunk(token, attachmentId, index, bytes, signal);
+      return;
+    }
+    await this.attachmentsApi.putChunk(attachmentId, index, bytes, signal);
+  }
+
+  private async completeMaybeAnonymous(attachmentId: string): Promise<void> {
+    const token = this.anonymousUploadTokens.get(attachmentId);
+    if (token && this.sealedSenderApi) {
+      await this.sealedSenderApi.completeAnonymousAttachment(token, attachmentId);
+      this.anonymousUploadTokens.delete(attachmentId);
+      return;
+    }
+    await this.attachmentsApi.complete(attachmentId);
+  }
+
   setDisappearing(svc: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null): void {
     this.disappearing = svc;
   }
@@ -243,7 +288,7 @@ export class MediaTransferService {
     });
 
     try {
-      const created = await this.attachmentsApi.create(
+      const created = await this.createAttachmentMaybeAnonymous(
         input.groupId
           ? { groupId: input.groupId, sizeBytes: size }
           : { recipientUserId: conversation.peerUserId, sizeBytes: size },
@@ -631,14 +676,14 @@ export class MediaTransferService {
     for (let i = 0; i < row.chunkCount; i++) {
       const ciphertext = chunks[i]!;
       if (!uploaded.has(i)) {
-        await this.attachmentsApi.putChunk(row.attachmentId, i, ciphertext);
+        await this.putChunkMaybeAnonymous(row.attachmentId, i, ciphertext);
         uploaded.add(i);
         await this.attachmentStore.updateTransfer(row.attachmentId, {
           uploadedChunks: [...uploaded].sort((a, b) => a - b),
         });
       }
     }
-    await this.attachmentsApi.complete(row.attachmentId);
+    await this.completeMaybeAnonymous(row.attachmentId);
     return packed;
   }
 
@@ -705,14 +750,14 @@ export class MediaTransferService {
       });
       cipherChunks.push(ciphertext);
       if (!uploaded.has(i)) {
-        await this.attachmentsApi.putChunk(row.attachmentId, i, ciphertext);
+        await this.putChunkMaybeAnonymous(row.attachmentId, i, ciphertext);
         uploaded.add(i);
         await this.attachmentStore.updateTransfer(row.attachmentId, {
           uploadedChunks: [...uploaded].sort((a, b) => a - b),
         });
       }
     }
-    await this.attachmentsApi.complete(row.attachmentId);
+    await this.completeMaybeAnonymous(row.attachmentId);
     return packCipherChunks(cipherChunks);
   }
 
@@ -834,7 +879,7 @@ export class MediaTransferService {
     const noncePrefix = base64UrlToBytes(descriptor.noncePrefix);
     const chunks = unpackCipherChunks(ciphertext, descriptor.chunkCount);
 
-    const created = await this.attachmentsApi.create({
+    const created = await this.createAttachmentMaybeAnonymous({
       recipientUserId: conversation.peerUserId,
       sizeBytes: descriptor.size,
     });
@@ -859,9 +904,9 @@ export class MediaTransferService {
         plaintextSize: descriptor.size,
         plaintext: plain,
       });
-      await this.attachmentsApi.putChunk(created.attachmentId, i, newCipher);
+      await this.putChunkMaybeAnonymous(created.attachmentId, i, newCipher);
     }
-    await this.attachmentsApi.complete(created.attachmentId);
+    await this.completeMaybeAnonymous(created.attachmentId);
 
     return {
       ...descriptor,

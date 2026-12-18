@@ -18,6 +18,8 @@ import type { IReactionStore } from "@/lib/db/reaction-store";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
 import type { MediaTransferService } from "@/lib/media/media-transfer";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
+import { SealedSenderError } from "@/lib/crypto/sealed-sender";
+import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import {
   expiryOf,
   mediaPreviewLabel as mediaLabel,
@@ -154,6 +156,8 @@ export type InboundProcessorDeps = {
   ownSyncStore?: IOwnSyncStore | null;
   /** Phase 3 round 1: read marks changed for these chats (badge / list refresh). */
   onReadStateChanged?: (conversationIds: string[]) => void;
+  /** Round 6: optional sealed-sender unsealer & certificate verifier. */
+  sealedSender?: SealedSenderService | null;
   /** Phase 3 round 1: a verified device of a contact (to create a chat started on another own device). */
   resolvePeerDeviceId?: (userId: string) => Promise<string | null>;
 };
@@ -184,6 +188,10 @@ export class InboundEnvelopeProcessor {
 
   setDisappearing(svc: DisappearingService | null): void {
     this.deps.disappearing = svc;
+  }
+
+  setSealedSender(svc: SealedSenderService | null): void {
+    this.deps.sealedSender = svc;
   }
 
   /** Expire stale message requests; wipe ciphertext. */
@@ -292,6 +300,33 @@ export class InboundEnvelopeProcessor {
     if (!this.deps.isDbReady()) {
       // Transient: leave on server, retry after unlock.
       return;
+    }
+
+    // Round 6: unseal anonymous sealed-sender envelopes before any routing.
+    if (env.sealed) {
+      if (!this.deps.sealedSender) {
+        this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: "SealedSenderNotConfigured" });
+        await this.deps.messagesApi.ack(env.id);
+        return;
+      }
+      try {
+        const unsealed = await this.deps.sealedSender.unsealInboundEnvelope(env);
+        if (unsealed.isOwnGroupEcho) {
+          // Sender own device was included in group fan-out to hide sender; drop echo copy.
+          await this.deps.attemptStore.clear(env.id);
+          await this.deps.messagesApi.ack(env.id);
+          return;
+        }
+        env = unsealed.envelope;
+      } catch (e) {
+        if (e instanceof SealedSenderError) {
+          this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: e.code });
+          await this.deps.attemptStore.clear(env.id);
+          await this.deps.messagesApi.ack(env.id);
+          return;
+        }
+        throw e;
+      }
     }
 
     if (env.groupId && env.messageType === 4) {

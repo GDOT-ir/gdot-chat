@@ -63,6 +63,9 @@ public class ExceptionHandlingMiddleware
         WeakPasswordException => (400, ex.Message),
         RefreshTokenReuseException => (401, ex.Message),
         InvalidCredentialsException => (401, ex.Message),
+        SealedAccessDeniedException => (401, ex.Message),
+        InvalidUploadTokenException => (401, ex.Message),
+        SealedRateLimitedException => (429, ex.Message),
         UnauthorizedAccessException => (401, ex.Message),
         _ => (500, "An unexpected error occurred"),
     };

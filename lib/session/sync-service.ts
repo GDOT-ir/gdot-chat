@@ -65,6 +65,7 @@ import type {
 } from "@/lib/session/group-sender-key-service";
 import type { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
+import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { systemClock, type Clock } from "@/lib/session/inbound/constants";
@@ -441,6 +442,25 @@ export class SyncService {
   private disappearing: DisappearingService | null = null;
 
   /** Phase 2 round 6: disappearing messages (stamping, tracking, timer messages, sweeps). */
+  private sealedSender: SealedSenderService | null = null;
+
+  setSealedSender(svc: SealedSenderService | null): void {
+    this.sealedSender = svc;
+    this.inbound.setSealedSender(svc);
+  }
+
+  private async withDeliveryKey(plaintext: string): Promise<string> {
+    if (!this.sealedSender?.isConfigured() || !plaintext.startsWith("{")) return plaintext;
+    try {
+      const obj = JSON.parse(plaintext) as Record<string, unknown>;
+      if (obj && obj.v === 1 && !obj.dk) {
+        obj.dk = await this.sealedSender.getOwnDeliveryKeyBase64();
+        return JSON.stringify(obj);
+      }
+    } catch {}
+    return plaintext;
+  }
+
   setDisappearing(svc: DisappearingService | null): void {
     this.disappearing = svc;
     this.inbound.setDisappearing(svc);
@@ -1575,12 +1595,19 @@ export class SyncService {
         if (!isPeer && ownPlaintext === null) continue;
         let result: { envelopeId: string };
         try {
+          const wirePlaintext = await this.withDeliveryKey(isPeer ? plaintext : ownPlaintext!);
           const payload = await this.signalService.encryptOutgoing(
             target.userId,
             target.deviceId,
-            isPeer ? plaintext : ownPlaintext!,
+            wirePlaintext,
           );
-          result = await this.messagesApi.send({
+          const sealedRes = await this.sealedSender?.trySendSealedMessage({
+            recipientUserId: payload.recipientUserId,
+            recipientDeviceId: payload.recipientDeviceId,
+            messageType: payload.messageType,
+            ciphertextBase64: payload.ciphertextBase64,
+          });
+          result = sealedRes ?? await this.messagesApi.send({
             recipientUserId: payload.recipientUserId,
             recipientDeviceId: payload.recipientDeviceId,
             messageType: payload.messageType,
@@ -1697,13 +1724,22 @@ export class SyncService {
     let failure: unknown = null;
     for (const d of devices) {
       try {
-        const payload = await this.signalService.encryptOutgoing(local.userId, d.deviceId, plaintext);
-        await this.messagesApi.send({
+        const wireOwn = await this.withDeliveryKey(plaintext);
+        const payload = await this.signalService.encryptOutgoing(local.userId, d.deviceId, wireOwn);
+        const sealedOwn = await this.sealedSender?.trySendSealedMessage({
           recipientUserId: payload.recipientUserId,
           recipientDeviceId: payload.recipientDeviceId,
           messageType: payload.messageType,
           ciphertextBase64: payload.ciphertextBase64,
         });
+        if (!sealedOwn) {
+          await this.messagesApi.send({
+            recipientUserId: payload.recipientUserId,
+            recipientDeviceId: payload.recipientDeviceId,
+            messageType: payload.messageType,
+            ciphertextBase64: payload.ciphertextBase64,
+          });
+        }
         sent++;
       } catch (e) {
         if (isSkippableDeviceError(e)) continue;

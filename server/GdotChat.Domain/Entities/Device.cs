@@ -20,6 +20,12 @@ public class Device
     public DateTimeOffset? ActivatesAt { get; set; }
     /// <summary>Device-list version that added this device. Null for legacy devices.</summary>
     public long? AddedInVersion { get; set; }
+    /// <summary>Round 6: SHA-256("gdot/delivery-key/v1" || 16-byte key) for contacts-only sealed delivery.</summary>
+    public byte[]? DeliveryAccessKeyHash { get; set; }
+    /// <summary>Round 6: when true, anonymous sealed sends are accepted without a delivery access key.</summary>
+    public bool AllowUnidentifiedFromAnyone { get; set; }
+    /// <summary>Round 6: advertises that this device can open gdot/sealed-sender/v1 envelopes.</summary>
+    public bool SealedSenderSupported { get; set; }
     public ICollection<SignedPreKey> SignedPreKeys { get; set; } = [];
     public ICollection<OneTimePreKey> OneTimePreKeys { get; set; } = [];
     public ICollection<RefreshToken> RefreshTokens { get; set; } = [];

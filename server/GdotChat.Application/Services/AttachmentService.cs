@@ -1,6 +1,8 @@
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
+using System.Security.Cryptography;
 using GdotChat.Application.Options;
+using GdotChat.Application.SealedSender;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
 using GdotChat.Domain.Exceptions;
@@ -16,6 +18,7 @@ public class AttachmentService : IAttachmentService
     private readonly DbContext _db;
     private readonly IAttachmentStorage _storage;
     private readonly AttachmentOptions _options;
+    private readonly SealedSenderOptions _sealedOptions;
     private readonly ILogger<AttachmentService> _logger;
 
     public AttachmentService(
@@ -23,12 +26,14 @@ public class AttachmentService : IAttachmentService
         IAttachmentStorage storage,
         IOptions<AttachmentOptions> options,
         ILogger<AttachmentService> logger,
-        GdotChat.Application.Identity.IdentityClock? identityClock = null)
+        GdotChat.Application.Identity.IdentityClock? identityClock = null,
+        IOptions<SealedSenderOptions>? sealedOptions = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _storage = storage;
         _options = options.Value;
+        _sealedOptions = sealedOptions?.Value ?? new SealedSenderOptions();
         _logger = logger;
     }
 
@@ -324,9 +329,259 @@ public class AttachmentService : IAttachmentService
             _db.Set<Attachment>().Remove(attachment);
         }
 
-        if (expired.Count > 0)
+        var expiredTokens = await _db.Set<AnonymousUploadToken>()
+            .Where(t => t.ExpiresAt < now)
+            .ToListAsync(ct);
+        if (expiredTokens.Count > 0)
+            _db.Set<AnonymousUploadToken>().RemoveRange(expiredTokens);
+        if (expired.Count > 0 || expiredTokens.Count > 0)
             await _db.SaveChangesAsync(ct);
         return expired.Count;
+    }
+
+
+    public async Task<IssueUploadTokenResponse> IssueAnonymousUploadTokenAsync(
+        Guid callerUserId,
+        Guid callerDeviceId,
+        IssueUploadTokenRequest request,
+        CancellationToken ct = default)
+    {
+        if (request.SizeBytes <= 0)
+            throw new InvalidAttachmentRequestException("sizeBytes must be positive");
+        if (request.SizeBytes > _options.MaxSizeBytes)
+            throw new AttachmentTooLargeException();
+
+        var deliverable = DeviceDelivery.Deliverable(_identityClock.UtcNow);
+        var callerOk = await _db.Set<Device>()
+            .Where(deliverable)
+            .AnyAsync(d => d.Id == callerDeviceId && d.UserId == callerUserId, ct);
+        if (!callerOk)
+            throw new ForbiddenDeviceException();
+
+        if (request.GroupId is Guid gid)
+        {
+            var isMember = await _db.Set<GroupMember>()
+                .AnyAsync(m => m.GroupId == gid && m.UserId == callerUserId && m.LeftAt == null, ct);
+            if (!isMember)
+                throw new ForbiddenDeviceException();
+        }
+        else if (request.RecipientUserId is Guid peer)
+        {
+            if (peer == callerUserId)
+                throw new InvalidAttachmentRequestException("recipientUserId must be another user");
+            var hasRecipientDevice = await _db.Set<Device>()
+                .Where(deliverable)
+                .AnyAsync(d => d.UserId == peer, ct);
+            if (!hasRecipientDevice)
+                throw new DeviceNotFoundException();
+        }
+        else
+        {
+            throw new InvalidAttachmentRequestException("recipientUserId or groupId is required");
+        }
+
+        var rawToken = RandomNumberGenerator.GetBytes(32);
+        var tokenHash = SenderCertCodec.HashUploadToken(rawToken);
+        var now = DateTimeOffset.UtcNow;
+        var expiresAt = now.AddMinutes(Math.Clamp(_sealedOptions.UploadTokenTtlMinutes, 1, 60));
+
+        // Deliberately stores NO caller user/device id.
+        _db.Set<AnonymousUploadToken>().Add(new AnonymousUploadToken
+        {
+            Id = Guid.NewGuid(),
+            TokenHash = tokenHash,
+            RecipientUserId = request.GroupId is null ? request.RecipientUserId : null,
+            GroupId = request.GroupId,
+            MaxSizeBytes = request.SizeBytes,
+            CreatedAt = now,
+            ExpiresAt = expiresAt,
+        });
+        await _db.SaveChangesAsync(ct);
+
+        return new IssueUploadTokenResponse(Convert.ToBase64String(rawToken), expiresAt);
+    }
+
+    public async Task<CreateAttachmentResponse> CreateAnonymousAsync(
+        string uploadTokenBase64,
+        CreateAttachmentRequest request,
+        CancellationToken ct = default)
+    {
+        var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        if (request.SizeBytes <= 0)
+            throw new InvalidAttachmentRequestException("sizeBytes must be positive");
+        if (request.SizeBytes > _options.MaxSizeBytes)
+            throw new AttachmentTooLargeException();
+
+        var now = DateTimeOffset.UtcNow;
+        var token = await _db.Set<AnonymousUploadToken>()
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash, ct);
+        if (token is null || token.UsedAt is not null || token.ExpiresAt <= now)
+            throw new InvalidUploadTokenException();
+
+        if (request.SizeBytes > token.MaxSizeBytes)
+            throw new InvalidAttachmentRequestException("sizeBytes exceeds upload token limit");
+
+        if (token.GroupId != request.GroupId || token.RecipientUserId != (request.GroupId is null ? request.RecipientUserId : null))
+            throw new InvalidUploadTokenException();
+
+        token.UsedAt = now;
+
+        var deliverable = DeviceDelivery.Deliverable(_identityClock.UtcNow);
+        List<(Guid DeviceId, Guid UserId)> recipients;
+        if (token.GroupId is Guid gid)
+        {
+            recipients = (await _db.Set<Device>()
+                    .Where(deliverable)
+                    .Where(d => _db.Set<GroupMember>().Any(m =>
+                        m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
+                    .Select(d => new { d.Id, d.UserId })
+                    .ToListAsync(ct))
+                .Select(d => (d.Id, d.UserId))
+                .ToList();
+        }
+        else
+        {
+            var peer = token.RecipientUserId!.Value;
+            recipients = (await _db.Set<Device>()
+                    .Where(deliverable)
+                    .Where(d => d.UserId == peer)
+                    .Select(d => new { d.Id, d.UserId })
+                    .ToListAsync(ct))
+                .Select(d => (d.Id, d.UserId))
+                .ToList();
+            if (recipients.Count == 0)
+                throw new DeviceNotFoundException();
+        }
+
+        var chunkSize = _options.ChunkSizeBytes;
+        var chunkCount = (int)((request.SizeBytes + chunkSize - 1) / chunkSize);
+        var attachment = new Attachment
+        {
+            Id = Guid.NewGuid(),
+            SenderDeviceId = null,
+            Anonymous = true,
+            UploadTokenHash = tokenHash,
+            RecipientUserId = token.RecipientUserId,
+            GroupId = token.GroupId,
+            PlainSizeBytes = request.SizeBytes,
+            ChunkSizeBytes = chunkSize,
+            ChunkCount = chunkCount,
+            Status = AttachmentStatus.Uploading,
+            CreatedAt = now,
+            ExpiresAt = now.AddDays(_options.TtlDays),
+        };
+        _db.Set<Attachment>().Add(attachment);
+        foreach (var (deviceId, userId) in recipients)
+        {
+            _db.Set<AttachmentDownload>().Add(new AttachmentDownload
+            {
+                AttachmentId = attachment.Id,
+                DeviceId = deviceId,
+                UserId = userId,
+                CreatedAt = now,
+            });
+        }
+        await _db.SaveChangesAsync(ct);
+
+        _logger.LogInformation(
+            "Created anonymous attachment {AttachmentId}, size {Size}, chunks {Chunks}",
+            attachment.Id,
+            attachment.PlainSizeBytes,
+            attachment.ChunkCount);
+
+        return new CreateAttachmentResponse(
+            attachment.Id,
+            attachment.ChunkSizeBytes,
+            attachment.ChunkCount,
+            attachment.ExpiresAt);
+    }
+
+    public async Task PutAnonymousChunkAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        int chunkIndex,
+        Stream body,
+        long? contentLength,
+        CancellationToken ct = default)
+    {
+        var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        var attachment = await LoadFreshAsync(attachmentId, ct);
+        AssertAnonymousUploadToken(attachment, tokenHash);
+        if (attachment.Status != AttachmentStatus.Uploading)
+            throw new AttachmentConflictException("Attachment is not accepting uploads");
+        if (chunkIndex < 0 || chunkIndex >= attachment.ChunkCount)
+            throw new InvalidAttachmentRequestException("chunk index out of range");
+
+        var expected = ExpectedCiphertextLength(attachment, chunkIndex);
+        if (contentLength is null)
+            throw new InvalidAttachmentRequestException("Content-Length is required");
+        if (contentLength.Value != expected)
+        {
+            await DrainAsync(body, ct);
+            throw new InvalidAttachmentRequestException(
+                $"Expected chunk length {expected} bytes, got {contentLength.Value}");
+        }
+
+        await _storage.PutChunkAsync(attachmentId, chunkIndex, body, expected, ct);
+    }
+
+    public async Task CompleteAnonymousAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default)
+    {
+        var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        var attachment = await LoadFreshAsync(attachmentId, ct);
+        AssertAnonymousUploadToken(attachment, tokenHash);
+        if (attachment.Status == AttachmentStatus.Ready)
+            return;
+        if (attachment.Status != AttachmentStatus.Uploading)
+            throw new AttachmentConflictException("Attachment cannot be completed");
+
+        var uploaded = await _storage.ListChunksAsync(attachmentId, attachment.ChunkCount, ct);
+        var set = uploaded.Select(c => c.Index).ToHashSet();
+        for (var i = 0; i < attachment.ChunkCount; i++)
+        {
+            if (!set.Contains(i))
+                throw new AttachmentConflictException($"Missing chunk {i}");
+        }
+
+        attachment.Status = AttachmentStatus.Ready;
+        attachment.CompletedAt = DateTimeOffset.UtcNow;
+        attachment.UploadTokenHash = null; // Clear upload credential once complete
+        await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteAnonymousAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default)
+    {
+        var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        var attachment = await _db.Set<Attachment>()
+            .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
+        if (attachment is null)
+            return;
+        AssertAnonymousUploadToken(attachment, tokenHash);
+        await DeleteStorageAndRowAsync(attachment, ct);
+    }
+
+    private static byte[] ParseAndHashUploadToken(string uploadTokenBase64)
+    {
+        if (string.IsNullOrWhiteSpace(uploadTokenBase64))
+            throw new InvalidUploadTokenException();
+        byte[] raw;
+        try { raw = Convert.FromBase64String(uploadTokenBase64); }
+        catch (FormatException) { throw new InvalidUploadTokenException(); }
+        if (raw.Length != 32)
+            throw new InvalidUploadTokenException();
+        return SenderCertCodec.HashUploadToken(raw);
+    }
+
+    private static void AssertAnonymousUploadToken(Attachment attachment, byte[] candidateHash)
+    {
+        if (!attachment.Anonymous || !SenderCertCodec.FixedTimeHashEquals(attachment.UploadTokenHash, candidateHash))
+            throw new InvalidUploadTokenException();
     }
 
     private async Task DeleteStorageAndRowAsync(Attachment attachment, CancellationToken ct)
@@ -401,12 +656,17 @@ public class AttachmentService : IAttachmentService
         }
         // 1:1 (BUG-04): any active/pending device of the contact or of the sender's user
         // (except the sending device itself, which already has the plaintext).
-        if (attachment.SenderDeviceId == deviceId)
-            throw new ForbiddenDeviceException();
-        var senderUserId = await _db.Set<Device>()
-            .Where(d => d.Id == attachment.SenderDeviceId)
-            .Select(d => (Guid?)d.UserId)
-            .FirstOrDefaultAsync(ct);
+        if (attachment.SenderDeviceId is Guid sDevId)
+        {
+            if (sDevId == deviceId)
+                throw new ForbiddenDeviceException();
+        }
+        Guid? senderUserId = attachment.SenderDeviceId is Guid sid
+            ? await _db.Set<Device>()
+                .Where(d => d.Id == sid)
+                .Select(d => (Guid?)d.UserId)
+                .FirstOrDefaultAsync(ct)
+            : null;
         var allowed = await _db.Set<Device>()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .AnyAsync(d => d.Id == deviceId

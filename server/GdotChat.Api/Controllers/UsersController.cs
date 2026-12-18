@@ -18,15 +18,18 @@ public class UsersController : ControllerBase
     private readonly IUserService _userService;
     private readonly IDeviceService _deviceService;
     private readonly IPreKeyBundleRateLimiter _preKeyBundleRateLimiter;
+    private readonly ISealedSenderService _sealedSenderService;
 
     public UsersController(
         IUserService userService,
         IDeviceService deviceService,
-        IPreKeyBundleRateLimiter preKeyBundleRateLimiter)
+        IPreKeyBundleRateLimiter preKeyBundleRateLimiter,
+        ISealedSenderService sealedSenderService)
     {
         _userService = userService;
         _deviceService = deviceService;
         _preKeyBundleRateLimiter = preKeyBundleRateLimiter;
+        _sealedSenderService = sealedSenderService;
     }
 
     [EnableRateLimiting("users-search")]
@@ -44,9 +47,16 @@ public class UsersController : ControllerBase
         return Ok(DtoMapper.ToDto(user));
     }
 
-    // SEC-11 / Phase 1 step 9: GET v1/users/{id}/devices is gone. Clients learn a contact's devices
-    // only from the signed, MIK-pinned device-list chain (GET v1/accounts/{id}/device-lists), so the
-    // server can no longer slip in a device the account never signed.
+    /// <summary>
+    /// Round 6: discover which deliverable devices of a user support sealed sender and whether
+    /// they accept unidentified sends from anyone. Never exposes delivery access key hashes.
+    /// Clients intersect these ids with their MIK-verified device list.
+    /// </summary>
+    [HttpGet("{userId:guid}/sealed-capabilities")]
+    public async Task<ActionResult<IReadOnlyList<DeviceSealedCapabilityDto>>> GetSealedCapabilitiesAsync(
+        Guid userId,
+        CancellationToken ct) =>
+        Ok(await _sealedSenderService.GetUserSealedCapabilitiesAsync(userId, ct));
 
     [Authorize(Policy = ScopePolicies.Prekeys)]
     [RequireActiveDevice]

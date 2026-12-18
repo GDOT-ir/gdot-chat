@@ -1,3 +1,5 @@
+import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
+import { AsyncStorageSealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { ApiClient } from "@/lib/api/api-client";
 import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
@@ -726,6 +728,48 @@ void wipeTempBackups();
 // Continue an interrupted transfer once the database is open again.
 appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
 
+const sealedSenderApi = new SealedSenderApi(apiClient);
+const sealedSenderService = new SealedSenderService({
+  api: sealedSenderApi,
+  store: new AsyncStorageSealedSenderStore(activeProfile().id),
+  getServerConfig: () => {
+    const prof = activeProfile();
+    if (!prof.serverId || !prof.senderCertPublicKey) return null;
+    return { serverId: prof.serverId, senderCertPublicKey: prof.senderCertPublicKey };
+  },
+  getLocalIdentity: async () => {
+    const local = await identityStore.getLocalIdentity();
+    const priv = await cryptoKeyStore.getIdentityPrivateKey();
+    if (!local || !priv) return null;
+    return {
+      userId: local.userId,
+      deviceId: local.deviceId,
+      identityPublicKey: local.identityKeyPublic,
+      identityPrivateKey: priv,
+    };
+  },
+  lookupVerifiedDevice: async (userId: string, deviceId: string) => {
+    try {
+      const identityKey = await peerDirectory.requireSendable(userId, deviceId);
+      return { active: true, identityKey };
+    } catch {
+      return null;
+    }
+  },
+});
+syncService.setSealedSender(sealedSenderService);
+groupSenderKeyService.setSealedSender(sealedSenderService, async (groupId: string) => {
+  const members = await groupStore.listMembers(groupId, true);
+  const targets: { userId: string; deviceId: string }[] = [];
+  for (const m of members) {
+    const devs = await peerDirectory.sendableDevices(m.userId);
+    for (const d of devs) targets.push({ userId: m.userId, deviceId: d.deviceId });
+  }
+  return targets;
+});
+mediaTransfer.setSealedSender(sealedSenderApi, () => sealedSenderService.isConfigured());
+appLockStore.onUnlock(() => void sealedSenderService.ensureRegistered().catch(() => undefined));
+
 const pushApi = new PushApi(apiClient);
 const updateService = new UpdateService({
   apiBaseUrl: API_BASE_URL,
@@ -761,6 +805,8 @@ export const appServices = {
   pushApi,
   updateService,
   pushController,
+  sealedSenderApi,
+  sealedSenderService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
   removalCosignService,
   deviceLinkService,

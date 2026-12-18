@@ -27,6 +27,7 @@ export type BuildServerDefaults = {
   pinMode: PinMode;
   name: string | null;
   ktPublicKey: string | null;
+  senderCertPublicKey?: string | null;
   loginOrigin: string;
   dev: boolean;
 };
@@ -61,6 +62,7 @@ export function readBuildDefaults(): BuildServerDefaults {
     pinMode: hasProcess && process.env.EXPO_PUBLIC_SERVER_PIN_MODE === "leaf" ? "leaf" : "anchor",
     name: (hasProcess ? process.env.EXPO_PUBLIC_SERVER_NAME?.trim() : undefined) || null,
     ktPublicKey: (hasProcess ? process.env.EXPO_PUBLIC_KT_PUBLIC_KEY : undefined) ?? null,
+    senderCertPublicKey: (hasProcess ? process.env.EXPO_PUBLIC_SENDER_CERT_PUBLIC_KEY : undefined) ?? null,
     loginOrigin: (hasProcess ? process.env.EXPO_PUBLIC_LOGIN_ORIGIN : undefined) ?? "gdot-chat",
     dev: isDevBuild(),
   };
@@ -101,6 +103,7 @@ export function buildDefaultProfile(b: BuildServerDefaults, now: number, stored?
     trustMode,
     rotationSeq: stored?.rotationSeq ?? 0,
     ktPublicKey: b.ktPublicKey,
+    senderCertPublicKey: b.senderCertPublicKey ?? null,
     loginOrigin: b.loginOrigin,
     minClientVersion: stored?.minClientVersion ?? null,
     createdAt: stored?.createdAt ?? now,

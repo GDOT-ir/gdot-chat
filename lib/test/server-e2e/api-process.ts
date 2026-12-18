@@ -47,6 +47,7 @@ const SCRUB = [
   "Cors__AllowedOrigins__0",
   "Gdot__LoadUserSecrets",
   "Kt__SigningKey",
+  "SealedSender__CertSigningKey",
   "Kt__DevelopmentKeyFile",
 ];
 

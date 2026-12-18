@@ -20,6 +20,7 @@ export type ServerQrData = {
   backupPins: string[];
   pinMode: PinMode;
   ktPublicKey: string | null;
+  senderCertPublicKey?: string | null;
   loginOrigin: string | null;
   serverId: string | null;
 };
@@ -73,6 +74,7 @@ export function parseServerQr(text: string): ServerQrData {
     backupPins,
     pinMode: o.m === "leaf" ? "leaf" : "anchor",
     ktPublicKey: str(o.k, 100),
+    senderCertPublicKey: str(o.sc, 100),
     loginOrigin: str(o.o, 100),
     serverId: str(o.s, 64)?.toLowerCase() ?? null,
   };

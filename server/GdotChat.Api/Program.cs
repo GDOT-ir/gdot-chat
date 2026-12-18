@@ -41,6 +41,7 @@ builder.Services.Configure<ServerInfoOptions>(builder.Configuration.GetSection(S
 builder.Services.Configure<TlsOptions>(builder.Configuration.GetSection(TlsOptions.SectionName));
 builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(UpdatesOptions.SectionName));
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
+builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.
@@ -56,6 +57,17 @@ var ktKey = KtSigningKeyResolver.Resolve(
     builder.Configuration[$"{KtOptions.SectionName}:SigningKey"],
     builder.Configuration[$"{KtOptions.SectionName}:DevelopmentKeyFile"]);
 builder.Services.AddSingleton<GdotChat.Application.Transparency.IKtSigner>(new GdotChat.Application.Transparency.Ed25519KtSigner(ktKey.Seed));
+var sealedSenderOpts = builder.Configuration.GetSection(SealedSenderOptions.SectionName).Get<SealedSenderOptions>() ?? new SealedSenderOptions();
+var senderCertKey = sealedSenderOpts.Enabled
+    ? SenderCertSigningKeyResolver.Resolve(
+        builder.Environment,
+        builder.Configuration[$"{SealedSenderOptions.SectionName}:CertSigningKey"],
+        builder.Configuration[$"{SealedSenderOptions.SectionName}:DevelopmentKeyFile"])
+    : new SenderCertSigningKeyResolver.Result(
+        System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+        new byte[32],
+        "disabled");
+builder.Services.AddSingleton<GdotChat.Application.SealedSender.ISenderCertSigner>(new GdotChat.Application.SealedSender.Ed25519SenderCertSigner(senderCertKey.Seed));
 
 var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.SectionName).Get<AttachmentOptions>()
     ?? new AttachmentOptions();
@@ -323,6 +335,56 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 
+
+    options.AddPolicy("sealed-cert", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.SealedCertPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.SealedCertWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("sealed-send-ip", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.SealedSendIpPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.SealedSendIpWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("sealed-group-send-ip", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.SealedGroupSendIpPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.SealedGroupSendIpWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("sealed-upload-token", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.SealedUploadTokenPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.SealedUploadTokenWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("sealed-attachments-ip", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.SealedAttachmentIpPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.SealedAttachmentIpWindowSeconds)),
+                QueueLimit = 0,
+            }));
 
     options.AddPolicy("session-reset", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(

@@ -56,4 +56,6 @@ export interface MessageEnvelopeDto {
   createdAt: string;
   /** Present for Sender Keys group fan-out (messageType 4). */
   groupId?: string | null;
+  /** Round 6: true for anonymous sealed-sender envelopes. */
+  sealed?: boolean;
 }

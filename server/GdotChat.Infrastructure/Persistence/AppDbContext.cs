@@ -24,6 +24,7 @@ public class AppDbContext : DbContext
     public DbSet<AuthChallenge> AuthChallenges => Set<AuthChallenge>();
     public DbSet<LinkSession> LinkSessions => Set<LinkSession>();
     public DbSet<HistoryBlob> HistoryBlobs => Set<HistoryBlob>();
+    public DbSet<AnonymousUploadToken> AnonymousUploadTokens => Set<AnonymousUploadToken>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

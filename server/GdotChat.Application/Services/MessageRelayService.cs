@@ -17,6 +17,7 @@ public class MessageRelayService : IMessageRelayService
     private readonly IMessageNotifier _notifier;
     private readonly IEnvelopeNotifyQueue _notifyQueue;
     private readonly RelayOptions _relayOptions;
+    private readonly SealedSenderOptions _sealedOptions;
     private readonly ILogger<MessageRelayService> _logger;
 
     public MessageRelayService(
@@ -25,13 +26,15 @@ public class MessageRelayService : IMessageRelayService
         IEnvelopeNotifyQueue notifyQueue,
         IOptions<RelayOptions> relayOptions,
         ILogger<MessageRelayService> logger,
-        GdotChat.Application.Identity.IdentityClock? identityClock = null)
+        GdotChat.Application.Identity.IdentityClock? identityClock = null,
+        IOptions<SealedSenderOptions>? sealedOptions = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _notifier = notifier;
         _notifyQueue = notifyQueue;
         _relayOptions = relayOptions.Value;
+        _sealedOptions = sealedOptions?.Value ?? new SealedSenderOptions();
         _logger = logger;
     }
 
@@ -40,6 +43,12 @@ public class MessageRelayService : IMessageRelayService
         SendMessageRequest request,
         CancellationToken ct = default)
     {
+        if (_sealedOptions.RequireSealed)
+        {
+            throw new InvalidMessageRequestException(
+                "Identified message sends are disabled on this server; use sealed delivery");
+        }
+
         if (request.MessageType is not (2 or 3))
         {
             throw new InvalidMessageRequestException(
@@ -87,6 +96,7 @@ public class MessageRelayService : IMessageRelayService
             SenderDeviceId = senderDeviceId,
             RecipientDeviceId = recipient.Id,
             MessageType = request.MessageType,
+            Sealed = false,
             Ciphertext = ciphertext,
             CreatedAt = now,
             ExpiresAt = now.AddDays(_relayOptions.EnvelopeTtlDays),
@@ -101,7 +111,6 @@ public class MessageRelayService : IMessageRelayService
             recipient.Id,
             envelope.Ciphertext.Length);
 
-        // 1:1 has a single recipient — still go through the queue so HTTP does not await SignalR.
         if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(recipient.Id, envelope.Id)))
         {
             _logger.LogWarning(
@@ -128,7 +137,7 @@ public class MessageRelayService : IMessageRelayService
             .ToListAsync(ct);
 
         return envelopes
-            .Select(e => DtoMapper.ToDto(e, e.SenderDevice.UserId))
+            .Select(e => DtoMapper.ToDto(e, e.SenderDevice?.UserId))
             .ToList();
     }
 

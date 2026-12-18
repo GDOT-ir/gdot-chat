@@ -33,6 +33,7 @@ export type ServerDraft = {
   backupPins: string[];
   pinMode: PinMode;
   ktPublicKey: string | null;
+  senderCertPublicKey?: string | null;
   loginOrigin: string | null;
   serverId: string | null;
   source: "qr" | "user" | "confirmed";
@@ -171,6 +172,7 @@ export class ProfileService {
       displayName: draft.name ? cand.displayName : cleanDisplayName(info.name, cand.displayName),
       // Accepted once, now; later changes are ignored (see refreshActive).
       ktPublicKey: draft.ktPublicKey ?? info.ktPublicKey,
+      senderCertPublicKey: draft.senderCertPublicKey ?? info.senderCertPublicKey ?? null,
       loginOrigin: draft.loginOrigin ?? info.loginOrigin,
       minClientVersion: info.minClientVersion,
     };
