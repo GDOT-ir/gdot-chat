@@ -25,6 +25,7 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
 
   return (
     <Pressable
+      testID={'settings-row-' + item.id}
       onPress={handlePress}
       style={({ pressed }) => [
         styles.row,
@@ -49,6 +50,7 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
 
       {item.hasToggle ? (
         <Switch
+          testID={'settings-toggle-' + item.id}
           value={item.enabled}
           onValueChange={(enabled) => onToggle?.(item.id, enabled)}
           trackColor={{ false: isDark ? '#334155' : '#CBD5E1', true: '#93C5FD' }}

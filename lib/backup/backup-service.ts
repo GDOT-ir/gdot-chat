@@ -341,7 +341,7 @@ export class BackupService {
 }
 
 /** Settings merge: security switches are never turned off by a restore. */
-export const SECURITY_TOGGLES: readonly string[] = ["group-unverified-block"];
+export const SECURITY_TOGGLES: readonly string[] = ["group-unverified-block", "intranet-local-backup-only"];
 
 export function mergeToggles(local: Record<string, boolean>, backup: Record<string, boolean>): Record<string, boolean> {
   const out = { ...local };

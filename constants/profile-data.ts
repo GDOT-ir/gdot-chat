@@ -147,4 +147,18 @@ export const settingsSections: SettingsSection[] = [
       },
     ],
   },
+  {
+    id: "intranet",
+    title: "Intranet & local-only",
+    items: [
+      {
+        id: "intranet-local-backup-only",
+        title: "Local-only backups (Intranet mode)",
+        subtitle: "Off by default. When on, encrypted backups can only be saved to this phone's local storage and cannot be shared to cloud apps.",
+        icon: "phonelink-lock",
+        hasToggle: true,
+        enabled: false,
+      },
+    ],
+  },
 ];

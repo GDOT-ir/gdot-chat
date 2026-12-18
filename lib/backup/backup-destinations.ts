@@ -26,6 +26,26 @@ export function makeDestinationPolicy(allowed: readonly BackupDestinationKind[] 
 }
 
 export const defaultDestinationPolicy: BackupDestinationPolicy = makeDestinationPolicy();
+export const INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID = "intranet-local-backup-only";
+export const INTRANET_LOCAL_ONLY_REASON = "Local-only backup mode is enabled. Turn off Local-only backups in Settings to share backups to other apps.";
+
+/**
+ * Dynamic backup destination policy backed by a live local-only/Intranet toggle.
+ * When local-only mode is active, backups are restricted strictly to local device storage
+ * so users cannot accidentally send encrypted backups to cloud apps via the share sheet.
+ */
+export function makeDynamicDestinationPolicy(
+  isLocalOnly: () => boolean,
+  reason: string = INTRANET_LOCAL_ONLY_REASON,
+): BackupDestinationPolicy {
+  return {
+    allowedDestinations: () => (isLocalOnly() ? ["local_save"] : [...ALL_DESTINATIONS]),
+    check: (kind) => {
+      if (kind === "share" && isLocalOnly()) return { ok: false, reason };
+      return ALL_DESTINATIONS.includes(kind) ? { ok: true } : { ok: false, reason };
+    },
+  };
+}
 
 export type BackupDestinationIo = {
   /** Opens the system share sheet for the file; resolves when the sheet closes. */

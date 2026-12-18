@@ -24,7 +24,9 @@ import type { CreateBackupResult } from "@/lib/backup/backup-service";
 import { formatBackupSize } from "@/lib/backup/backup-ui-text";
 import { HistoryKeepAwake } from "@/lib/history/keep-awake";
 import type { MediaMode } from "@/lib/history/history-protocol";
+import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID } from "@/lib/backup/backup-destinations";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { useSettingsStore } from "@/stores/settings-store";
 
 const MEDIA: { mode: MediaMode; title: string }[] = [
   { mode: "all", title: "All photos, videos, voice notes and files" },
@@ -39,6 +41,7 @@ export default function BackupCreateScreen() {
   const router = useRouter();
   const services = useAppServices();
   const svc = services.backupService;
+  useSettingsStore((s) => s.toggles[INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID]);
   const policy = services.backupDestinationPolicy;
   const ui = useStore(svc.ui);
   const [media, setMedia] = useState<MediaMode>("all");

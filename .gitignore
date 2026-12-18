@@ -55,3 +55,6 @@ app-example
 .env
 .env.*
 !.env.example
+*.keystore
+*.pfx
+.gdot-release-signing.properties

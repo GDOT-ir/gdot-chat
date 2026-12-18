@@ -5,9 +5,11 @@
  * - Adds android:networkSecurityConfig="@xml/network_security_config" to AndroidManifest.xml.
  * - Wires GdotTlsPinningInstaller.install() into MainApplication.kt onCreate().
  */
-const fs = require("fs");
-const path = require("path");
-const { withAndroidManifest, withDangerousMod, withMainApplication } = require("@expo/config-plugins");
+import fs from "node:fs";
+import path from "node:path";
+import configPlugins from "@expo/config-plugins";
+
+const { withAndroidManifest, withDangerousMod, withMainApplication } = configPlugins;
 
 const NETWORK_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
@@ -72,4 +74,4 @@ function withGdotTlsPinning(config) {
   return config;
 }
 
-module.exports = withGdotTlsPinning;
+export default withGdotTlsPinning;

@@ -14,12 +14,17 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { backupDestinationIo, deleteBackupFile, listSavedBackups, type SavedBackup } from "@/lib/backup/backup-file-io";
 import { formatBackupDate, formatBackupSize } from "@/lib/backup/backup-ui-text";
+import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID } from "@/lib/backup/backup-destinations";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { useSettingsStore } from "@/stores/settings-store";
 
 export default function BackupScreen() {
   const router = useRouter();
   const services = useAppServices();
   const svc = services.backupService;
+  // Subscribe so toggling local-only backups in Settings updates policy display immediately.
+  useSettingsStore((s) => s.toggles[INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID]);
+  const shareCheck = services.backupDestinationPolicy.check("share");
   const [last, setLast] = useState<{ lastBackupAt: number | null; lastBackupBytes: number | null } | null>(null);
   const [saved, setSaved] = useState<SavedBackup[]>([]);
 
@@ -66,6 +71,12 @@ export default function BackupScreen() {
       <ThemedText testID="backup-last" style={styles.muted}>
         {last?.lastBackupAt ? "Last backup: " + formatBackupDate(last.lastBackupAt) + (last.lastBackupBytes ? " · " + formatBackupSize(last.lastBackupBytes) : "") : "No backup made on this phone yet."}
       </ThemedText>
+
+      {!shareCheck.ok ? (
+        <ThemedText testID="backup-local-only-notice" style={styles.muted}>
+          {shareCheck.reason}
+        </ThemedText>
+      ) : null}
 
       <ScalePressable testID="backup-create" accessibilityRole="button" style={[styles.button, styles.primary]} onPress={() => router.push("/backup-create" as Href)}>
         <ThemedText style={styles.primaryText}>Create a backup</ThemedText>

@@ -86,7 +86,8 @@
       "expo-font",
       "expo-asset",
       "react-native-quick-crypto",
-      "./plugins/with-gdot-tls-pinning"
+      "./plugins/with-gdot-tls-pinning",
+      "./plugins/with-gdot-intranet"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -95,10 +96,7 @@
       "supportsBackgroundPlayback": true
     },
     "extra": {
-      "router": {},
-      "eas": {
-        "projectId": "2162f76d-9423-4d09-ae49-5018aeca2679"
-      }
+      "router": {}
     }
   }
 }
