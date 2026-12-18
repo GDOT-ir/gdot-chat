@@ -28,7 +28,7 @@ export type BackupExportDeps = HistoryExportDeps & {
   settings?: (() => BackupSettings | null) | null;
 };
 
-export type BackupExportOptions = { accountId: string; deviceId: string; app: string; now: number; mediaMode: MediaMode };
+export type BackupExportOptions = { accountId: string; deviceId: string; app: string; now: number; mediaMode: MediaMode; serverId?: string };
 
 export type BackupExportCounts = {
   messages: number;
@@ -45,7 +45,7 @@ const BACKUP_HISTORY_OPTS = { skipDisappearing: true, includeEmptyChats: true, m
 
 /** Every record of a backup, in file order. Counts are filled in as it goes. */
 export async function* backupRecords(d: BackupExportDeps, o: BackupExportOptions, counts: BackupExportCounts): AsyncGenerator<ArchiveRecord> {
-  yield encodeBackupRecord({ t: "meta", v: { acct: o.accountId, dev: o.deviceId, at: o.now, app: o.app } });
+  yield encodeBackupRecord({ t: "meta", v: { acct: o.accountId, dev: o.deviceId, at: o.now, app: o.app, ...(o.serverId ? { srv: o.serverId } : {}) } });
 
   const trust = (await d.trustStore.list()).filter((t) => t.userId !== o.accountId);
   for (const t of trust) {

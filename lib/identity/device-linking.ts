@@ -62,8 +62,11 @@ import { HW_LEVEL_CODES, type DeviceEntry, type DeviceList, type DevicePolicy, t
 import { classifyPolicyChange, samePolicy } from "./transition";
 import { generateUsk, holdsCurrentUsk } from "./usk";
 import type { ContactTrustEntry } from "./device-linking-types";
+import { currentServerIdForQr, isOtherServerTag, OTHER_SERVER_QR_TEXT, qrTagFor, splitVersionedQr } from "@/lib/servers/qr-binding";
 
 export const LINK_QR_PREFIX = "gdot-link:v1:";
+/** Round 4: "gdot-link:v2:{server tag}:{v1 fields}". */
+export const LINK_QR_PREFIX_V2 = "gdot-link:v2:";
 const FINGERPRINT_DOMAIN = utf8("gdot/link-fp/v1");
 const SEAL_INFO = utf8("gdot/link-seal/v1");
 const FINGERPRINT_LEN = 16;
@@ -109,20 +112,25 @@ export type LinkQr = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-export function encodeLinkQr(q: LinkQr): string {
+/** Round 4: with a server id the code is v2 (server tag); without, v1 as before. */
+export function encodeLinkQr(q: LinkQr, serverId?: string | null): string {
   const parts = [q.linkId, bytesToBase64Url(q.secret), bytesToBase64Url(q.ephemeralPublic), bytesToBase64Url(q.fingerprint)];
   if (q.name) {
     let name = utf8(q.name.trim());
     if (name.length > MAX_QR_NAME_BYTES) name = name.slice(0, MAX_QR_NAME_BYTES);
     if (name.length) parts.push(bytesToBase64Url(name));
   }
-  return LINK_QR_PREFIX + parts.join(":");
+  const tag = qrTagFor(serverId);
+  return tag ? LINK_QR_PREFIX_V2 + tag + ":" + parts.join(":") : LINK_QR_PREFIX + parts.join(":");
 }
 
-export function parseLinkQr(text: string): LinkQr {
+export function parseLinkQr(text: string, serverId?: string | null): LinkQr {
   const bad = (why: string) => new DeviceLinkError("BAD_QR", `This is not a Gdot link code (${why}).`);
-  if (typeof text !== "string" || !text.startsWith(LINK_QR_PREFIX)) throw bad("prefix");
-  const parts = text.slice(LINK_QR_PREFIX.length).split(":");
+  if (typeof text !== "string") throw bad("prefix");
+  const v = splitVersionedQr(text, "gdot-link");
+  if (!v) throw bad("prefix");
+  if (isOtherServerTag(v.tag, serverId)) throw new DeviceLinkError("BAD_QR", OTHER_SERVER_QR_TEXT);
+  const parts = v.body.split(":");
   if (parts.length !== 4 && parts.length !== 5) throw bad("fields");
   const [linkId, s, e, f, n] = parts as [string, string, string, string, string | undefined];
   if (!UUID_RE.test(linkId.toLowerCase())) throw bad("link id");
@@ -262,7 +270,7 @@ export async function startLink(opts: {
   return {
     linkId: res.linkId,
     expiresAt: Date.parse(res.expiresAt),
-    qr: encodeLinkQr({ linkId: res.linkId, secret, ephemeralPublic, fingerprint, name: opts.deviceName }),
+    qr: encodeLinkQr({ linkId: res.linkId, secret, ephemeralPublic, fingerprint, name: opts.deviceName }, currentServerIdForQr()),
     safetyCode: linkSafetyCode(fingerprint),
     secret,
     ephemeralPrivate,
@@ -401,7 +409,7 @@ export type ScannedLink = { qr: LinkQr; session: LinkSessionDto; keys: DeviceKey
 
 /** Existing device: read the session for a scanned QR and check the keys against its fingerprint. */
 export async function inspectLink(linkApi: Pick<LinkSessionsApi, "get">, qrText: string): Promise<ScannedLink> {
-  const qr = parseLinkQr(qrText);
+  const qr = parseLinkQr(qrText, currentServerIdForQr());
   let session: LinkSessionDto;
   try {
     session = await linkApi.get(qr.linkId, bytesToBase64(qr.secret));

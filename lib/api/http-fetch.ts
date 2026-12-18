@@ -2,6 +2,7 @@ import { Platform } from "react-native";
 
 import { markUpgradeRequired } from "@/lib/app-gate/app-gate";
 import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
+import { beforeRequest, pinErrorFor } from "@/lib/servers/runtime";
 export type HttpFetchBody = string | Uint8Array | ArrayBuffer;
 
 export type HttpFetchInit = {
@@ -28,7 +29,15 @@ export async function httpFetch(
   // Step 11: every request says which app version it is; the server answers 426 when too old.
   const withVersion: HttpFetchInit = { ...init, headers: { [CLIENT_VERSION_HEADER]: CLIENT_VERSION, ...init.headers } };
   const useXhr = Platform.OS !== "web";
-  const res = await (useXhr ? xhrFetch(url, withVersion) : globalFetch(url, withVersion));
+  // Round 4: only servers whose trust is settled (pinned; dev-only http / system trust).
+  beforeRequest(url);
+  let res: HttpFetchResponse;
+  try {
+    res = await (useXhr ? xhrFetch(url, withVersion) : globalFetch(url, withVersion));
+  } catch (e) {
+    // A TLS failure caused by the native pin check becomes PIN_MISMATCH (shown by the trust gate).
+    throw pinErrorFor(url) ?? e;
+  }
   if (res.status === 426) markUpgradeRequired(await res.text());
   return res;
 }

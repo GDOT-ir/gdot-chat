@@ -6,7 +6,9 @@
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-export const GROUPS_CAUGHT_UP_PREFIX = "gdot.link.groupsCaughtUp.";
+import { activeNames } from "@/lib/servers/active-profile";
+
+export const GROUPS_CAUGHT_UP_PREFIX = activeNames().asyncPrefix("gdot.link.groupsCaughtUp.");
 
 type KeyValue = { getItem(k: string): Promise<string | null>; setItem(k: string, v: string): Promise<void> };
 

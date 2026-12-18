@@ -23,8 +23,11 @@ import { randomBytes } from "@noble/hashes/utils";
 import { randomUUID } from "@/lib/crypto/random-id";
 import { base64ToBytes, base64UrlToBytes, bytesToBase64, bytesToBase64Url } from "@/lib/crypto/encoding";
 import { bytesEqual, concatBytes, utf8, uuidToBytes, zeroize } from "@/lib/identity/bytes";
+import { isOtherServerTag, OTHER_SERVER_QR_TEXT, qrTagFor, splitVersionedQr } from "@/lib/servers/qr-binding";
 
 export const HIST_QR_PREFIX = "gdot-hist:v1:";
+/** Round 4: "gdot-hist:v2:{server tag}:{v1 fields}". */
+export const HIST_QR_PREFIX_V2 = "gdot-hist:v2:";
 export const HIST_KEY_TYPE = "gdot.own.hist_key.v1";
 export const HIST_ACCEPT_TYPE = "gdot.own.hist_accept.v1";
 export const HIST_SEGMENT_TYPE = "gdot.own.hist_segment.v1";
@@ -86,7 +89,7 @@ function u32(n: number): Uint8Array {
 export type HistoryQr = { transferId: string; deviceId: string; ephPub: Uint8Array; secret: Uint8Array };
 
 /** The receiving phone: a fresh one-time QR (keep ephPriv and secret in memory only; wipe after use). */
-export function createHistoryQr(deviceId: string, transferId: string = randomUUID()): {
+export function createHistoryQr(deviceId: string, transferId: string = randomUUID(), serverId?: string | null): {
   qr: HistoryQr;
   text: string;
   ephPriv: Uint8Array;
@@ -96,17 +99,21 @@ export function createHistoryQr(deviceId: string, transferId: string = randomUUI
   const ephPub = x25519.getPublicKey(ephPriv);
   const secret = randomBytes(32);
   const qr = { transferId, deviceId, ephPub, secret };
-  return { qr, text: encodeHistoryQr(qr), ephPriv };
+  return { qr, text: encodeHistoryQr(qr, serverId), ephPriv };
 }
 
-export function encodeHistoryQr(q: HistoryQr): string {
-  return HIST_QR_PREFIX + [q.transferId, q.deviceId, bytesToBase64Url(q.ephPub), bytesToBase64Url(q.secret)].join(":");
+export function encodeHistoryQr(q: HistoryQr, serverId?: string | null): string {
+  const body = [q.transferId, q.deviceId, bytesToBase64Url(q.ephPub), bytesToBase64Url(q.secret)].join(":");
+  const tag = qrTagFor(serverId);
+  return tag ? HIST_QR_PREFIX_V2 + tag + ":" + body : HIST_QR_PREFIX + body;
 }
 
-export function parseHistoryQr(text: string): HistoryQr {
+export function parseHistoryQr(text: string, serverId?: string | null): HistoryQr {
   const t = text.trim();
-  if (!t.startsWith(HIST_QR_PREFIX)) throw new HistoryTransferError("BAD_QR", "This is not a chat-history QR code.");
-  const parts = t.slice(HIST_QR_PREFIX.length).split(":");
+  const v = splitVersionedQr(t, "gdot-hist");
+  if (!v) throw new HistoryTransferError("BAD_QR", "This is not a chat-history QR code.");
+  if (isOtherServerTag(v.tag, serverId)) throw new HistoryTransferError("BAD_QR", OTHER_SERVER_QR_TEXT);
+  const parts = v.body.split(":");
   if (parts.length !== 4) throw new HistoryTransferError("BAD_QR", "This chat-history QR code is damaged.");
   const [transferId, deviceId, pub, sec] = parts as [string, string, string, string];
   if (!isUuid(transferId) || !isUuid(deviceId)) throw new HistoryTransferError("BAD_QR", "This chat-history QR code is damaged.");

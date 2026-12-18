@@ -3,6 +3,8 @@ import * as SecureStore from "expo-secure-store";
 import { ApiClient, ApiError } from "@/lib/api/api-client";
 import { AuthApi } from "@/lib/api/auth-api";
 import { REFRESH_TOKEN_SECURE_STORE_OPTIONS } from "@/lib/session/auth-store";
+
+import { activeNames } from "@/lib/servers/active-profile";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 
 /**
@@ -10,7 +12,8 @@ import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
  * refresh token is kept here (and only here) so the revoke can be replayed later. This key is
  * deliberately NOT part of the destructive wipe. It holds nothing but revoke credentials.
  */
-export const PENDING_REVOKE_KEY = "gdot.auth.pendingRevoke";
+/** Round 4: per profile, so a queued token is only ever sent to the server that issued it. */
+export const PENDING_REVOKE_KEY = activeNames().secureKey("gdot.auth.pendingRevoke");
 const MAX_QUEUED = 5;
 
 export interface IPendingRevokeStore {

@@ -1,6 +1,9 @@
 import * as SQLite from "expo-sqlite";
 
-import { DB_NAME } from "./constants";
+import { activeProfileId } from "@/lib/servers/active-profile";
+import { namesFor, profileDbKey } from "@/lib/servers/profile-namespace";
+import { DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
+
 import type { IDatabase, RunResult, SqlParams } from "./database-types";
 import {
   DB_HANDLE_DEAD,
@@ -45,12 +48,23 @@ export class SqlCipherDatabase implements IDatabase {
   private readonly deadHandleListeners = new Set<(error: unknown) => void>();
 
   /** `removeSidecars` is injectable for tests; the default removes the on-device files. */
-  constructor(private readonly removeSidecars: SqliteSidecarRemover = removeSqliteSidecarFiles) {}
+  /**
+   * Round 4: the database of one server profile. The default profile keeps the old file name and
+   * key; another profile has its own file, keyed with HKDF(DB key, profile id) (one PIN for all).
+   */
+  private readonly dbName: string;
+
+  constructor(
+    private readonly removeSidecars: SqliteSidecarRemover = removeSqliteSidecarFiles,
+    private readonly profileId: string = DEFAULT_PROFILE_ID,
+  ) {
+    this.dbName = namesFor(profileId).dbName;
+  }
 
   /** WAL mode: the main file is gone, so its -wal / -shm (if a crash left them) must go too. */
   private async removeSidecarsQuietly(): Promise<void> {
     try {
-      await this.removeSidecars(DB_NAME);
+      await this.removeSidecars(this.dbName);
     } catch {
       /* never fail a wipe on this */
     }
@@ -74,9 +88,9 @@ export class SqlCipherDatabase implements IDatabase {
 
   private async openOnce(passphrase: string, canRetry = true): Promise<void> {
     this.gate.markOpen();
-    const handle = await SQLite.openDatabaseAsync(DB_NAME);
+    const handle = await SQLite.openDatabaseAsync(this.dbName);
     try {
-      await handle.execAsync(`PRAGMA key = '${escapeSqlString(passphrase)}'`);
+      await handle.execAsync(`PRAGMA key = '${escapeSqlString(profileDbKey(passphrase, this.profileId))}'`);
       for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
         await handle.execAsync(pragma);
       }
@@ -171,10 +185,10 @@ export class SqlCipherDatabase implements IDatabase {
    * wrapper, e.g. after Fast Refresh) or a garbage-collected wrapper leaves a reference behind and
    * `deleteDatabaseAsync` then fails with "currently open". Open a wrapper and close it until the
    * native cache entry is gone (the next close throws "closed resource" or is a no-op). Only
-   * DB_NAME is touched, and at most {@link FORCE_RELEASE_MAX_CLOSES} closes are made.
+   * this profile's database file is touched, and at most {@link FORCE_RELEASE_MAX_CLOSES} closes are made.
    */
   private async forceReleaseNative(): Promise<void> {
-    const wrapper = await SQLite.openDatabaseAsync(DB_NAME);
+    const wrapper = await SQLite.openDatabaseAsync(this.dbName);
     for (let i = 0; i < FORCE_RELEASE_MAX_CLOSES; i++) {
       try {
         await wrapper.closeAsync();
@@ -201,7 +215,7 @@ export class SqlCipherDatabase implements IDatabase {
         }
       }
       try {
-        await SQLite.deleteDatabaseAsync(DB_NAME);
+        await SQLite.deleteDatabaseAsync(this.dbName);
         this.db = null; // whatever handle was kept is gone with the file
         await this.removeSidecarsQuietly();
         return;
@@ -321,7 +335,7 @@ export function getSqlCipherDatabase(): SqlCipherDatabase {
     }
     return existing;
   }
-  const created = new SqlCipherDatabase();
+  const created = new SqlCipherDatabase(undefined, activeProfileId());
   holder[SINGLETON_KEY] = created;
   return created;
 }

@@ -1,8 +1,14 @@
 import { Directory, File, Paths } from "expo-file-system";
 
+import { activeNames } from "@/lib/servers/active-profile";
+
 import { MEDIA_AT_REST_EXT } from "./media-at-rest";
 import type { RandomAccessFile } from "./random-access-file";
 import type { VaultFileAccess } from "./media-playback-vault";
+
+/** Round 4: each server profile keeps its media apart (the default profile keeps the old folders). */
+const MEDIA_DIR = activeNames().mediaDir;
+const MEDIA_TMP_DIR = activeNames().mediaTmpDir;
 
 export type { RandomAccessFile } from "./random-access-file";
 export { MemoryRandomAccessFile, extensionForMime } from "./random-access-file";
@@ -59,7 +65,7 @@ class ExpoRandomAccessFile implements RandomAccessFile {
 }
 
 function mediaDir(): NativeFsDirectory {
-  const dir = new Directory(Paths.document, "gdot-media") as unknown as NativeFsDirectory;
+  const dir = new Directory(Paths.document, MEDIA_DIR) as unknown as NativeFsDirectory;
   if (!dir.exists) {
     dir.create();
   }
@@ -67,7 +73,7 @@ function mediaDir(): NativeFsDirectory {
 }
 
 function mediaTmpDir(): NativeFsDirectory {
-  const dir = new Directory(Paths.cache, "gdot-media-tmp") as unknown as NativeFsDirectory;
+  const dir = new Directory(Paths.cache, MEDIA_TMP_DIR) as unknown as NativeFsDirectory;
   if (!dir.exists) {
     dir.create();
   }
@@ -94,7 +100,7 @@ export async function createOutputFile(
   mediaDir();
   const file = new File(
     Paths.document,
-    "gdot-media",
+    MEDIA_DIR,
     `${attachmentId}.${MEDIA_AT_REST_EXT}`,
   ) as unknown as NativeFsFile;
   if (file.exists) {
@@ -122,7 +128,7 @@ export async function createPlainOutputFile(
   mediaDir();
   const file = new File(
     Paths.document,
-    "gdot-media",
+    MEDIA_DIR,
     `${attachmentId}.${extension}`,
   ) as unknown as NativeFsFile;
   if (file.exists) file.delete();
@@ -221,7 +227,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     durableUri(attachmentId: string, ext = MEDIA_AT_REST_EXT): string {
       const file = new File(
         Paths.document,
-        "gdot-media",
+        MEDIA_DIR,
         `${attachmentId}.${ext}`,
       ) as unknown as NativeFsFile;
       return file.uri;
@@ -230,7 +236,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
       mediaTmpDir();
       const file = new File(
         Paths.cache,
-        "gdot-media-tmp",
+        MEDIA_TMP_DIR,
         `${attachmentId}.${ext}`,
       ) as unknown as NativeFsFile;
       return file.uri;
@@ -250,9 +256,9 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
     async writeTmpNamedFile(attachmentId: string, fileName: string, bytes: Uint8Array): Promise<string> {
       mediaTmpDir();
-      const dir = new Directory(Paths.cache, "gdot-media-tmp", attachmentId) as unknown as NativeFsDirectory;
+      const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId) as unknown as NativeFsDirectory;
       if (!dir.exists) dir.create();
-      const file = new File(Paths.cache, "gdot-media-tmp", attachmentId, fileName) as unknown as NativeFsFile;
+      const file = new File(Paths.cache, MEDIA_TMP_DIR, attachmentId, fileName) as unknown as NativeFsFile;
       if (file.exists) file.delete();
       file.create();
       const handle = file.open();
@@ -265,7 +271,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
       return file.uri;
     },
     async deleteTmpForAttachment(attachmentId: string): Promise<void> {
-      const dir = new Directory(Paths.cache, "gdot-media-tmp", attachmentId) as unknown as NativeFsDirectory;
+      const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId) as unknown as NativeFsDirectory;
       if (dir.exists) dir.delete?.();
     },
   };

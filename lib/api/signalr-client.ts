@@ -2,6 +2,7 @@ import * as signalR from "@microsoft/signalr";
 import { Platform } from "react-native";
 
 import { SIGNALR_HUB_URL } from "@/lib/config";
+import { beforeRequest, pinErrorFor } from "@/lib/servers/runtime";
 import type { AuthStore } from "@/lib/session/auth-store";
 import { isOfflineToken } from "@/lib/session/auth-store";
 
@@ -140,6 +141,14 @@ export class SignalRClient {
       accessTokenFactory,
     };
 
+    // Round 4: the WebSocket obeys the same server-trust rules as REST (native pinning on the socket).
+    try {
+      beforeRequest(SIGNALR_HUB_URL);
+    } catch {
+      this.emitConnection(false);
+      return;
+    }
+
     const builder = new signalR.HubConnectionBuilder()
       .withAutomaticReconnect(RECONNECT_DELAYS_MS)
       .configureLogging(signalR.LogLevel.None);
@@ -239,6 +248,8 @@ export class SignalRClient {
       }
       this.emitConnection(true);
     } catch {
+      // A native pin failure on the socket blocks the profile in the UI (no silent retry loop).
+      pinErrorFor(SIGNALR_HUB_URL);
       await this.disposeConnection();
       this.emitConnection(false);
     }

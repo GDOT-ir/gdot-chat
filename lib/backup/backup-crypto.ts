@@ -25,11 +25,14 @@ import { deflateSync, inflateSync } from "fflate";
 
 import { base64ToBytes, base64UrlToBytes, bytesToBase64, bytesToBase64Url } from "@/lib/crypto/encoding";
 import { derivePinArgon2Key } from "@/lib/crypto/pin-argon2";
+import { backupServerTag } from "@/lib/servers/server-tag";
 import { normalizePassphrase } from "./backup-passphrase";
 import { bytesEqual, concatBytes, utf8, zeroize } from "@/lib/identity/bytes";
 
 export const BACKUP_MAGIC = utf8("GDOTBK01");
-export const BACKUP_FORMAT = 1;
+/** Round 4: format 2 adds the server tag (srv). Format 1 files still open, on the default server only. */
+export const BACKUP_FORMAT = 2;
+export const BACKUP_FORMATS_READABLE = [1, 2] as const;
 export const BACKUP_FILE_EXT = "gdotbackup";
 export const BACKUP_MIME = "application/octet-stream";
 /** Plaintext bytes per chunk. */
@@ -62,6 +65,8 @@ export type BackupErrorCode =
   | "CORRUPT"
   | "TRUNCATED"
   | "WRONG_ACCOUNT"
+  | "WRONG_SERVER"
+  | "NO_SERVER_ID"
   | "BUSY"
   | "NO_SPACE"
   | "WEAK_PASSPHRASE"
@@ -85,6 +90,8 @@ export type BackupHeader = {
   created: number;
   /** First 16 bytes of SHA-256("gdot/backup/acct/v1" || accountId), base64url — not the id itself. */
   acct: string;
+  /** Format 2: first 16 bytes of SHA-256("gdot/backup/srv/v1" || serverId), base64url. Absent in format 1. */
+  srv?: string;
   kdf: { alg: "argon2id"; m: number; t: number; p: number; salt: string };
   aead: "aes-256-gcm";
   chunk: number;
@@ -136,6 +143,7 @@ export function encodeHeader(h: BackupHeader): Uint8Array {
     app: h.app,
     created: h.created,
     acct: h.acct,
+    ...(h.format >= 2 ? { srv: h.srv } : {}),
     kdf: { alg: h.kdf.alg, m: h.kdf.m, t: h.kdf.t, p: h.kdf.p, salt: h.kdf.salt },
     aead: h.aead,
     chunk: h.chunk,
@@ -164,7 +172,10 @@ export function parseHeader(bytes: Uint8Array): BackupHeader {
     throw new BackupError("CORRUPT", "The backup header cannot be read.");
   }
   if (!o || typeof o !== "object" || Array.isArray(o)) throw new BackupError("CORRUPT", "The backup header cannot be read.");
-  if (o.format !== BACKUP_FORMAT) throw new BackupError("UNSUPPORTED_VERSION", "This backup was made by a newer version of the app.");
+  if (!(BACKUP_FORMATS_READABLE as readonly unknown[]).includes(o.format)) {
+    throw new BackupError("UNSUPPORTED_VERSION", "This backup was made by a newer version of the app.");
+  }
+  if (o.format === 1 ? o.srv !== undefined : !b64len(o.srv, 16, true)) throw new BackupError("CORRUPT", "The backup header is not valid.");
   const kdf = o.kdf as Record<string, unknown> | undefined;
   validateKdf(kdf);
   if (
@@ -187,13 +198,28 @@ export function parseHeader(bytes: Uint8Array): BackupHeader {
   return h;
 }
 
-export function newHeader(opts: { accountId: string; app: string; now: number; kdf?: BackupKdfParams }): BackupHeader {
+/**
+ * Round 4: a backup opens only on the server it was made for. Format 1 files (before server
+ * profiles) came from the default server, so they open there only.
+ */
+export function checkBackupServer(h: BackupHeader, s: { serverId: string | null; isDefault: boolean }): void {
+  if (h.format === 1) {
+    if (!s.isDefault) throw new BackupError("WRONG_SERVER", "This backup was made before server profiles and can only be restored on your original server.");
+    return;
+  }
+  if (!s.serverId) throw new BackupError("NO_SERVER_ID", "The app has not reached this server yet. Connect once, then restore.");
+  if (h.srv !== backupServerTag(s.serverId)) throw new BackupError("WRONG_SERVER", "This backup belongs to an account on another server.");
+}
+
+export function newHeader(opts: { accountId: string; serverId: string; app: string; now: number; kdf?: BackupKdfParams }): BackupHeader {
   const kdf = validateKdf({ alg: "argon2id", ...(opts.kdf ?? BACKUP_KDF) });
+  if (!opts.serverId) throw new BackupError("NO_SERVER_ID", "The app has not reached the server yet. Connect once, then make the backup.");
   return {
     format: BACKUP_FORMAT,
     app: opts.app.slice(0, 64),
     created: opts.now,
     acct: accountTag(opts.accountId),
+    srv: backupServerTag(opts.serverId),
     kdf: { alg: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p, salt: bytesToBase64(randomBytes(BACKUP_SALT_BYTES)) },
     aead: "aes-256-gcm",
     chunk: BACKUP_CHUNK_BYTES,

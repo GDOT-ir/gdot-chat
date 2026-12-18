@@ -33,6 +33,8 @@ import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-ser
 
 import { ArchiveReader, ArchiveWriter } from "./history-archive";
 import { estimateHistoryBytes, exportHistory, type ExportCursor, type HistoryExportDeps } from "./history-exporter";
+import { currentServerIdForQr } from "@/lib/servers/qr-binding";
+
 import { HistoryImporter, refreshChats, rollbackImport, type HistoryImportDeps } from "./history-importer";
 import {
   createHistoryQr,
@@ -208,7 +210,7 @@ export class HistoryTransferService {
     if (!state.active.some((x) => x.deviceId !== own.deviceId)) {
       throw new HistoryTransferError("NOT_ACTIVE", "You have no other active device to copy chats from.");
     }
-    const { qr, text, ephPriv } = createHistoryQr(own.deviceId);
+    const { qr, text, ephPriv } = createHistoryQr(own.deviceId, undefined, currentServerIdForQr());
     const expiresAt = this.now() + HIST_QR_TTL_MS;
     this.qrSession = { qr, ephPriv, expiresAt };
     this.set({ ...IDLE, phase: "showing_qr", role: "target", transferId: qr.transferId, qrText: text, qrExpiresAt: expiresAt });
@@ -430,7 +432,7 @@ export class HistoryTransferService {
 
   /** Check a scanned QR: our own other ACTIVE device. Keeps it in memory for approveSend. */
   async inspectQr(text: string): Promise<{ transferId: string; deviceId: string }> {
-    const qr = parseHistoryQr(text);
+    const qr = parseHistoryQr(text, currentServerIdForQr());
     const { own, state } = await this.ownChain();
     if (qr.deviceId === own.deviceId) throw new HistoryTransferError("SAME_DEVICE", "Scan the QR code on your OTHER phone.");
     if (!state.active.some((x) => x.deviceId === qr.deviceId)) {

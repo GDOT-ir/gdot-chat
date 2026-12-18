@@ -87,6 +87,10 @@ import { SyncService } from "@/lib/session/sync-service";
 import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
+import { ProfileMetaStore } from "@/lib/db/profile-meta-store";
+import { activeProfile, profileRegistry } from "@/lib/servers/active-profile";
+import { createAppProfiles } from "@/lib/servers/app-profiles";
+import { reportTrustBlock } from "@/lib/servers/pin-status";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
 import {
   HardwareWrappedSenderKeyStore,
@@ -664,6 +668,8 @@ const backupService: BackupService = new BackupService({
     return own ? { userId: own.userId, deviceId: own.deviceId } : null;
   },
   confirmPin: (pin) => kekManager.confirmPin(pin),
+  // Round 4: backups are bound to this profile's server (declared below; called only at run time).
+  serverBinding: () => profiles.serverBinding(),
   sweep: () => disappearing.sweep(),
   historyBusy: () => historyTransfer.transferBusy(),
   files: backupFilesIo,
@@ -676,6 +682,41 @@ const backupService: BackupService = new BackupService({
   now: Date.now,
   app: "gdot-chat",
 });
+// Round 4: server profiles. The registry is created on first start / upgrade (the default profile
+// keeps every old name, so nothing moves). After each unlock the database must belong to this
+// profile's server; then the server's info refreshes pins (signed rotations) and binds the id.
+const profiles = createAppProfiles(appHardwareKeys);
+const profileMeta = new ProfileMetaStore(sqlCipherDatabase);
+void profileRegistry()
+  .ensure()
+  // Learn / check the server's id (QR tags, backups) and apply signed pin rotations early; the
+  // database binding itself is checked after unlock.
+  .then(() => profiles.refreshActive())
+  .catch(() => undefined);
+async function checkProfileBinding(): Promise<void> {
+  const p = activeProfile();
+  const bind = await profileMeta.checkAndBind(p.id, p.serverId, Date.now());
+  if (!bind.ok) {
+    reportTrustBlock({ code: "SERVER_CHANGED", expected: bind.expected, got: bind.got });
+    await syncService.stop();
+    return;
+  }
+  const r = await profiles.refreshActive();
+  if (!r.ok) {
+    if (r.block.code === "SERVER_CHANGED") await syncService.stop();
+    return;
+  }
+  if (r.boundNow) {
+    const after = activeProfile();
+    const again = await profileMeta.checkAndBind(after.id, after.serverId, Date.now());
+    if (!again.ok) {
+      reportTrustBlock({ code: "SERVER_CHANGED", expected: again.expected, got: again.got });
+      await syncService.stop();
+    }
+  }
+}
+appLockStore.onUnlock(() => void checkProfileBinding().catch(() => undefined));
+
 // An interrupted restore is undone (all or nothing) once the database is open again.
 appLockStore.onUnlock(() => void backupService.resumeOrRollback().catch(() => undefined));
 void wipeTempBackups();
@@ -684,6 +725,8 @@ appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined)
 
 export const appServices = {
   authStore,
+  profiles,
+  profileMeta,
   disappearing,
   pendingRevokes: new SecureStorePendingRevokeStore(),
   appLockStore,

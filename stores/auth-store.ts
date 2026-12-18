@@ -4,6 +4,8 @@ import { Platform } from "react-native";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { activeNames } from "@/lib/servers/active-profile";
+
 type LoginMethod = "phone" | "email";
 
 export type AuthUser = {
@@ -27,7 +29,8 @@ type AuthActions = {
 
 type AuthStore = AuthState & AuthActions;
 
-const AUTH_KEY = "smash_auth_v1";
+/** Round 4: per server profile (the default profile keeps the old key). */
+const AUTH_KEY = activeNames().secureKey("smash_auth_v1");
 const HAS_GET_ITEM_ASYNC = typeof SecureStore.getItemAsync === "function";
 const HAS_SET_ITEM_ASYNC = typeof SecureStore.setItemAsync === "function";
 const HAS_DELETE_ITEM_ASYNC = typeof SecureStore.deleteItemAsync === "function";

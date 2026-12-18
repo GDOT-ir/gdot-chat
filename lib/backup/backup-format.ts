@@ -21,6 +21,7 @@ import type { RandomAccessFile } from "@/lib/media/random-access-file";
 
 import {
   accountTag,
+  checkBackupServer,
   BACKUP_CHUNK_BYTES,
   BACKUP_MAGIC,
   BACKUP_MAX_FOOTER_BYTES,
@@ -85,12 +86,14 @@ export class BackupFileWriter {
     sink: BackupSink;
     passphrase: string;
     accountId: string;
+    /** Round 4: the server this backup belongs to (its stable id). */
+    serverId: string;
     app: string;
     now: number;
     kdf?: BackupKdfParams;
     deriveFn?: BackupKdfFn;
   }): Promise<BackupFileWriter> {
-    const header = newHeader({ accountId: o.accountId, app: o.app, now: o.now, kdf: o.kdf });
+    const header = newHeader({ accountId: o.accountId, serverId: o.serverId, app: o.app, now: o.now, kdf: o.kdf });
     const hb = encodeHeader(header);
     const keys = await deriveBackupKeys(o.passphrase, header, o.deriveFn);
     const w = new BackupFileWriter(o.sink, keys, header, sha256(hb), base64ToBytes(header.np));
@@ -181,14 +184,21 @@ export class BackupFileReader {
   ) {}
 
   /**
-   * Header checks, then (if accountId is given) the account check — both before the slow key
-   * derivation — then the passphrase check against the header MAC.
+   * Header checks, then (if accountId is given) the account check and (if server is given) the
+   * server check — all before the slow key derivation — then the passphrase check against the
+   * header MAC. Round 4: a format-2 file opens only on its own server; a format-1 file (made
+   * before server profiles) only on the default server, where every old backup came from.
    */
-  static async open(file: RandomAccessFile, passphrase: string, o: { accountId?: string | null; deriveFn?: BackupKdfFn } = {}): Promise<BackupFileReader> {
+  static async open(
+    file: RandomAccessFile,
+    passphrase: string,
+    o: { accountId?: string | null; server?: { serverId: string | null; isDefault: boolean } | null; deriveFn?: BackupKdfFn } = {},
+  ): Promise<BackupFileReader> {
     const info = await readBackupHeader(file);
     if (o.accountId && info.header.acct !== accountTag(o.accountId)) {
       throw new BackupError("WRONG_ACCOUNT", "This backup belongs to another account.");
     }
+    if (o.server) checkBackupServer(info.header, o.server);
     const keys = await deriveBackupKeys(passphrase, info.header, o.deriveFn);
     if (!macEqual(headerMac(keys, info.headerBytes), info.mac)) {
       wipeKeys(keys);

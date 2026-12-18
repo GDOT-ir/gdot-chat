@@ -19,7 +19,8 @@ export const BREC_MEMBERSHIP = 19;
 export const BREC_ALERT = 20;
 export const BREC_SETTINGS = 21;
 
-export type BackupMeta = { acct: string; dev: string; at: number; app: string };
+/** Round 4: srv = the server id the account lives on (format 2; absent in older backups). */
+export type BackupMeta = { acct: string; dev: string; at: number; app: string; srv?: string };
 /** The settings a backup carries (never PIN, lock, duress or anything key-related). */
 export type BackupSettings = {
   toggles: Record<string, boolean>;
@@ -88,8 +89,11 @@ export function decodeBackupRecord(r: ArchiveRecord): BackupRecord | null {
   const o = r.v;
   switch (r.t) {
     case BREC_META:
-      if (!str(o.acct) || !str(o.dev) || !num(o.at) || !str(o.app)) bad("account");
-      return { t: "meta", v: { acct: o.acct as string, dev: o.dev as string, at: o.at as number, app: o.app as string } };
+      if (!str(o.acct) || !str(o.dev) || !num(o.at) || !str(o.app) || (o.srv !== undefined && !str(o.srv))) bad("account");
+      return {
+        t: "meta",
+        v: { acct: o.acct as string, dev: o.dev as string, at: o.at as number, app: o.app as string, ...(o.srv !== undefined ? { srv: o.srv as string } : {}) },
+      };
     case BREC_TRUST: {
       if (!str(o.u) || !num(o.at) || !num(o.ack) || typeof o.strict !== "boolean" || (o.csAt !== null && o.csAt !== undefined && !num(o.csAt))) bad("contact trust");
       const mik = bytes(o.mik, "contact trust");

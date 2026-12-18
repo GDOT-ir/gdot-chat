@@ -8,7 +8,9 @@
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-export const SENDER_KEY_SHARE_LOG_PREFIX = "gdot.sk.share.";
+import { activeNames } from "@/lib/servers/active-profile";
+
+export const SENDER_KEY_SHARE_LOG_PREFIX = activeNames().asyncPrefix("gdot.sk.share.");
 
 /** Device ref inside the log: `${userId}|${deviceId}` (lower case). */
 export function shareLogDeviceRef(userId: string, deviceId: string): string {

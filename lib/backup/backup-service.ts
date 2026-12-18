@@ -62,6 +62,8 @@ export type BackupServiceDeps = {
   exportDeps: BackupExportDeps;
   importDeps: Omit<BackupImportDeps, "journal" | "ownUserId">;
   ownIdentity: () => Promise<{ userId: string; deviceId: string } | null>;
+  /** Round 4: the server this phone's account is on (backups are bound to it). */
+  serverBinding: () => { serverId: string | null; isDefault: boolean };
   /** The app PIN check (lockout, attempt limit and duress rules as an unlock). */
   confirmPin: (pin: string) => Promise<void>;
   /** Removes expired disappearing messages before a backup is written. */
@@ -171,10 +173,21 @@ export class BackupService {
       await this.checkSpace(est.bytes);
       const name = fileName(now);
       tmp = await this.d.files.createTemp(name);
-      writer = await BackupFileWriter.create({ sink: tmp.sink, passphrase: input.passphrase, accountId: own.userId, app: this.d.app, now, kdf: this.d.kdf, deriveFn: this.d.deriveFn });
+      const server = this.d.serverBinding();
+      if (!server.serverId) throw new BackupError("NO_SERVER_ID", "The app has not reached the server yet. Connect once, then make the backup.");
+      writer = await BackupFileWriter.create({
+        sink: tmp.sink,
+        passphrase: input.passphrase,
+        accountId: own.userId,
+        serverId: server.serverId,
+        app: this.d.app,
+        now,
+        kdf: this.d.kdf,
+        deriveFn: this.d.deriveFn,
+      });
       this.ui.setState({ phase: "writing" });
       const counts = emptyCounts();
-      for await (const r of backupRecords(this.d.exportDeps, { accountId: own.userId, deviceId: own.deviceId, app: this.d.app, now, mediaMode: input.mediaMode }, counts)) {
+      for await (const r of backupRecords(this.d.exportDeps, { accountId: own.userId, deviceId: own.deviceId, app: this.d.app, now, mediaMode: input.mediaMode, serverId: server.serverId }, counts)) {
         if (this.cancelled) throw new BackupError("CANCELLED", "Cancelled.");
         await writer.push(r);
         if (r.k === "msg") this.ui.setState({ messages: counts.messages, bytes: writer.bytesWritten });
@@ -216,6 +229,7 @@ export class BackupService {
     if (!own) throw new BackupError("CORRUPT", "This phone is not set up yet.");
     const wait = await this.retryAt();
     if (wait) throw new BackupError("RATE_LIMITED", "Too many wrong passphrases. Try again later.", wait);
+    const server = this.d.serverBinding();
     await this.lock();
     let file: RandomAccessFile | null = null;
     let reader: BackupFileReader | null = null;
@@ -224,7 +238,7 @@ export class BackupService {
       this.ui.setState({ ...idle, phase: "checking" });
       file = await this.d.files.open(input.uri);
       try {
-        reader = await BackupFileReader.open(file, input.passphrase, { accountId: own.userId, deriveFn: this.d.deriveFn });
+        reader = await BackupFileReader.open(file, input.passphrase, { accountId: own.userId, server, deriveFn: this.d.deriveFn });
       } catch (e) {
         if (e instanceof BackupError && e.code === "WRONG_PASSPHRASE") {
           const n = await this.d.store.recordFailure(this.d.now());
@@ -246,6 +260,7 @@ export class BackupService {
           const b = decodeBackupRecord(r); // throws CORRUPT on a malformed record
           if (b?.t === "meta") {
             if (b.v.acct !== own.userId) throw new BackupError("WRONG_ACCOUNT", "This backup belongs to another account.");
+            if (b.v.srv !== undefined && b.v.srv !== server.serverId) throw new BackupError("WRONG_SERVER", "This backup belongs to an account on another server.");
             metaOk = true;
           }
         }

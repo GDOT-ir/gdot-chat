@@ -1,9 +1,19 @@
 import { resolveApiBaseUrl } from "@/lib/config/api-base-url";
+import { activeProfile } from "@/lib/servers/active-profile";
+import { apiBaseUrlOf, DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
 
 export { resolveApiBaseUrl } from "@/lib/config/api-base-url";
 
-/** REST API base including /v1 suffix — must come from EXPO_PUBLIC_API_URL (or expo extra). */
-export const API_BASE_URL = resolveApiBaseUrl();
+/**
+ * Round 4: the active server profile decides where the app talks to. The default profile is the
+ * build's server (EXPO_PUBLIC_API_URL, unchanged behaviour: missing → error); another profile is a
+ * server the user added. Fixed for this run of the app — switching profiles restarts the runtime.
+ */
+const ACTIVE_PROFILE = activeProfile();
+const IS_DEFAULT_PROFILE = ACTIVE_PROFILE.id === DEFAULT_PROFILE_ID;
+
+/** REST API base including /v1 suffix. */
+export const API_BASE_URL = IS_DEFAULT_PROFILE ? resolveApiBaseUrl() : apiBaseUrlOf(ACTIVE_PROFILE);
 
 /**
  * Step 11: sent as `X-Gdot-Client` on every request; the server answers 426 below its
@@ -44,11 +54,15 @@ export const ENABLE_SIGNALR = true;
  * without it); debug builds may leave it unset, which turns KT checks off.
  * Never fetch it at runtime: a pinned key is the point.
  */
-export const KT_PUBLIC_KEY_BASE64: string | null =
-  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_KT_PUBLIC_KEY : undefined) ?? null;
+export const KT_PUBLIC_KEY_BASE64: string | null = IS_DEFAULT_PROFILE
+  ? ((typeof process !== "undefined" ? process.env.EXPO_PUBLIC_KT_PUBLIC_KEY : undefined) ?? null)
+  : // Another server: the key fixed when it was added (from its code or its first answer).
+    ACTIVE_PROFILE.ktPublicKey;
 
 /**
  * Phase 1 step 6: the origin bound into every login-challenge signature. Must equal the server's
  * Identity:LoginOrigin; the app refuses to sign a challenge for any other origin.
  */
-export const LOGIN_ORIGIN: string = process.env.EXPO_PUBLIC_LOGIN_ORIGIN ?? "gdot-chat";
+export const LOGIN_ORIGIN: string = IS_DEFAULT_PROFILE
+  ? (process.env.EXPO_PUBLIC_LOGIN_ORIGIN ?? "gdot-chat")
+  : ACTIVE_PROFILE.loginOrigin;

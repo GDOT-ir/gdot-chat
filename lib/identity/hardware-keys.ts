@@ -22,13 +22,20 @@
  * backend made them, so they keep unwrapping after the preferred backend changes (e.g. a dev
  * client rebuilt with the native module), and callers can re-wrap onto the stronger backend.
  */
+import { activeNames } from "@/lib/servers/active-profile";
+
 import { concatBytes } from "./bytes";
 import { isValidP256Public, verifyP256 } from "./signatures";
 import type { HwLevel } from "./types";
 
-export const DSK_ALIAS = "gdot.dsk.v1";
-export const IDENTITY_WRAP_ALIAS = "gdot.idwrap.v1";
-/** Every alias this app creates — deleted on destructive sign-out / wipe. */
+/**
+ * Round 4: the account keys (DSK, identity wrap) belong to the active server profile; the default
+ * profile keeps the old aliases. The two local-lock keys below are shared by every profile.
+ */
+export const DSK_ALIAS = activeNames().dskAlias;
+export const IDENTITY_WRAP_ALIAS = activeNames().idWrapAlias;
+/** The active profile's own aliases — deleted when only this profile signs out. */
+export const PROFILE_KEY_ALIASES = [DSK_ALIAS, IDENTITY_WRAP_ALIAS] as const;
 /** Phase 2 round 2: wraps H, the hardware half of the local DB key envelope (lib/db/local-key-envelope). */
 export const LOCAL_KEY_WRAP_ALIAS = "gdot.localkey.v1";
 
@@ -38,6 +45,7 @@ export const LOCAL_KEY_WRAP_ALIAS = "gdot.localkey.v1";
  * accepted again (an attacker cannot downgrade by deleting the envelope and restoring an old blob).
  */
 export const LOCAL_ERA_ALIAS = "gdot.localera.v1";
+/** Every alias of the active profile plus the shared lock keys — deleted on a full wipe. */
 export const ALL_KEY_ALIASES = [DSK_ALIAS, IDENTITY_WRAP_ALIAS, LOCAL_KEY_WRAP_ALIAS, LOCAL_ERA_ALIAS] as const;
 
 export type BackendKind = "native" | "software";

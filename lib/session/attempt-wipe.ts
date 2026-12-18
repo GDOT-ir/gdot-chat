@@ -14,12 +14,13 @@ import * as SecureStore from "expo-secure-store";
 
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import type { OwnIdentity } from "@/lib/identity/own-identity-store";
+import { activeNames } from "@/lib/servers/active-profile";
 
 import { destructiveSignOut, type DestructiveSignOutDeps, type DestructiveSignOutResult } from "./destructive-sign-out";
 
 export type RemovalIdentity = Pick<OwnIdentity, "userId" | "deviceId" | "mikPublic" | "dskAlias">;
 
-export const SECURE_STORE_REMOVAL_IDENTITY_KEY = "gdot.device.removal";
+export const SECURE_STORE_REMOVAL_IDENTITY_KEY = activeNames().secureKey("gdot.device.removal");
 const OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 /** Self-removal + logout budget during an attempt-limit wipe (the phone may be offline). */
 export const ATTEMPT_WIPE_NETWORK_TIMEOUT_MS = 5_000;

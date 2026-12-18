@@ -31,3 +31,14 @@ export const ALL_STORES: Record<string, ResettableStore> = {
 export function resetAllStores(): Promise<void> {
   return resetZustandStores(Object.values(ALL_STORES));
 }
+
+/** Stores that hold one account's data (app-wide preferences such as theme and settings stay). */
+export const ACCOUNT_STORE_NAMES = ["auth", "chats", "contacts", "messages", "reactions", "recording"] as const;
+
+/**
+ * Round 4: signing out of one server profile while others stay — reset only the account stores,
+ * keep this phone's preferences.
+ */
+export function resetAccountStores(): Promise<void> {
+  return resetZustandStores(ACCOUNT_STORE_NAMES.map((n) => ALL_STORES[n]!));
+}

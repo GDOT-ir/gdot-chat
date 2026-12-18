@@ -9,7 +9,11 @@ export function isPublicRoute(path: string): boolean {
     path.endsWith("/set-app-pin") ||
     path.endsWith("/recovery-code") ||
     path.endsWith("/finish-registration") ||
-    path.endsWith("/enter-recovery-code")
+    path.endsWith("/enter-recovery-code") ||
+    // Round 4: choosing / adding a server needs no unlocked database (sensitive changes ask for the PIN).
+    path === "/servers" ||
+    path.startsWith("/server-add") ||
+    path.startsWith("/server-detail")
   ) {
     return true;
   }

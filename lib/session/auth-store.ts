@@ -2,11 +2,14 @@ import * as SecureStore from "expo-secure-store";
 
 import type { AuthResult } from "@/lib/api/api-types";
 
-const ACCESS_TOKEN_KEY = "gdot.auth.access";
-const REFRESH_TOKEN_KEY = "gdot.auth.refresh";
-const ACCESS_TOKEN_EXPIRES_KEY = "gdot.auth.accessExpires";
-const USER_ID_KEY = "gdot.auth.userId";
-const DEVICE_ID_KEY = "gdot.auth.deviceId";
+import { activeNames } from "@/lib/servers/active-profile";
+
+// Round 4: per server profile (the default profile keeps the old key names).
+const ACCESS_TOKEN_KEY = activeNames().secureKey("gdot.auth.access");
+const REFRESH_TOKEN_KEY = activeNames().secureKey("gdot.auth.refresh");
+const ACCESS_TOKEN_EXPIRES_KEY = activeNames().secureKey("gdot.auth.accessExpires");
+const USER_ID_KEY = activeNames().secureKey("gdot.auth.userId");
+const DEVICE_ID_KEY = activeNames().secureKey("gdot.auth.deviceId");
 
 /**
  * Refresh token SecureStore options.

@@ -22,7 +22,12 @@ import {
 import { flushPendingRevokes } from "@/lib/session/pending-revoke-store";
 import { wipeIfRemoved } from "@/lib/session/removed-device-wipe";
 import { signSelfRemoval } from "@/lib/identity/account-recovery";
-import { resetAllStores } from "@/stores/reset-all-stores";
+import { PROFILE_KEY_ALIASES } from "@/lib/identity/hardware-keys";
+import { activeProfileId, isDefaultProfileActive, profileRegistry } from "@/lib/servers/active-profile";
+import { wipeOtherProfiles } from "@/lib/servers/profile-wipe";
+import { profileWipeIo } from "@/lib/servers/profile-wipe-io";
+import { restartApp } from "@/lib/servers/runtime";
+import { resetAccountStores, resetAllStores } from "@/stores/reset-all-stores";
 
 type AuthContextValue = {
   isLoading: boolean;
@@ -35,8 +40,26 @@ type AuthContextValue = {
   signOut: () => Promise<DestructiveSignOutResult>;
 };
 
+/**
+ * Round 4: "profile" — sign out of this server only (other server profiles stay: the shared app
+ * lock and its keys are kept, only this profile's account keys, database, media and tokens go);
+ * "all" — the classic full wipe (only profile, wrong-PIN limit, duress PIN).
+ */
+export type WipeScope = "profile" | "all";
+
+async function otherProfilesExist(): Promise<boolean> {
+  try {
+    const s = await profileRegistry().read();
+    const me = activeProfileId();
+    return !!s && s.profiles.some((p) => p.id !== me);
+  } catch {
+    return false;
+  }
+}
+
 /** The destructive logout wired to the real app services (also used by the attempt-limit wipe). */
-function signOutDeps(services: AppServices): DestructiveSignOutDeps {
+function signOutDeps(services: AppServices, scope: WipeScope = "all"): DestructiveSignOutDeps {
+  const profileOnly = scope === "profile";
   return {
     authApi: services.authApi,
     signSelfRemoval: async () => {
@@ -60,13 +83,18 @@ function signOutDeps(services: AppServices): DestructiveSignOutDeps {
     pendingRevokes: services.pendingRevokes,
     stopSync: () => services.syncService.stop(),
     db: services.db,
-    kekManager: services.kekManager,
-    hardwareKeys: services.hardwareKeys,
+    // The app-lock key is shared by every profile: only a full wipe destroys it.
+    kekManager: profileOnly ? { wipeKek: async () => undefined } : services.kekManager,
+    hardwareKeys: profileOnly ? { deleteAll: () => services.hardwareKeys.deleteAll(PROFILE_KEY_ALIASES) } : services.hardwareKeys,
     wipeMedia: async () => {
       await services.mediaVault.wipeAll();
       await wipeMediaPlaybackTemp();
     },
     resetStores: async () => {
+      if (profileOnly) {
+        await resetAccountStores();
+        return;
+      }
       await resetAllStores();
       await clearLegacyAsyncStorage();
     },
@@ -80,14 +108,33 @@ function signOutDeps(services: AppServices): DestructiveSignOutDeps {
   };
 }
 
-/** Wire the destructive logout to the real app services. */
-export function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
-  return destructiveSignOut(signOutDeps(services));
+/** Wire the destructive logout to the real app services (this profile only when others exist). */
+export async function signOutApp(services: AppServices): Promise<DestructiveSignOutResult> {
+  const scope: WipeScope = (await otherProfilesExist()) ? "profile" : "all";
+  const result = await destructiveSignOut(signOutDeps(services, scope));
+  await services.profiles?.markAccountGone(activeProfileId()).catch(() => undefined);
+  return result;
 }
 
-/** Round 3: the wipe after the Nth wrong app PIN (KekManager already destroyed the DB key). */
-export function wipeAppAfterFailedPins(services: AppServices): Promise<DestructiveSignOutResult> {
-  return wipeAfterFailedPins(signOutDeps(services));
+/**
+ * Round 3: the wipe after the Nth wrong app PIN (KekManager already destroyed the DB key).
+ * Round 4 decision 5: this (and the duress PIN) erases EVERY server profile on the phone.
+ */
+export async function wipeAppAfterFailedPins(services: AppServices): Promise<DestructiveSignOutResult> {
+  const result = await wipeAfterFailedPins(signOutDeps(services, "all"));
+  try {
+    const reg = profileRegistry();
+    const s = await reg.read();
+    const ids = s ? [...s.knownIds, ...s.profiles.map((p) => p.id)] : [];
+    const others = await wipeOtherProfiles(ids, activeProfileId(), profileWipeIo(services.hardwareKeys));
+    for (const f of others.failures) result.failures.push({ step: "wipe-other-profiles", error: f });
+    await reg.clear();
+  } catch (e) {
+    result.failures.push({ step: "wipe-other-profiles", error: e instanceof Error ? e.message : String(e) });
+  }
+  // The next run must look like a fresh install (default server); restart off another profile.
+  if (!isDefaultProfileActive()) setTimeout(() => void restartApp(), 300);
+  return result;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -103,10 +150,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     const loggedIn = await authStore.isLoggedIn();
     setIsLoggedIn(loggedIn);
+    // Round 4: this server profile now has an account on this phone (login screen offers "sign in here").
+    if (loggedIn) void services.profiles.markAccountCreated().catch(() => undefined);
     // Replay any logout that could not reach the server earlier (best-effort, background;
     // runs on app start and after every login, independent of the current session).
     void flushPendingRevokes(pendingRevokes).catch(() => undefined);
-  }, [authStore, pendingRevokes]);
+  }, [authStore, pendingRevokes, services]);
 
   const signOut = useCallback(async () => {
     try {
@@ -155,7 +204,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isLoading) return;
     const root = segments[0] as string | undefined;
     const inAuth = root === "(auth)";
-    if (!isLoggedIn && !inAuth) {
+    // Round 4: the server screens are reachable signed out too ("Use another server").
+    const inServers = root === "servers" || root === "server-add" || root === "server-detail";
+    if (!isLoggedIn && !inAuth && !inServers) {
       router.replace("/(auth)/login" as Href);
     } else if (isLoggedIn && inAuth) {
       router.replace("/lock" as Href);
