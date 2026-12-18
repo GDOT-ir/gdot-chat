@@ -8,33 +8,72 @@ namespace GdotChat.Infrastructure.Notifications;
 public class SignalRMessageNotifier : IMessageNotifier
 {
     private readonly IHubContext<MessageRelayHub> _hubContext;
+    private readonly IPushDispatcher _pushDispatcher;
+    private readonly IPushTokenStore _pushTokenStore;
 
-    public SignalRMessageNotifier(IHubContext<MessageRelayHub> hubContext) =>
+    public SignalRMessageNotifier(
+        IHubContext<MessageRelayHub> hubContext,
+        IPushDispatcher pushDispatcher,
+        IPushTokenStore pushTokenStore)
+    {
         _hubContext = hubContext;
+        _pushDispatcher = pushDispatcher;
+        _pushTokenStore = pushTokenStore;
+    }
 
-    public Task NotifyEnvelopeAvailableAsync(
+    public async Task NotifyEnvelopeAvailableAsync(
         Guid recipientDeviceId,
         Guid envelopeId,
-        CancellationToken ct = default) =>
-        _hubContext.Clients
+        CancellationToken ct = default)
+    {
+        await _hubContext.Clients
             .Group(DeviceGroup(recipientDeviceId))
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeId), ct);
+        TryFirePushWake(recipientDeviceId);
+    }
 
-    public Task NotifyEnvelopeAvailableManyAsync(
+    public async Task NotifyEnvelopeAvailableManyAsync(
         IReadOnlyList<Guid> recipientDeviceIds,
         Guid envelopeIdForPayload,
         CancellationToken ct = default)
     {
         if (recipientDeviceIds.Count == 0)
-            return Task.CompletedTask;
+            return;
 
         var groups = new string[recipientDeviceIds.Count];
         for (var i = 0; i < recipientDeviceIds.Count; i++)
             groups[i] = DeviceGroup(recipientDeviceIds[i]);
 
-        return _hubContext.Clients
+        await _hubContext.Clients
             .Groups(groups)
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeIdForPayload), ct);
+
+        if (_pushDispatcher.IsConfigured)
+        {
+            foreach (var deviceId in recipientDeviceIds.Distinct())
+                TryFirePushWake(deviceId);
+        }
+    }
+
+    private void TryFirePushWake(Guid deviceId)
+    {
+        if (!_pushDispatcher.IsConfigured)
+            return;
+        var token = _pushTokenStore.GetToken(deviceId);
+        if (string.IsNullOrWhiteSpace(token))
+            return;
+        // Fire-and-forget content-free wake tick; push failures must never impact SignalR delivery.
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _pushDispatcher.SendWakeAsync(token, CancellationToken.None);
+            }
+            catch
+            {
+                // Ignored: clients fall back to Direct WebSocket automatically.
+            }
+        });
     }
 
     public Task NotifyPreKeysLowAsync(

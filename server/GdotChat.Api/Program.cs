@@ -39,6 +39,8 @@ builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(Ra
 builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupOptions.SectionName));
 builder.Services.Configure<ServerInfoOptions>(builder.Configuration.GetSection(ServerInfoOptions.SectionName));
 builder.Services.Configure<TlsOptions>(builder.Configuration.GetSection(TlsOptions.SectionName));
+builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(UpdatesOptions.SectionName));
+builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.

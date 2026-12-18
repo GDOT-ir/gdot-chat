@@ -6,6 +6,7 @@ using GdotChat.Application.Services;
 using GdotChat.Infrastructure.Background;
 using GdotChat.Infrastructure.Notifications;
 using GdotChat.Infrastructure.Persistence;
+using GdotChat.Infrastructure.Push;
 using GdotChat.Infrastructure.Security;
 using GdotChat.Infrastructure.Storage;
 using Microsoft.EntityFrameworkCore;
@@ -65,6 +66,20 @@ public static class DependencyInjection
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IRefreshSuccessorProtector, RefreshSuccessorProtector>();
         // Singleton: only depends on IHubContext; must be safe for EnvelopeNotifyWorker.
+        services.AddSingleton<IPushTokenStore, InMemoryPushTokenStore>();
+        var pushOptions = configuration.GetSection(PushOptions.SectionName).Get<PushOptions>() ?? new PushOptions();
+        if (pushOptions.FcmEnabled
+            && !string.IsNullOrWhiteSpace(pushOptions.FcmServiceAccountPath)
+            && File.Exists(pushOptions.FcmServiceAccountPath))
+        {
+            services.AddSingleton<IPushDispatcher>(sp => new FcmPushDispatcher(
+                pushOptions,
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FcmPushDispatcher>>()));
+        }
+        else
+        {
+            services.AddSingleton<IPushDispatcher, NoOpPushDispatcher>();
+        }
         services.AddSingleton<IMessageNotifier, SignalRMessageNotifier>();
         services.AddSingleton<EnvelopeNotifyMetrics>();
         services.AddSingleton<ChannelEnvelopeNotifyQueue>();

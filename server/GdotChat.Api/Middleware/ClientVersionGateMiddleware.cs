@@ -6,6 +6,8 @@ namespace GdotChat.Api.Middleware;
 /// Step 11 cutover: every API call (<c>/v1/*</c>) must carry <c>X-Gdot-Client: &lt;semver&gt;</c> at or above
 /// <c>Client:MinVersion</c> (default 0.3.0). Older apps — which predate the header — get 426 Upgrade Required
 /// with <c>{ "error": "UPGRADE_REQUIRED", "minVersion": "…" }</c> so they can show an update screen.
+/// Round 5: <c>/v1/updates/*</c> and <c>/v1/server/info</c> are exempted so outdated clients can still
+/// inspect server metadata and download signed APK updates directly from the server.
 /// </summary>
 public sealed class ClientVersionGateMiddleware
 {
@@ -33,10 +35,16 @@ public sealed class ClientVersionGateMiddleware
         return new Version(v.Major, v.Minor, Math.Max(v.Build, 0));
     }
 
+    public static bool IsExemptPath(PathString path) =>
+        path.StartsWithSegments("/v1/updates", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/v1/server/info", StringComparison.OrdinalIgnoreCase);
+
     public async Task InvokeAsync(HttpContext context)
     {
         // CORS preflights carry no custom headers; the real request that follows is gated.
-        if (context.Request.Path.StartsWithSegments("/v1") && !HttpMethods.IsOptions(context.Request.Method))
+        if (context.Request.Path.StartsWithSegments("/v1")
+            && !IsExemptPath(context.Request.Path)
+            && !HttpMethods.IsOptions(context.Request.Method))
         {
             var sent = TryParse(context.Request.Headers[HeaderName].ToString());
             if (sent is null || sent < _min)

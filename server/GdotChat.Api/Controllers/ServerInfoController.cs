@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using GdotChat.Api.Middleware;
+using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
 using GdotChat.Application.Transparency;
 using Microsoft.AspNetCore.Authorization;
@@ -11,8 +12,8 @@ using Microsoft.Extensions.Options;
 namespace GdotChat.Api.Controllers;
 
 /// <summary>
-/// Round 4: public server metadata endpoint used when adding/verifying a server profile and
-/// fetching offline-signed pin-rotation statements.
+/// Round 4 &amp; 5: public server metadata endpoint used when adding/verifying a server profile,
+/// fetching offline-signed pin-rotation statements, and discovering optional push/update support.
 /// </summary>
 [AllowAnonymous]
 [ApiController]
@@ -26,6 +27,8 @@ public sealed class ServerInfoController : ControllerBase
 
     private readonly ServerInfoOptions _server;
     private readonly IdentityOptions _identity;
+    private readonly UpdatesOptions _updates;
+    private readonly IPushDispatcher _pushDispatcher;
     private readonly IKtSigner _ktSigner;
     private readonly string _minClientVersion;
     private readonly string _resolvedServerId;
@@ -33,11 +36,15 @@ public sealed class ServerInfoController : ControllerBase
     public ServerInfoController(
         IOptions<ServerInfoOptions> server,
         IOptions<IdentityOptions> identity,
+        IOptions<UpdatesOptions> updates,
+        IPushDispatcher pushDispatcher,
         IKtSigner ktSigner,
         IConfiguration config)
     {
         _server = server.Value;
         _identity = identity.Value;
+        _updates = updates.Value;
+        _pushDispatcher = pushDispatcher;
         _ktSigner = ktSigner;
         _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
             ? v
@@ -54,7 +61,9 @@ public sealed class ServerInfoController : ControllerBase
         string KtPublicKey,
         string LoginOrigin,
         IReadOnlyList<SignedPinRotationDto> PinRotations,
-        IReadOnlyList<string> CaPins);
+        IReadOnlyList<string> CaPins,
+        bool PushFcmConfigured,
+        bool UpdatesAvailable);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -65,6 +74,9 @@ public sealed class ServerInfoController : ControllerBase
             .Take(8)
             .ToList();
 
+        var updatesAvailable = !string.IsNullOrWhiteSpace(_updates.Directory)
+            && Directory.Exists(_updates.Directory);
+
         return Ok(new ServerInfoDto(
             ServerId: _resolvedServerId,
             Name: string.IsNullOrWhiteSpace(_server.Name) ? "Gdot Server" : _server.Name.Trim(),
@@ -72,7 +84,9 @@ public sealed class ServerInfoController : ControllerBase
             KtPublicKey: Convert.ToBase64String(_ktSigner.PublicKey),
             LoginOrigin: _identity.LoginOrigin ?? string.Empty,
             PinRotations: rotations,
-            CaPins: caPins));
+            CaPins: caPins,
+            PushFcmConfigured: _pushDispatcher.IsConfigured,
+            UpdatesAvailable: updatesAvailable));
     }
 
     private List<SignedPinRotationDto> LoadRotations()
