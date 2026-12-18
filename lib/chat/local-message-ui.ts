@@ -59,6 +59,7 @@ export function localMessageToUi(
     attachmentId: m.attachmentId,
     transferState: attachment?.transferState ?? m.status,
     deliveryStatus: isMine && kind === "text" && m.kind !== "system" ? m.status : undefined,
+    deliveryTransport: m.deliveryTransport,
     ...(m.kind === "system" ? { system: true } : {}),
     ...(isAttachment && attachment
       ? {

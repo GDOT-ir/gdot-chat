@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BackupCard } from "@/components/backup/backup-card";
 import { KtWitnessCard } from "@/components/identity/kt-witness-card";
+import { MeshCard } from "@/components/mesh/mesh-card";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { BackgroundDeliveryCard } from "@/components/push/background-delivery-card";
 import { ServersCard } from "@/components/servers/servers-card";
@@ -155,6 +156,7 @@ export default function SettingsScreen() {
         <SealedSenderCard />
         <KtWitnessCard />
         <BackgroundDeliveryCard />
+        <MeshCard />
         <UpdateCard />
 
         {sections.map((section) => (

@@ -326,3 +326,19 @@ See E2EE plan §8: T1–T4, T6 (server integration tests + two-device manual T2)
 - **Identity & authentication signatures remain classical:** PQXDH protects session key agreement against future quantum decryption, while long-term identity authentication (XEdDSA) and server/KT signatures (Ed25519) remain classical until upstream `libsignal` standardizes post-quantum signatures.
 - **SQLCipher callback boundary:** Persistent key/session blobs cross the JS/native bridge as serialized records encrypted at rest in SQLCipher; runtime compromise of the app process still exposes decrypted messages and keys in memory.
 - **iOS native module status:** The Swift native module (`modules/gdot-libsignal/ios/`) is written against `LibSignalClient`, but has not been compiled or verified on physical iOS hardware because this build machine has no Xcode/CocoaPods.
+
+## Phone-to-Phone Mesh Fallback (Phase 3 Round 8)
+
+### Mitigated Threats
+
+- **Total network / server blackout:** Existing contacts and groups with established `libsignal` sessions can continue exchanging E2EE text, delivery receipts, and unlimited-size resumable encrypted media over Local Wi-Fi / Hotspot LAN, Wi-Fi Direct, Classic Bluetooth, or BLE without internet or server connectivity.
+- **Relay metadata leakage:** Intermediate phones see only opaque outer-encrypted `MeshEnvelope` blobs with 8-byte hourly rotating routing tags and cannot identify the sender, recipient, group, or link packets across hours.
+- **Mesh flooding, loops & storage exhaustion:** Enforced via hashcash Proof-of-Work (`DEFAULT_POW_DIFFICULTY_BITS = 12`), per-peer sliding-window rate limits, `mesh_seen_envelopes` deduplication, 4-hop / 24h TTL caps, and FIFO relay storage caps that **never evict the user's own outgoing messages** (`is_own = 1`).
+
+### Residual Risks & Honest Limitations
+
+- **Local radio visibility:** When Mesh radios are active, nearby Bluetooth/Wi-Fi scanners can detect that a GDOT-chat device is physically nearby (though not who the user is). Mitigation: Mesh is **OFF by default** behind an explicit radio-visibility warning, and defaults to **Auto-Fallback** (radios stay completely off while the server is reachable).
+- **AP Client Isolation:** Public or hotel Wi-Fi routers with client isolation enabled block peer-to-peer LAN traffic (home Wi-Fi and phone hotspots do not).
+- **Existing sessions only:** Mesh does not perform offline new-contact key exchange; peers must already have an established 1:1 or group session.
+- **iOS platform radio limits:** iOS supports the full Apple-permitted maximum — **Local Wi-Fi / Hotspot LAN** (`Network.framework`), **MultipeerConnectivity** (`MCSession` with `.required` encryption for iOS ↔ iOS P2P Wi-Fi/BLE), and **CoreBluetooth BLE GATT** (interoperable with Android's BLE transport, with `bluetooth-central`/`bluetooth-peripheral` background modes) — all with unlimited disk-streamed media. Apple blocks Wi-Fi Direct (`WifiP2p`) and non-MFi Classic Bluetooth RFCOMM on iOS, and throttles background BLE advertising compared to Android's foreground service.
+

@@ -433,3 +433,20 @@ GDOT-chat `0.4.0` replaces the legacy JavaScript Signal implementation with Sign
   - Server issues `libsignal`-format `ServerCertificate` + 24-hour `SenderCertificate` protobufs signed with the server's Curve25519 trust root (pinned per server profile as `libSignalTrustRootPublicKey` via `GET /v1/server/info`).
   - Clients wrap 1:1 and group ciphertexts using `libsignal` `UnidentifiedSenderMessageContent` (`sealedSenderEncryptMessage` / `sealedSenderDecryptMessage`), preserving Round 6's nullable `SenderDeviceId`, zero-sender-ID logging, delivery access keys, and anonymous attachment uploads.
 - **Offline verification & licensing:** See [`docs/LIBSIGNAL.md`](./LIBSIGNAL.md) and [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) (AGPL-3.0-only).
+
+## Phone-to-Phone Mesh Fallback (Phase 3 Round 8)
+
+When both the internet and local server are unreachable, GDOT-chat can exchange end-to-end encrypted messages and media over up to five local transports (priority order: **Local Wi-Fi / Hotspot LAN** → **Wi-Fi Direct** (Android) / **MultipeerConnectivity** (iOS) → **Classic Bluetooth RFCOMM** (Android) → **BLE GATT** (Android + iOS CoreBluetooth interop)), with zero Google Play Services:
+
+- **Binary `MeshEnvelope` (52-byte header + outer-encrypted payload):**
+  - `version` (1 byte = `1`), `flags` (1 byte: `DIRECT_TEXT`, `GROUP_TEXT`, `DELIVERY_RECEIPT`, `MEDIA_MANIFEST`, `MEDIA_CHUNK`, `MEDIA_ACK`, `GOSSIP_INV`), `hopCount` (1 byte), `maxHops` (1 byte, default `4`), `ttlSeconds` (4 bytes, default `86400`), `createdAt` (8-byte Unix seconds), `envelopeId` (16 random bytes for deduplication), `routingTag` (8 bytes), `powNonce` (8 bytes), followed by outer-encrypted payload bytes.
+  - **Hourly rotating routing tags:** `HMAC-SHA256(sharedSecret, "gdot-mesh-tag-v1:" || floor(ts / 3600))[0..8]`, matched across a 3-hour skew window (`[-1h, 0, +1h]`).
+  - **Outer encryption:** `AES-256-GCM` keyed via `HKDF-SHA256(sharedSecret, salt=envelopeId, info="gdot-mesh-outer-v1")` with AAD binding `version || flags || envelopeId || routingTag`. Inner payloads remain `libsignal` 1:1 or Group Sender Key ciphertexts.
+  - **BLE framing:** 10-byte header (`packetId[4] || chunkIndex[2] || totalChunks[2] || payloadLen[2]`) + trailing IEEE 802.3 `CRC-32`.
+- **Unlimited-size resumable media (`lib/mesh/mesh-media-transfer.ts`):**
+  - Streams encrypted `.genc` files from/to disk in 64 KiB chunks (`MEDIA_MANIFEST`, `MEDIA_CHUNK`, `MEDIA_ACK`) with per-chunk and whole-file SHA-256 verification and SQLCipher checkpointing (`mesh_media_transfers`).
+  - Mid-transfer transport upgrades (e.g., BLE → Classic Bluetooth RFCOMM after user accepts the pairing speed-up prompt) continue from the last acknowledged chunk without restarting.
+- **Persistence (SQLCipher migration `027-mesh-relay.ts`):**
+  - `mesh_relay_queue`, `mesh_seen_envelopes`, `mesh_media_transfers`, `mesh_settings`, and `messages.delivery_transport` (`'server'` default or `'mesh'`).
+  - Inbound mesh messages deduplicate against server delivery by `clientMessageId`.
+

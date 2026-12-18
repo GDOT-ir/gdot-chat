@@ -15,6 +15,7 @@ export const MESSAGE_LIST_COLUMNS = [
   "server_envelope_id",
   "created_at",
   "attachment_id",
+  "delivery_transport",
 ] as const;
 
 export const MESSAGE_LIST_SELECT = MESSAGE_LIST_COLUMNS.join(", ");

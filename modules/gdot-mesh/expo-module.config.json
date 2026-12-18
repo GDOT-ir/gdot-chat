@@ -1,0 +1,16 @@
+{
+  "platforms": [
+    "android",
+    "ios"
+  ],
+  "android": {
+    "modules": [
+      "expo.modules.gdotmesh.GdotMeshModule"
+    ]
+  },
+  "ios": {
+    "modules": [
+      "GdotMeshModule"
+    ]
+  }
+}

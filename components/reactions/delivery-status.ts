@@ -14,3 +14,10 @@ export function deliveryTicksForStatus(
   if (deliveryStatus === "failed") return " !";
   return "";
 }
+
+/** Round 8: subtle label shown on bubbles delivered over phone-to-phone mesh. */
+export function deliveryTransportBadgeLabel(
+  deliveryTransport: "server" | "mesh" | string | undefined,
+): string {
+  return deliveryTransport === "mesh" ? "Mesh" : "";
+}

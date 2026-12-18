@@ -103,6 +103,7 @@ function ChatMessageRowImpl({
           time={item.time}
           isMine={item.isMine ?? item.sender === "me"}
           deliveryStatus={item.deliveryStatus}
+          deliveryTransport={item.deliveryTransport}
           primaryColor={primaryColor}
           timeColor={timeColor}
           bubbleStyle={[

@@ -41,6 +41,8 @@ export interface LocalMessage {
   createdAt: number;
   serverEnvelopeId?: string;
   attachmentId?: string;
+  /** Round 8: transport used to deliver this message ("server" default, or "mesh"). */
+  deliveryTransport?: "server" | "mesh";
 }
 
 export interface LocalAttachment {

@@ -53,7 +53,10 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
+import { BleMediaSpeedupModal } from "@/components/mesh/ble-media-speedup-modal";
+import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAttachmentSender } from "@/hooks/use-attachment-sender";
+import { useMeshBleSpeedup } from "@/hooks/use-mesh-ble-speedup";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useUnseenIdentityAlerts } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
@@ -809,6 +812,7 @@ export default function GroupRoomScreen() {
     [mediaTransfer, reloadMessages],
   );
   const onMediaError = useCallback((m: string) => setComposerError(m), []);
+  const bleSpeedup = useMeshBleSpeedup();
   const attachmentSender = useAttachmentSender({
     conversationId: groupId,
     groupId,
@@ -1039,6 +1043,7 @@ export default function GroupRoomScreen() {
                 }}
               />
 
+              <MeshOfflineBanner />
               <SendBlockedBanner source={hardwareKeys} block={composerBlocked} />
               <View
                 style={[
@@ -1184,9 +1189,18 @@ export default function GroupRoomScreen() {
                 </View>
                 <AttachmentMenu
                   visible={attachmentSender.menuVisible}
-                  onSelect={(source) => void attachmentSender.choose(source)}
+                  onSelect={(source) =>
+                    bleSpeedup.runOrPrompt(() => attachmentSender.choose(source))
+                  }
                   onClose={attachmentSender.closeMenu}
                   testIDPrefix="group-attach"
+                />
+                <BleMediaSpeedupModal
+                  visible={bleSpeedup.visible}
+                  peerLabel={bleSpeedup.peerLabel}
+                  pairing={bleSpeedup.pairing}
+                  onPairAndUpgrade={() => void bleSpeedup.onPairAndUpgrade()}
+                  onContinueBle={bleSpeedup.onContinueBle}
                 />
               </View>
             </View>

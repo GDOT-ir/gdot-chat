@@ -1,4 +1,7 @@
 import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
+import { MeshRelayStore } from "@/lib/db/mesh-relay-store";
+import { MeshRelayService } from "@/lib/mesh/mesh-relay-service";
+import { getMeshTransport } from "@/lib/mesh/resolve-mesh-transport";
 import { AsyncStorageSealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { LibSignalCutoverService, SqlLibSignalCutoverPersistence } from "@/lib/session/libsignal-cutover";
 import { ApiClient } from "@/lib/api/api-client";
@@ -814,6 +817,17 @@ const pushController = new PushFallbackController({
   onSwitchoverSync: () => syncService.pullPending(),
 });
 
+const meshRelayStore = new MeshRelayStore(sqlCipherDatabase);
+const meshRelayService = new MeshRelayService({
+  transport: getMeshTransport(),
+  store: meshRelayStore,
+  messageStore,
+  onIncomingMessage: (msg) => {
+    messageChangeBus.emit(msg.conversationId);
+  },
+});
+appLockStore.onUnlock(() => void meshRelayService.initialize().catch(() => undefined));
+
 export const appServices = {
   authStore,
   profiles,
@@ -837,6 +851,8 @@ export const appServices = {
   sealedSenderApi,
   sealedSenderService,
   libSignalCutover,
+  meshRelayStore,
+  meshRelayService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
   removalCosignService,
   deviceLinkService,

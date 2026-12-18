@@ -87,7 +87,8 @@
       "expo-asset",
       "react-native-quick-crypto",
       "./plugins/with-gdot-tls-pinning",
-      "./plugins/with-gdot-intranet"
+      "./plugins/with-gdot-intranet",
+      "./plugins/with-gdot-mesh"
     ],
     "experiments": {
       "typedRoutes": true,

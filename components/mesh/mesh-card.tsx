@@ -1,0 +1,499 @@
+/**
+ * Round 8 — Settings card for Phone-to-Phone Mesh Fallback.
+ * OFF by default behind an explicit radio-visibility warning.
+ */
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import { useRouter } from "expo-router";
+import React, { useEffect, useState } from "react";
+import { StyleSheet, View } from "react-native";
+
+import { ThemedText } from "@/components/themed-text";
+import { ScalePressable } from "@/components/ui/scale-pressable";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import type { MeshServiceSnapshot } from "@/lib/mesh/mesh-relay-service";
+import {
+  DEFAULT_MESH_SETTINGS,
+  type MeshMode,
+  type MeshSettings,
+} from "@/lib/mesh/mesh-types";
+import { useAppServices } from "@/lib/services/app-services-context";
+
+const MB = 1024 * 1024;
+
+const RELAY_MEDIA_CAPS: { label: string; bytes: number; id: string }[] = [
+  { id: "25mb", label: "25 MB", bytes: 25 * MB },
+  { id: "50mb", label: "50 MB", bytes: 50 * MB },
+  { id: "200mb", label: "200 MB", bytes: 200 * MB },
+  { id: "unlimited", label: "Unlimited", bytes: 0 },
+];
+
+const MODES: { id: MeshMode; label: string; hint: string }[] = [
+  {
+    id: "auto_fallback",
+    label: "Auto-Fallback",
+    hint: "Radios stay off while your server is reachable; activate only offline",
+  },
+  {
+    id: "always_on",
+    label: "Always-On Relay",
+    hint: "Keep mesh radios active to relay nearby messages continuously",
+  },
+];
+
+const TRANSPORTS: {
+  key:
+    | "enableLanHotspot"
+    | "enableWifiDirect"
+    | "enableMultipeer"
+    | "enableClassicBt"
+    | "enableBle";
+  id: string;
+  label: string;
+}[] = [
+  { key: "enableLanHotspot", id: "lan", label: "Local Wi-Fi / Hotspot" },
+  { key: "enableWifiDirect", id: "wifi_direct", label: "Wi-Fi Direct" },
+  { key: "enableMultipeer", id: "multipeer", label: "Multipeer (iOS P2P Wi-Fi/BLE)" },
+  { key: "enableClassicBt", id: "classic_bt", label: "Classic Bluetooth (paired)" },
+  { key: "enableBle", id: "ble", label: "Bluetooth Low Energy (BLE)" },
+];
+
+export function MeshCard() {
+  const { meshRelayService } = useAppServices();
+  const router = useRouter();
+  const isDark = (useColorScheme() ?? "light") === "dark";
+
+  const [settings, setSettings] = useState<MeshSettings>(() =>
+    meshRelayService ? meshRelayService.getSettings() : { ...DEFAULT_MESH_SETTINGS },
+  );
+  const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
+    meshRelayService ? meshRelayService.getSnapshot() : null,
+  );
+  const [showWarning, setShowWarning] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!meshRelayService) return;
+    void meshRelayService.loadSettings().then(setSettings).catch(() => undefined);
+    setSnap(meshRelayService.getSnapshot());
+    return meshRelayService.subscribe((next) => {
+      setSnap(next);
+      setSettings(next.settings);
+    });
+  }, [meshRelayService]);
+
+  const applyPatch = async (patch: Partial<MeshSettings>) => {
+    if (!meshRelayService) return;
+    setBusy(true);
+    try {
+      const updated = await meshRelayService.updateSettings(patch);
+      setSettings(updated);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMasterPress = () => {
+    if (settings.enabled) {
+      setShowWarning(false);
+      void applyPatch({ enabled: false });
+    } else {
+      setShowWarning(true);
+    }
+  };
+
+  const handleConfirmEnable = () => {
+    setShowWarning(false);
+    void applyPatch({ enabled: true });
+  };
+
+  const peerCount = snap?.peers.length ?? 0;
+  const activeCount = snap?.transportStatus.activeTransports.length ?? 0;
+
+  return (
+    <View
+      testID="settings-mesh-card"
+      style={[
+        styles.card,
+        {
+          backgroundColor: isDark ? "#122033" : "#F8FAFC",
+          borderColor: isDark ? "#23344E" : "#E2E8F0",
+        },
+      ]}
+    >
+      <View style={styles.header}>
+        <MaterialIcons name="hub" size={24} color="#2563EB" />
+        <View style={styles.copy}>
+          <ThemedText type="defaultSemiBold">Phone-to-Phone Mesh</ThemedText>
+          <ThemedText
+            testID="settings-mesh-status"
+            lightColor="#64748B"
+            darkColor="#AAB4C3"
+            style={styles.subtitle}
+          >
+            {!settings.enabled
+              ? "Off · Radios disabled (recommended when online)"
+              : snap?.active
+                ? `Active · ${activeCount} transport${activeCount === 1 ? "" : "s"}, ${peerCount} peer${peerCount === 1 ? "" : "s"}`
+                : "Standby (Auto-Fallback) · Waiting for server offline"}
+          </ThemedText>
+        </View>
+        <ScalePressable
+          testID="settings-mesh-master-toggle"
+          accessibilityRole="switch"
+          accessibilityState={{ checked: settings.enabled }}
+                    onPress={handleMasterPress}
+          style={[
+            styles.togglePill,
+            {
+              backgroundColor: settings.enabled
+                ? "#2563EB"
+                : isDark
+                  ? "#1B2B44"
+                  : "#E2E8F0",
+            },
+          ]}
+        >
+          <ThemedText
+            style={[
+              styles.togglePillText,
+              {
+                color: settings.enabled
+                  ? "#FFFFFF"
+                  : isDark
+                    ? "#CBD5E1"
+                    : "#334155",
+              },
+            ]}
+          >
+            {settings.enabled ? "On" : "Off"}
+          </ThemedText>
+        </ScalePressable>
+      </View>
+
+      {showWarning && !settings.enabled ? (
+        <View
+          testID="settings-mesh-warning"
+          style={[
+            styles.warningBox,
+            {
+              backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB",
+              borderColor: isDark ? "#78350F" : "#FDE68A",
+            },
+          ]}
+        >
+          <ThemedText type="defaultSemiBold" style={styles.warningTitle}>
+            Radio visibility notice
+          </ThemedText>
+          <ThemedText
+            lightColor="#78350F"
+            darkColor="#FDE68A"
+            style={styles.warningText}
+          >
+            Enabling Mesh lets nearby Bluetooth and Wi-Fi scanners detect that a GDOT-chat
+            device is nearby while radios are active. Messages stay end-to-end encrypted with
+            hourly rotating routing tags.
+          </ThemedText>
+          <View style={styles.warningActions}>
+            <ScalePressable
+              testID="settings-mesh-warning-confirm"
+              accessibilityRole="button"
+              onPress={handleConfirmEnable}
+              style={styles.confirmBtn}
+            >
+              <ThemedText style={styles.confirmBtnText}>Enable Mesh</ThemedText>
+            </ScalePressable>
+            <ScalePressable
+              testID="settings-mesh-warning-cancel"
+              accessibilityRole="button"
+              onPress={() => setShowWarning(false)}
+              style={[
+                styles.cancelBtn,
+                { borderColor: isDark ? "#475569" : "#CBD5E1" },
+              ]}
+            >
+              <ThemedText style={styles.cancelBtnText}>Cancel</ThemedText>
+            </ScalePressable>
+          </View>
+        </View>
+      ) : null}
+
+      {settings.enabled ? (
+        <>
+          <View style={styles.section}>
+            <ThemedText style={styles.sectionLabel}>Activation mode</ThemedText>
+            <View style={styles.rowWrap}>
+              {MODES.map((m) => {
+                const selected = settings.mode === m.id;
+                return (
+                  <ScalePressable
+                    key={m.id}
+                    testID={"settings-mesh-mode-" + m.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                                        onPress={() => void applyPatch({ mode: m.id })}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? "#2563EB"
+                          : isDark
+                            ? "#1B2B44"
+                            : "#E2E8F0",
+                      },
+                    ]}
+                  >
+                    <ThemedText
+                      style={[
+                        styles.chipText,
+                        {
+                          color: selected
+                            ? "#FFFFFF"
+                            : isDark
+                              ? "#E2E8F0"
+                              : "#1E293B",
+                        },
+                      ]}
+                    >
+                      {m.label}
+                    </ThemedText>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <ThemedText style={styles.sectionLabel}>Transports</ThemedText>
+            <View style={styles.transportList}>
+              {TRANSPORTS.map((t) => {
+                const checked = settings[t.key];
+                return (
+                  <ScalePressable
+                    key={t.id}
+                    testID={"settings-mesh-transport-" + t.id}
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked }}
+                                        onPress={() => void applyPatch({ [t.key]: !checked })}
+                    style={[
+                      styles.transportRow,
+                      {
+                        backgroundColor: isDark ? "#1B2B44" : "#FFFFFF",
+                        borderColor: isDark ? "#23344E" : "#E2E8F0",
+                      },
+                    ]}
+                  >
+                    <ThemedText style={styles.transportLabel}>{t.label}</ThemedText>
+                    <ThemedText
+                      style={[
+                        styles.transportState,
+                        { color: checked ? "#2563EB" : "#94A3B8" },
+                      ]}
+                    >
+                      {checked ? "Enabled" : "Off"}
+                    </ThemedText>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.section}>
+            <ThemedText style={styles.sectionLabel}>
+              Relayed media cache limit
+            </ThemedText>
+            <View style={styles.rowWrap}>
+              {RELAY_MEDIA_CAPS.map((cap) => {
+                const selected = settings.relayMediaMaxBytes === cap.bytes;
+                return (
+                  <ScalePressable
+                    key={cap.id}
+                    testID={"settings-mesh-cap-" + cap.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                                        onPress={() => void applyPatch({ relayMediaMaxBytes: cap.bytes })}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected
+                          ? "#2563EB"
+                          : isDark
+                            ? "#1B2B44"
+                            : "#E2E8F0",
+                      },
+                    ]}
+                  >
+                    <ThemedText
+                      style={[
+                        styles.chipText,
+                        {
+                          color: selected
+                            ? "#FFFFFF"
+                            : isDark
+                              ? "#E2E8F0"
+                              : "#1E293B",
+                        },
+                      ]}
+                    >
+                      {cap.label}
+                    </ThemedText>
+                  </ScalePressable>
+                );
+              })}
+            </View>
+            <ThemedText
+              lightColor="#64748B"
+              darkColor="#94A3B8"
+              style={styles.hint}
+            >
+              Applies only to other users&apos; forwarded files. Your own direct media sends
+              and receives have no file size limit.
+            </ThemedText>
+          </View>
+        </>
+      ) : null}
+
+      <ScalePressable
+        testID="settings-mesh-open-diagnostics"
+        accessibilityRole="button"
+        onPress={() => router.push("/mesh-diagnostics" as never)}
+        style={[
+          styles.diagBtn,
+          { borderColor: isDark ? "#334155" : "#CBD5E1" },
+        ]}
+      >
+        <MaterialIcons name="speed" size={18} color="#2563EB" />
+        <ThemedText style={styles.diagBtnText}>Mesh Diagnostics</ThemedText>
+      </ScalePressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+    marginBottom: 14,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  copy: {
+    flex: 1,
+    gap: 2,
+  },
+  subtitle: {
+    fontSize: 12.5,
+  },
+  togglePill: {
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  togglePillText: {
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  warningBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 8,
+  },
+  warningTitle: {
+    fontSize: 13.5,
+  },
+  warningText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  warningActions: {
+    flexDirection: "row",
+    gap: 8,
+    marginTop: 4,
+  },
+  confirmBtn: {
+    backgroundColor: "#2563EB",
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  confirmBtnText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  cancelBtn: {
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  cancelBtnText: {
+    fontSize: 13,
+    fontWeight: "500",
+  },
+  section: {
+    gap: 8,
+  },
+  sectionLabel: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    opacity: 0.85,
+  },
+  rowWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  chipText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  transportList: {
+    gap: 6,
+  },
+  transportRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  transportLabel: {
+    fontSize: 13,
+  },
+  transportState: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  hint: {
+    fontSize: 11.5,
+    lineHeight: 16,
+  },
+  diagBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingVertical: 10,
+  },
+  diagBtnText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: "#2563EB",
+  },
+});
+

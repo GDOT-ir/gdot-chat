@@ -39,6 +39,7 @@ type MessageRow = {
   server_envelope_id: string | null;
   created_at: number;
   attachment_id: string | null;
+  delivery_transport?: string | null;
 };
 
 function mapRow(row: MessageRow): LocalMessage {
@@ -62,6 +63,7 @@ function mapRow(row: MessageRow): LocalMessage {
     serverEnvelopeId: row.server_envelope_id ?? undefined,
     createdAt: row.created_at,
     attachmentId: row.attachment_id ?? undefined,
+    deliveryTransport: row.delivery_transport === "mesh" ? "mesh" : "server",
   };
 }
 
@@ -94,27 +96,42 @@ export class MessageStore implements IMessageStore {
 
   async insert(m: LocalMessage): Promise<void> {
     await this.ensureGroupParent(m.conversationId);
-    await this.db.run(
-      `INSERT INTO messages (id, client_id, conversation_id, direction, kind, plaintext,
-        ciphertext, message_type, status, sender_device_id, sender_user_id, server_envelope_id, created_at, attachment_id)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      [
-        m.id,
-        m.clientId,
-        m.conversationId,
-        m.direction,
-        m.kind ?? "text",
-        m.plaintext,
-        m.ciphertext ?? null,
-        m.messageType ?? null,
-        m.status,
-        m.senderDeviceId,
-        m.senderUserId ?? null,
-        m.serverEnvelopeId ?? null,
-        m.createdAt,
-        m.attachmentId ?? null,
-      ],
-    );
+    const baseParams = [
+      m.id,
+      m.clientId,
+      m.conversationId,
+      m.direction,
+      m.kind ?? "text",
+      m.plaintext,
+      m.ciphertext ?? null,
+      m.messageType ?? null,
+      m.status,
+      m.senderDeviceId,
+      m.senderUserId ?? null,
+      m.serverEnvelopeId ?? null,
+      m.createdAt,
+      m.attachmentId ?? null,
+    ];
+    try {
+      await this.db.run(
+        `INSERT INTO messages (id, client_id, conversation_id, direction, kind, plaintext,
+          ciphertext, message_type, status, sender_device_id, sender_user_id, server_envelope_id, created_at, attachment_id, delivery_transport)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [...baseParams, m.deliveryTransport ?? "server"],
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("delivery_transport")) {
+        await this.db.run(
+          `INSERT INTO messages (id, client_id, conversation_id, direction, kind, plaintext,
+            ciphertext, message_type, status, sender_device_id, sender_user_id, server_envelope_id, created_at, attachment_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          baseParams,
+        );
+        return;
+      }
+      throw err;
+    }
   }
 
   async listByConversation(
@@ -122,19 +139,31 @@ export class MessageStore implements IMessageStore {
     limit: number,
     before?: number,
   ): Promise<LocalMessage[]> {
-    const rows = before
-      ? await this.db.getAll<MessageRow>(
-          `SELECT ${MESSAGE_LIST_SELECT} FROM messages
-           WHERE conversation_id = ? AND created_at < ?
-           ORDER BY created_at DESC LIMIT ?`,
-          [conversationId, before, limit],
-        )
-      : await this.db.getAll<MessageRow>(
-          `SELECT ${MESSAGE_LIST_SELECT} FROM messages
-           WHERE conversation_id = ?
-           ORDER BY created_at DESC LIMIT ?`,
-          [conversationId, limit],
-        );
+    const runSelect = (cols: string) =>
+      before
+        ? this.db.getAll<MessageRow>(
+            `SELECT ${cols} FROM messages
+             WHERE conversation_id = ? AND created_at < ?
+             ORDER BY created_at DESC LIMIT ?`,
+            [conversationId, before, limit],
+          )
+        : this.db.getAll<MessageRow>(
+            `SELECT ${cols} FROM messages
+             WHERE conversation_id = ?
+             ORDER BY created_at DESC LIMIT ?`,
+            [conversationId, limit],
+          );
+    let rows: MessageRow[];
+    try {
+      rows = await runSelect(MESSAGE_LIST_SELECT);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("delivery_transport")) {
+        rows = await runSelect(MESSAGE_LIST_SELECT.replace(", delivery_transport", ""));
+      } else {
+        throw err;
+      }
+    }
     // SQL is DESC (newest first); reverse to oldest-first for bottom-anchored FlashList.
     return rows.map(mapRow).reverse();
   }

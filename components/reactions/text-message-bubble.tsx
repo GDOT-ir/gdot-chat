@@ -3,7 +3,10 @@ import { useRef } from "react";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { ReactionList } from "@/components/reactions/reaction-list";
-import { deliveryTicksForStatus } from "@/components/reactions/delivery-status";
+import {
+  deliveryTicksForStatus,
+  deliveryTransportBadgeLabel,
+} from "@/components/reactions/delivery-status";
 import type { Reaction } from "@/components/reactions/types";
 import { ThemedText } from "@/components/themed-text";
 
@@ -16,6 +19,8 @@ export type TextMessageBubbleProps = {
   timeColor: string;
   /** Cheap outgoing delivery hint: sent / delivered. */
   deliveryStatus?: string;
+  /** Round 8: transport used for delivery ("server" | "mesh"). */
+  deliveryTransport?: "server" | "mesh";
   bubbleStyle: ViewStyle[];
   reactions: Reaction[];
   myId: string;
@@ -32,6 +37,7 @@ export function TextMessageBubble({
   primaryColor,
   timeColor,
   deliveryStatus,
+  deliveryTransport,
   bubbleStyle,
   reactions,
   myId,
@@ -57,10 +63,20 @@ export function TextMessageBubble({
         style={bubbleStyle}
       >
         <ThemedText style={{ color: primaryColor }}>{text}</ThemedText>
-        <ThemedText style={[styles.timeText, { color: timeColor }]}>
-          {time}
-          {deliveryTicksForStatus(isMine, deliveryStatus)}
-        </ThemedText>
+        <View style={styles.metaRow}>
+          {deliveryTransportBadgeLabel(deliveryTransport) ? (
+            <ThemedText
+              testID={"mesh-delivery-badge-" + messageId}
+              style={[styles.meshBadge, { color: timeColor }]}
+            >
+              {deliveryTransportBadgeLabel(deliveryTransport)}
+            </ThemedText>
+          ) : null}
+          <ThemedText style={[styles.timeText, { color: timeColor }]}>
+            {time}
+            {deliveryTicksForStatus(isMine, deliveryStatus)}
+          </ThemedText>
+        </View>
       </Pressable>
       <ReactionList
         reactions={reactions}
@@ -84,9 +100,20 @@ const styles = StyleSheet.create({
     alignSelf: "flex-start",
     alignItems: "flex-start",
   },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 6,
+    marginTop: 4,
+  },
+  meshBadge: {
+    fontSize: 10,
+    fontWeight: "600",
+    opacity: 0.85,
+  },
   timeText: {
     fontSize: 11,
-    marginTop: 4,
     alignSelf: "flex-end",
   },
 });

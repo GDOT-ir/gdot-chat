@@ -32,6 +32,8 @@ export type Message = {
   height?: number;
   /** Outgoing delivery: pending/sent/delivered/failed (text). */
   deliveryStatus?: string;
+  /** Round 8: transport used for delivery ("server" | "mesh"). */
+  deliveryTransport?: "server" | "mesh";
   /** Round 6: a centred system line (e.g. "X set messages to disappear after 1 day"). */
   system?: boolean;
 };

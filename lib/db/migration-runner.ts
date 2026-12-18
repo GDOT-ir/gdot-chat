@@ -26,6 +26,7 @@ import { MIGRATION_023_SQL } from "./migrations/023-group-member-mik";
 import { MIGRATION_024_SQL } from "./migrations/024-backup";
 import { MIGRATION_025_SQL } from "./migrations/025-profile-meta";
 import { MIGRATION_026_SQL } from "./migrations/026-libsignal-pqxdh-sender-keys";
+import { MIGRATION_027_SQL } from "./migrations/027-mesh-relay";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -55,6 +56,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 24, sql: MIGRATION_024_SQL },
   { version: 25, sql: MIGRATION_025_SQL },
   { version: 26, sql: MIGRATION_026_SQL },
+  { version: 27, sql: MIGRATION_027_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */
@@ -79,7 +81,15 @@ export class MigrationRunner {
       if (opts.upTo !== undefined && m.version > opts.upTo) break;
       await db.withTransaction(async () => {
         for (const stmt of splitStatements(m.sql)) {
-          await db.run(stmt);
+          try {
+            await db.run(stmt);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (/^\s*ALTER\s+TABLE\b[\s\S]*\bADD\s+COLUMN\b/i.test(stmt) && msg.includes("duplicate column name")) {
+              continue;
+            }
+            throw err;
+          }
         }
         await db.run(
           `INSERT INTO ${MIGRATIONS_TABLE} (version, applied_at) VALUES (?, ?)`,
