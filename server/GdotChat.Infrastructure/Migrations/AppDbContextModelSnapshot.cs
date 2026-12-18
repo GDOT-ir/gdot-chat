@@ -483,6 +483,49 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("kt_witness_cosignatures", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.KyberPreKey", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("IsConsumed")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsLastResort")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("KeyId")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("PublicKey")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DeviceId", "IsLastResort")
+                        .HasFilter("\"IsConsumed\" = false");
+
+                    b.HasIndex("DeviceId", "KeyId")
+                        .IsUnique();
+
+                    b.ToTable("kyber_pre_keys", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.LinkSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -908,6 +951,17 @@ namespace GdotChat.Infrastructure.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.KyberPreKey", b =>
+                {
+                    b.HasOne("GdotChat.Domain.Entities.Device", "Device")
+                        .WithMany("KyberPreKeys")
+                        .HasForeignKey("DeviceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Device");
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.MessageEnvelope", b =>
                 {
                     b.HasOne("GdotChat.Domain.Entities.ChatGroup", "Group")
@@ -982,6 +1036,8 @@ namespace GdotChat.Infrastructure.Migrations
 
             modelBuilder.Entity("GdotChat.Domain.Entities.Device", b =>
                 {
+                    b.Navigation("KyberPreKeys");
+
                     b.Navigation("OneTimePreKeys");
 
                     b.Navigation("RefreshTokens");

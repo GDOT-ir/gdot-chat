@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SignalProtocolStore } from "@/lib/crypto/signal-protocol-store";
+import { SignalProtocolStore } from "@/lib/test/legacy/signal-protocol-store";
 import {
   MemoryCryptoKeyStore,
   MemoryIdentityStore,

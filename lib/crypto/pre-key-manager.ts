@@ -1,24 +1,25 @@
+import type { KyberPreKeyDto, UploadPreKeysRequest } from "@/lib/api/api-types";
 import type { DevicesApi } from "@/lib/api/devices-api";
-import type { UploadPreKeysRequest } from "@/lib/api/api-types";
-import { bytesToBase64 } from "@/lib/crypto/encoding";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
-
-import type { ICryptoEngine } from "./libsignal-adapter";
-
-const REPLENISH_COUNT = 50;
-/** Yield to the event loop after this many generated keys so taps are never starved. */
-export const PREKEY_YIELD_EVERY = 5;
-
-/** The phone has no usable local identity / identity key (GC-17): retrying cannot help. */
+/**
+ * Thrown when the local identity or its private key is missing/unreadable —
+ * retrying won't help; the unlock self-check handles recovery.
+ */
 export class LocalIdentityUnusableError extends Error {
-  readonly code = "LOCAL_IDENTITY_UNUSABLE" as const;
-
   constructor(message: string) {
     super(message);
     this.name = "LocalIdentityUnusableError";
   }
 }
+
+import { bytesToBase64 } from "./encoding";
+import type { ICryptoEngine } from "./libsignal-adapter";
+
+export const REPLENISH_COUNT = 50;
+export const KYBER_REPLENISH_COUNT = 20;
+/** Yield to the JS event loop after this many keys so the UI stays responsive. */
+export const PREKEY_YIELD_EVERY = 5;
 
 export class PreKeyManager {
   constructor(
@@ -31,8 +32,8 @@ export class PreKeyManager {
   ) {}
 
   /**
-   * Upload a fresh signed pre-key (new keyId) plus a batch of one-time pre-keys.
-   * Always rotates the signed pre-key id so server unique (deviceId, keyId) is not hit.
+   * Upload a fresh signed pre-key (new keyId), a batch of EC one-time pre-keys,
+   * and (Round 7 PQXDH) a last-resort Kyber-1024 pre-key + batch of one-time Kyber-1024 pre-keys.
    */
   async replenishOneTimePreKeys(): Promise<void> {
     const local = await this.identityStore.getLocalIdentity();
@@ -62,6 +63,47 @@ export class PreKeyManager {
     await this.cryptoKeyStore.saveOneTimePreKeys(oneTimePreKeys);
     await this.cryptoKeyStore.setNextOtkKeyId(startId + REPLENISH_COUNT);
 
+    let lastResortKyberPreKey: KyberPreKeyDto | undefined;
+    let oneTimeKyberPreKeys: KyberPreKeyDto[] | undefined;
+
+    if (this.crypto.generateKyberPreKey && this.cryptoKeyStore.saveKyberPreKeys && this.cryptoKeyStore.getNextKyberPreKeyId && this.cryptoKeyStore.setNextKyberPreKeyId) {
+      let nextKyberId = await this.cryptoKeyStore.getNextKyberPreKeyId();
+      const lr = await this.crypto.generateKyberPreKey(identityPair, nextKyberId++);
+      const storedKyber: StoredKyberPreKey[] = [
+        {
+          keyId: lr.keyId,
+          isLastResort: true,
+          record: lr.record,
+          publicKey: lr.publicKey,
+          signature: lr.signature,
+        },
+      ];
+      lastResortKyberPreKey = {
+        keyId: lr.keyId,
+        publicKeyBase64: bytesToBase64(lr.publicKey),
+        signatureBase64: bytesToBase64(lr.signature),
+      };
+
+      oneTimeKyberPreKeys = [];
+      for (let i = 0; i < KYBER_REPLENISH_COUNT; i++) {
+        const otk = await this.crypto.generateKyberPreKey(identityPair, nextKyberId++);
+        storedKyber.push({
+          keyId: otk.keyId,
+          isLastResort: false,
+          record: otk.record,
+          publicKey: otk.publicKey,
+          signature: otk.signature,
+        });
+        oneTimeKyberPreKeys.push({
+          keyId: otk.keyId,
+          publicKeyBase64: bytesToBase64(otk.publicKey),
+          signatureBase64: bytesToBase64(otk.signature),
+        });
+      }
+      await this.cryptoKeyStore.saveKyberPreKeys(storedKyber);
+      await this.cryptoKeyStore.setNextKyberPreKeyId(nextKyberId);
+    }
+
     const body: UploadPreKeysRequest = {
       signedPreKey: {
         keyId: signedPreKey.keyId,
@@ -72,6 +114,8 @@ export class PreKeyManager {
         keyId: k.keyId,
         publicKeyBase64: bytesToBase64(k.publicKey),
       })),
+      ...(lastResortKyberPreKey ? { lastResortKyberPreKey } : {}),
+      ...(oneTimeKyberPreKeys ? { oneTimeKyberPreKeys } : {}),
     };
 
     await this.devicesApi.uploadPreKeys(local.deviceId, body);

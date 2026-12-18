@@ -19,7 +19,7 @@ import {
   SENDER_KEY_PROTOCOL_VERSION,
   type SenderKeyCiphertextWire,
 } from "./sender-keys";
-import { getSignalCurve } from "./init-signal";
+import { getSignalCryptoProvider } from "./resolve-signal-provider";
 import { bytesToBase64, textToBytes, bytesToText } from "./encoding";
 
 function uid() {
@@ -115,12 +115,11 @@ describe("sender-keys v2 (signed)", () => {
     const nonce = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = gcm(messageKey, nonce).encrypt(textToBytes("forged as alice"));
     // ...and signs with her OWN key (she doesn't have Alice's private key).
-    const mallorySigning = (await getSignalCurve()).generateKeyPair();
-    const sig = new Uint8Array(
-      (await getSignalCurve()).calculateSignature(
-        mallorySigning.privKey,
-        senderKeySignaturePayload(alice.keyId, iteration, nonce, ciphertext).buffer as ArrayBuffer,
-      ),
+    const provider = getSignalCryptoProvider();
+    const mallorySigning = await provider.generateEcKeyPair();
+    const sig = await provider.xeddsaSign(
+      mallorySigning.privateKey,
+      senderKeySignaturePayload(alice.keyId, iteration, nonce, ciphertext),
     );
     const forged: SenderKeyCiphertextWire = {
       v: 2,
@@ -145,22 +144,20 @@ describe("sender-keys v2 (signed)", () => {
   });
 
   it("verifySenderKeySignature is true only for valid signatures (libsignal inverted bool)", async () => {
-    const curve = await getSignalCurve();
-    const kp = curve.generateKeyPair();
+    const provider = getSignalCryptoProvider();
+    const kp = await provider.generateEcKeyPair();
     const payload = textToBytes("payload");
-    const sig = new Uint8Array(
-      curve.calculateSignature(kp.privKey, payload.buffer as ArrayBuffer),
-    );
-    expect(await verifySenderKeySignature(new Uint8Array(kp.pubKey), payload, sig)).toBe(true);
-    const other = curve.generateKeyPair();
-    expect(await verifySenderKeySignature(new Uint8Array(other.pubKey), payload, sig)).toBe(
+    const sig = await provider.xeddsaSign(kp.privateKey, payload);
+    expect(await verifySenderKeySignature(kp.publicKey, payload, sig)).toBe(true);
+    const other = await provider.generateEcKeyPair();
+    expect(await verifySenderKeySignature(other.publicKey, payload, sig)).toBe(
       false,
     );
     expect(
-      await verifySenderKeySignature(new Uint8Array(kp.pubKey), textToBytes("other"), sig),
+      await verifySenderKeySignature(kp.publicKey, textToBytes("other"), sig),
     ).toBe(false);
     expect(
-      await verifySenderKeySignature(new Uint8Array(kp.pubKey), payload, sig.slice(0, 63)),
+      await verifySenderKeySignature(kp.publicKey, payload, sig.slice(0, 63)),
     ).toBe(false);
   });
 

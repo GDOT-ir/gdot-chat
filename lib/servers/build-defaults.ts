@@ -28,6 +28,7 @@ export type BuildServerDefaults = {
   name: string | null;
   ktPublicKey: string | null;
   senderCertPublicKey?: string | null;
+  libSignalTrustRootPublicKey?: string | null;
   loginOrigin: string;
   dev: boolean;
 };
@@ -63,6 +64,7 @@ export function readBuildDefaults(): BuildServerDefaults {
     name: (hasProcess ? process.env.EXPO_PUBLIC_SERVER_NAME?.trim() : undefined) || null,
     ktPublicKey: (hasProcess ? process.env.EXPO_PUBLIC_KT_PUBLIC_KEY : undefined) ?? null,
     senderCertPublicKey: (hasProcess ? process.env.EXPO_PUBLIC_SENDER_CERT_PUBLIC_KEY : undefined) ?? null,
+    libSignalTrustRootPublicKey: (hasProcess ? process.env.EXPO_PUBLIC_LIBSIGNAL_TRUST_ROOT_PUBLIC_KEY : undefined) ?? null,
     loginOrigin: (hasProcess ? process.env.EXPO_PUBLIC_LOGIN_ORIGIN : undefined) ?? "gdot-chat",
     dev: isDevBuild(),
   };
@@ -104,6 +106,7 @@ export function buildDefaultProfile(b: BuildServerDefaults, now: number, stored?
     rotationSeq: stored?.rotationSeq ?? 0,
     ktPublicKey: b.ktPublicKey,
     senderCertPublicKey: b.senderCertPublicKey ?? null,
+    libSignalTrustRootPublicKey: b.libSignalTrustRootPublicKey ?? stored?.libSignalTrustRootPublicKey ?? null,
     loginOrigin: b.loginOrigin,
     minClientVersion: stored?.minClientVersion ?? null,
     createdAt: stored?.createdAt ?? now,

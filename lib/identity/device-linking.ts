@@ -379,6 +379,10 @@ export async function completeLink(opts: {
   await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
   await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
   await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  if (device.kyberPreKeys && device.kyberPreKeys.length > 0) {
+    await opts.cryptoKeyStore.saveKyberPreKeys?.(device.kyberPreKeys);
+    await opts.cryptoKeyStore.setNextKyberPreKeyId?.(device.kyberPreKeys[device.kyberPreKeys.length - 1]!.keyId + 1);
+  }
   const own: OwnIdentity = {
     userId: payload.userId,
     deviceId: device.deviceId,

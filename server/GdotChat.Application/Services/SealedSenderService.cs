@@ -89,11 +89,19 @@ public sealed class SealedSenderService : ISealedSenderService
             issuedAt.ToUnixTimeMilliseconds(),
             expiresAt.ToUnixTimeMilliseconds());
 
+        var libSignalCert = _certSigner.IssueLibSignalSenderCertificate(
+            senderUuid: callerDeviceId,
+            senderDeviceId: 1,
+            senderIdentityPublicKey: device.IdentityKeyPublic,
+            expiresAtUnixMs: expiresAt.ToUnixTimeMilliseconds(),
+            senderE164: callerUserId.ToString("D"));
+
         return new SenderCertificateDto(
             Convert.ToBase64String(cert),
             issuedAt,
             expiresAt,
-            serverId);
+            serverId,
+            Convert.ToBase64String(libSignalCert));
     }
 
     public async Task UpdateDeviceDeliveryAccessAsync(

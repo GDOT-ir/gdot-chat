@@ -5,7 +5,8 @@ public record DeviceBundleDto(
     Guid DeviceId,
     int RegistrationId,
     SignedPreKeyDto SignedPreKey,
-    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys);
+    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
+    IReadOnlyList<KyberPreKeyDto>? KyberPreKeys = null);
 
 /// <summary>POST v1/accounts: username + MIK-signed device list v1 + the first device's bundle.</summary>
 public record CreateAccountRequest(string Username, string SignedDeviceListBase64, DeviceBundleDto Device);

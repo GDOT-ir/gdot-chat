@@ -1,11 +1,7 @@
 /**
- * Gdot libsignal module — production crypto uses
- * @privacyresearch/libsignal-protocol-typescript via lib/crypto/signal-engine.ts.
- * Native iOS/Android shells in this package register the Expo module name;
- * cryptographic operations run in the audited TypeScript implementation (Hermes).
+ * Legacy module shim — delegates to the official native Rust libsignal engine
+ * (modules/gdot-libsignal + lib/crypto/libsignal-engine.ts).
  */
 
-export {
-  SignalEngine,
-} from "../../../lib/crypto/signal-engine";
+export { LibSignalEngine, LibSignalEngine as SignalEngine } from "../../../lib/crypto/libsignal-engine";
 export { ensureSignalInitialized } from "../../../lib/crypto/init-signal";

@@ -28,5 +28,6 @@ public class Device
     public bool SealedSenderSupported { get; set; }
     public ICollection<SignedPreKey> SignedPreKeys { get; set; } = [];
     public ICollection<OneTimePreKey> OneTimePreKeys { get; set; } = [];
+    public ICollection<KyberPreKey> KyberPreKeys { get; set; } = [];
     public ICollection<RefreshToken> RefreshTokens { get; set; } = [];
 }

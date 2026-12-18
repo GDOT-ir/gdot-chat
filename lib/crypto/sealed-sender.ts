@@ -43,7 +43,8 @@ export class SealedSenderError extends Error {
       | "BAD_SEALED_FORMAT"
       | "UNSEAL_FAILED"
       | "UNVERIFIED_SENDER"
-      | "IDENTITY_MISMATCH",
+      | "IDENTITY_MISMATCH"
+      | "MISSING_SENDER_KEY",
     message: string,
   ) {
     super(message);

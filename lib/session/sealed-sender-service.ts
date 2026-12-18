@@ -10,7 +10,9 @@
  *   - Inbound unsealing + sender-certificate + verified-device-list checks + own-group-echo drop
  */
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
+import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
+import type { SignalCryptoProvider, SignalCryptoStores } from "@/lib/crypto/signal-crypto-provider";
+import type { SqlSignalCryptoStores } from "@/lib/crypto/sql-signal-crypto-stores";
 import {
   DELIVERY_ACCESS_KEY_BYTES,
   SealedSenderError,
@@ -89,6 +91,7 @@ export interface LocalSealedIdentity {
 export interface SealedServerConfig {
   serverId: string;
   senderCertPublicKey: string | null;
+  libSignalTrustRootPublicKey?: string | null;
 }
 
 export interface SealedSenderServiceDeps {
@@ -98,20 +101,68 @@ export interface SealedSenderServiceDeps {
   getLocalIdentity: () => Promise<LocalSealedIdentity | null>;
   lookupVerifiedDevice: (userId: string, deviceId: string) => Promise<{ active: boolean; identityKey: Uint8Array } | null>;
   clock?: () => number;
+  /** Round 7 (Option 3): official native Rust libsignal provider & stores for Sealed Sender. */
+  libSignal?: {
+    provider: SignalCryptoProvider;
+    stores: SqlSignalCryptoStores;
+  };
+}
+
+function to33ByteDjbKey(key: Uint8Array): Uint8Array {
+  if (key.length === 33 && key[0] === 0x05) return key;
+  if (key.length === 32) {
+    const out = new Uint8Array(33);
+    out[0] = 0x05;
+    out.set(key, 1);
+    return out;
+  }
+  return key;
+}
+
+function overlayRemoteIdentity(
+  stores: SignalCryptoStores,
+  targetDeviceId: string,
+  targetIdentityKey: Uint8Array,
+): SignalCryptoStores {
+  const key33 = to33ByteDjbKey(targetIdentityKey);
+  return {
+    ...stores,
+    identity: {
+      ...stores.identity,
+      getRemoteIdentity: async (addr) => {
+        if (addr.name === targetDeviceId && addr.deviceId === 1) return key33;
+        return stores.identity.getRemoteIdentity(addr);
+      },
+      isTrustedIdentity: async (addr, key, dir) => {
+        if (addr.name === targetDeviceId && addr.deviceId === 1) return true;
+        return stores.identity.isTrustedIdentity(addr, key, dir);
+      },
+    },
+  };
 }
 
 export class SealedSenderService {
   private readonly clock: () => number;
   private cachedCert: { bytes: Uint8Array; expiresAtMs: number; serverId: string } | null = null;
+  private cachedLibSignalCert: { bytes: Uint8Array; expiresAtMs: number; serverId: string } | null = null;
   private capCache = new Map<string, { at: number; caps: Map<string, DeviceSealedCapabilityDto> }>();
 
   constructor(private readonly deps: SealedSenderServiceDeps) {
     this.clock = deps.clock ?? (() => Date.now());
   }
 
+  private useLibSignal(): boolean {
+    const cfg = this.deps.getServerConfig();
+    return Boolean(this.deps.libSignal && cfg && cfg.serverId && cfg.libSignalTrustRootPublicKey);
+  }
+
   isConfigured(): boolean {
     const cfg = this.deps.getServerConfig();
-    return Boolean(cfg && cfg.serverId && cfg.senderCertPublicKey);
+    return Boolean(
+      cfg &&
+      cfg.serverId &&
+      ((this.deps.libSignal && cfg.libSignalTrustRootPublicKey) || cfg.senderCertPublicKey),
+    );
   }
 
   async getPolicy(): Promise<SealedDeliveryPolicy> {
@@ -237,15 +288,40 @@ export class SealedSenderService {
     return caps;
   }
 
+  async getValidLibSignalSenderCertificate(): Promise<Uint8Array | null> {
+    const cfg = this.deps.getServerConfig();
+    const ls = this.deps.libSignal;
+    if (!ls || !cfg || !cfg.serverId || !cfg.libSignalTrustRootPublicKey) return null;
+    const now = this.clock();
+    if (
+      this.cachedLibSignalCert &&
+      this.cachedLibSignalCert.serverId === cfg.serverId &&
+      this.cachedLibSignalCert.expiresAtMs - now > CERT_REFRESH_MARGIN_MS
+    ) {
+      return this.cachedLibSignalCert.bytes;
+    }
+    const dto = await this.deps.api.getSenderCertificate();
+    if (!dto.libSignalCertificateBase64) return null;
+    const certBytes = base64ToBytes(dto.libSignalCertificateBase64);
+    const trustRoot = base64ToBytes(cfg.libSignalTrustRootPublicKey);
+    const info = await ls.provider.validateSenderCertificate(certBytes, trustRoot, now);
+    if (!info.valid) {
+      throw new SealedSenderError("BAD_CERT_SIGNATURE", "Invalid libsignal SenderCertificate");
+    }
+    this.cachedLibSignalCert = { bytes: certBytes, expiresAtMs: info.expiration, serverId: cfg.serverId };
+    return certBytes;
+  }
+
   async trySealForDevice(
     targetUserId: string,
     targetDeviceId: string,
     innerMessageType: number,
     signalCiphertext: Uint8Array,
     skipDeviceAccessKeyCheck = false,
+    groupId?: string | null,
   ): Promise<{ sealedBase64: string; accessKeyBase64: string | null } | null> {
     const cfg = this.deps.getServerConfig();
-    if (!cfg || !cfg.serverId || !cfg.senderCertPublicKey) return null;
+    if (!cfg || !cfg.serverId) return null;
 
     const caps = await this.getUserCapabilitiesMap(targetUserId);
     const cap = caps.get(targetDeviceId);
@@ -257,16 +333,41 @@ export class SealedSenderService {
       if (!accessKeyBase64) return null;
     }
 
-    const verified = await this.deps.lookupVerifiedDevice(targetUserId, targetDeviceId);
-    if (!verified || !verified.active) return null;
+    const local = await this.deps.getLocalIdentity();
+    let targetIdentityKey: Uint8Array | null = null;
+    if (local && targetDeviceId === local.deviceId) {
+      targetIdentityKey = local.identityPublicKey;
+    } else {
+      const verified = await this.deps.lookupVerifiedDevice(targetUserId, targetDeviceId);
+      if (!verified || !verified.active) return null;
+      targetIdentityKey = verified.identityKey;
+    }
 
+    if (this.useLibSignal() && local) {
+      const ls = this.deps.libSignal!;
+      const certBytes = await this.getValidLibSignalSenderCertificate();
+      if (!certBytes) return null;
+      const overlaid = overlayRemoteIdentity(ls.stores, targetDeviceId, targetIdentityKey);
+      const sealed = await ls.provider.sealedSenderEncrypt(
+        overlaid,
+        { name: targetDeviceId, deviceId: 1 },
+        local.deviceId,
+        1,
+        certBytes,
+        { type: innerMessageType, body: signalCiphertext },
+        groupId ? { groupId: textToBytes(groupId) } : undefined,
+      );
+      return { sealedBase64: bytesToBase64(sealed), accessKeyBase64 };
+    }
+
+    if (!cfg.senderCertPublicKey) return null;
     const certBytes = await this.getValidSenderCertificate();
     if (!certBytes) return null;
 
     const sealed = sealEnvelope({
       serverId: cfg.serverId,
       recipientDeviceId: targetDeviceId,
-      recipientIdentityKey: verified.identityKey,
+      recipientIdentityKey: targetIdentityKey,
       senderCertBytes: certBytes,
       innerMessageType,
       signalCiphertext,
@@ -326,6 +427,7 @@ export class SealedSenderService {
           params.messageType,
           ctBytes,
           Boolean(groupKey),
+          params.groupId,
         );
         // Seal only when EVERY target device supports sealed sender (dual-accept invariant).
         if (!sealed) return null;
@@ -347,14 +449,77 @@ export class SealedSenderService {
   /** Open an inbound sealed envelope, verify its sender cert + verified device list, and check own-echo. */
   async unsealInboundEnvelope(
     env: MessageEnvelopeDto,
-  ): Promise<{ envelope: MessageEnvelopeDto; isOwnGroupEcho: boolean }> {
+  ): Promise<{ envelope: MessageEnvelopeDto; isOwnGroupEcho: boolean; decryptedPlaintext?: string }> {
     const cfg = this.deps.getServerConfig();
-    if (!cfg || !cfg.serverId || !cfg.senderCertPublicKey) {
-      throw new SealedSenderError("BAD_CERT_SIGNATURE", "No pinned senderCertPublicKey for active server");
-    }
     const local = await this.deps.getLocalIdentity();
     if (!local) {
       throw new SealedSenderError("UNSEAL_FAILED", "Local identity unavailable");
+    }
+    if (this.useLibSignal()) {
+      const ls = this.deps.libSignal!;
+      const trustRoot = base64ToBytes(cfg!.libSignalTrustRootPublicKey!);
+      const sealedBytes = base64ToBytes(env.ciphertextBase64);
+      let dec;
+      try {
+        dec = await ls.provider.sealedSenderDecryptMessage(
+          ls.stores,
+          local.deviceId,
+          1,
+          trustRoot,
+          this.clock(),
+          sealedBytes,
+        );
+      } catch (e) {
+        const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
+        if (env.groupId && (msg.includes("self-sent") || msg.includes("selfsend"))) {
+          return { envelope: env, isOwnGroupEcho: true };
+        }
+        if (
+          env.groupId &&
+          (msg.includes("no sender key") ||
+            (msg.includes("sender key") && msg.includes("not found")) ||
+            msg.includes("missing sender key") ||
+            msg.includes("invalid key") ||
+            msg.includes("session not found") ||
+            msg.includes("no session"))
+        ) {
+          throw new SealedSenderError("MISSING_SENDER_KEY", "Missing Sender Key for sealed group message");
+        }
+        if (msg.includes("certificate") || msg.includes("expired")) {
+          throw new SealedSenderError("BAD_CERT_SIGNATURE", e instanceof Error ? e.message : String(e));
+        }
+        throw new SealedSenderError("UNSEAL_FAILED", e instanceof Error ? e.message : String(e));
+      }
+      const senderDeviceId = dec.senderUuid;
+      const senderUserId = dec.senderE164 ?? "";
+      const isOwnGroupEcho = Boolean(env.groupId && senderDeviceId === local.deviceId);
+      if (!isOwnGroupEcho) {
+        const verified = await this.deps.lookupVerifiedDevice(senderUserId, senderDeviceId);
+        if (!verified || !verified.active) {
+          throw new SealedSenderError("UNVERIFIED_SENDER", "Sender device is not active in verified device list");
+        }
+        if (
+          dec.senderIdentityKey &&
+          !bytesEqual(normalizeIdentityKey32(verified.identityKey), normalizeIdentityKey32(dec.senderIdentityKey))
+        ) {
+          throw new SealedSenderError("IDENTITY_MISMATCH", "Sender certificate identity key does not match verified device list");
+        }
+      }
+      return {
+        envelope: {
+          ...env,
+          senderUserId,
+          senderDeviceId,
+          messageType: env.groupId ? 4 : dec.ciphertextMessageType,
+          ciphertextBase64: "",
+          sealed: true,
+        },
+        isOwnGroupEcho,
+        decryptedPlaintext: bytesToText(dec.plaintext),
+      };
+    }
+    if (!cfg || !cfg.serverId || !cfg.senderCertPublicKey) {
+      throw new SealedSenderError("BAD_CERT_SIGNATURE", "No pinned senderCertPublicKey for active server");
     }
     const opened = unsealEnvelope({
       sealedBytes: base64ToBytes(env.ciphertextBase64),

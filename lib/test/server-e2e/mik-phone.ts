@@ -43,9 +43,13 @@ export async function newMikPhone(opts?: {
   const registrationId = await engine.generateRegistrationId();
   const spk = await engine.generateSignedPreKey(id, 1);
   const otks = await engine.generatePreKeys(1, 30);
+  const kybers = [await engine.generateKyberPreKey(id, 1, true)];
+  for (let i = 0; i < 10; i++) kybers.push(await engine.generateKyberPreKey(id, 2 + i, false));
   await cryptoKeyStore.saveIdentityPrivateKey(id.privateKey);
   await cryptoKeyStore.saveSignedPreKey(spk);
   await cryptoKeyStore.saveOneTimePreKeys(otks);
+  await cryptoKeyStore.saveKyberPreKeys(kybers);
+  await cryptoKeyStore.setNextKyberPreKeyId(12);
   const dsk = await hardwareKeys.createSigningKey(DSK_ALIAS);
   const deviceId = crypto.randomUUID();
   const bundle: DeviceBundlePayload = {
@@ -53,6 +57,12 @@ export async function newMikPhone(opts?: {
     registrationId,
     signedPreKey: { keyId: spk.keyId, publicKeyBase64: bytesToBase64(spk.publicKey), signatureBase64: bytesToBase64(spk.signature) },
     oneTimePreKeys: otks.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
+    kyberPreKeys: kybers.map((k) => ({
+      keyId: k.keyId,
+      publicKeyBase64: bytesToBase64(k.publicKey),
+      signatureBase64: bytesToBase64(k.signature),
+      isLastResort: k.isLastResort,
+    })),
   };
   return {
     deviceId,

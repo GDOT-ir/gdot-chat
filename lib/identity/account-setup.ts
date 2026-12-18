@@ -14,7 +14,7 @@ import type { AccountsApi, CreateAccountResult, DeviceBundlePayload } from "@/li
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { IdentityKeyPair, PreKey, SignedPreKey } from "@/lib/crypto/types";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 
 import { utf8, zeroize } from "./bytes";
@@ -35,6 +35,8 @@ export type SignalKeyGenerator = {
   generateRegistrationId(): Promise<number>;
   generateSignedPreKey(identity: IdentityKeyPair, keyId: number): Promise<SignedPreKey>;
   generatePreKeys(startId: number, count: number): Promise<PreKey[]>;
+  generateKyberPreKey?(identity: IdentityKeyPair, keyId: number, isLastResort: boolean): Promise<StoredKyberPreKey>;
+  clearCache?(): void;
 };
 
 export type PreparedDevice = {
@@ -43,6 +45,7 @@ export type PreparedDevice = {
   identity: IdentityKeyPair;
   signedPreKey: SignedPreKey;
   oneTimePreKeys: PreKey[];
+  kyberPreKeys: StoredKyberPreKey[];
   dsk: CreatedSigningKey;
   dskAlias: string;
   keys: DeviceKeys;
@@ -66,6 +69,13 @@ export async function prepareDevice(opts: {
   const registrationId = await opts.engine.generateRegistrationId();
   const signedPreKey = await opts.engine.generateSignedPreKey(identity, 1);
   const oneTimePreKeys = await opts.engine.generatePreKeys(1, opts.otkCount ?? DEFAULT_OTK_COUNT);
+  const kyberPreKeys: StoredKyberPreKey[] = [];
+  if (typeof opts.engine.generateKyberPreKey === "function") {
+    kyberPreKeys.push(await opts.engine.generateKyberPreKey(identity, 1, true));
+    for (let i = 0; i < 10; i++) {
+      kyberPreKeys.push(await opts.engine.generateKyberPreKey(identity, 2 + i, false));
+    }
+  }
   const deviceId = randomUUID();
   return {
     deviceId,
@@ -73,6 +83,7 @@ export async function prepareDevice(opts: {
     identity,
     signedPreKey,
     oneTimePreKeys,
+    kyberPreKeys,
     dsk,
     dskAlias,
     keys: { deviceId, identityKey: identity.publicKey, dskPublic: dsk.publicKey, hwLevel: dsk.level },
@@ -85,6 +96,16 @@ export async function prepareDevice(opts: {
         signatureBase64: bytesToBase64(signedPreKey.signature),
       },
       oneTimePreKeys: oneTimePreKeys.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
+      ...(kyberPreKeys.length > 0
+        ? {
+            kyberPreKeys: kyberPreKeys.map((k) => ({
+              keyId: k.keyId,
+              publicKeyBase64: bytesToBase64(k.publicKey),
+              signatureBase64: bytesToBase64(k.signature),
+              isLastResort: k.isLastResort,
+            })),
+          }
+        : {}),
     },
   };
 }
@@ -162,6 +183,10 @@ export async function persistNewAccount(opts: {
   await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
   await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
   await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  if (device.kyberPreKeys && device.kyberPreKeys.length > 0) {
+    await opts.cryptoKeyStore.saveKyberPreKeys?.(device.kyberPreKeys);
+    await opts.cryptoKeyStore.setNextKyberPreKeyId?.(device.kyberPreKeys[device.kyberPreKeys.length - 1]!.keyId + 1);
+  }
   let uskPrivateWrapped: Uint8Array;
   try {
     uskPrivateWrapped = await opts.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, account.uskSeed, USK_PRIVATE_AAD);

@@ -12,7 +12,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { p256 } from "@noble/curves/nist.js";
 
 import { loginChallengeMessage } from "@/lib/auth/challenge-login";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getLegacySignalCurve } from "@/lib/test/legacy/signal-curve";
 import { bytesToHex, hexToBytes, utf8 } from "@/lib/identity/bytes";
 import { p256PublicFromPrivate, signP256Software } from "@/lib/identity/signatures";
 
@@ -45,7 +45,7 @@ const INPUTS = [
 ];
 
 export async function generateLoginVectors(previous?: LoginVectors): Promise<LoginVectors> {
-  const curve = await getSignalCurve();
+  const curve = await getLegacySignalCurve();
   const cases: LoginVectorCase[] = [];
   for (const i of INPUTS) {
     const nonce = seed(`login/${i.name}/nonce`);

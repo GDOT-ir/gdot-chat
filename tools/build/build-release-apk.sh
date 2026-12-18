@@ -77,6 +77,10 @@ if [[ ! -x "$REPO_ROOT/android/gradlew" ]]; then
   exit 1
 fi
 
+if [[ -x "$SCRIPT_DIR/verify-libsignal-hashes.sh" ]]; then
+  "$SCRIPT_DIR/verify-libsignal-hashes.sh"
+fi
+
 if [[ $CHECK_ONLY -eq 1 ]]; then
   echo "Release build signing configuration verified."
   echo "  Keystore: $GDOT_RELEASE_STORE_FILE"

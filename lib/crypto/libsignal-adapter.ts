@@ -1,6 +1,7 @@
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
+import type { ILibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
 import type {
@@ -11,7 +12,9 @@ import type {
   SessionRecord,
   SignedPreKey,
 } from "./types";
-import { SignalEngine } from "./signal-engine";
+import { LibSignalEngine } from "./libsignal-engine";
+import type { SignalCryptoProvider, SignalKyberPreKeyGenerated } from "./signal-crypto-provider";
+import type { SqlSignalCryptoStores } from "./sql-signal-crypto-stores";
 import { bytesToBase64 } from "./encoding";
 
 export interface ICryptoEngine {
@@ -26,6 +29,11 @@ export interface ICryptoEngine {
     count: number,
     opts?: GeneratePreKeysOptions,
   ): Promise<PreKey[]>;
+  generateKyberPreKey?(
+    identity: IdentityKeyPair,
+    keyId: number,
+    isLastResort?: boolean,
+  ): Promise<StoredKyberPreKey>;
   encrypt(
     peerAddressId: string,
     plaintext: string,
@@ -43,22 +51,40 @@ export interface ICryptoEngine {
     localUserId: string,
     remoteUserId: string,
   ): Promise<string>;
+  clearCache?(): void;
 }
 
-/** Real Signal Protocol via @privacyresearch/libsignal-protocol-typescript. */
+/** Official Rust libsignal (0.109.3) adapter for 1:1 PQXDH + Double Ratchet, Group Sender Keys & Sealed Sender. */
 export class LibSignalAdapter implements ICryptoEngine {
-  private readonly engine: SignalEngine;
+  private readonly engine: LibSignalEngine;
 
   constructor(
     identityStore: IIdentityStore,
     cryptoKeyStore: ICryptoKeyStore,
     sessionStore: ISessionStore,
+    opts?: {
+      provider?: SignalCryptoProvider;
+      senderKeyStore?: ILibSignalSenderKeyStore;
+    },
   ) {
-    this.engine = new SignalEngine(
+    this.engine = new LibSignalEngine(
       identityStore,
       cryptoKeyStore,
       sessionStore,
+      opts,
     );
+  }
+
+  get provider(): SignalCryptoProvider {
+    return this.engine.provider;
+  }
+
+  get stores(): SqlSignalCryptoStores {
+    return this.engine.stores;
+  }
+
+  clearCache(): void {
+    this.engine.clearCache();
   }
 
   generateIdentityKeyPair(): Promise<IdentityKeyPair> {
@@ -82,6 +108,14 @@ export class LibSignalAdapter implements ICryptoEngine {
     opts?: GeneratePreKeysOptions,
   ): Promise<PreKey[]> {
     return this.engine.generatePreKeys(startId, count, opts);
+  }
+
+  generateKyberPreKey(
+    identity: IdentityKeyPair,
+    keyId: number,
+    isLastResort = false,
+  ): Promise<StoredKyberPreKey> {
+    return this.engine.generateKyberPreKey(identity, keyId, isLastResort);
   }
 
   hasSession(peerAddressId: string): Promise<boolean> {
@@ -129,7 +163,7 @@ export class LibSignalAdapter implements ICryptoEngine {
     );
   }
 
-  /** @deprecated Session blobs managed by SignalProtocolStore */
+  /** @deprecated Session blobs managed by SqlSignalCryptoStores */
   async serializeSession(record: SessionRecord): Promise<Uint8Array> {
     return record.serialized;
   }

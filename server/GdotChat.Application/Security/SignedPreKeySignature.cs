@@ -57,6 +57,31 @@ public static class SignedPreKeySignature
             throw new Domain.Exceptions.InvalidSignedPreKeySignatureException();
     }
 
+    public const byte Kyber1024Type = 0x08;
+    public const int Kyber1024PublicKeyLength = 1569;
+
+    public static bool VerifyKyberPreKey(
+        byte[] identityKeyPublic,
+        byte[] kyberPreKeyPublic,
+        byte[] signature)
+    {
+        if (signature.Length != 64)
+            return false;
+        if (kyberPreKeyPublic.Length != Kyber1024PublicKeyLength || kyberPreKeyPublic[0] != Kyber1024Type)
+            return false;
+
+        return XEdDsa.Verify(identityKeyPublic, kyberPreKeyPublic, signature);
+    }
+
+    public static void EnsureValidKyberPreKey(
+        byte[] identityKeyPublic,
+        byte[] kyberPreKeyPublic,
+        byte[] signature)
+    {
+        if (!VerifyKyberPreKey(identityKeyPublic, kyberPreKeyPublic, signature))
+            throw new Domain.Exceptions.InvalidSignedPreKeySignatureException();
+    }
+
     /// <summary>Test/helper: sign SPK public bytes with an identity private key.</summary>
     public static byte[] Sign(byte[] identityPrivateKey, byte[] signedPreKeyPublic)
     {

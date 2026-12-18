@@ -302,7 +302,8 @@ export class InboundEnvelopeProcessor {
       return;
     }
 
-    // Round 6: unseal anonymous sealed-sender envelopes before any routing.
+    // Round 6 & 7: unseal anonymous sealed-sender envelopes before any routing.
+    let preDecryptedPlaintext: string | undefined;
     if (env.sealed) {
       if (!this.deps.sealedSender) {
         this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: "SealedSenderNotConfigured" });
@@ -318,8 +319,13 @@ export class InboundEnvelopeProcessor {
           return;
         }
         env = unsealed.envelope;
+        preDecryptedPlaintext = unsealed.decryptedPlaintext;
       } catch (e) {
         if (e instanceof SealedSenderError) {
+          if (e.code === "MISSING_SENDER_KEY") {
+            // Leave on server so it retries once the sender key distribution arrives.
+            return;
+          }
           this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName: e.code });
           await this.deps.attemptStore.clear(env.id);
           await this.deps.messagesApi.ack(env.id);
@@ -330,6 +336,20 @@ export class InboundEnvelopeProcessor {
     }
 
     if (env.groupId && env.messageType === 4) {
+      if (preDecryptedPlaintext !== undefined) {
+        await this.deps.attemptStore.clear(env.id);
+        const groupConv: Conversation = {
+          id: env.groupId,
+          peerUserId: env.senderUserId,
+          peerUsername: env.senderUserId.slice(0, 8),
+          peerDeviceId: env.senderDeviceId,
+          lastMessagePreview: "",
+          lastMessageAt: 0,
+          unreadCount: 0,
+        };
+        await this.dispatchPlaintext(env, groupConv, preDecryptedPlaintext, { channel: "group" });
+        return;
+      }
       await this.processGroupEnvelope(env);
       return;
     }
@@ -342,11 +362,17 @@ export class InboundEnvelopeProcessor {
       if (await this.isGroupPeer(env.senderUserId)) {
         // BUG-01: group members (and our own linked devices) exchange sender-key
         // control traffic and group receipts 1:1 without being contacts.
-        await this.processGroupPeerDirectEnvelope(env);
+        await this.processGroupPeerDirectEnvelope(env, preDecryptedPlaintext);
         return;
       }
-      await this.quarantineMessageRequest(env);
+      await this.quarantineMessageRequest(env, preDecryptedPlaintext);
       await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+
+    if (preDecryptedPlaintext !== undefined) {
+      await this.deps.attemptStore.clear(env.id);
+      await this.dispatchPlaintext(env, conversation, preDecryptedPlaintext);
       return;
     }
 
@@ -478,6 +504,7 @@ export class InboundEnvelopeProcessor {
 
   private async quarantineMessageRequest(
     env: MessageEnvelopeDto,
+    preDecryptedPlaintext?: string,
   ): Promise<void> {
     const now = this.clock();
     let username: string | undefined;
@@ -486,10 +513,16 @@ export class InboundEnvelopeProcessor {
         (await this.deps.resolveUsername(env.senderUserId)) ?? undefined;
     }
     let ciphertext: Uint8Array;
-    try {
-      ciphertext = base64ToBytes(env.ciphertextBase64);
-    } catch {
-      ciphertext = new Uint8Array(0);
+    let messageType = env.messageType;
+    if (preDecryptedPlaintext !== undefined) {
+      ciphertext = textToBytes(preDecryptedPlaintext);
+      messageType = PREDECRYPTED_QUARANTINE_MESSAGE_TYPE;
+    } else {
+      try {
+        ciphertext = base64ToBytes(env.ciphertextBase64);
+      } catch {
+        ciphertext = new Uint8Array(0);
+      }
     }
     await this.deps.quarantineStore.upsertPending({
       serverEnvelopeId: env.id,
@@ -497,7 +530,7 @@ export class InboundEnvelopeProcessor {
       senderUserId: env.senderUserId || undefined,
       senderUsername: username,
       kind: "message_request",
-      messageType: env.messageType,
+      messageType,
       ciphertext,
       errorClass: "message_request",
       errorName: "unknown_sender",
@@ -644,7 +677,10 @@ export class InboundEnvelopeProcessor {
    * sender-key control and group receipts; anything else becomes a normal
    * message request (stored pre-decrypted, never auto-accepted).
    */
-  private async processGroupPeerDirectEnvelope(env: MessageEnvelopeDto): Promise<void> {
+  private async processGroupPeerDirectEnvelope(
+    env: MessageEnvelopeDto,
+    preDecryptedPlaintext?: string,
+  ): Promise<void> {
     const conversation: Conversation = {
       id: `group-peer:${env.senderUserId}`,
       peerUserId: env.senderUserId,
@@ -654,46 +690,50 @@ export class InboundEnvelopeProcessor {
       lastMessageAt: 0,
       unreadCount: 0,
     };
-    let ciphertext: Uint8Array;
-    try {
-      ciphertext = base64ToBytes(env.ciphertextBase64);
-    } catch {
-      await this.deps.messagesApi.ack(env.id);
-      return;
-    }
-    if (env.messageType !== 2 && env.messageType !== 3) {
-      await this.deps.messagesApi.ack(env.id);
-      return;
-    }
     let plaintext: string;
-    try {
-      plaintext = await this.deps.signalService.decryptIncoming(
-        env.senderUserId,
-        env.senderDeviceId,
-        env.messageType,
-        ciphertext,
-      );
-    } catch (e) {
-      if (isQuietDbCancel(e)) return;
-      const trust = await this.deps.signalService.getIdentityTrust(env.senderUserId);
-      const kind = classifyDecryptError(e, { keyChanged: trust.keyChanged });
-      const errorName = e instanceof Error ? e.name : "Error";
-      if (kind === "transient") {
-        const attempt = await this.deps.attemptStore.recordAttempt(
-          env.id,
-          kind,
-          errorName,
-          this.clock(),
+    if (preDecryptedPlaintext !== undefined) {
+      plaintext = preDecryptedPlaintext;
+    } else {
+      let ciphertext: Uint8Array;
+      try {
+        ciphertext = base64ToBytes(env.ciphertextBase64);
+      } catch {
+        await this.deps.messagesApi.ack(env.id);
+        return;
+      }
+      if (env.messageType !== 2 && env.messageType !== 3) {
+        await this.deps.messagesApi.ack(env.id);
+        return;
+      }
+      try {
+        plaintext = await this.deps.signalService.decryptIncoming(
+          env.senderUserId,
+          env.senderDeviceId,
+          env.messageType,
+          ciphertext,
         );
-        if (!this.deps.attemptStore.isExhausted(attempt, this.clock())) return;
+      } catch (e) {
+        if (isQuietDbCancel(e)) return;
+        const trust = await this.deps.signalService.getIdentityTrust(env.senderUserId);
+        const kind = classifyDecryptError(e, { keyChanged: trust.keyChanged });
+        const errorName = e instanceof Error ? e.name : "Error";
+        if (kind === "transient") {
+          const attempt = await this.deps.attemptStore.recordAttempt(
+            env.id,
+            kind,
+            errorName,
+            this.clock(),
+          );
+          if (!this.deps.attemptStore.isExhausted(attempt, this.clock())) return;
+        }
+        this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName });
+        if (shouldRequestSessionReset(e)) {
+          await this.maybeSendSessionReset(env.senderDeviceId, this.clock());
+        }
+        await this.deps.attemptStore.clear(env.id);
+        await this.deps.messagesApi.ack(env.id);
+        return;
       }
-      this.deps.logFailure?.({ envelopeId: env.id, errorClass: "permanent", errorName });
-      if (shouldRequestSessionReset(e)) {
-        await this.maybeSendSessionReset(env.senderDeviceId, this.clock());
-      }
-      await this.deps.attemptStore.clear(env.id);
-      await this.deps.messagesApi.ack(env.id);
-      return;
     }
     await this.deps.attemptStore.clear(env.id);
 

@@ -19,7 +19,7 @@ export const API_BASE_URL = IS_DEFAULT_PROFILE ? resolveApiBaseUrl() : apiBaseUr
  * Step 11: sent as `X-Gdot-Client` on every request; the server answers 426 below its
  * Client:MinVersion. Keep equal to package.json / app.json "version" (a unit test checks).
  */
-export const CLIENT_VERSION = "0.3.0";
+export const CLIENT_VERSION = "0.4.0";
 export const CLIENT_VERSION_CODE = 1;
 export const CLIENT_VERSION_HEADER = "X-Gdot-Client";
 

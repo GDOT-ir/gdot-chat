@@ -15,14 +15,22 @@ public static class DtoMapper
     public static OneTimePreKeyDto ToOtkDto(OneTimePreKey entity) =>
         new(entity.KeyId, ToBase64(entity.PublicKey));
 
-    public static PreKeyBundleDto ToBundleDto(Device device, SignedPreKey spk, OneTimePreKey? otk) =>
+    public static KyberPreKeyDto ToKyberDto(KyberPreKey entity) =>
+        new(entity.KeyId, ToBase64(entity.PublicKey), ToBase64(entity.Signature));
+
+    public static PreKeyBundleDto ToBundleDto(
+        Device device,
+        SignedPreKey spk,
+        OneTimePreKey? otk,
+        KyberPreKey? kyber = null) =>
         new(
             device.UserId,
             device.Id,
             device.RegistrationId,
             ToBase64(device.IdentityKeyPublic),
             ToDto(spk),
-            otk is null ? null : ToOtkDto(otk));
+            otk is null ? null : ToOtkDto(otk),
+            kyber is null ? null : ToKyberDto(kyber));
 
     public static MessageEnvelopeDto ToDto(MessageEnvelope entity, Guid? senderUserId) =>
         new(

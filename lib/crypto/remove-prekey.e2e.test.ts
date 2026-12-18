@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
-import { SignalProtocolStore } from "@/lib/crypto/signal-protocol-store";
+import { SignalProtocolStore } from "@/lib/test/legacy/signal-protocol-store";
 import {
   MemoryCryptoKeyStore,
   MemoryIdentityStore,

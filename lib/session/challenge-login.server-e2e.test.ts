@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { ApiClient, ApiError } from "@/lib/api/api-client";
 import { AuthApi } from "@/lib/api/auth-api";
 import { signLoginChallenge } from "@/lib/auth/challenge-login";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 import { DSK_ALIAS, HardwareKeys } from "@/lib/identity/hardware-keys";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
@@ -146,7 +146,7 @@ describe("challenge-response login (server E2E, legacy auth removed)", () => {
       expect(await status(anon.verifyChallenge(await signLoginChallenge(ch, { ...phoneSigner(p), hardwareKeys: otherHw })))).toBe(401);
 
       // Real DSK, but some other identity key.
-      const wrongId = new Uint8Array((await getSignalCurve()).generateKeyPair().privKey);
+      const wrongId = (await getSignalCryptoProvider().generateEcKeyPair()).privateKey;
       ch = await anon.createChallenge(p.deviceId);
       expect(await status(anon.verifyChallenge(await signLoginChallenge(ch, { ...phoneSigner(p), identityPrivateKey: async () => wrongId.slice() })))).toBe(401);
 

@@ -6,6 +6,7 @@ export interface ISessionStore {
   get(peerDeviceId: string): Promise<SessionRecord | null>;
   save(peerDeviceId: string, record: SessionRecord): Promise<void>;
   delete(peerDeviceId: string): Promise<void>;
+  deleteAll?(): Promise<void>;
 }
 
 type SessionRow = {
@@ -42,5 +43,9 @@ export class SessionStore implements ISessionStore {
       `DELETE FROM signal_sessions WHERE peer_device_id = ?`,
       [peerDeviceId],
     );
+  }
+
+  async deleteAll(): Promise<void> {
+    await this.db.run(`DELETE FROM signal_sessions`);
   }
 }

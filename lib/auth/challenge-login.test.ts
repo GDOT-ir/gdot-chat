@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { AuthApi, LoginChallenge } from "@/lib/api/auth-api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 import { bytesToHex, hexToBytes } from "@/lib/identity/bytes";
 import { DSK_ALIAS, HardwareKeyError, HardwareKeys } from "@/lib/identity/hardware-keys";
 import { verifyP256 } from "@/lib/identity/signatures";
@@ -16,24 +16,21 @@ import { generateLoginVectors, type LoginVectors } from "@/lib/test/login-vector
 import { challengeLogin, ChallengeLoginError, loginChallengeMessage, signLoginChallenge } from "./challenge-login";
 
 const FILE = path.resolve(__dirname, "../../test-vectors/identity/login-v1.json");
-const ab = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
-
 async function xeddsaValid(pub: Uint8Array, msg: Uint8Array, sig: Uint8Array) {
-  // NOTE: libsignal-protocol-typescript's verifySignature returns TRUE when the signature is INVALID.
-  return !(await getSignalCurve()).verifySignature(ab(pub), ab(msg), ab(sig));
+  return getSignalCryptoProvider().xeddsaVerify(pub, msg, sig);
 }
 
 async function device() {
   const native = new MemoryNativeKeyBackend("SE");
   const hw = new HardwareKeys({ native, software: new SoftwareKeyBackend(new MemorySecretStorage()) });
   const dsk = await hw.createSigningKey(DSK_ALIAS);
-  const pair = (await getSignalCurve()).generateKeyPair();
+  const pair = await getSignalCryptoProvider().generateEcKeyPair();
   return {
     native,
     hw,
     dskPublic: dsk.publicKey,
-    identityPublic: new Uint8Array(pair.pubKey),
-    identityPrivate: new Uint8Array(pair.privKey),
+    identityPublic: pair.publicKey,
+    identityPrivate: pair.privateKey,
     deviceId: crypto.randomUUID(),
   };
 }

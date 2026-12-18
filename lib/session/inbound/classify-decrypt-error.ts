@@ -74,7 +74,12 @@ export function classifyDecryptError(
     msg.includes("signedprekey") ||
     msg.includes("invalidkeyid") ||
     msg.includes("invalid key id") ||
-    msg.includes("untrusted identity key")
+    msg.includes("untrusted identity key") ||
+    msg.includes("untrusted identity") ||
+    msg.includes("duplicated message") ||
+    msg.includes("invalid message") ||
+    msg.includes("kyber prekey") ||
+    msg.includes("missing kyber")
   ) {
     return "permanent";
   }

@@ -50,6 +50,14 @@ export async function buildSignalUser(label: string, oneTimePreKeys = 12): Promi
   await cryptoKeys.saveSignedPreKey(spk);
   const otks = await engine.generatePreKeys(1, oneTimePreKeys);
   await cryptoKeys.saveOneTimePreKeys(otks);
+  const kyber = await engine.generateKyberPreKey(idPair, 1);
+  await cryptoKeys.saveKyberPreKey({
+    keyId: kyber.keyId,
+    isLastResort: true,
+    record: kyber.record,
+    publicKey: kyber.publicKey,
+    signature: kyber.signature,
+  });
   const addr = protocolAddressId(userId, deviceId);
   let nextOtk = 0;
   return {
@@ -74,6 +82,11 @@ export async function buildSignalUser(label: string, oneTimePreKeys = 12): Promi
           signatureBase64: bytesToBase64(spk.signature),
         },
         oneTimePreKey: { keyId: otk.keyId, publicKeyBase64: bytesToBase64(otk.publicKey) },
+        kyberPreKey: {
+          keyId: kyber.keyId,
+          publicKeyBase64: bytesToBase64(kyber.publicKey),
+          signatureBase64: bytesToBase64(kyber.signature),
+        },
       };
     },
     /** Start a session to `peer` (like SignalService.ensureSession). */
@@ -83,12 +96,16 @@ export async function buildSignalUser(label: string, oneTimePreKeys = 12): Promi
     /** What SyncService.handleSessionResetRequested does: drop the stored session. */
     async resetSessionWith(peer: SignalUser) {
       await sessions.delete(sessionStoreKey(peer.userId, peer.deviceId));
+      await sessions.delete(peer.deviceId + ".1");
       await sessions.delete(peer.addr);
+      engine.clearCache();
     },
     /** Raw persisted session record for `peer` (to assert nothing was written). */
     async rawSession(peer: SignalUser): Promise<string> {
-      const rec = await sessions.get(sessionStoreKey(peer.userId, peer.deviceId));
-      return rec ? Buffer.from(rec.serialized).toString("utf8") : "";
+      const rec =
+        (await sessions.get(peer.deviceId + ".1")) ??
+        (await sessions.get(sessionStoreKey(peer.userId, peer.deviceId)));
+      return rec ? Buffer.from(rec.serialized).toString("base64") : "";
     },
     send(peer: SignalUser, text: string) {
       return engine.encrypt(peer.addr, text);

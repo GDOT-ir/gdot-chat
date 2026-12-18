@@ -95,6 +95,7 @@ import { MemoryBackupStore } from "@/lib/db/backup-store";
 import { KtVerifier, MemoryKtStateStore, ktGossipFor } from "@/lib/identity/kt-verifier";
 import {
   HardwareWrappedSenderKeyStore,
+  HardwareWrappedLibSignalSenderKeyStore,
   HardwareWrappedSessionStore,
   RecordCipher,
 } from "@/lib/identity/record-protection";
@@ -257,7 +258,10 @@ export async function createClientStack(
   const sessionStore: ISessionStore = recordCipher
     ? new HardwareWrappedSessionStore(stores.sessionStore, recordCipher)
     : stores.sessionStore;
-  const engine = new LibSignalAdapter(identityStore, cryptoKeyStore, sessionStore);
+  const libSignalSenderKeyStore = recordCipher
+    ? new HardwareWrappedLibSignalSenderKeyStore(stores.libSignalSenderKeyStore, recordCipher)
+    : stores.libSignalSenderKeyStore;
+  const engine = new LibSignalAdapter(identityStore, cryptoKeyStore, sessionStore, { senderKeyStore: libSignalSenderKeyStore });
   /** Keys holding this phone's DSK (= hardwareKeys unless that is disabled). */
   let signingKeys: HardwareKeys | null = hardwareKeys;
 
@@ -334,6 +338,9 @@ export async function createClientStack(
     signingKeys = deviceKeys;
   }
   const preKeyManager = new PreKeyManager(engine, cryptoKeyStore, identityStore, devicesApi);
+  if (!opts?.existing) {
+    await preKeyManager.replenishOneTimePreKeys();
+  }
   const signalService = new SignalService(engine, identityStore, devicesApi, preKeyManager, sessionStore);
   const { groupStore, messageStore, conversationStore, quarantineStore } = stores;
   const senderKeyStore: ISenderKeyStore = recordCipher
@@ -403,6 +410,7 @@ export async function createClientStack(
   const membershipRejections: { groupId: string; reason: string; epoch: number; detail: string }[] = [];
   const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
     store: senderKeyStore,
+    libSignal: { provider: engine.provider, stores: engine.stores },
     groupStore,
     groupsApi,
     localUserId: "",

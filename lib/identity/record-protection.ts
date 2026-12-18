@@ -22,6 +22,8 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import type { SessionRecord } from "@/lib/crypto/types";
 import type { IDatabase } from "@/lib/db/database-types";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { SignalAddress } from "@/lib/crypto/signal-crypto-provider";
+import type { ILibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { ISenderKeyStore, StoredSenderKey } from "@/lib/db/sender-key-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
@@ -124,6 +126,10 @@ export class HardwareWrappedSessionStore implements ISessionStore {
   delete(peerDeviceId: string): Promise<void> {
     return this.inner.delete(peerDeviceId);
   }
+
+  deleteAll(): Promise<void> {
+    return this.inner.deleteAll ? this.inner.deleteAll() : Promise.resolve();
+  }
 }
 
 /** ISenderKeyStore decorator: chain keys and our own signing keys sealed at rest (public keys stay plain). */
@@ -171,6 +177,46 @@ export class HardwareWrappedSenderKeyStore implements ISenderKeyStore {
 
   deleteOwn(groupId: string, senderUserId: string, senderDeviceId: string): Promise<void> {
     return this.inner.deleteOwn(groupId, senderUserId, senderDeviceId);
+  }
+}
+
+export function libSignalSenderKeyAad(sender: SignalAddress, distributionId: string): Uint8Array {
+  return utf8(`libsignal_sender_keys|${sender.name}|${sender.deviceId}|${distributionId}`);
+}
+
+/** ILibSignalSenderKeyStore decorator: libsignal sender-key records sealed at rest. */
+export class HardwareWrappedLibSignalSenderKeyStore implements ILibSignalSenderKeyStore {
+  constructor(
+    private readonly inner: ILibSignalSenderKeyStore,
+    private readonly cipher: RecordCipher,
+  ) {}
+
+  async loadSenderKey(sender: SignalAddress, distributionId: string): Promise<Uint8Array | null> {
+    const rec = await this.inner.loadSenderKey(sender, distributionId);
+    if (!rec) return null;
+    if (!RecordCipher.isSealed(rec)) return rec;
+    return this.cipher.open(RECORD_PURPOSE_SENDER_KEY, libSignalSenderKeyAad(sender, distributionId), rec);
+  }
+
+  async saveSenderKey(sender: SignalAddress, distributionId: string, record: Uint8Array): Promise<void> {
+    const sealed = await this.cipher.seal(RECORD_PURPOSE_SENDER_KEY, libSignalSenderKeyAad(sender, distributionId), record);
+    await this.inner.saveSenderKey(sender, distributionId, sealed);
+  }
+
+  getGroupDistributionId(groupId: string): Promise<string | null> {
+    return this.inner.getGroupDistributionId(groupId);
+  }
+
+  setGroupDistributionId(groupId: string, distributionId: string): Promise<void> {
+    return this.inner.setGroupDistributionId(groupId, distributionId);
+  }
+
+  deleteGroupDistributionId(groupId: string): Promise<void> {
+    return this.inner.deleteGroupDistributionId(groupId);
+  }
+
+  deleteAll(): Promise<void> {
+    return this.inner.deleteAll();
   }
 }
 
@@ -241,6 +287,8 @@ export interface SealedRecordRepo {
   /** Guarded write: must fail if the row no longer holds `oldBlob`. */
   updateSession(peerDeviceId: string, oldBlob: Uint8Array, blob: Uint8Array): Promise<void>;
   updateSenderKey(id: SenderKeyId, oldChainKey: Uint8Array, chainKey: Uint8Array, signingPrivateKey: Uint8Array | null): Promise<void>;
+  libSignalSenderKeys?(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]>;
+  updateLibSignalSenderKey?(sender: SignalAddress, distributionId: string, oldRecord: Uint8Array, record: Uint8Array): Promise<void>;
 }
 
 export class RecordRotationError extends Error {
@@ -286,6 +334,18 @@ export function sqlRecordRepo(db: IDatabase): SealedRecordRepo {
       );
       if (r.changes !== 1) throw new RecordRotationError(`sender key ${id.groupId}/${id.senderDeviceId}/${id.keyId} changed during rotation`);
     },
+    async libSignalSenderKeys() {
+      try {
+        const rows = await db.getAll<{ sender_name: string; sender_device_id: number; distribution_id: string; record_blob: Uint8Array }>(`SELECT sender_name, sender_device_id, distribution_id, record_blob FROM libsignal_sender_keys`);
+        return rows.map((r) => ({ sender: { name: r.sender_name, deviceId: r.sender_device_id }, distributionId: r.distribution_id, record: r.record_blob }));
+      } catch {
+        return [];
+      }
+    },
+    async updateLibSignalSenderKey(sender, distributionId, oldRecord, record) {
+      const r = await db.run(`UPDATE libsignal_sender_keys SET record_blob = ? WHERE sender_name = ? AND sender_device_id = ? AND distribution_id = ? AND record_blob = ?`, [record, sender.name, sender.deviceId, distributionId, oldRecord]);
+      if (r.changes !== 1) throw new RecordRotationError(`libsignal sender key ${sender.name}/${distributionId} changed during rotation`);
+    },
   };
 }
 
@@ -299,7 +359,13 @@ type RawSenderKeyStore = {
  * In-memory stores (tests / server E2E). Writes are applied only after every record has been
  * re-sealed (so a failing record leaves everything untouched); "atomic" within one JS task.
  */
-export function memoryRecordRepo(sessions: RawSessionStore, senderKeys: RawSenderKeyStore): SealedRecordRepo {
+type RawLibSignalSenderKeyStore = {
+  listAllRaw(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]>;
+  loadSenderKey(sender: SignalAddress, distributionId: string): Promise<Uint8Array | null>;
+  saveSenderKey(sender: SignalAddress, distributionId: string, record: Uint8Array): Promise<void>;
+};
+
+export function memoryRecordRepo(sessions: RawSessionStore, senderKeys: RawSenderKeyStore, libSignalSenderKeys?: RawLibSignalSenderKeyStore): SealedRecordRepo {
   const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((x, i) => x === b[i]);
   let undo: (() => Promise<void>)[] | null = null;
   return {
@@ -339,6 +405,16 @@ export function memoryRecordRepo(sessions: RawSessionStore, senderKeys: RawSende
       if (!cur || !same(cur.chainKey, oldChainKey)) throw new RecordRotationError(`sender key ${id.groupId}/${id.senderDeviceId}/${id.keyId} changed during rotation`);
       await senderKeys.replaceSecretsRaw(id, chainKey, signingPrivateKey);
       undo?.push(() => senderKeys.replaceSecretsRaw(id, cur.chainKey, cur.signingPrivateKey));
+    },
+    async libSignalSenderKeys() {
+      return libSignalSenderKeys ? libSignalSenderKeys.listAllRaw() : [];
+    },
+    async updateLibSignalSenderKey(sender, distributionId, oldRecord, record) {
+      if (!libSignalSenderKeys) return;
+      const cur = await libSignalSenderKeys.loadSenderKey(sender, distributionId);
+      if (!cur || !same(cur, oldRecord)) throw new RecordRotationError(`libsignal sender key ${sender.name}/${distributionId} changed during rotation`);
+      await libSignalSenderKeys.saveSenderKey(sender, distributionId, record);
+      undo?.push(() => libSignalSenderKeys.saveSenderKey(sender, distributionId, cur));
     },
   };
 }
@@ -381,11 +457,19 @@ export async function rotateIdentityKeyAndRecords(params: {
           : r.signingPrivateKey;
       skWrites.push({ id: r.id, old: r.chainKey, chain, priv });
     }
+    const lsSkWrites: { sender: SignalAddress; distributionId: string; old: Uint8Array; blob: Uint8Array }[] = [];
+    if (repo.libSignalSenderKeys && repo.updateLibSignalSenderKey) {
+      for (const r of await repo.libSignalSenderKeys()) {
+        const blob = await reseal(RECORD_PURPOSE_SENDER_KEY, libSignalSenderKeyAad(r.sender, r.distributionId), r.record);
+        lsSkWrites.push({ sender: r.sender, distributionId: r.distributionId, old: r.record, blob });
+      }
+    }
     let savedNewKey = false;
     try {
       await repo.transaction(async () => {
         for (const w of sessionWrites) await repo.updateSession(w.peerDeviceId, w.old, w.blob);
         for (const w of skWrites) await repo.updateSenderKey(w.id, w.old, w.chain, w.priv);
+        for (const w of lsSkWrites) await repo.updateLibSignalSenderKey!(w.sender, w.distributionId, w.old, w.blob);
         await cryptoKeyStore.saveIdentityPrivateKey(newKey);
         savedNewKey = true;
         await params.alsoInTransaction?.();

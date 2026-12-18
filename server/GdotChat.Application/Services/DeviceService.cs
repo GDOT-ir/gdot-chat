@@ -96,6 +96,75 @@ public class DeviceService : IDeviceService
             });
         }
 
+        if (request.LastResortKyberPreKey is not null)
+        {
+            var lrPub = DtoMapper.FromBase64(request.LastResortKyberPreKey.PublicKeyBase64);
+            var lrSig = DtoMapper.FromBase64(request.LastResortKyberPreKey.SignatureBase64);
+            SignedPreKeySignature.EnsureValidKyberPreKey(device.IdentityKeyPublic, lrPub, lrSig);
+
+            var existingLr = await _db.Set<KyberPreKey>()
+                .FirstOrDefaultAsync(
+                    k => k.DeviceId == device.Id && k.KeyId == request.LastResortKyberPreKey.KeyId,
+                    ct);
+            if (existingLr is null)
+            {
+                _db.Set<KyberPreKey>().Add(new KyberPreKey
+                {
+                    Id = Guid.NewGuid(),
+                    DeviceId = device.Id,
+                    KeyId = request.LastResortKyberPreKey.KeyId,
+                    PublicKey = lrPub,
+                    Signature = lrSig,
+                    IsLastResort = true,
+                    IsConsumed = false,
+                    CreatedAt = now,
+                });
+            }
+            else
+            {
+                existingLr.PublicKey = lrPub;
+                existingLr.Signature = lrSig;
+                existingLr.IsLastResort = true;
+                existingLr.IsConsumed = false;
+                existingLr.CreatedAt = now;
+            }
+        }
+
+        if (request.OneTimeKyberPreKeys is { Count: > 0 })
+        {
+            var existingKyberIds = (await _db.Set<KyberPreKey>()
+                    .Where(k => k.DeviceId == device.Id)
+                    .Select(k => k.KeyId)
+                    .ToListAsync(ct))
+                .ToHashSet();
+
+            if (request.LastResortKyberPreKey is not null)
+                existingKyberIds.Add(request.LastResortKyberPreKey.KeyId);
+
+            foreach (var kpk in request.OneTimeKyberPreKeys)
+            {
+                if (existingKyberIds.Contains(kpk.KeyId))
+                    continue;
+
+                var kpkPub = DtoMapper.FromBase64(kpk.PublicKeyBase64);
+                var kpkSig = DtoMapper.FromBase64(kpk.SignatureBase64);
+                SignedPreKeySignature.EnsureValidKyberPreKey(device.IdentityKeyPublic, kpkPub, kpkSig);
+
+                existingKyberIds.Add(kpk.KeyId);
+                _db.Set<KyberPreKey>().Add(new KyberPreKey
+                {
+                    Id = Guid.NewGuid(),
+                    DeviceId = device.Id,
+                    KeyId = kpk.KeyId,
+                    PublicKey = kpkPub,
+                    Signature = kpkSig,
+                    IsLastResort = false,
+                    IsConsumed = false,
+                    CreatedAt = now,
+                });
+            }
+        }
+
         await _db.SaveChangesAsync(ct);
     }
 
@@ -138,6 +207,33 @@ public class DeviceService : IDeviceService
 
         otk.IsConsumed = true;
         otk.ConsumedAt = DateTimeOffset.UtcNow;
+
+        // Atomically claim one unconsumed one-time Kyber-1024 prekey; fall back to newest last-resort Kyber prekey.
+        var kyber = await _db.Set<KyberPreKey>()
+            .FromSqlInterpolated($"""
+                SELECT "Id", "DeviceId", "KeyId", "PublicKey", "Signature", "IsLastResort", "IsConsumed", "CreatedAt", "ConsumedAt"
+                FROM kyber_pre_keys
+                WHERE "DeviceId" = {deviceId} AND "IsLastResort" = false AND "IsConsumed" = false
+                ORDER BY "KeyId"
+                LIMIT 1
+                FOR UPDATE SKIP LOCKED
+                """)
+            .AsTracking()
+            .FirstOrDefaultAsync(ct);
+
+        if (kyber is not null)
+        {
+            kyber.IsConsumed = true;
+            kyber.ConsumedAt = DateTimeOffset.UtcNow;
+        }
+        else
+        {
+            kyber = await _db.Set<KyberPreKey>()
+                .Where(k => k.DeviceId == deviceId && k.IsLastResort)
+                .OrderByDescending(k => k.CreatedAt)
+                .FirstOrDefaultAsync(ct);
+        }
+
         await _db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
@@ -147,7 +243,7 @@ public class DeviceService : IDeviceService
             await _notifier.NotifyPreKeysLowAsync(deviceId, remaining, ct);
         }
 
-        return DtoMapper.ToBundleDto(device, spk, otk);
+        return DtoMapper.ToBundleDto(device, spk, otk, kyber);
     }
 
     public async Task<IReadOnlyList<DeviceSummaryDto>> ListDevicesForUserAsync(

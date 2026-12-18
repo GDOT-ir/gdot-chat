@@ -11,7 +11,7 @@
 import type { AuthResult } from "@/lib/api/api-types";
 import type { AuthApi, LoginChallenge } from "@/lib/api/auth-api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 import { ByteWriter, utf8, uuidToBytes, zeroize } from "@/lib/identity/bytes";
 import { DSK_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
 
@@ -35,9 +35,6 @@ export function loginChallengeMessage(nonce: Uint8Array, deviceId: string, origi
   return new ByteWriter().bytes(utf8(LOGIN_DOMAIN)).bytes(nonce).bytes(uuidToBytes(deviceId)).u16(o.length).bytes(o).i64(issuedAtMs).finish();
 }
 
-function toArrayBuffer(b: Uint8Array): ArrayBuffer {
-  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
-}
 
 export type ChallengeSigner = {
   deviceId: string;
@@ -59,8 +56,7 @@ export async function signLoginChallenge(ch: LoginChallenge, s: ChallengeSigner)
   if (!priv) throw new ChallengeLoginError("NO_IDENTITY_KEY", "no identity private key on this device");
   let identitySig: Uint8Array;
   try {
-    const curve = await getSignalCurve();
-    identitySig = new Uint8Array(await curve.calculateSignature(toArrayBuffer(priv), toArrayBuffer(msg)));
+    identitySig = await getSignalCryptoProvider().xeddsaSign(priv, msg);
   } finally {
     zeroize(priv);
   }

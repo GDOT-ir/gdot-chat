@@ -58,3 +58,9 @@ app-example
 *.keystore
 *.pfx
 .gdot-release-signing.properties
+
+# Local offline Maven2 mirror for libsignal binaries (404 MB; populate via tools/build/verify-libsignal-hashes.sh --export-m2)
+modules/gdot-libsignal/android/vendor-m2/
+
+# Native Expo module Gradle build outputs
+modules/*/android/build/

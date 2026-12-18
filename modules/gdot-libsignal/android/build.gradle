@@ -1,0 +1,103 @@
+import java.security.MessageDigest
+
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'chat.gdot'
+version = '1.0.0'
+
+def pinnedLibSignalSha256 = [
+  'libsignal-android-0.109.3.aar': '03d24f669e3780bee9fee48a5e61c4b6b1241dbef640b707690cec83708b3707',
+  'libsignal-client-0.109.3.jar':  'f4b2bcc4a7b63a597d1658fe32b5bb45b72b0676eefb8ef9b8c0cc26a2048c11',
+]
+
+repositories {
+  def envVendorM2 = System.getenv("GDOT_LIBSIGNAL_M2")
+  if (envVendorM2 != null && !envVendorM2.trim().isEmpty()) {
+    def envDir = new File(envVendorM2)
+    if (envDir.isDirectory()) {
+      maven { url uri(envDir) }
+    }
+  }
+  def localVendorM2 = new File(projectDir, "vendor-m2")
+  if (localVendorM2.isDirectory()) {
+    maven { url uri(localVendorM2) }
+  }
+  maven {
+    url "https://build-artifacts.signal.org/libraries/maven/"
+  }
+}
+
+android {
+  namespace "expo.modules.gdotlibsignal"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    ndk {
+      abiFilters "arm64-v8a", "armeabi-v7a"
+    }
+  }
+  packaging {
+    jniLibs {
+      excludes += [
+        "**/libsignal_jni_testing.so",
+        "**/*.dylib",
+        "**/*.dll"
+      ]
+    }
+  }
+}
+
+dependencies {
+  implementation("org.signal:libsignal-android:0.109.3") {
+    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk7"
+    exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk8"
+  }
+  testImplementation "junit:junit:4.13.2"
+}
+
+tasks.register("verifyLibSignalChecksums") {
+  group = "verification"
+  description = "Verify pinned SHA-256 checksums for org.signal:libsignal-{android,client}:0.109.3."
+  doLast {
+    def checked = new HashSet<String>()
+    def cfgNames = ["releaseRuntimeClasspath", "debugRuntimeClasspath"]
+    for (String cfgName : cfgNames) {
+      def cfg = configurations.findByName(cfgName)
+      if (cfg == null || !cfg.canBeResolved) continue
+      cfg.resolvedConfiguration.resolvedArtifacts.each { art ->
+        def file = art.file
+        def expected = pinnedLibSignalSha256[file.name]
+        if (expected != null && !checked.contains(file.name)) {
+          def md = MessageDigest.getInstance("SHA-256")
+          file.withInputStream { is ->
+            byte[] buf = new byte[65536]
+            int read
+            while ((read = is.read(buf)) != -1) {
+              md.update(buf, 0, read)
+            }
+          }
+          def actual = md.digest().collect { String.format("%02x", it) }.join("")
+          if (actual != expected) {
+            throw new GradleException(
+              "SHA-256 mismatch for " + file.name + ": expected " + expected + ", got " + actual
+            )
+          }
+          checked.add(file.name)
+        }
+      }
+      if (checked.size() == pinnedLibSignalSha256.size()) break
+    }
+    if (checked.size() != pinnedLibSignalSha256.size()) {
+      def missing = pinnedLibSignalSha256.keySet() - checked
+      throw new GradleException("Could not verify pinned libsignal artifacts: " + missing)
+    }
+    logger.lifecycle("Verified pinned SHA-256 checksums for: " + checked.sort().join(", "))
+  }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+  dependsOn(tasks.named("verifyLibSignalChecksums"))
+}

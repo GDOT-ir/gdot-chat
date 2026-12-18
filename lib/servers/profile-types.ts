@@ -61,6 +61,8 @@ export type ServerProfile = {
   ktPublicKey: string | null;
   /** Round 6: pinned Ed25519 public key (base64, 32 bytes) for gdot/sender-cert/v1. */
   senderCertPublicKey?: string | null;
+  /** Round 7: pinned Curve25519 DJB public key (base64, 33 bytes 0x05-prefixed) for libsignal Sealed Sender trust root. */
+  libSignalTrustRootPublicKey?: string | null;
   /** Round 6 Part 6b: pinned KT witnesses & required quorum M (0 = intranet / no witnesses). */
   ktWitnesses?: KtWitnessConfig[];
   ktWitnessQuorum?: number;

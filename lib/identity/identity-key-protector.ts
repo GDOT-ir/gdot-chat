@@ -11,7 +11,7 @@
  * hardware — HardwareKeys.auditSoftwareFallback flags such a phone ("set up again") instead.
  */
 import type { PreKey, SignedPreKey } from "@/lib/crypto/types";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 
 import { concatBytes, utf8, zeroize } from "./bytes";
 import { HardwareKeys, IDENTITY_WRAP_ALIAS } from "./hardware-keys";
@@ -120,5 +120,26 @@ export class HardwareWrappedCryptoKeyStore implements ICryptoKeyStore {
   }
   getNextSignedPreKeyId(): Promise<number> {
     return this.inner.getNextSignedPreKeyId();
+  }
+  getKyberPreKey(keyId: number): Promise<StoredKyberPreKey | null> {
+    return this.inner.getKyberPreKey ? this.inner.getKyberPreKey(keyId) : Promise.resolve(null);
+  }
+  saveKyberPreKey(key: StoredKyberPreKey): Promise<void> {
+    return this.inner.saveKyberPreKey ? this.inner.saveKyberPreKey(key) : Promise.resolve();
+  }
+  saveKyberPreKeys(keys: StoredKyberPreKey[]): Promise<void> {
+    return this.inner.saveKyberPreKeys ? this.inner.saveKyberPreKeys(keys) : Promise.resolve();
+  }
+  markKyberPreKeyUsed(keyId: number): Promise<void> {
+    return this.inner.markKyberPreKeyUsed ? this.inner.markKyberPreKeyUsed(keyId) : Promise.resolve();
+  }
+  hasLastResortKyberPreKey(): Promise<boolean> {
+    return this.inner.hasLastResortKyberPreKey ? this.inner.hasLastResortKyberPreKey() : Promise.resolve(false);
+  }
+  getNextKyberPreKeyId(): Promise<number> {
+    return this.inner.getNextKyberPreKeyId ? this.inner.getNextKyberPreKeyId() : Promise.resolve(1);
+  }
+  setNextKyberPreKeyId(nextId: number): Promise<void> {
+    return this.inner.setNextKyberPreKeyId ? this.inner.setNextKyberPreKeyId(nextId) : Promise.resolve();
   }
 }

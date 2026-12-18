@@ -1,5 +1,7 @@
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import type { GroupsApi } from "@/lib/api/groups-api";
+import { SignalCiphertextType, type SignalCryptoProvider } from "@/lib/crypto/signal-crypto-provider";
+import type { SqlSignalCryptoStores } from "@/lib/crypto/sql-signal-crypto-stores";
 import { shareLogDeviceRef, type SenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import {
   advanceChainKey,
@@ -144,7 +146,65 @@ export type GroupSenderKeyServiceDeps = {
    * key (GroupMikGuard; a new mismatch rotates our key away from them).
    */
   checkMemberIdentity?: (groupId: string, userId: string) => Promise<unknown>;
+  /**
+   * Round 7 (Option 3): official native Rust libsignal provider & stores for Group Sender Keys.
+   */
+  libSignal?: {
+    provider: SignalCryptoProvider;
+    stores: SqlSignalCryptoStores;
+  };
 };
+
+type LibSignalDistributionWireV3 = {
+  v: 3;
+  t: "sender_key_distribution";
+  groupId: string;
+  senderUserId: string;
+  senderDeviceId: string;
+  distributionId: string;
+  distributionMessageBase64: string;
+};
+
+function parseLibSignalDistributionV3(plaintext: string): LibSignalDistributionWireV3 | null {
+  try {
+    const j = JSON.parse(plaintext) as Partial<LibSignalDistributionWireV3>;
+    if (
+      j.v !== 3 ||
+      j.t !== "sender_key_distribution" ||
+      typeof j.groupId !== "string" ||
+      typeof j.senderUserId !== "string" ||
+      typeof j.senderDeviceId !== "string" ||
+      typeof j.distributionId !== "string" ||
+      typeof j.distributionMessageBase64 !== "string"
+    ) {
+      return null;
+    }
+    return j as LibSignalDistributionWireV3;
+  } catch {
+    return null;
+  }
+}
+
+function stableKeyIdFromUuid(uuid: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < uuid.length; i++) {
+    h ^= uuid.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) || 1;
+}
+
+function isMissingLibSignalSenderKeyError(e: unknown): boolean {
+  const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
+  return (
+    msg.includes("no sender key") ||
+    msg.includes("missing sender key") ||
+    (msg.includes("sender key") && msg.includes("not found")) ||
+    msg.includes("invalid key") ||
+    msg.includes("session not found") ||
+    msg.includes("no session")
+  );
+}
 
 /**
  * Round 2b: structured (JSON object) group plaintexts carry the sender's verified membership head
@@ -264,6 +324,47 @@ export class GroupSenderKeyService {
     return !!existing?.signingPrivateKey;
   }
 
+  private async ensureOwnLibSignalDistributionId(groupId: string, forceRotate = false): Promise<string> {
+    const ls = this.deps.libSignal!;
+    if (!forceRotate) {
+      const existing = await ls.stores.senderKeyBackend.getGroupDistributionId(groupId);
+      if (existing) return existing;
+    }
+    const fresh = randomUUID();
+    await ls.stores.senderKeyBackend.setGroupDistributionId(groupId, fresh);
+    return fresh;
+  }
+
+  private async buildDistributionPlaintext(groupId: string, own: SenderKeyState): Promise<string> {
+    const ls = this.deps.libSignal;
+    if (ls) {
+      const distributionId = await this.ensureOwnLibSignalDistributionId(groupId, false);
+      const distBytes = await ls.provider.createSenderKeyDistributionMessage(
+        ls.stores,
+        { name: this.deps.localDeviceId, deviceId: 1 },
+        distributionId,
+      );
+      const wire: LibSignalDistributionWireV3 = {
+        v: 3,
+        t: "sender_key_distribution",
+        groupId,
+        senderUserId: this.deps.localUserId,
+        senderDeviceId: this.deps.localDeviceId,
+        distributionId,
+        distributionMessageBase64: bytesToBase64(distBytes),
+      };
+      return JSON.stringify(wire);
+    }
+    return serializeDistribution(
+      toDistribution(
+        groupId,
+        this.deps.localUserId,
+        this.deps.localDeviceId,
+        own,
+      ),
+    );
+  }
+
   /** Rotate own key (on member remove/leave) and redistribute to current members. */
   async rotateOwnSenderKey(groupId: string): Promise<SenderKeyState> {
     await this.deps.store.deleteOwn(
@@ -271,6 +372,24 @@ export class GroupSenderKeyService {
       this.deps.localUserId,
       this.deps.localDeviceId,
     );
+    if (this.deps.libSignal) {
+      const distributionId = await this.ensureOwnLibSignalDistributionId(groupId, true);
+      await this.deps.libSignal.provider.createSenderKeyDistributionMessage(
+        this.deps.libSignal.stores,
+        { name: this.deps.localDeviceId, deviceId: 1 },
+        distributionId,
+      );
+      const state: SenderKeyState = {
+        keyId: stableKeyIdFromUuid(distributionId),
+        iteration: 0,
+        chainKey: new Uint8Array(32),
+        signingPublicKey: new Uint8Array(32),
+        signingPrivateKey: new Uint8Array(32),
+      };
+      await this.persistOwn(groupId, state);
+      await this.distributeOwnKey(groupId, state);
+      return state;
+    }
     const state = await createSendingSenderKeyState();
     await this.persistOwn(groupId, state);
     await this.distributeOwnKey(groupId, state);
@@ -327,14 +446,7 @@ export class GroupSenderKeyService {
       return;
     }
     const own = state ?? (await this.ensureOwnSendingKey(groupId));
-    const dist = serializeDistribution(
-      toDistribution(
-        groupId,
-        this.deps.localUserId,
-        this.deps.localDeviceId,
-        own,
-      ),
-    );
+    const dist = await this.buildDistributionPlaintext(groupId, own);
     const members = await this.deps.groupStore.listMembers(groupId, true);
     const posted: string[] = [];
     try {
@@ -403,9 +515,7 @@ export class GroupSenderKeyService {
             const ok = await this.distributeUnlessUnverified({
               recipientUserId: m.userId,
               recipientDeviceId: d.deviceId,
-              plaintext: serializeDistribution(
-                toDistribution(groupId, this.deps.localUserId, this.deps.localDeviceId, own),
-              ),
+              plaintext: await this.buildDistributionPlaintext(groupId, own),
             });
             if (ok) {
               posted.push(ref);
@@ -521,14 +631,7 @@ export class GroupSenderKeyService {
     }
     if (!(await this.mayShareWith(groupId, recipientUserId))) return false;
     const own = await this.ensureOwnSendingKey(groupId);
-    const dist = serializeDistribution(
-      toDistribution(
-        groupId,
-        this.deps.localUserId,
-        this.deps.localDeviceId,
-        own,
-      ),
-    );
+    const dist = await this.buildDistributionPlaintext(groupId, own);
     await this.deps.distribute({
       recipientUserId,
       recipientDeviceId,
@@ -598,6 +701,18 @@ export class GroupSenderKeyService {
     plaintext: string,
     ctx?: ControlPlaintextContext,
   ): Promise<ControlIngestOutcome> {
+    const v3Dist = parseLibSignalDistributionV3(plaintext);
+    if (v3Dist) {
+      const outcome = await this.ingestLibSignalDistributionV3(v3Dist, ctx);
+      if (!outcome.accepted) {
+        this.deps.logSecurityEvent?.({
+          kind: "sender_key_distribution",
+          groupId: v3Dist.groupId,
+          reason: outcome.reason ?? "rejected",
+        });
+      }
+      return { consumed: true, kind: "distribution", ...outcome };
+    }
     const parsedDist = parseDistributionMessage(plaintext);
     if (parsedDist) {
       const outcome = await this.ingestDistributionParsed(parsedDist, ctx);
@@ -686,6 +801,46 @@ export class GroupSenderKeyService {
    * that owns the key, only from an active member, and never let it replace
    * different key material already stored for (sender, keyId).
    */
+  private async ingestLibSignalDistributionV3(
+    d: LibSignalDistributionWireV3,
+    ctx?: ControlPlaintextContext,
+  ): Promise<{ accepted: boolean; reason?: SenderKeyRejectReason }> {
+    if (!this.deps.libSignal) return { accepted: false, reason: "unsupported_version" };
+    if (!ctx) return { accepted: false, reason: "no_context" };
+    if (ctx.channel !== "direct") return { accepted: false, reason: "wrong_channel" };
+    if (d.senderUserId !== ctx.senderUserId || d.senderDeviceId !== ctx.senderDeviceId) {
+      return { accepted: false, reason: "sender_mismatch" };
+    }
+    if (d.senderUserId === this.deps.localUserId && d.senderDeviceId === this.deps.localDeviceId) {
+      return { accepted: false, reason: "own_key" };
+    }
+    if (!(await this.isActiveMember(d.groupId, d.senderUserId, true))) {
+      return { accepted: false, reason: "sender_not_member" };
+    }
+    if (!(await this.isActiveMember(d.groupId, this.deps.localUserId, false))) {
+      return { accepted: false, reason: "self_not_member" };
+    }
+    const distBytes = base64ToBytes(d.distributionMessageBase64);
+    await this.deps.libSignal.provider.processSenderKeyDistributionMessage(
+      this.deps.libSignal.stores,
+      { name: d.senderDeviceId, deviceId: 1 },
+      distBytes,
+    );
+    await this.deps.store.upsert({
+      groupId: d.groupId,
+      senderUserId: d.senderUserId,
+      senderDeviceId: d.senderDeviceId,
+      keyId: stableKeyIdFromUuid(d.distributionId),
+      iteration: 0,
+      chainKey: new Uint8Array(32),
+      signingPublicKey: new Uint8Array(32),
+      signingPrivateKey: null,
+      isOwn: false,
+      updatedAt: this.clock(),
+    });
+    return { accepted: true };
+  }
+
   private async ingestDistributionParsed(
     parsed: NonNullable<ReturnType<typeof parseDistributionMessage>>,
     ctx?: ControlPlaintextContext,
@@ -797,22 +952,37 @@ export class GroupSenderKeyService {
   ): Promise<{ envelopeIds: string[] }> {
     const blocked = await this.deps.assertCanSend?.(groupId);
     if (blocked) throw new Error(blocked);
-    const state = await this.ensureOwnSendingKey(groupId);
+    await this.ensureOwnSendingKey(groupId);
     const head = await this.membershipHead(groupId).catch(() => null);
-    const { wire, nextState } = await encryptSenderKey(
-      state,
-      textToBytes(withMembershipHead(plaintext, head)),
-    );
-    await this.persistOwn(groupId, nextState);
-    const wireJson = serializeSenderKeyCiphertext(wire);
-    const ctBase64 = bytesToBase64(textToBytes(wireJson));
+    const payloadBytes = textToBytes(withMembershipHead(plaintext, head));
+
+    let ctBase64: string;
+    let sealedInnerType: number = SENDER_KEY_MESSAGE_TYPE;
+    if (this.deps.libSignal) {
+      const distributionId = await this.ensureOwnLibSignalDistributionId(groupId, false);
+      const ct = await this.deps.libSignal.provider.groupEncrypt(
+        this.deps.libSignal.stores,
+        { name: this.deps.localDeviceId, deviceId: 1 },
+        distributionId,
+        payloadBytes,
+      );
+      ctBase64 = bytesToBase64(ct.body);
+      sealedInnerType = SignalCiphertextType.SENDERKEY;
+    } else {
+      const state = await this.ensureOwnSendingKey(groupId);
+      const { wire, nextState } = await encryptSenderKey(state, payloadBytes);
+      await this.persistOwn(groupId, nextState);
+      const wireJson = serializeSenderKeyCiphertext(wire);
+      ctBase64 = bytesToBase64(textToBytes(wireJson));
+    }
+
     if (this.sealedSender?.isConfigured() && this.resolveSealedTargets) {
       const targets = await this.resolveSealedTargets(groupId).catch(() => []);
       if (targets.length > 0) {
         const sealedRes = await this.sealedSender.trySendSealedGroupMessage({
           groupId,
           targets,
-          messageType: SENDER_KEY_MESSAGE_TYPE,
+          messageType: sealedInnerType,
           ciphertextBase64: ctBase64,
         });
         if (sealedRes) return { envelopeIds: [] };
@@ -823,6 +993,21 @@ export class GroupSenderKeyService {
       ciphertextBase64: ctBase64,
     });
     return { envelopeIds: result.envelopeIds };
+  }
+
+  /** Run membership-head and MIK hooks for a group plaintext already decrypted via libsignal Sealed Sender. */
+  notifyDecryptedGroupPlaintext(groupId: string, senderUserId: string, text: string): void {
+    const head = this.deps.onPeerMembershipHead ? readMembershipHead(text) : null;
+    if (head) {
+      void Promise.resolve()
+        .then(() => this.deps.onPeerMembershipHead!(groupId, senderUserId, head))
+        .catch(() => undefined);
+    }
+    if (this.deps.checkMemberIdentity && senderUserId !== this.deps.localUserId) {
+      void Promise.resolve()
+        .then(() => this.deps.checkMemberIdentity!(groupId, senderUserId))
+        .catch(() => undefined);
+    }
   }
 
   async encryptAndSendGroupText(
@@ -862,6 +1047,33 @@ export class GroupSenderKeyService {
     senderDeviceId: string;
     ciphertextBase64: string;
   }): Promise<{ text: string } | "missing_key" | "failed"> {
+    if (this.deps.libSignal) {
+      let ctBytes: Uint8Array;
+      try {
+        ctBytes = base64ToBytes(args.ciphertextBase64);
+      } catch {
+        return "failed";
+      }
+      if (ctBytes.length > 0 && ctBytes[0] === 0x7b) {
+        return "failed";
+      }
+      try {
+        const pt = await this.deps.libSignal.provider.groupDecrypt(
+          this.deps.libSignal.stores,
+          { name: args.senderDeviceId, deviceId: 1 },
+          ctBytes,
+        );
+        const text = bytesToText(pt);
+        this.notifyDecryptedGroupPlaintext(args.groupId, args.senderUserId, text);
+        return { text };
+      } catch (e) {
+        if (isMissingLibSignalSenderKeyError(e)) {
+          this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);
+          return "missing_key";
+        }
+        return "failed";
+      }
+    }
     let wireJson: string;
     try {
       wireJson = bytesToText(base64ToBytes(args.ciphertextBase64));

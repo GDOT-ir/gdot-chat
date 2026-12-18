@@ -17,6 +17,12 @@ export interface DeviceSummaryDto {
   registrationId: number;
 }
 
+export interface KyberPreKeyDto {
+  keyId: number;
+  publicKeyBase64: string;
+  signatureBase64: string;
+}
+
 export interface UploadPreKeysRequest {
   signedPreKey: {
     keyId: number;
@@ -24,6 +30,8 @@ export interface UploadPreKeysRequest {
     signatureBase64: string;
   };
   oneTimePreKeys: { keyId: number; publicKeyBase64: string }[];
+  lastResortKyberPreKey?: KyberPreKeyDto | null;
+  oneTimeKyberPreKeys?: KyberPreKeyDto[] | null;
 }
 
 export interface PreKeyBundleDto {
@@ -37,6 +45,7 @@ export interface PreKeyBundleDto {
     signatureBase64: string;
   };
   oneTimePreKey: { keyId: number; publicKeyBase64: string } | null;
+  kyberPreKey?: KyberPreKeyDto | null;
 }
 
 export interface SendMessageRequest {

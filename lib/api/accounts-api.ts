@@ -6,6 +6,7 @@ export type DeviceBundlePayload = {
   registrationId: number;
   signedPreKey: { keyId: number; publicKeyBase64: string; signatureBase64: string };
   oneTimePreKeys: { keyId: number; publicKeyBase64: string }[];
+  kyberPreKeys?: { keyId: number; publicKeyBase64: string; signatureBase64: string; isLastResort: boolean }[];
 };
 
 export type CreateAccountResult = {

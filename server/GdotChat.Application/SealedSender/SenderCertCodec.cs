@@ -10,11 +10,19 @@ public interface ISenderCertSigner
 {
     byte[] PublicKey { get; }
     byte[] Sign(byte[] body);
+    byte[] LibSignalTrustRootPublicKey { get; }
+    byte[] IssueLibSignalSenderCertificate(
+        Guid senderUuid,
+        int senderDeviceId,
+        byte[] senderIdentityPublicKey,
+        long expiresAtUnixMs,
+        string? senderE164 = null);
 }
 
 public sealed class Ed25519SenderCertSigner : ISenderCertSigner, IDisposable
 {
     private readonly Key _key;
+    private readonly LibSignalSenderCertBuilder _libSignalBuilder;
 
     public Ed25519SenderCertSigner(byte[] seed)
     {
@@ -22,11 +30,27 @@ public sealed class Ed25519SenderCertSigner : ISenderCertSigner, IDisposable
             throw new ArgumentException("Sender-cert signing key must be a 32-byte Ed25519 seed", nameof(seed));
         _key = Key.Import(SignatureAlgorithm.Ed25519, seed, KeyBlobFormat.RawPrivateKey);
         PublicKey = _key.PublicKey.Export(KeyBlobFormat.RawPublicKey);
+        _libSignalBuilder = new LibSignalSenderCertBuilder(seed);
     }
 
     public byte[] PublicKey { get; }
 
+    public byte[] LibSignalTrustRootPublicKey => _libSignalBuilder.TrustRootPublicKeyDjb;
+
     public byte[] Sign(byte[] body) => SignatureAlgorithm.Ed25519.Sign(_key, body);
+
+    public byte[] IssueLibSignalSenderCertificate(
+        Guid senderUuid,
+        int senderDeviceId,
+        byte[] senderIdentityPublicKey,
+        long expiresAtUnixMs,
+        string? senderE164 = null) =>
+        _libSignalBuilder.IssueSenderCertificate(
+            senderUuid,
+            senderDeviceId,
+            senderIdentityPublicKey,
+            expiresAtUnixMs,
+            senderE164);
 
     public void Dispose() => _key.Dispose();
 }

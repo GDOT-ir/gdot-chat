@@ -78,7 +78,8 @@ public sealed class ServerInfoController : ControllerBase
         bool SealedSender = false,
         string? SenderCertPublicKey = null,
         IReadOnlyList<KtWitnessInfoDto>? KtWitnesses = null,
-        int KtWitnessQuorum = 0);
+        int KtWitnessQuorum = 0,
+        string? LibSignalTrustRootPublicKey = null);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -112,7 +113,10 @@ public sealed class ServerInfoController : ControllerBase
             SealedSender: _sealedSender.Enabled,
             SenderCertPublicKey: _sealedSender.Enabled ? Convert.ToBase64String(_senderCertSigner.PublicKey) : null,
             KtWitnesses: validWitnesses,
-            KtWitnessQuorum: witnessQuorum));
+            KtWitnessQuorum: witnessQuorum,
+            LibSignalTrustRootPublicKey: _sealedSender.Enabled
+                ? Convert.ToBase64String(_senderCertSigner.LibSignalTrustRootPublicKey)
+                : null));
     }
 
     private List<SignedPinRotationDto> LoadRotations()

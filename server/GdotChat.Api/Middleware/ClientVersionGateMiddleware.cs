@@ -12,7 +12,7 @@ namespace GdotChat.Api.Middleware;
 public sealed class ClientVersionGateMiddleware
 {
     public const string HeaderName = "X-Gdot-Client";
-    public const string DefaultMinVersion = "0.3.0";
+    public const string DefaultMinVersion = "0.4.0";
 
     private readonly RequestDelegate _next;
     private readonly Version _min;

@@ -13,19 +13,19 @@ import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
-import { base64ToBytes } from "./encoding";
+import { base64ToBytes } from "@/lib/crypto/encoding";
 import {
   arrayBufferToBytes,
   arrayBufferToUtf8,
   binaryStringToBytes,
   bytesToArrayBuffer,
   utf8ToArrayBuffer,
-} from "./buffer-utils";
-import { ensureSignalInitialized } from "./init-signal";
-import { yieldToEventLoop } from "./yield-to-event-loop";
+} from "@/lib/crypto/buffer-utils";
+import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
+import { yieldToEventLoop } from "@/lib/crypto/yield-to-event-loop";
 import { SignalProtocolStore } from "./signal-protocol-store";
-import type { GeneratePreKeysOptions, IdentityKeyPair, PreKey, SignedPreKey } from "./types";
-import { SIGNAL_ADDRESS_DEVICE_ID } from "./signal-address";
+import type { GeneratePreKeysOptions, IdentityKeyPair, PreKey, SignedPreKey } from "@/lib/crypto/types";
+import { SIGNAL_ADDRESS_DEVICE_ID } from "@/lib/crypto/signal-address";
 
 function addressFor(peerAddressId: string): SignalProtocolAddress {
   return new SignalProtocolAddress(peerAddressId, SIGNAL_ADDRESS_DEVICE_ID);

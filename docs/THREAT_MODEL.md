@@ -312,3 +312,17 @@ See E2EE plan §8: T1–T4, T6 (server integration tests + two-device manual T2)
 - **Split-view defense:** Independent witnesses (`tools/kt-witness/`) verify STH signatures and RFC 9162 consistency proofs before cosigning (`gdot/kt-witness/v1`). A compromised server cannot show a targeted user a forked key log without also compromising at least `M` independent witnesses.
 - **Fail-closed new trust:** When `M > 0` and witness quorum fails or cosignatures are stale (> 24h), the client refuses to adopt the unwitnessed head, displays a warning, keeps existing verified chats working, and **blocks new trust decisions** (new contacts and newly added devices) until witnesses confirm the log.
 - **Intranet `M = 0` trade-off:** Single-operator LAN/intranet servers may explicitly set `M = 0` ("no independent witnesses"). This is clearly labeled in Settings and Server Detail; in `M = 0` mode, split-view detection relies solely on peer E2EE head gossip.
+
+## Native `libsignal` & Post-Quantum Key Agreement (Phase 3 Round 7)
+
+### Mitigated Threats
+
+- **Harvest-now, decrypt-later (post-quantum confidentiality):** 1:1 session establishment now uses Signal's **PQXDH** (combining Curve25519 X3DH with **Kyber-1024** KEM). An adversary recording encrypted traffic today cannot retroactively decrypt past 1:1 sessions even with a future cryptographically relevant quantum computer.
+- **JS memory exposure & custom messaging crypto risk:** All 1:1 Double Ratchet, Group Sender Keys, and Sealed Sender cryptographic operations now execute inside Signal's audited, constant-time Rust core (`libsignal` 0.109.3) with explicit memory zeroization, eliminating custom TypeScript messaging crypto and Hermes GC key-copy retention for active ratchet math.
+- **Supply-chain tampering of native binaries:** Android builds enforce pinned SHA-256 verification of `org.signal:libsignal-android:0.109.3` and `org.signal:libsignal-client:0.109.3` in both Gradle (`verifyLibSignalChecksums` wired to `preBuild`) and `tools/build/verify-libsignal-hashes.sh`.
+
+### Residual Risks & Honest Limitations
+
+- **Identity & authentication signatures remain classical:** PQXDH protects session key agreement against future quantum decryption, while long-term identity authentication (XEdDSA) and server/KT signatures (Ed25519) remain classical until upstream `libsignal` standardizes post-quantum signatures.
+- **SQLCipher callback boundary:** Persistent key/session blobs cross the JS/native bridge as serialized records encrypted at rest in SQLCipher; runtime compromise of the app process still exposes decrypted messages and keys in memory.
+- **iOS native module status:** The Swift native module (`modules/gdot-libsignal/ios/`) is written against `LibSignalClient`, but has not been compiled or verified on physical iOS hardware because this build machine has no Xcode/CocoaPods.

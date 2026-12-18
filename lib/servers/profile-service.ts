@@ -36,6 +36,7 @@ export type ServerDraft = {
   pinMode: PinMode;
   ktPublicKey: string | null;
   senderCertPublicKey?: string | null;
+  libSignalTrustRootPublicKey?: string | null;
   ktWitnesses?: KtWitnessConfig[];
   ktWitnessQuorum?: number;
   loginOrigin: string | null;
@@ -177,6 +178,7 @@ export class ProfileService {
       // Accepted once, now; later changes are ignored (see refreshActive).
       ktPublicKey: draft.ktPublicKey ?? info.ktPublicKey,
       senderCertPublicKey: draft.senderCertPublicKey ?? info.senderCertPublicKey ?? null,
+      libSignalTrustRootPublicKey: draft.libSignalTrustRootPublicKey ?? info.libSignalTrustRootPublicKey ?? null,
       ktWitnesses: draft.ktWitnesses && draft.ktWitnesses.length > 0 ? draft.ktWitnesses : (info.ktWitnesses ?? []),
       ktWitnessQuorum: draft.ktWitnesses && draft.ktWitnesses.length > 0 ? (draft.ktWitnessQuorum ?? draft.ktWitnesses.length) : (info.ktWitnessQuorum ?? 0),
       loginOrigin: draft.loginOrigin ?? info.loginOrigin,

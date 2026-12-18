@@ -39,6 +39,9 @@ public sealed class CutoverTests
     // Round 9 (list format 2): apps that predate approval policies cannot read the new lists.
     [InlineData("0.2.0")]
     [InlineData("0.2.9")]
+    // Round 7 (libsignal PQXDH cutover): pre-0.4.0 apps use protocol v3 and cannot decrypt v4.
+    [InlineData("0.3.0")]
+    [InlineData("0.3.9")]
     [InlineData("not-a-version")]
     public async Task OldOrMissingClientVersion_Gets426_WithTheMinimumVersion(string? version)
     {
@@ -47,14 +50,14 @@ public sealed class CutoverTests
         Assert.Equal(HttpStatusCode.UpgradeRequired, r.StatusCode);
         var body = (await r.Content.ReadFromJsonAsync<UpgradeBody>())!;
         Assert.Equal("UPGRADE_REQUIRED", body.Error);
-        Assert.Equal("0.3.0", body.MinVersion);
+        Assert.Equal("0.4.0", body.MinVersion);
     }
 
     [Theory]
-    [InlineData("0.3.0")]
-    [InlineData("0.3")]
-    [InlineData("0.3.1")]
-    [InlineData("0.3.0-beta.1")]
+    [InlineData("0.4.0")]
+    [InlineData("0.4")]
+    [InlineData("0.4.1")]
+    [InlineData("0.4.0-beta.1")]
     [InlineData("1.0.0+42")]
     public async Task CurrentOrNewerClientVersion_PassesTheGate(string version)
     {

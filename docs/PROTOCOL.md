@@ -409,3 +409,27 @@ Details: [server/README.md](../server/README.md).
   - `GET /v1/kt/inclusion`: includes matching checkpoint cosignatures for the proven tree head.
   - `GET /v1/server/info`: advertises `ktWitnesses` and `ktWitnessQuorum`.
 - **Client verification & gossip:** Each `ServerProfile` pins `ktWitnesses` and `ktWitnessQuorum` (`M`); changes require explicit user confirmation. When `M > 0`, `KtVerifier` requires `>= M` distinct fresh cosignatures (within 24h) before adopting a new head, failing closed for new trust decisions while allowing existing chats to continue with a warning. `KtGossipHead` optionally carries `w` (witness cosignatures) inside E2EE payloads.
+
+## Native `libsignal` (Official Rust Core) — PQXDH, Group Sender Keys & Sealed Sender (Phase 3 Round 7)
+
+GDOT-chat `0.4.0` replaces the legacy JavaScript Signal implementation with Signal's official audited Rust core (**`libsignal` 0.109.3**, Option 3 full messaging stack) across **1:1 sessions**, **Group Sender Keys**, and **Sealed Sender**:
+
+- **Runtime architecture:**
+  - Production mobile apps (Android/iOS) run `modules/gdot-libsignal/` wrapping `org.signal:libsignal-android:0.109.3` (Android) and `LibSignalClient` (iOS; source written, uncompiled/unverified on this Mac without Xcode).
+  - Node / Vitest / Server E2E tests run `NodeLibSignalProvider` backed by `@signalapp/libsignal-client@0.109.3` behind the same `SignalCryptoProvider` interface.
+  - All persistent key/session/sender-key storage remains in the encrypted **SQLCipher** database via store callbacks (SQLCipher migration `026` adds `signal_kyber_pre_keys` and `libsignal_sender_keys`).
+  - `@privacyresearch/libsignal-protocol-typescript` is removed from all production code paths and `package.json` `dependencies` (enforced by `lib/crypto/no-legacy-signal-in-prod.test.ts`).
+- **1:1 PQXDH + Double Ratchet (Protocol Version 4):**
+  - Every device generates and uploads **Kyber-1024** post-quantum prekeys (one signed last-resort Kyber prekey + batch of one-time Kyber prekeys) alongside Curve25519 signed/one-time prekeys.
+  - Server stores them in `kyber_pre_keys` (EF Core migration `AddKyberPreKeys`) and returns `kyberPreKeyId`, `kyberPreKeyPublic`, and `kyberPreKeySignature` in `GET /v1/keys/{userId}` prekey bundles.
+  - Identity keys (33-byte `0x05`-prefixed Curve25519), safety numbers, and XEdDSA signatures are byte-for-byte compatible with prior releases — contacts do **not** need to re-verify safety numbers.
+- **Clean `0.4.0` Cutover:**
+  - Official `libsignal` emits Signal protocol version 4 messages, which are incompatible with legacy v3 clients.
+  - App version and server minimum supported version are bumped to `0.4.0` (older clients receive `426 Upgrade Required` and can self-update via Round 5 `/v1/updates/*`).
+  - On first launch of `0.4.0`, `lib/crypto/libsignal-cutover.ts` drops legacy v3 sessions once, uploads fresh Kyber-1024 prekeys, rebuilds sessions with PQXDH, and displays a one-time notice confirming that safety numbers did not change.
+- **Group Sender Keys on `libsignal`:**
+  - Group message encryption/decryption uses `libsignal`'s audited Rust `SenderKeyDistributionMessage` and `groupEncrypt` / `groupDecrypt`, rotating sender keys on member removal.
+- **Sealed Sender on `libsignal`:**
+  - Server issues `libsignal`-format `ServerCertificate` + 24-hour `SenderCertificate` protobufs signed with the server's Curve25519 trust root (pinned per server profile as `libSignalTrustRootPublicKey` via `GET /v1/server/info`).
+  - Clients wrap 1:1 and group ciphertexts using `libsignal` `UnidentifiedSenderMessageContent` (`sealedSenderEncryptMessage` / `sealedSenderDecryptMessage`), preserving Round 6's nullable `SenderDeviceId`, zero-sender-ID logging, delivery access keys, and anonymous attachment uploads.
+- **Offline verification & licensing:** See [`docs/LIBSIGNAL.md`](./LIBSIGNAL.md) and [`THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) (AGPL-3.0-only).

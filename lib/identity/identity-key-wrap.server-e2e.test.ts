@@ -70,24 +70,30 @@ async function expectWrapped(s: ClientStack) {
 
 /** Every stored session blob and sender-key secret of the phone is sealed (nothing usable at rest). */
 async function expectRecordsSealed(s: ClientStack, groupId: string, peers: ClientStack[]) {
+  const rawSessions = await s.stores.sessionStore.listAllRaw();
   let sessions = 0;
-  for (const p of peers) {
-    const rec = await s.stores.sessionStore.get(sessionStoreKey(p.userId, p.deviceId));
-    if (!rec) continue;
+  for (const rec of rawSessions) {
     sessions++;
     expect(RecordCipher.isSealed(rec.serialized)).toBe(true);
-    expect((await s.sessionStore.get(sessionStoreKey(p.userId, p.deviceId)))!.serialized[0]).not.toBe(0x47);
+    expect((await s.sessionStore.get(rec.peerDeviceId))!.serialized[0]).not.toBe(0x47);
   }
   expect(sessions).toBeGreaterThan(0);
-  const rawKeys = await s.stores.senderKeyStore.listForGroup(groupId);
-  expect(rawKeys.length).toBeGreaterThan(0);
-  for (const k of rawKeys) {
-    expect(RecordCipher.isSealed(k.chainKey)).toBe(true);
-    if (k.signingPrivateKey) expect(RecordCipher.isSealed(k.signingPrivateKey)).toBe(true);
+  const distId = await s.stores.libSignalSenderKeyStore.getGroupDistributionId(groupId);
+  const sendersToCheck = [s, ...peers];
+  let sealedSenderKeys = 0;
+  for (const sender of sendersToCheck) {
+    const senderDistId = await sender.stores.libSignalSenderKeyStore.getGroupDistributionId(groupId);
+    if (!senderDistId) continue;
+    const rawRec = await s.stores.libSignalSenderKeyStore.loadSenderKey({ name: sender.deviceId, deviceId: 1 }, senderDistId);
+    if (!rawRec) continue;
+    sealedSenderKeys++;
+    expect(RecordCipher.isSealed(rawRec)).toBe(true);
+    const openedRec = await s.engine.stores.senderKey.loadSenderKey({ name: sender.deviceId, deviceId: 1 }, senderDistId);
+    expect(openedRec).not.toBeNull();
+    expect(RecordCipher.isSealed(openedRec!)).toBe(false);
   }
-  // The stack's own (unsealing) view still works.
-  const opened = await s.senderKeyStore.listForGroup(groupId);
-  for (const k of opened) expect(k.chainKey).toHaveLength(32);
+  expect(distId !== null || sealedSenderKeys > 0).toBe(true);
+  expect(sealedSenderKeys).toBeGreaterThan(0);
 }
 
 describe("hardware-wrapped identity keys (server E2E)", () => {

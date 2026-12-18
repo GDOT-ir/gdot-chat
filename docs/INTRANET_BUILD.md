@@ -105,3 +105,14 @@ Run these checks on your S23+ after building a locally signed release APK (`tool
 2. **Samsung One UI 30-minute sleep test:** in **Settings -> Background delivery**, tap **Allow unrestricted battery** (and confirm *Settings -> Apps -> GDOT-chat -> Battery -> Unrestricted*). Lock the phone for 30 minutes, send a message from a second device, and verify a `"New encrypted message"` notification arrives without disclosing sender or text.
 3. **Simulated Google-blocked fallback:** in `Auto` mode (with FCM unconfigured or blocked), confirm status reads `Active: Direct / Intranet WebSocket` and messages arrive without loss; toggle `Direct / Intranet` and `Off` to verify service start/stop.
 4. **Sideloaded signed update & tamper rejection:** host a signed manifest (`versionCode` higher than installed) in `Updates:Directory`, tap **Check for updates -> Download -> Install** in Settings (and verify the `426 Update required` screen's **Check & Download Update** button). Then flip 1 byte in the hosted APK without re-signing and confirm the app rejects it with a SHA-256 error and deletes the cached file.
+
+### 5.1 Pinned `libsignal` Offline Mirror
+
+Before running an air-gapped Android build, verify (and optionally export) the pinned `org.signal:libsignal-{android,client}:0.109.3` Maven artifacts:
+
+```bash
+tools/build/verify-libsignal-hashes.sh --export-m2 ~/gdot-vendor-m2
+GDOT_LIBSIGNAL_M2=~/gdot-vendor-m2 tools/build/build-release-apk.sh --offline
+```
+
+See [`docs/LIBSIGNAL.md`](./LIBSIGNAL.md) for SHA-256 pinning and AGPL-3.0-only license details.

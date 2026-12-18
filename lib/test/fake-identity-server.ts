@@ -20,7 +20,7 @@ import type { LoginChallenge, VerifyChallengeRequest } from "@/lib/api/auth-api"
 import { loginChallengeMessage } from "@/lib/auth/challenge-login";
 import { isValidUsername, normalizeUsername } from "@/lib/auth/username";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 import { sha256 } from "@noble/hashes/sha256";
 
 import type { CosignRequestDto, CreateLinkSessionBody, LinkSessionDto, LinkSessionResultDto } from "@/lib/api/link-sessions-api";
@@ -314,10 +314,9 @@ export class FakeIdentityServer {
       // Pending devices may log in (round-3 decision 2); removed ones may not.
       if (!userId || !entry) throw new ApiError("Unauthorized", 401);
       const msg = loginChallengeMessage(ch.nonce, req.deviceId, this.origin, ch.issuedAtMs);
-      const curve = await getSignalCurve();
-      const idInvalid = curve.verifySignature(ab(entry.identityKey), ab(msg), ab(base64ToBytes(req.identitySignatureBase64)));
+      const idOk = await getSignalCryptoProvider().xeddsaVerify(entry.identityKey, msg, base64ToBytes(req.identitySignatureBase64));
       const dskOk = verifyP256(entry.dskPublic, msg, base64ToBytes(req.dskSignatureBase64));
-      if (idInvalid !== false || !dskOk) throw new ApiError("Unauthorized", 401);
+      if (!idOk || !dskOk) throw new ApiError("Unauthorized", 401);
       return this.issue(userId, req.deviceId);
     },
   };

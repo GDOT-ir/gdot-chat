@@ -1,0 +1,9 @@
+# Pinned SHA-256 checksums for official Signal libsignal Android/JVM Maven artifacts (0.109.3)
+# Upstream repo: https://build-artifacts.signal.org/libraries/maven/
+# License: AGPL-3.0-only
+03d24f669e3780bee9fee48a5e61c4b6b1241dbef640b707690cec83708b3707  org/signal/libsignal-android/0.109.3/libsignal-android-0.109.3.aar
+db2eecf05b711d2e0ec0c20c1e99be6cce1639399ac36ae3b875ddb6da93b9ac  org/signal/libsignal-android/0.109.3/libsignal-android-0.109.3.pom
+c16b7941222011990edeb24c8d5bf2c0ec03a14e50f11d3f463ebbbf8cf2a37d  org/signal/libsignal-android/0.109.3/libsignal-android-0.109.3.module
+f4b2bcc4a7b63a597d1658fe32b5bb45b72b0676eefb8ef9b8c0cc26a2048c11  org/signal/libsignal-client/0.109.3/libsignal-client-0.109.3.jar
+78bae5348e6fa2a805f5e2d5efaffd4ba3e55625b432f7c789a0651f46d5caab  org/signal/libsignal-client/0.109.3/libsignal-client-0.109.3.pom
+e03dba4e6baef193255affbe8a8c009e59e4864fa0cf3484185f9f15095ad50f  org/signal/libsignal-client/0.109.3/libsignal-client-0.109.3.module

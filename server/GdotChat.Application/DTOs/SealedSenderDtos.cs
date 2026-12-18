@@ -4,7 +4,8 @@ public record SenderCertificateDto(
     string CertificateBase64,
     DateTimeOffset IssuedAt,
     DateTimeOffset ExpiresAt,
-    string ServerId);
+    string ServerId,
+    string? LibSignalCertificateBase64 = null);
 
 public record UpdateDeliveryAccessRequest(
     string? DeliveryAccessKeyHashBase64,

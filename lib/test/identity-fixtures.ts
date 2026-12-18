@@ -150,6 +150,10 @@ export async function linkTestIdentity(
   await deps.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
   await deps.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
   await deps.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
+  if (device.kyberPreKeys && device.kyberPreKeys.length > 0) {
+    await deps.cryptoKeyStore.saveKyberPreKeys?.(device.kyberPreKeys);
+    await deps.cryptoKeyStore.setNextKyberPreKeyId?.(device.kyberPreKeys[device.kyberPreKeys.length - 1]!.keyId + 1);
+  }
   const own: OwnIdentity = {
     userId,
     deviceId: device.deviceId,

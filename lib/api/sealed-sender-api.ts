@@ -9,6 +9,7 @@ export interface SenderCertificateDto {
   issuedAt: string;
   expiresAt: string;
   serverId: string;
+  libSignalCertificateBase64?: string | null;
 }
 
 export interface UpdateDeliveryAccessRequest {

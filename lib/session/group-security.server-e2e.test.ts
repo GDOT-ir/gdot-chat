@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { bytesToBase64, textToBytes } from "@/lib/crypto/encoding";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 import {
   createSendingSenderKeyState,
   encryptSenderKey,
@@ -275,11 +275,10 @@ describe("group security (server E2E)", () => {
       // Mallory has Bob's receive state (chain key + Bob's PUBLIC signing key only).
       const bobState = (await mallory.senderKeyStore.get(groupId, bob.userId, bob.deviceId))!;
       expect(bobState.signingPrivateKey).toBeNull();
-      const curve = await getSignalCurve();
-      const malloryKeys = curve.generateKeyPair();
+      const malloryKeys = await getSignalCryptoProvider().generateEcKeyPair();
       const forge = async (plaintext: string) => {
         const { wire } = await encryptSenderKey(
-          { ...bobState, signingPrivateKey: new Uint8Array(malloryKeys.privKey) },
+          { ...bobState, signingPrivateKey: malloryKeys.privateKey },
           textToBytes(plaintext),
         );
         return wire;

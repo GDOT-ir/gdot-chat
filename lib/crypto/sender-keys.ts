@@ -4,7 +4,7 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { getRandomBytes } from "expo-crypto";
 
 import { bytesToBase64, base64ToBytes } from "@/lib/crypto/encoding";
-import { getSignalCurve } from "@/lib/crypto/init-signal";
+import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
 
 /** Wire message type for group SenderKey ciphertext (server fan-out). */
 export const SENDER_KEY_MESSAGE_TYPE = 4;
@@ -108,12 +108,6 @@ function randomKeyId(): number {
   );
 }
 
-function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.buffer.slice(
-    bytes.byteOffset,
-    bytes.byteOffset + bytes.byteLength,
-  ) as ArrayBuffer;
-}
 
 function isValidSigningPublicKey(key: Uint8Array): boolean {
   return key.length === SIGNING_PUBLIC_KEY_LENGTH && key[0] === 0x05;
@@ -129,14 +123,13 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 export async function createSendingSenderKeyState(
   keyId?: number,
 ): Promise<SenderKeyState> {
-  const curve = await getSignalCurve();
-  const pair = curve.generateKeyPair();
+  const pair = await getSignalCryptoProvider().generateEcKeyPair();
   return {
     keyId: keyId ?? randomKeyId(),
     iteration: 0,
     chainKey: getRandomBytes(32),
-    signingPublicKey: new Uint8Array(pair.pubKey),
-    signingPrivateKey: new Uint8Array(pair.privKey),
+    signingPublicKey: pair.publicKey,
+    signingPrivateKey: pair.privateKey,
   };
 }
 
@@ -263,10 +256,7 @@ export function senderKeySignaturePayload(
 }
 
 async function signPayload(privateKey: Uint8Array, payload: Uint8Array): Promise<Uint8Array> {
-  const curve = await getSignalCurve();
-  return new Uint8Array(
-    curve.calculateSignature(toArrayBuffer(privateKey), toArrayBuffer(payload)),
-  );
+  return getSignalCryptoProvider().xeddsaSign(privateKey, payload);
 }
 
 /** True only for a valid XEdDSA signature. */
@@ -278,16 +268,8 @@ export async function verifySenderKeySignature(
   if (!isValidSigningPublicKey(publicKey) || signature.length !== SIGNATURE_LENGTH) {
     return false;
   }
-  const curve = await getSignalCurve();
   try {
-    // NOTE: libsignal-protocol-typescript's verifySignature returns TRUE when the
-    // signature is INVALID (it mirrors curve25519 "verify failed" semantics).
-    const invalid = curve.verifySignature(
-      toArrayBuffer(publicKey),
-      toArrayBuffer(payload),
-      toArrayBuffer(signature),
-    );
-    return invalid === false;
+    return await getSignalCryptoProvider().xeddsaVerify(publicKey, payload, signature);
   } catch {
     return false;
   }

@@ -18,7 +18,7 @@
  */
 import type { AccountsApi } from "@/lib/api/accounts-api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
@@ -69,6 +69,15 @@ export async function rotateDeviceIdentityKey(d: {
   const signedPreKey = await d.engine.generateSignedPreKey(identity, spkId);
   const otkStart = await d.cryptoKeyStore.getNextOtkKeyId();
   const oneTimePreKeys = await d.engine.generatePreKeys(otkStart, d.otkCount ?? DEFAULT_OTK_COUNT);
+  const kyberPreKeys: StoredKyberPreKey[] = [];
+  let kyberStart = 1;
+  if (typeof d.engine.generateKyberPreKey === "function") {
+    kyberStart = (await d.cryptoKeyStore.getNextKyberPreKeyId?.()) ?? 1;
+    kyberPreKeys.push(await d.engine.generateKyberPreKey(identity, kyberStart, true));
+    for (let i = 0; i < 10; i++) {
+      kyberPreKeys.push(await d.engine.generateKyberPreKey(identity, kyberStart + 1 + i, false));
+    }
+  }
 
   const issuedAt = Math.max(now(), prev.list.issuedAt + 1);
   const next = await withMik(d.recovery.entropy, d.recovery.passphrase ?? "", (mik) => {
@@ -86,6 +95,16 @@ export async function rotateDeviceIdentityKey(d: {
         registrationId: local.registrationId,
         signedPreKey: { keyId: signedPreKey.keyId, publicKeyBase64: bytesToBase64(signedPreKey.publicKey), signatureBase64: bytesToBase64(signedPreKey.signature) },
         oneTimePreKeys: oneTimePreKeys.map((k) => ({ keyId: k.keyId, publicKeyBase64: bytesToBase64(k.publicKey) })),
+        ...(kyberPreKeys.length > 0
+          ? {
+              kyberPreKeys: kyberPreKeys.map((k) => ({
+                keyId: k.keyId,
+                publicKeyBase64: bytesToBase64(k.publicKey),
+                signatureBase64: bytesToBase64(k.signature),
+                isLastResort: k.isLastResort,
+              })),
+            }
+          : {}),
       },
     ],
   });
@@ -98,6 +117,10 @@ export async function rotateDeviceIdentityKey(d: {
       await d.cryptoKeyStore.saveSignedPreKey(signedPreKey);
       await d.cryptoKeyStore.saveOneTimePreKeys(oneTimePreKeys);
       await d.cryptoKeyStore.setNextOtkKeyId(otkStart + oneTimePreKeys.length);
+      if (kyberPreKeys.length > 0) {
+        await d.cryptoKeyStore.saveKyberPreKeys?.(kyberPreKeys);
+        await d.cryptoKeyStore.setNextKyberPreKeyId?.(kyberStart + kyberPreKeys.length);
+      }
       await d.identityStore.saveLocalIdentity({ ...local, identityKeyPublic: identity.publicKey });
     },
   });
@@ -105,6 +128,7 @@ export async function rotateDeviceIdentityKey(d: {
   for (const r of await d.recordRepo.sessions()) {
     await d.sessionStore.delete(r.peerDeviceId).catch(() => undefined);
   }
+  d.engine.clearCache?.();
   if (d.afterRotation) {
     try {
       await d.afterRotation();

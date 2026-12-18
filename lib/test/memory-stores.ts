@@ -1,5 +1,5 @@
 import type { PreKey, SignedPreKey, SessionRecord } from "@/lib/crypto/types";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 import type { LocalIdentity, RemoteIdentity , Conversation, LocalAttachment, LocalMessage, MessageStatus } from "@/lib/db/types";
@@ -60,6 +60,10 @@ export class MemorySessionStore implements ISessionStore {
     this.map.delete(peerDeviceId);
   }
 
+  async deleteAll(): Promise<void> {
+    this.map.clear();
+  }
+
   /** Raw rows as stored (identity-key rotation over memory stores). */
   async listAllRaw(): Promise<SessionRecord[]> {
     return [...this.map.values()].map((v) => ({ peerDeviceId: v.peerDeviceId, serialized: new Uint8Array(v.serialized) }));
@@ -70,7 +74,9 @@ export class MemoryCryptoKeyStore implements ICryptoKeyStore {
   identityPrivate: Uint8Array | null = null;
   signed = new Map<number, SignedPreKey>();
   oneTime = new Map<number, PreKey & { consumed?: boolean }>();
+  kyber = new Map<number, StoredKyberPreKey>();
   nextOtk = 1;
+  nextKyber = 1;
 
   async getIdentityPrivateKey(): Promise<Uint8Array | null> {
     return this.identityPrivate ? new Uint8Array(this.identityPrivate) : null;
@@ -145,6 +151,56 @@ export class MemoryCryptoKeyStore implements ICryptoKeyStore {
     let max = 0;
     for (const id of this.signed.keys()) max = Math.max(max, id);
     return max + 1;
+  }
+
+  async getKyberPreKey(keyId: number): Promise<StoredKyberPreKey | null> {
+    const k = this.kyber.get(keyId);
+    if (!k || (!k.isLastResort && k.used)) return null;
+    if (k.record.length === 0) return null;
+    return {
+      keyId: k.keyId,
+      isLastResort: k.isLastResort,
+      record: new Uint8Array(k.record),
+      publicKey: new Uint8Array(k.publicKey),
+      signature: new Uint8Array(k.signature),
+      used: k.used,
+    };
+  }
+
+  async saveKyberPreKey(key: StoredKyberPreKey): Promise<void> {
+    this.kyber.set(key.keyId, {
+      keyId: key.keyId,
+      isLastResort: key.isLastResort,
+      record: new Uint8Array(key.record),
+      publicKey: new Uint8Array(key.publicKey),
+      signature: new Uint8Array(key.signature),
+      used: false,
+    });
+  }
+
+  async saveKyberPreKeys(keys: StoredKyberPreKey[]): Promise<void> {
+    for (const k of keys) await this.saveKyberPreKey(k);
+  }
+
+  async markKyberPreKeyUsed(keyId: number): Promise<void> {
+    const k = this.kyber.get(keyId);
+    if (!k || k.isLastResort) return;
+    this.kyber.set(keyId, { ...k, record: new Uint8Array(0), used: true });
+  }
+
+  async hasLastResortKyberPreKey(): Promise<boolean> {
+    for (const k of this.kyber.values()) {
+      if (k.isLastResort && k.record.length > 0) return true;
+    }
+    return false;
+  }
+
+  async getNextKyberPreKeyId(): Promise<number> {
+    return this.nextKyber;
+  }
+
+  async setNextKyberPreKeyId(nextId: number): Promise<void> {
+    this.nextKyber = nextId;
   }
 }
 

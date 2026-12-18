@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["GdotLibSignalModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.gdotlibsignal.GdotLibSignalModule"]
+  }
+}

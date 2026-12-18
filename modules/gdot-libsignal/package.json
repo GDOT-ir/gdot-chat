@@ -1,0 +1,6 @@
+{
+  "name": "@gdot/libsignal",
+  "version": "1.0.0",
+  "description": "GDOT-chat native libsignal Expo module (PQXDH, Double Ratchet, Sender Keys, Sealed Sender)",
+  "main": "src/index.ts"
+}

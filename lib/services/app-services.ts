@@ -1,5 +1,6 @@
 import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
 import { AsyncStorageSealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
+import { LibSignalCutoverService, SqlLibSignalCutoverPersistence } from "@/lib/session/libsignal-cutover";
 import { ApiClient } from "@/lib/api/api-client";
 import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
@@ -48,6 +49,7 @@ import { GroupStore } from "@/lib/db/group-store";
 import { GroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { SenderKeyStore } from "@/lib/db/sender-key-store";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { LibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import { PreKeyManager } from "@/lib/crypto/pre-key-manager";
 import { SignalService } from "@/lib/crypto/signal-service";
 import { AttachmentStore } from "@/lib/db/attachment-store";
@@ -100,6 +102,7 @@ import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/ident
 import {
   HardwareWrappedSenderKeyStore,
   HardwareWrappedSessionStore,
+  HardwareWrappedLibSignalSenderKeyStore,
   RecordCipher,
   migrateRecordsToSealed,
 } from "@/lib/identity/record-protection";
@@ -159,10 +162,13 @@ appLockStore.onUnlock(() => {
     // Not signed in yet / key unavailable: legacy rows stay readable and seal on their next save.
     .catch(() => undefined);
 });
+const rawLibSignalSenderKeyStore = new LibSignalSenderKeyStore(sqlCipherDatabase);
+const libSignalSenderKeyStore = new HardwareWrappedLibSignalSenderKeyStore(rawLibSignalSenderKeyStore, recordCipher);
 const crypto = new LibSignalAdapter(
   identityStore,
   cryptoKeyStore,
   sessionStore,
+  { senderKeyStore: libSignalSenderKeyStore },
 );
 const devicesApi = new DevicesApi(apiClient);
 const messagesApi = new MessagesApi(apiClient);
@@ -306,6 +312,7 @@ const mediaTransferRef: { current: MediaTransferService | null } = { current: nu
 
 const groupSenderKeyService: GroupSenderKeyService = new GroupSenderKeyService({
   store: senderKeyStore,
+  libSignal: { provider: crypto.provider, stores: crypto.stores },
   groupStore,
   groupsApi,
   localUserId: "",
@@ -740,10 +747,15 @@ const sealedSenderApi = new SealedSenderApi(apiClient);
 const sealedSenderService = new SealedSenderService({
   api: sealedSenderApi,
   store: new AsyncStorageSealedSenderStore(activeProfile().id),
+  libSignal: { provider: crypto.provider, stores: crypto.stores },
   getServerConfig: () => {
     const prof = activeProfile();
-    if (!prof.serverId || !prof.senderCertPublicKey) return null;
-    return { serverId: prof.serverId, senderCertPublicKey: prof.senderCertPublicKey };
+    if (!prof.serverId || (!prof.libSignalTrustRootPublicKey && !prof.senderCertPublicKey)) return null;
+    return {
+      serverId: prof.serverId,
+      senderCertPublicKey: prof.senderCertPublicKey ?? null,
+      libSignalTrustRootPublicKey: prof.libSignalTrustRootPublicKey ?? null,
+    };
   },
   getLocalIdentity: async () => {
     const local = await identityStore.getLocalIdentity();
@@ -776,6 +788,15 @@ groupSenderKeyService.setSealedSender(sealedSenderService, async (groupId: strin
   return targets;
 });
 mediaTransfer.setSealedSender(sealedSenderApi, () => sealedSenderService.isConfigured());
+const libSignalCutover = new LibSignalCutoverService({
+  persistence: new SqlLibSignalCutoverPersistence(sqlCipherDatabase),
+  hasLocalIdentity: async () => Boolean(await identityStore.getLocalIdentity()),
+  sessionStore,
+  libSignalSenderKeyStore,
+  clearCryptoCache: () => crypto.clearCache(),
+  replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
+});
+appLockStore.onUnlock(() => void libSignalCutover.runIfNeeded().catch(() => undefined));
 appLockStore.onUnlock(() => void sealedSenderService.ensureRegistered().catch(() => undefined));
 
 const pushApi = new PushApi(apiClient);
@@ -815,6 +836,7 @@ export const appServices = {
   pushController,
   sealedSenderApi,
   sealedSenderService,
+  libSignalCutover,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
   removalCosignService,
   deviceLinkService,

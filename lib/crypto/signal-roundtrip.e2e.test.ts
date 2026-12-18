@@ -33,7 +33,15 @@ async function buildUser(label: string) {
   await cryptoKeys.saveSignedPreKey(spk);
   const otks = await engine.generatePreKeys(1, 5);
   await cryptoKeys.saveOneTimePreKeys(otks);
-  return { identity, cryptoKeys, sessions, engine, userId, deviceId, idPair, registrationId, spk, otks };
+  const kyber = await engine.generateKyberPreKey(idPair, 1);
+  await cryptoKeys.saveKyberPreKey({
+    keyId: kyber.keyId,
+    isLastResort: true,
+    record: kyber.record,
+    publicKey: kyber.publicKey,
+    signature: kyber.signature,
+  });
+  return { identity, cryptoKeys, sessions, engine, userId, deviceId, idPair, registrationId, spk, otks, kyber };
 }
 
 describe("Signal encrypt/decrypt round-trip (E2E)", () => {
@@ -55,6 +63,11 @@ describe("Signal encrypt/decrypt round-trip (E2E)", () => {
       oneTimePreKey: {
         keyId: otk.keyId,
         publicKeyBase64: bytesToBase64(otk.publicKey),
+      },
+      kyberPreKey: {
+        keyId: bob.kyber.keyId,
+        publicKeyBase64: bytesToBase64(bob.kyber.publicKey),
+        signatureBase64: bytesToBase64(bob.kyber.signature),
       },
     };
 
@@ -91,6 +104,11 @@ describe("Signal encrypt/decrypt round-trip (E2E)", () => {
         signatureBase64: bytesToBase64(bob.spk.signature),
       },
       oneTimePreKey: { keyId: otk.keyId, publicKeyBase64: bytesToBase64(otk.publicKey) },
+      kyberPreKey: {
+        keyId: bob.kyber.keyId,
+        publicKeyBase64: bytesToBase64(bob.kyber.publicKey),
+        signatureBase64: bytesToBase64(bob.kyber.signature),
+      },
     };
     const bobAddr = protocolAddressId(bob.userId, bob.deviceId);
     const aliceAddr = protocolAddressId(alice.userId, alice.deviceId);
@@ -128,6 +146,11 @@ describe("Signal encrypt/decrypt round-trip (E2E)", () => {
         signatureBase64: bytesToBase64(u.spk.signature),
       },
       oneTimePreKey: { keyId: u.otks[0]!.keyId, publicKeyBase64: bytesToBase64(u.otks[0]!.publicKey) },
+      kyberPreKey: {
+        keyId: u.kyber.keyId,
+        publicKeyBase64: bytesToBase64(u.kyber.publicKey),
+        signatureBase64: bytesToBase64(u.kyber.signature),
+      },
     });
     const bobAddr = protocolAddressId(bob.userId, bob.deviceId);
     const aliceAddr = protocolAddressId(alice.userId, alice.deviceId);

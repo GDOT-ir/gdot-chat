@@ -69,7 +69,7 @@ describe("identity-key rotation re-encrypts all records (server E2E)", () => {
       expect(skBefore).toBeGreaterThanOrEqual(3);
 
       const res = await rotateIdentityKeyAndRecords({
-        repo: memoryRecordRepo(rawSessions(alice), rawSenderKeys(alice)),
+        repo: memoryRecordRepo(rawSessions(alice), rawSenderKeys(alice), alice.stores.libSignalSenderKeyStore),
         cryptoKeyStore: alice.cryptoKeyStore,
         newIdentityPrivateKey: crypto.getRandomValues(new Uint8Array(32)),
       });

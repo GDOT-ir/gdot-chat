@@ -4,9 +4,13 @@ public record SignedPreKeyDto(int KeyId, string PublicKeyBase64, string Signatur
 
 public record OneTimePreKeyDto(int KeyId, string PublicKeyBase64);
 
+public record KyberPreKeyDto(int KeyId, string PublicKeyBase64, string SignatureBase64, bool IsLastResort = false);
+
 public record UploadPreKeysRequest(
     SignedPreKeyDto SignedPreKey,
-    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys);
+    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
+    KyberPreKeyDto? LastResortKyberPreKey = null,
+    IReadOnlyList<KyberPreKeyDto>? OneTimeKyberPreKeys = null);
 
 public record PreKeyBundleDto(
     Guid UserId,
@@ -14,6 +18,7 @@ public record PreKeyBundleDto(
     int RegistrationId,
     string IdentityKeyPublicBase64,
     SignedPreKeyDto SignedPreKey,
-    OneTimePreKeyDto? OneTimePreKey);
+    OneTimePreKeyDto? OneTimePreKey,
+    KyberPreKeyDto? KyberPreKey = null);
 
 public record DeviceSummaryDto(Guid DeviceId, string Name, int RegistrationId);

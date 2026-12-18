@@ -8,8 +8,8 @@ import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 
-import { bytesToArrayBuffer, arrayBufferToBytes } from "./buffer-utils";
-import { bytesToBase64 } from "./encoding";
+import { bytesToArrayBuffer, arrayBufferToBytes } from "@/lib/crypto/buffer-utils";
+import { bytesToBase64 } from "@/lib/crypto/encoding";
 
 /** Strip SignalProtocolAddress device suffix ("name.1" → "name"). */
 export function identityStoreKey(encodedAddress: string): string {

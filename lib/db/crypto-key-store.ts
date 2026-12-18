@@ -2,6 +2,15 @@ import type { PreKey, SignedPreKey } from "@/lib/crypto/types";
 
 import type { IDatabase } from "./database-types";
 
+export interface StoredKyberPreKey {
+  keyId: number;
+  isLastResort: boolean;
+  record: Uint8Array;
+  publicKey: Uint8Array;
+  signature: Uint8Array;
+  used?: boolean;
+}
+
 export interface ICryptoKeyStore {
   getIdentityPrivateKey(): Promise<Uint8Array | null>;
   saveIdentityPrivateKey(privateKey: Uint8Array): Promise<void>;
@@ -15,6 +24,14 @@ export interface ICryptoKeyStore {
   setNextOtkKeyId(nextId: number): Promise<void>;
   /** Next signed-pre-key id (max existing signed key_id + 1, or 1). */
   getNextSignedPreKeyId(): Promise<number>;
+  /** Round 7: Kyber-1024 PQXDH prekeys (last-resort + one-time). */
+  getKyberPreKey?(keyId: number): Promise<StoredKyberPreKey | null>;
+  saveKyberPreKey?(key: StoredKyberPreKey): Promise<void>;
+  saveKyberPreKeys?(keys: StoredKyberPreKey[]): Promise<void>;
+  markKyberPreKeyUsed?(keyId: number): Promise<void>;
+  hasLastResortKyberPreKey?(): Promise<boolean>;
+  getNextKyberPreKeyId?(): Promise<number>;
+  setNextKyberPreKeyId?(nextId: number): Promise<void>;
 }
 
 /** saveIdentityPrivateKey stored nothing (no local_identity row yet). */
@@ -135,6 +152,85 @@ export class CryptoKeyStore implements ICryptoKeyStore {
   async setNextOtkKeyId(nextId: number): Promise<void> {
     await this.db.run(
       `INSERT OR REPLACE INTO otk_upload_state (id, next_key_id) VALUES (1, ?)`,
+      [nextId],
+    );
+  }
+
+  async getKyberPreKey(keyId: number): Promise<StoredKyberPreKey | null> {
+    const row = await this.db.getFirst<{
+      key_id: number;
+      is_last_resort: number;
+      record: Uint8Array;
+      public_key: Uint8Array;
+      signature: Uint8Array;
+      used: number;
+    }>(
+      `SELECT key_id, is_last_resort, record, public_key, signature, used
+       FROM crypto_kyber_prekeys
+       WHERE key_id = ? AND (is_last_resort = 1 OR used = 0)`,
+      [keyId],
+    );
+    if (!row || row.record.length === 0) return null;
+    return {
+      keyId: row.key_id,
+      isLastResort: row.is_last_resort === 1,
+      record: row.record,
+      publicKey: row.public_key,
+      signature: row.signature,
+      used: row.used === 1,
+    };
+  }
+
+  async saveKyberPreKey(key: StoredKyberPreKey): Promise<void> {
+    await this.db.run(
+      `INSERT OR REPLACE INTO crypto_kyber_prekeys
+       (key_id, is_last_resort, record, public_key, signature, used, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`,
+      [key.keyId, key.isLastResort ? 1 : 0, key.record, key.publicKey, key.signature, Date.now()],
+    );
+  }
+
+  async saveKyberPreKeys(keys: StoredKyberPreKey[]): Promise<void> {
+    if (keys.length === 0) return;
+    const now = Date.now();
+    await this.db.withTransaction(async () => {
+      for (const k of keys) {
+        await this.db.run(
+          `INSERT OR REPLACE INTO crypto_kyber_prekeys
+           (key_id, is_last_resort, record, public_key, signature, used, created_at)
+           VALUES (?, ?, ?, ?, ?, 0, ?)`,
+          [k.keyId, k.isLastResort ? 1 : 0, k.record, k.publicKey, k.signature, now],
+        );
+      }
+    });
+  }
+
+  async markKyberPreKeyUsed(keyId: number): Promise<void> {
+    await this.db.run(
+      `UPDATE crypto_kyber_prekeys
+       SET used = 1, record = X''
+       WHERE key_id = ? AND is_last_resort = 0`,
+      [keyId],
+    );
+  }
+
+  async hasLastResortKyberPreKey(): Promise<boolean> {
+    const row = await this.db.getFirst<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM crypto_kyber_prekeys WHERE is_last_resort = 1`,
+    );
+    return (row?.c ?? 0) > 0;
+  }
+
+  async getNextKyberPreKeyId(): Promise<number> {
+    const row = await this.db.getFirst<{ next_key_id: number }>(
+      `SELECT next_key_id FROM kyber_upload_state WHERE id = 1`,
+    );
+    return row?.next_key_id ?? 1;
+  }
+
+  async setNextKyberPreKeyId(nextId: number): Promise<void> {
+    await this.db.run(
+      `INSERT OR REPLACE INTO kyber_upload_state (id, next_key_id) VALUES (1, ?)`,
       [nextId],
     );
   }

@@ -11,6 +11,7 @@ import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-stor
 import { MemoryGroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { MemoryGroupStore } from "@/lib/db/group-store";
 import { MemoryOutboxStore } from "@/lib/db/outbox-store";
+import { InMemoryLibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import { MemorySenderKeyStore } from "@/lib/db/sender-key-store";
 import { MemoryDeviceListStore } from "@/lib/identity/device-list-store";
 import { MemoryOwnIdentityStore } from "@/lib/identity/own-identity-store";
@@ -37,6 +38,7 @@ export function createPhoneStores() {
     attachmentStore: new MemoryAttachmentStore(),
     groupStore: new MemoryGroupStore(),
     senderKeyStore: new MemorySenderKeyStore(),
+    libSignalSenderKeyStore: new InMemoryLibSignalSenderKeyStore(),
     groupReceiptStore: new MemoryGroupReceiptStore(),
     quarantineStore: new MemoryEnvelopeQuarantineStore(),
     attemptStore: new MemoryEnvelopeAttemptStore(),

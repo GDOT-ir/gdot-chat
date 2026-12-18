@@ -14,6 +14,7 @@ export type ServerInfo = {
   ktPublicKey: string | null;
   sealedSender?: boolean;
   senderCertPublicKey?: string | null;
+  libSignalTrustRootPublicKey?: string | null;
   ktWitnesses?: KtWitnessConfig[];
   ktWitnessQuorum?: number;
   loginOrigin: string;
@@ -67,6 +68,7 @@ export function parseServerInfo(raw: unknown): ServerInfo {
     ktPublicKey: (o.ktPublicKey as string | null | undefined) ?? null,
     sealedSender: Boolean(o.sealedSender),
     senderCertPublicKey: (o.senderCertPublicKey as string | null | undefined) ?? null,
+    libSignalTrustRootPublicKey: (o.libSignalTrustRootPublicKey as string | null | undefined) ?? null,
     ktWitnesses,
     ktWitnessQuorum,
     loginOrigin: o.loginOrigin,

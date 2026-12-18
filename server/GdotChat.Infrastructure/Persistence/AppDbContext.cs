@@ -11,6 +11,7 @@ public class AppDbContext : DbContext
     public DbSet<Device> Devices => Set<Device>();
     public DbSet<SignedPreKey> SignedPreKeys => Set<SignedPreKey>();
     public DbSet<OneTimePreKey> OneTimePreKeys => Set<OneTimePreKey>();
+    public DbSet<KyberPreKey> KyberPreKeys => Set<KyberPreKey>();
     public DbSet<MessageEnvelope> MessageEnvelopes => Set<MessageEnvelope>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Attachment> Attachments => Set<Attachment>();

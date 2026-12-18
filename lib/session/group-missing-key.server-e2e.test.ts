@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { bytesToBase64, textToBytes } from "@/lib/crypto/encoding";
-import { createSendingSenderKeyState, encryptSenderKey, serializeSenderKeyCiphertext, SENDER_KEY_MESSAGE_TYPE } from "@/lib/crypto/sender-keys";
+import { SENDER_KEY_MESSAGE_TYPE } from "@/lib/crypto/sender-keys";
 import { GROUP_MISSING_KEY_MAX_HOLD_MS } from "@/lib/session/inbound/constants";
 import { SK_AUTO_REQUEST_MIN_INTERVAL_MS } from "@/lib/session/group-sender-key-service";
 import { createClientStack, pumpAll, type ClientStack } from "@/lib/test/server-e2e/client-stack";
@@ -34,13 +34,24 @@ describe("group envelopes with a sender key that never arrives (server E2E)", ()
       const reader = await createClientStack("mkReader", { inboxClock: () => readerNow });
       const groupId = await syncedGroup(sender, [reader]);
 
-      // The sender posts 4 group messages under a key it never distributes.
-      const ghost = await createSendingSenderKeyState();
+      // The sender posts 4 group messages under a libsignal Sender Key it never distributes.
+      const ghostDistributionId = crypto.randomUUID();
+      const senderAddr = { name: sender.deviceId, deviceId: 1 };
+      await sender.engine.provider.createSenderKeyDistributionMessage(
+        sender.engine.stores,
+        senderAddr,
+        ghostDistributionId,
+      );
       for (let i = 0; i < 4; i++) {
-        const { wire } = await encryptSenderKey(ghost, textToBytes(`ghost-${crypto.randomUUID()}`));
+        const ct = await sender.engine.provider.groupEncrypt(
+          sender.engine.stores,
+          senderAddr,
+          ghostDistributionId,
+          textToBytes(`ghost-${crypto.randomUUID()}`),
+        );
         await sender.groupsApi.send(groupId, {
           messageType: SENDER_KEY_MESSAGE_TYPE,
-          ciphertextBase64: bytesToBase64(textToBytes(serializeSenderKeyCiphertext(wire))),
+          ciphertextBase64: bytesToBase64(ct.body),
         });
       }
       const ghostPending = async () =>

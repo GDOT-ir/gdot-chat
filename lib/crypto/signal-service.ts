@@ -100,7 +100,18 @@ export class SignalService {
     }
     await this.ensureSession(peerUserId, peerDeviceId);
     const addr = protocolAddressId(peerUserId, peerDeviceId);
-    const result = await this.crypto.encrypt(addr, plaintext);
+    let result;
+    try {
+      result = await this.crypto.encrypt(addr, plaintext);
+    } catch (e) {
+      const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
+      if (msg.includes("session") && (msg.includes("not found") || msg.includes("no session"))) {
+        await this.ensureSession(peerUserId, peerDeviceId);
+        result = await this.crypto.encrypt(addr, plaintext);
+      } else {
+        throw e;
+      }
+    }
     if (result.ciphertext.length === 0) {
       throw new Error("Encryption produced empty ciphertext");
     }
@@ -282,7 +293,9 @@ export class SignalService {
       await this.sessionStore.delete(
         sessionStoreKey(peerUserId, opts.peerDeviceId),
       );
+      await this.sessionStore.delete(opts.peerDeviceId + ".1");
       await this.sessionStore.delete(storeKey);
+      this.crypto.clearCache?.();
     } else {
       await this.sessionStore.delete(`${peerUserId}.1`);
       await this.sessionStore.delete(peerUserId);

@@ -4,6 +4,7 @@ import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DevicePendingBanner } from "@/components/identity/device-pending-banner";
+import { LibSignalUpgradeNotice } from "@/components/privacy/libsignal-upgrade-notice";
 import { ChatSearchBar } from "@/components/chat-search-bar";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
@@ -135,6 +136,7 @@ export default function ChatsScreen() {
         />
 
         <DevicePendingBanner />
+        <LibSignalUpgradeNotice />
 
         {loading || groupsLoading ? (
           <View style={styles.loadingWrap}>

@@ -162,7 +162,7 @@ export async function waitReady(api: ApiInstance, timeoutMs = 120_000): Promise<
       throw new Error(`API exited with ${api.exitCode()} before becoming ready:\n${api.log().slice(-4000)}`);
     }
     try {
-      const res = await fetch(`${api.apiUrl}/groups`, { headers: { "X-Gdot-Client": "0.3.0" } });
+      const res = await fetch(`${api.apiUrl}/groups`, { headers: { "X-Gdot-Client": "0.4.0" } });
       if (res.status === 401 || res.status === 426) return;
     } catch {
       /* not up yet */

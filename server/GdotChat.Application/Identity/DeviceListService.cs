@@ -250,6 +250,7 @@ public class DeviceListService : IDeviceListService
                 var bundle = bundles.First(b => b.DeviceId == entry.DeviceId);
                 await _db.Set<SignedPreKey>().Where(k => k.DeviceId == row.Id).ExecuteDeleteAsync(ct);
                 await _db.Set<OneTimePreKey>().Where(k => k.DeviceId == row.Id).ExecuteDeleteAsync(ct);
+                await _db.Set<KyberPreKey>().Where(k => k.DeviceId == row.Id).ExecuteDeleteAsync(ct);
                 row.IdentityKeyPublic = entry.IdentityKey;
                 row.RegistrationId = bundle.RegistrationId;
                 AddPreKeys(entry, bundle, now);
@@ -277,6 +278,7 @@ public class DeviceListService : IDeviceListService
                     """, ct);
                 await _db.Set<MessageEnvelope>().Where(e => removedIds.Contains(e.RecipientDeviceId)).ExecuteDeleteAsync(ct);
                 await _db.Set<OneTimePreKey>().Where(k => removedIds.Contains(k.DeviceId)).ExecuteDeleteAsync(ct);
+                await _db.Set<KyberPreKey>().Where(k => removedIds.Contains(k.DeviceId)).ExecuteDeleteAsync(ct);
             }
 
             await _kt.AppendAsync(userId, next.List.Version, listHash, next.List.IssuedAt, ct);
@@ -406,6 +408,36 @@ public class DeviceListService : IDeviceListService
                 KeyId = otk.KeyId,
                 PublicKey = pub,
                 IsConsumed = false,
+            });
+        }
+
+        var kyberKeys = bundle.KyberPreKeys ?? [];
+        if (kyberKeys.Count > MaxOneTimePreKeys)
+            throw new InvalidDeviceListException("TOO_MANY_PREKEYS", $"at most {MaxOneTimePreKeys} kyber prekeys");
+        foreach (var kpk in kyberKeys)
+        {
+            byte[] kPub, kSig;
+            try
+            {
+                kPub = Convert.FromBase64String(kpk.PublicKeyBase64);
+                kSig = Convert.FromBase64String(kpk.SignatureBase64);
+            }
+            catch (FormatException)
+            {
+                throw new InvalidDeviceListException("BAD_BASE64", "kyber prekey is not base64");
+            }
+            if (!SignedPreKeySignature.VerifyKyberPreKey(entry.IdentityKey, kPub, kSig))
+                throw new InvalidSignedPreKeySignatureException();
+            _db.Set<KyberPreKey>().Add(new KyberPreKey
+            {
+                Id = Guid.NewGuid(),
+                DeviceId = entry.DeviceId,
+                KeyId = kpk.KeyId,
+                PublicKey = kPub,
+                Signature = kSig,
+                IsLastResort = kpk.IsLastResort,
+                IsConsumed = false,
+                CreatedAt = now,
             });
         }
     }
