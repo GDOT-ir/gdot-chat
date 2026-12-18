@@ -728,6 +728,8 @@ export async function createClientStack(
           now: Date.now,
         }),
     },
+    // Round 4: backups bound to this (single) test server.
+    serverBinding: () => ({ serverId: "e2e-local-server", isDefault: true }),
     ownIdentity: async () => {
       const own = await stores.ownIdentityStore.get();
       return own ? { userId: own.userId, deviceId: own.deviceId } : null;

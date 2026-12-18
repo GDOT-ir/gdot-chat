@@ -38,12 +38,13 @@ import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 const fastKdf: BackupKdfFn = async (pw, salt, k) => sha256(concatBytes(pw, salt, utf8(String(k.m) + "/" + k.t + "/" + k.p)));
 const rnd = (n: number) => new Uint8Array(randomBytes(n));
 
-async function writeFile(records: ArchiveRecord[], o: { passphrase?: string; accountId?: string; kdf?: BackupKdfFn } = {}) {
+async function writeFile(records: ArchiveRecord[], o: { passphrase?: string; accountId?: string; serverId?: string; kdf?: BackupKdfFn } = {}) {
   const parts: Uint8Array[] = [];
   const w = await BackupFileWriter.create({
     sink: { write: async (b) => void parts.push(b.slice()) },
     passphrase: o.passphrase ?? "correct horse battery staple",
     accountId: o.accountId ?? "acct-" + randomUUID(),
+    serverId: o.serverId ?? "srv-" + randomUUID(),
     app: "test",
     now: Date.now(),
     deriveFn: o.kdf ?? fastKdf,
@@ -99,7 +100,7 @@ async function frames(bytes: Uint8Array) {
 
 describe("backup key schedule and header", () => {
   it("derives four different sub-keys with HKDF labels bound to the backup id (real Argon2id at the floor)", async () => {
-    const h = newHeader({ accountId: "acct", app: "t", now: 1, kdf: BACKUP_KDF_FLOOR });
+    const h = newHeader({ accountId: "acct", serverId: "srv-1", app: "t", now: 1, kdf: BACKUP_KDF_FLOOR });
     const keys = await deriveBackupKeys(" pass\u00A0phrase test ", h, (pw, salt, k) => Promise.resolve(deriveArgon2idNoble(pw, salt, { ...k, dkLen: 32 })));
     const master = deriveArgon2idNoble(utf8("pass phrase test"), base64ToBytes(h.kdf.salt), { ...BACKUP_KDF_FLOOR, dkLen: 32 });
     const id = base64ToBytes(h.id);
@@ -113,7 +114,7 @@ describe("backup key schedule and header", () => {
     const kdf = vi.fn(fastKdf);
     for (const bad of [{ m: 16 * 1024, t: 3, p: 1 }, { m: 64 * 1024, t: 2, p: 1 }, { m: 512 * 1024, t: 3, p: 1 }, { m: 64 * 1024, t: 11, p: 1 }, { m: 64 * 1024, t: 3, p: 0 }, { m: 64 * 1024, t: 3, p: 5 }, { m: 65536.5, t: 3, p: 1 }]) {
       expect(() => validateKdf({ alg: "argon2id", ...bad })).toThrow(BackupError);
-      const h = newHeader({ accountId: "a", app: "t", now: 1 });
+      const h = newHeader({ accountId: "a", serverId: "srv-1", app: "t", now: 1 });
       const forged = { ...h, kdf: { ...h.kdf, ...bad } };
       expect(await code(deriveBackupKeys("x", forged, kdf))).toBe("BAD_PARAMS");
     }
@@ -122,8 +123,8 @@ describe("backup key schedule and header", () => {
   });
 
   it("header is canonical, strictly parsed, and new for every file (salt, id, nonce prefix)", () => {
-    const a = newHeader({ accountId: "a", app: "t", now: 5 });
-    const b = newHeader({ accountId: "a", app: "t", now: 5 });
+    const a = newHeader({ accountId: "a", serverId: "srv-1", app: "t", now: 5 });
+    const b = newHeader({ accountId: "a", serverId: "srv-1", app: "t", now: 5 });
     expect(a.kdf.salt).not.toBe(b.kdf.salt);
     expect(a.id).not.toBe(b.id);
     expect(a.np).not.toBe(b.np);
@@ -131,10 +132,10 @@ describe("backup key schedule and header", () => {
     // Not canonical (spaces) → refused.
     const spaced = utf8(JSON.stringify(JSON.parse(new TextDecoder().decode(encodeHeader(a))), null, 1));
     expect(() => parseHeader(spaced)).toThrow(BackupError);
-    expect(() => parseHeader(encodeHeader({ ...a, format: 2 }))).toThrow(/newer version/);
+    expect(() => parseHeader(encodeHeader({ ...a, format: 3 }))).toThrow(/newer version/);
     expect(() => parseHeader(encodeHeader({ ...a, chunk: 4096 }))).toThrow(BackupError);
     // The account is not stored in clear, only a tag.
-    expect(new TextDecoder().decode(encodeHeader(newHeader({ accountId: "alice-account-id", app: "t", now: 1 })))).not.toContain("alice-account-id");
+    expect(new TextDecoder().decode(encodeHeader(newHeader({ accountId: "alice-account-id", serverId: "srv-1", app: "t", now: 1 })))).not.toContain("alice-account-id");
     expect(accountTag("x")).not.toBe(accountTag("y"));
   });
 });

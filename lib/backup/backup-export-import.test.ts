@@ -73,6 +73,7 @@ function phone(o: { userId: string; usk: Usk; clock: Clock; signers?: User[] }) 
     exportDeps,
     importDeps,
     ownIdentity: async () => ({ userId: o.userId, deviceId: "dev-" + o.userId.slice(0, 6) }),
+    serverBinding: () => ({ serverId: "srv-test-1", isDefault: true }),
     confirmPin: async (pin) => {
       if (pin !== PIN) throw new Error("AUTH_FAILED");
     },

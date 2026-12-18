@@ -10,6 +10,7 @@ module.exports = {
     "^@/(.*)$": "<rootDir>/$1",
     "^gdot-encrypted-media$": "<rootDir>/__mocks__/gdot-encrypted-media.ts",
     "^gdot-hardware-keys$": "<rootDir>/__mocks__/gdot-hardware-keys.ts",
+    "^gdot-tls-pinning$": "<rootDir>/__mocks__/gdot-tls-pinning.ts",
   },
   testTimeout: 20000,
   clearMocks: true,
