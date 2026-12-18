@@ -1,0 +1,16 @@
+{
+  "platforms": [
+    "android",
+    "ios"
+  ],
+  "android": {
+    "modules": [
+      "expo.modules.gdotbackgroundsync.GdotBackgroundSyncModule"
+    ]
+  },
+  "ios": {
+    "modules": [
+      "GdotBackgroundSyncModule"
+    ]
+  }
+}

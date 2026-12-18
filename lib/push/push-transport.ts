@@ -1,0 +1,377 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import nativeBgSync, { type GdotBackgroundSyncNative } from "gdot-background-sync";
+
+export type PushMode = "auto" | "direct" | "off";
+export type ActiveTransportKind = "fcm" | "direct_ws" | "off";
+
+export type PushProbeResult = {
+  fcmConfigured: boolean;
+  fcmReachable: boolean;
+  reason: string | null;
+  probeId: string | null;
+};
+
+export type PushTransportState = {
+  mode: PushMode;
+  activeTransport: ActiveTransportKind;
+  fcmConfigured: boolean;
+  fallbackReason: string | null;
+  lastProbeAt: number | null;
+  supported: boolean;
+  batteryExempt: boolean;
+};
+
+export interface PushTransport {
+  readonly kind: Exclude<ActiveTransportKind, "off">;
+  start(): Promise<void>;
+  stop(): Promise<void>;
+  isActive(): boolean;
+}
+
+export interface OptionalFcmAdapter {
+  readonly isConfigured: boolean;
+  getToken(): Promise<string | null>;
+}
+
+export const NOOP_FCM_ADAPTER: OptionalFcmAdapter = {
+  isConfigured: false,
+  getToken: async () => null,
+};
+
+export class DirectWebSocketTransport implements PushTransport {
+  readonly kind = "direct_ws" as const;
+  private active = false;
+
+  constructor(
+    private readonly native: GdotBackgroundSyncNative | null,
+    private readonly getHubUrl: () => string,
+    private readonly getAccessToken: () => Promise<string | null>,
+    private readonly clientVersion: string,
+  ) {}
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  async start(): Promise<void> {
+    if (!this.native?.isSupported()) {
+      this.active = true;
+      return;
+    }
+    const token = await this.getAccessToken();
+    if (!token) {
+      this.active = false;
+      return;
+    }
+    await this.native.startService(this.getHubUrl(), token, this.clientVersion);
+    this.active = true;
+  }
+
+  async stop(): Promise<void> {
+    this.active = false;
+    if (this.native?.isSupported()) {
+      await this.native.stopService().catch(() => undefined);
+    }
+  }
+}
+
+export class OptionalFcmTransport implements PushTransport {
+  readonly kind = "fcm" as const;
+  private active = false;
+
+  constructor(
+    private readonly adapter: OptionalFcmAdapter,
+    private readonly registerToken: (token: string | null) => Promise<void>,
+  ) {}
+
+  get isConfigured(): boolean {
+    return this.adapter.isConfigured;
+  }
+
+  isActive(): boolean {
+    return this.active;
+  }
+
+  async start(): Promise<void> {
+    if (!this.adapter.isConfigured) {
+      this.active = false;
+      return;
+    }
+    const token = await this.adapter.getToken();
+    if (!token) {
+      this.active = false;
+      return;
+    }
+    await this.registerToken(token);
+    this.active = true;
+  }
+
+  async stop(): Promise<void> {
+    this.active = false;
+  }
+}
+
+export type PushApiClient = {
+  setPushToken: (token: string | null) => Promise<void>;
+  probePush: () => Promise<PushProbeResult>;
+};
+
+export type PushFallbackControllerDeps = {
+  api: PushApiClient;
+  getHubUrl: () => string;
+  getAccessToken: () => Promise<string | null>;
+  clientVersion: string;
+  onSwitchoverSync?: () => Promise<void> | void;
+  nativeModule?: GdotBackgroundSyncNative | null;
+  fcmAdapter?: OptionalFcmAdapter;
+  probeTimeoutMs?: number;
+  storageKey?: string;
+  storage?: Pick<typeof AsyncStorage, "getItem" | "setItem">;
+};
+
+const DEFAULT_STORAGE_KEY = "gdot_push_mode_v1";
+const RECOVERY_STEPS_MS = [15 * 60_000, 30 * 60_000, 60 * 60_000];
+
+export class PushFallbackController {
+  private readonly native: GdotBackgroundSyncNative | null;
+  private readonly directTransport: DirectWebSocketTransport;
+  private readonly fcmTransport: OptionalFcmTransport;
+  private readonly storageKey: string;
+  private readonly storage: Pick<typeof AsyncStorage, "getItem" | "setItem">;
+  private readonly probeTimeoutMs: number;
+  private readonly listeners = new Set<(state: PushTransportState) => void>();
+
+  private pendingProbes = new Map<string, () => void>();
+  private recoveryStepIndex = 0;
+  private state: PushTransportState;
+
+  constructor(private readonly deps: PushFallbackControllerDeps) {
+    this.native = deps.nativeModule !== undefined ? deps.nativeModule : nativeBgSync;
+    this.storageKey = deps.storageKey ?? DEFAULT_STORAGE_KEY;
+    this.storage = deps.storage ?? AsyncStorage;
+    this.probeTimeoutMs = deps.probeTimeoutMs ?? 8_000;
+
+    const fcmAdapter = deps.fcmAdapter ?? NOOP_FCM_ADAPTER;
+    this.directTransport = new DirectWebSocketTransport(
+      this.native,
+      deps.getHubUrl,
+      deps.getAccessToken,
+      deps.clientVersion,
+    );
+    this.fcmTransport = new OptionalFcmTransport(fcmAdapter, (token) =>
+      deps.api.setPushToken(token),
+    );
+
+    this.state = {
+      mode: "auto",
+      activeTransport: "off",
+      fcmConfigured: fcmAdapter.isConfigured,
+      fallbackReason: null,
+      lastProbeAt: null,
+      supported: Boolean(this.native?.isSupported()),
+      batteryExempt: Boolean(this.native?.isIgnoringBatteryOptimizations()),
+    };
+  }
+
+  getState(): PushTransportState {
+    return this.state;
+  }
+
+  getNextRecoveryIntervalMs(): number {
+    const idx = Math.min(this.recoveryStepIndex, RECOVERY_STEPS_MS.length - 1);
+    return RECOVERY_STEPS_MS[idx];
+  }
+
+  subscribe(listener: (state: PushTransportState) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private emit(patch: Partial<PushTransportState>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) {
+      listener(this.state);
+    }
+  }
+
+  async loadSavedMode(): Promise<PushMode> {
+    try {
+      const saved = await this.storage.getItem(this.storageKey);
+      if (saved === "auto" || saved === "direct" || saved === "off") {
+        this.emit({ mode: saved });
+        return saved;
+      }
+    } catch {
+      // Fall back to default "auto".
+    }
+    return this.state.mode;
+  }
+
+  async setMode(mode: PushMode): Promise<PushTransportState> {
+    try {
+      await this.storage.setItem(this.storageKey, mode);
+    } catch {
+      // Non-fatal persistence error.
+    }
+    this.emit({ mode });
+    return this.reconcile();
+  }
+
+  /** Called when an incoming silent FCM probe tick arrives on the device. */
+  notifyProbeReceived(probeId: string): void {
+    const resolve = this.pendingProbes.get(probeId);
+    if (resolve) {
+      this.pendingProbes.delete(probeId);
+      resolve();
+    }
+  }
+
+  refreshBatteryStatus(): boolean {
+    const exempt = Boolean(this.native?.isIgnoringBatteryOptimizations());
+    this.emit({ batteryExempt: exempt });
+    return exempt;
+  }
+
+  async requestBatteryExemption(): Promise<boolean> {
+    if (!this.native?.isSupported()) return false;
+    const opened = await this.native.requestIgnoreBatteryOptimizations();
+    this.refreshBatteryStatus();
+    return opened;
+  }
+
+  /**
+   * Reconcile the active transport with the selected mode, FCM availability, and end-to-end probe.
+   * Safe to call on app start, network change, foreground/background transitions, or recovery timer.
+   */
+  async reconcile(): Promise<PushTransportState> {
+    const { mode } = this.state;
+
+    if (mode === "off") {
+      await this.directTransport.stop();
+      await this.fcmTransport.stop();
+      await this.safeClearPushToken();
+      this.emit({
+        activeTransport: "off",
+        fallbackReason: null,
+      });
+      return this.state;
+    }
+
+    if (mode === "direct") {
+      await this.fcmTransport.stop();
+      await this.safeClearPushToken();
+      await this.directTransport.start();
+      this.emit({
+        activeTransport: "direct_ws",
+        fallbackReason: "manual_direct_mode",
+      });
+      return this.state;
+    }
+
+    // mode === "auto"
+    if (!this.fcmTransport.isConfigured) {
+      await this.directTransport.start();
+      this.emit({
+        activeTransport: "direct_ws",
+        fcmConfigured: false,
+        fallbackReason: "fcm_not_configured",
+        lastProbeAt: Date.now(),
+      });
+      return this.state;
+    }
+
+    // FCM is configured on the client: register token and run end-to-end probe.
+    try {
+      await this.fcmTransport.start();
+      const probe = await this.deps.api.probePush();
+      const now = Date.now();
+
+      if (!probe.fcmConfigured) {
+        return await this.activateFallback("fcm_not_configured", false, now);
+      }
+      if (!probe.fcmReachable || !probe.probeId) {
+        return await this.activateFallback(probe.reason ?? "server_fcm_unreachable", true, now);
+      }
+
+      const received = await this.waitForProbe(probe.probeId);
+      if (!received) {
+        return await this.activateFallback("client_fcm_timeout", true, now);
+      }
+
+      // End-to-end FCM works! Stop foreground service to save battery.
+      this.recoveryStepIndex = 0;
+      await this.directTransport.stop();
+      this.emit({
+        activeTransport: "fcm",
+        fcmConfigured: true,
+        fallbackReason: null,
+        lastProbeAt: now,
+      });
+      return this.state;
+    } catch {
+      return await this.activateFallback("probe_request_failed", true, Date.now());
+    }
+  }
+
+  /** Stop foreground service, cancel all notifications, and clear server push token (sign-out / duress wipe). */
+  async stopAndClear(): Promise<void> {
+    this.pendingProbes.clear();
+    await this.directTransport.stop();
+    await this.fcmTransport.stop();
+    await this.safeClearPushToken();
+    if (this.native?.isSupported()) {
+      await this.native.cancelAllNotifications().catch(() => undefined);
+    }
+    this.emit({
+      activeTransport: "off",
+      fallbackReason: null,
+    });
+  }
+
+  private async activateFallback(
+    reason: string,
+    fcmConfigured: boolean,
+    probedAt: number,
+  ): Promise<PushTransportState> {
+    this.recoveryStepIndex = Math.min(this.recoveryStepIndex + 1, RECOVERY_STEPS_MS.length - 1);
+    await this.directTransport.start();
+    // Trigger immediate inbox sync so zero messages are lost during switchover.
+    if (this.deps.onSwitchoverSync) {
+      await Promise.resolve(this.deps.onSwitchoverSync()).catch(() => undefined);
+    }
+    this.emit({
+      activeTransport: "direct_ws",
+      fcmConfigured,
+      fallbackReason: reason,
+      lastProbeAt: probedAt,
+    });
+    return this.state;
+  }
+
+  private waitForProbe(probeId: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingProbes.delete(probeId);
+        resolve(false);
+      }, this.probeTimeoutMs);
+
+      this.pendingProbes.set(probeId, () => {
+        clearTimeout(timer);
+        resolve(true);
+      });
+    });
+  }
+
+  private async safeClearPushToken(): Promise<void> {
+    try {
+      const token = await this.deps.getAccessToken();
+      if (token) {
+        await this.deps.api.setPushToken(null);
+      }
+    } catch {
+      // Best-effort clear when offline or unauthenticated.
+    }
+  }
+}
