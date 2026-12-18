@@ -37,6 +37,8 @@ builder.Services.Configure<HistoryBlobOptions>(builder.Configuration.GetSection(
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupOptions.SectionName));
+builder.Services.Configure<ServerInfoOptions>(builder.Configuration.GetSection(ServerInfoOptions.SectionName));
+builder.Services.Configure<TlsOptions>(builder.Configuration.GetSection(TlsOptions.SectionName));
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.
@@ -57,8 +59,10 @@ var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.Secti
     ?? new AttachmentOptions();
 var historyBlobOptions = builder.Configuration.GetSection(HistoryBlobOptions.SectionName).Get<HistoryBlobOptions>()
     ?? new HistoryBlobOptions();
+var tlsOptions = builder.Configuration.GetSection(TlsOptions.SectionName).Get<TlsOptions>();
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
+    KestrelTlsConfigurator.Configure(kestrel, tlsOptions);
     kestrel.Limits.MaxRequestBodySize = Math.Max(
         30_000_000,
         attachmentOptions.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 1_048_576);

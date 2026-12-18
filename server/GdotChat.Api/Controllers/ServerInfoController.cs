@@ -1,0 +1,138 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using GdotChat.Api.Middleware;
+using GdotChat.Application.Options;
+using GdotChat.Application.Transparency;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace GdotChat.Api.Controllers;
+
+/// <summary>
+/// Round 4: public server metadata endpoint used when adding/verifying a server profile and
+/// fetching offline-signed pin-rotation statements.
+/// </summary>
+[AllowAnonymous]
+[ApiController]
+[Route("v1/server")]
+public sealed class ServerInfoController : ControllerBase
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly ServerInfoOptions _server;
+    private readonly IdentityOptions _identity;
+    private readonly IKtSigner _ktSigner;
+    private readonly string _minClientVersion;
+    private readonly string _resolvedServerId;
+
+    public ServerInfoController(
+        IOptions<ServerInfoOptions> server,
+        IOptions<IdentityOptions> identity,
+        IKtSigner ktSigner,
+        IConfiguration config)
+    {
+        _server = server.Value;
+        _identity = identity.Value;
+        _ktSigner = ktSigner;
+        _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
+            ? v
+            : ClientVersionGateMiddleware.DefaultMinVersion;
+        _resolvedServerId = ResolveServerId(_server.ServerId, _ktSigner.PublicKey);
+    }
+
+    public sealed record SignedPinRotationDto(string Statement, string SignerSpki, string Signature);
+
+    public sealed record ServerInfoDto(
+        string ServerId,
+        string Name,
+        string MinClientVersion,
+        string KtPublicKey,
+        string LoginOrigin,
+        IReadOnlyList<SignedPinRotationDto> PinRotations,
+        IReadOnlyList<string> CaPins);
+
+    [HttpGet("info")]
+    public ActionResult<ServerInfoDto> GetInfo()
+    {
+        var rotations = LoadRotations();
+        var caPins = (_server.CaPins ?? [])
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Take(8)
+            .ToList();
+
+        return Ok(new ServerInfoDto(
+            ServerId: _resolvedServerId,
+            Name: string.IsNullOrWhiteSpace(_server.Name) ? "Gdot Server" : _server.Name.Trim(),
+            MinClientVersion: _minClientVersion,
+            KtPublicKey: Convert.ToBase64String(_ktSigner.PublicKey),
+            LoginOrigin: _identity.LoginOrigin ?? string.Empty,
+            PinRotations: rotations,
+            CaPins: caPins));
+    }
+
+    private List<SignedPinRotationDto> LoadRotations()
+    {
+        var list = new List<SignedPinRotationDto>();
+        if (_server.PinRotations is { Count: > 0 })
+        {
+            foreach (var r in _server.PinRotations)
+            {
+                if (!string.IsNullOrWhiteSpace(r.Statement)
+                    && !string.IsNullOrWhiteSpace(r.SignerSpki)
+                    && !string.IsNullOrWhiteSpace(r.Signature))
+                {
+                    list.Add(new SignedPinRotationDto(r.Statement, r.SignerSpki, r.Signature));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_server.PinRotationsPath) && System.IO.File.Exists(_server.PinRotationsPath))
+        {
+            try
+            {
+                var json = System.IO.File.ReadAllText(_server.PinRotationsPath);
+                var fromFile = JsonSerializer.Deserialize<List<SignedPinRotationOption>>(json, JsonOpts);
+                if (fromFile is not null)
+                {
+                    foreach (var r in fromFile)
+                    {
+                        if (!string.IsNullOrWhiteSpace(r.Statement)
+                            && !string.IsNullOrWhiteSpace(r.SignerSpki)
+                            && !string.IsNullOrWhiteSpace(r.Signature))
+                        {
+                            list.Add(new SignedPinRotationDto(r.Statement, r.SignerSpki, r.Signature));
+                        }
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed operator rotation file rather than crashing /v1/server/info.
+            }
+        }
+
+        return list.Take(32).ToList();
+    }
+
+    public static string ResolveServerId(string? configured, byte[] ktPublicKey)
+    {
+        if (!string.IsNullOrWhiteSpace(configured))
+            return configured.Trim().ToLowerInvariant();
+
+        // Deterministic RFC 4122-shaped UUID derived from "gdot/server-id/v1" || ktPublicKey.
+        var prefix = Encoding.UTF8.GetBytes("gdot/server-id/v1");
+        var buf = new byte[prefix.Length + ktPublicKey.Length];
+        Buffer.BlockCopy(prefix, 0, buf, 0, prefix.Length);
+        Buffer.BlockCopy(ktPublicKey, 0, buf, prefix.Length, ktPublicKey.Length);
+        var hash = SHA256.HashData(buf);
+        var bytes = hash[..16];
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new Guid(bytes).ToString("D");
+    }
+}
