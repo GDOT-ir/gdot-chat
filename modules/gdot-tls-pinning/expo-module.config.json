@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["GdotTlsPinningModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.gdottlspinning.GdotTlsPinningModule"]
+  }
+}

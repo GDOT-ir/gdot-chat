@@ -67,6 +67,7 @@
     "fflate": "^0.8.4",
     "gdot-encrypted-media": "file:modules/gdot-encrypted-media",
     "gdot-hardware-keys": "file:modules/gdot-hardware-keys",
+    "gdot-tls-pinning": "file:modules/gdot-tls-pinning",
     "libphonenumber-js": "^1.13.3",
     "react": "19.1.0",
     "react-dom": "19.1.0",
