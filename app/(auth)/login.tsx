@@ -18,6 +18,7 @@ import { needsAppPin, signInWithServices } from "@/lib/auth/account-flows";
 import { setPendingAppPinAuth } from "@/lib/auth/pending-app-pin-auth";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
+import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function LoginScreen() {
@@ -28,13 +29,16 @@ export default function LoginScreen() {
   const [hasLocalAccount, setHasLocalAccount] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const server = activeProfile();
+
   useEffect(() => {
-    // A KEK means this phone holds an (encrypted) account database from before.
+    // A KEK means this phone holds an (encrypted) account database from before. Round 4: the app
+    // lock is shared by every server profile, so this server must also have had an account here.
     void services.kekManager
       .hasKek()
-      .then(setHasLocalAccount)
+      .then((has) => setHasLocalAccount(has && server.accountCreated))
       .catch(() => setHasLocalAccount(false));
-  }, [services.kekManager]);
+  }, [services.kekManager, server.accountCreated]);
 
   const onSignInHere = async () => {
     setLoading(true);
@@ -88,6 +92,15 @@ export default function LoginScreen() {
       <ScalePressable style={styles.link} onPress={() => router.push("/(auth)/register" as Href)}>
         <ThemedText type="link">Create account</ThemedText>
       </ScalePressable>
+      {/* Round 4 decision 3: the default server is pre-filled; another one can be chosen. */}
+      <View style={styles.serverRow}>
+        <ThemedText testID="login-server-name" style={styles.serverText} numberOfLines={1}>
+          Server: {server.displayName}
+        </ThemedText>
+        <ScalePressable testID="login-other-server" accessibilityRole="button" onPress={() => router.push("/servers" as Href)}>
+          <ThemedText type="link">Use another server</ThemedText>
+        </ScalePressable>
+      </View>
     </SafeAreaView>
   );
 }
@@ -114,4 +127,6 @@ const styles = StyleSheet.create({
   },
   secondaryText: { color: "#3B82F6", fontWeight: "600" },
   link: { marginTop: 16, alignItems: "center" },
+  serverRow: { marginTop: 24, alignItems: "center", gap: 4 },
+  serverText: { opacity: 0.7, fontSize: 14 },
 });

@@ -33,6 +33,8 @@ const ERROR_TEXT: Record<string, string> = {
   CORRUPT: "The backup file is damaged. Nothing was changed.",
   TRUNCATED: "The backup file is incomplete (cut off). Nothing was changed.",
   WRONG_ACCOUNT: "This backup belongs to a different account.",
+  WRONG_SERVER: "This backup belongs to an account on another server. Switch to that server to restore it.",
+  NO_SERVER_ID: "The app has not reached this server yet. Connect once, then try again.",
   BUSY: "Another copy or backup is running. Try again when it is done.",
   NO_SPACE: "Not enough free space on this phone.",
   RATE_LIMITED: "Too many wrong tries. Wait a little and try again.",

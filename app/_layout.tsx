@@ -10,6 +10,7 @@ import "react-native-reanimated";
 
 import { AppGate } from "@/components/app-gate";
 import { HardwareKeyWarning } from "@/components/identity/hardware-key-warning";
+import { ServerTrustGate } from "@/components/servers/server-trust-gate";
 import { buildNavigationTheme } from "@/constants/theme";
 import { KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
@@ -92,6 +93,9 @@ function RootNavigation() {
         <Stack.Screen name="backup" options={{ title: "Chat backup" }} />
         <Stack.Screen name="backup-create" options={{ title: "Create backup" }} />
         <Stack.Screen name="backup-restore" options={{ title: "Restore chats" }} />
+        <Stack.Screen name="servers" options={{ title: "Servers" }} />
+        <Stack.Screen name="server-add" options={{ title: "Add a server" }} />
+        <Stack.Screen name="server-detail" options={{ title: "Server" }} />
         <Stack.Screen
           name="modal"
           options={{
@@ -104,6 +108,8 @@ function RootNavigation() {
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
       {/* Decision 2026-12-06 (3): hardware-key failures are hard errors the user must see. */}
       <HardwareKeyWarning source={appHardwareKeys} />
+      {/* Round 4: pin mismatch / changed server / unconfirmed fingerprint block the app. */}
+      <ServerTrustGate />
     </ThemeProvider>
   );
 }

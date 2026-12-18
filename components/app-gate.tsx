@@ -7,9 +7,11 @@
 import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { ProfileEscape } from "@/components/servers/profile-escape";
 import { ThemedText } from "@/components/themed-text";
 import { checkKtKeyConfigured, getAppGateState, subscribeAppGate, type AppGateState } from "@/lib/app-gate/app-gate";
 import { CLIENT_VERSION } from "@/lib/config";
+import { activeProfile } from "@/lib/servers/active-profile";
 
 export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBase64: string | null; isDev: boolean; children: React.ReactNode }) {
   const [state, setState] = useState<AppGateState>(() => checkKtKeyConfigured(ktPublicKeyBase64, isDev));
@@ -28,7 +30,7 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
             Update required
           </ThemedText>
           <ThemedText style={styles.body}>
-            {`This version of the app (${CLIENT_VERSION}) is no longer supported by the server${
+            {`This version of the app (${CLIENT_VERSION}) is no longer supported by the server ${activeProfile().displayName}${
               state.minVersion ? ` — version ${state.minVersion} or newer is needed` : ""
             }. Install the latest version to keep chatting. Your messages stay on this phone.`}
           </ThemedText>
@@ -44,6 +46,8 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
           </ThemedText>
         </>
       )}
+      {/* Round 4: the block is per server — the other servers on this phone stay usable. */}
+      <ProfileEscape />
     </View>
   );
 }
