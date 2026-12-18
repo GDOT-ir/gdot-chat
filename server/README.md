@@ -163,3 +163,8 @@ dotnet test
 3. A searches for B, fetches pre-key bundle, sends an encrypted message.
 4. B receives `EnvelopeAvailable` on SignalR, pulls `/v1/messages/pending`, decrypts, acks.
 5. Confirm in PostgreSQL: `message_envelopes` row is removed after ack; `ciphertext` is opaque bytes only.
+
+## Round 5: Self-Hosted APK Updates & Optional Push
+
+- **Self-hosted APK updates (optional, off by default):** set `Updates__Directory=/path/to/updates` containing `manifest.json` (signed offline via `tools/updates/sign-release.sh`) and `gdot-chat-<versionCode>.apk`. Endpoints `GET /v1/updates/manifest` and `GET /v1/updates/apk/{versionCode}` (as well as `GET /v1/server/info`) are exempted from the `426` minimum-version gate so outdated clients can self-update.
+- **Optional FCM wake-up push (off by default — zero outbound calls):** by default the server uses `NoOpPushDispatcher`. To enable optional content-free wake-up ticks, set `Push__FcmEnabled=true` and `Push__FcmServiceAccountPath=/path/outside/repo/firebase-sa.json`. Clients in `Auto` mode use `POST /v1/push/probe` to detect server->Google or phone->Google blocks and automatically fall back to the direct foreground-service WebSocket.

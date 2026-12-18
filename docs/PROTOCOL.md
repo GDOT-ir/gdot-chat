@@ -370,3 +370,17 @@ Details: [server/README.md](../server/README.md).
 - **Offline-signed pin rotation (`gdot/pin-rotation/v1`):** operators sign rotation JSON statements offline with a currently pinned P-256 CA key (`tools/ca/sign-pin-rotation.sh`). The server only serves the signed JSON on `GET /v1/server/info` and never holds a CA private key.
 - **Backup format 2 & QR server binding:** encrypted backups bump `format` to `2` with an authenticated header tag `srv = SHA-256("gdot/backup/srv/v1" || serverId)[0..16]` and full `serverId` inside encrypted metadata; format-1 backups restore only on the `default` profile. Device-linking and history-transfer QR codes emit `v2` with an optional server tag (`gdot/qr/srv/v1`) while continuing to read `v1` for the default profile.
 - **Operator CA scripts:** `tools/ca/` (`init-ca.sh`, `issue-server-cert.sh`, `sign-pin-rotation.sh`, `print-pin.sh`, `make-test-ca.sh`) and Kestrel `Tls:CertificatePath` / `Tls:KeyPath` / `Tls:CertificatePassword` / `Tls:HttpsPort` configuration.
+
+## Self-Hosted Signed APK Updates & Intranet Background Delivery (Phase 3 Round 5)
+
+- **Version-gate exemptions:** `ClientVersionGateMiddleware` explicitly exempts `GET /v1/updates/*` and `GET /v1/server/info` from `426 Upgrade Required` so outdated clients can always verify server metadata and self-update directly from the server.
+- **Server metadata additions:** `GET /v1/server/info` adds `pushFcmConfigured` (default `false`) and `updatesAvailable` (true when `Updates:Directory` exists).
+- **Signed update manifest (`gdot/apk-update/v1`):**
+  - `GET /v1/updates/manifest?channel=stable` returns `{ "statement": "<canonical JSON string>", "signature": "<base64 Ed25519 signature>" }` with `Cache-Control: no-store`.
+  - `statement` fields: `type` (`"gdot/apk-update/v1"`), `channel`, `versionName`, `versionCode`, `minSupportedVersionCode`, `apkSha256`, `apkSizeBytes`, `apkPath` (`/v1/updates/apk/<versionCode>`), `publishedAt`, `releaseNotes`.
+  - `GET /v1/updates/apk/{versionCode}` streams the APK with `application/vnd.android.package-archive`, strict positive integer `versionCode` + root-containment checks, `ETag`, and HTTP Range support.
+  - Clients verify the Ed25519 signature against the build-time `EXPO_PUBLIC_UPDATE_SIGNING_PUBKEY`, enforce strict anti-rollback (`versionCode > currentVersionCode`), stream-verify SHA-256 into `cacheDir/updates/`, and hand off to Android's package installer via the scoped `${applicationId}.gdot.updateprovider` `FileProvider`.
+- **Optional Push & Automatic Intranet Fallback (`lib/push/push-transport.ts`, `modules/gdot-background-sync/`):**
+  - `PUT /v1/devices/me/push-token` registers or clears an optional per-device push token (cleared automatically in Direct/Off modes and on sign-out).
+  - `POST /v1/push/probe` dispatches a silent, content-free wake/probe tick when `Push:FcmEnabled=true` (strict 4s timeout), or immediately returns `{ fcmConfigured: false, fcmReachable: false, reason: "fcm_not_configured" }` by default (`NoOpPushDispatcher`).
+  - Client modes: `auto` (default), `direct` (Intranet / zero Google), `off`. In `auto`, whenever FCM is unconfigured, server->Google fails, or phone->Google times out (8s), the client automatically starts the Android `dataSync` foreground service (`GdotBackgroundSyncService`) keeping a Round-4 TLS-pinned WebSocket to the active server profile, triggers `pullPending()` on switchover, and shows lock-screen-private `"New encrypted message"` notifications (`VISIBILITY_PRIVATE`).
