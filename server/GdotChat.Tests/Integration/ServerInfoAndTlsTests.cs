@@ -55,14 +55,19 @@ public sealed class ServerInfoAndTlsTests
     }
 
     [Fact]
-    public async Task GetServerInfo_RejectsOldClientWith426()
+    public async Task GetServerInfo_IsExemptFrom426_WhileOtherRoutesStillRejectOldClients()
     {
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Remove(ClientVersionGateMiddleware.HeaderName);
         client.DefaultRequestHeaders.Add(ClientVersionGateMiddleware.HeaderName, "0.1.0");
 
-        var res = await client.GetAsync("/v1/server/info");
-        Assert.Equal(HttpStatusCode.UpgradeRequired, res.StatusCode);
+        // Round 5: /v1/server/info and /v1/updates/* stay reachable so outdated clients can self-update.
+        var infoRes = await client.GetAsync("/v1/server/info");
+        Assert.Equal(HttpStatusCode.OK, infoRes.StatusCode);
+
+        // Other /v1/* routes still enforce 426 Upgrade Required.
+        var gatedRes = await client.GetAsync("/v1/kt/public-key");
+        Assert.Equal(HttpStatusCode.UpgradeRequired, gatedRes.StatusCode);
     }
 
     [Fact]

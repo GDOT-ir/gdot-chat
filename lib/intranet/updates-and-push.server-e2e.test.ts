@@ -1,0 +1,50 @@
+/**
+ * Phase 3 round 5 — Self-hosted updates 426 exemption, server info flags, and push probe
+ * against the real .NET API + Postgres (server E2E).
+ */
+import { describe, expect, it } from "vitest";
+
+import { PushApi } from "@/lib/api/push-api";
+import { newMikUser } from "@/lib/test/server-e2e/mik-phone";
+
+const API_BASE = (process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:5066/v1").replace(/\/v1\/?$/, "");
+
+describe("Round 5 updates 426 exemption & push fallback endpoints (server E2E)", () => {
+  it("exempts /v1/server/info and /v1/updates/* from 426 while gating other routes", async () => {
+    const infoRes = await fetch(`${API_BASE}/v1/server/info`, {
+      headers: { "X-Gdot-Client": "0.1.0" },
+    });
+    expect(infoRes.status).toBe(200);
+    const info = (await infoRes.json()) as { pushFcmConfigured: boolean; updatesAvailable: boolean };
+    expect(info.pushFcmConfigured).toBe(false);
+    expect(typeof info.updatesAvailable).toBe("boolean");
+
+    const manifestRes = await fetch(`${API_BASE}/v1/updates/manifest`, {
+      headers: { "X-Gdot-Client": "0.1.0" },
+    });
+    // 404 when Updates:Directory is unconfigured, never 426.
+    expect(manifestRes.status).toBe(404);
+
+    const gatedRes = await fetch(`${API_BASE}/v1/kt/public-key`, {
+      headers: { "X-Gdot-Client": "0.1.0" },
+    });
+    expect(gatedRes.status).toBe(426);
+  });
+
+  it("supports authenticated push-token registration and /v1/push/probe returning fcm_not_configured by default", async () => {
+    const { stack } = await newMikUser("r5push");
+    try {
+      const pushApi = new PushApi(stack.apiClient);
+      await pushApi.setPushToken("sample-device-token");
+      const probe = await pushApi.probePush();
+      expect(probe.fcmConfigured).toBe(false);
+      expect(probe.fcmReachable).toBe(false);
+      expect(probe.reason).toBe("fcm_not_configured");
+      expect(probe.probeId).toBeNull();
+
+      await pushApi.setPushToken(null);
+    } finally {
+      await stack.syncService.stop();
+    }
+  });
+});

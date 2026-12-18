@@ -159,6 +159,38 @@ export function mockAppServices(
     groupStore: { upsertGroup: jest.fn(), upsertMember: jest.fn(), getGroup: jest.fn(async () => null), touchPreview: jest.fn(), listMembers: jest.fn(async () => []) },
     groupSenderKeyService: { setLocalIdentity: jest.fn(), rotateOwnSenderKey: jest.fn() },
     // Phase 3 round 3: backup service stand-in (screen tests that need more pass their own).
+    updateService: {
+      getState: () => ({
+        status: "idle" as const,
+        currentVersionName: "0.3.0",
+        currentVersionCode: 1,
+        available: null,
+        downloadedPath: null,
+        lastCheckedAt: null,
+        error: null,
+        supported: true,
+      }),
+      subscribe: jest.fn(() => () => undefined),
+      checkForUpdate: jest.fn(async () => ({ status: "up_to_date" })),
+      downloadUpdate: jest.fn(async () => ({ status: "idle" })),
+      installDownloadedUpdate: jest.fn(async () => false),
+      clearCachedUpdates: jest.fn(async () => undefined),
+    },
+    pushController: {
+      getState: () => ({
+        mode: "auto" as const,
+        activeTransport: "direct_ws" as const,
+        fcmConfigured: false,
+        fallbackReason: "fcm_not_configured",
+        lastProbeAt: null,
+        supported: true,
+        batteryExempt: false,
+      }),
+      subscribe: jest.fn(() => () => undefined),
+      setMode: jest.fn(async () => undefined),
+      requestBatteryExemption: jest.fn(async () => true),
+      stopAndClear: jest.fn(async () => undefined),
+    },
     backupService: {
       ui: createStore(() => ({ phase: "idle", messages: 0, bytes: 0, estimateBytes: 0, error: null, errorCode: null, report: null })),
       status: jest.fn(async () => ({ lastBackupAt: null, lastBackupBytes: null })),

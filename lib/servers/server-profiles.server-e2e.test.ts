@@ -27,9 +27,14 @@ describe("Round 4 server info & server-bound backups (server E2E)", () => {
     expect(info1.ktPublicKey).toBeTruthy();
     expect(Array.isArray(info1.pinRotations)).toBe(true);
 
-    await expect(
-      fetchServerInfo(API_BASE, (url) => fetch(url, { headers: { "X-Gdot-Client": "0.1.0" } })),
-    ).rejects.toMatchObject({ code: "UPGRADE_REQUIRED" });
+    // Round 5: /v1/server/info is exempted from 426 so outdated clients can inspect the server and self-update,
+    // while other /v1/* routes still enforce 426 Upgrade Required.
+    const oldClientInfo = await fetchServerInfo(API_BASE, (url) =>
+      fetch(url, { headers: { "X-Gdot-Client": "0.1.0" } }),
+    );
+    expect(oldClientInfo.serverId).toBe(info1.serverId);
+    const gated = await fetch(`${API_BASE}/v1/kt/public-key`, { headers: { "X-Gdot-Client": "0.1.0" } });
+    expect(gated.status).toBe(426);
   });
 
   it("format-2 backup binds to the real serverId and refuses restore on a different serverId", async () => {

@@ -1,0 +1,95 @@
+import React from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+
+import SettingsScreen from "@/app/(tabs)/settings";
+import BackupScreen from "@/app/backup";
+import {
+  INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID,
+  INTRANET_LOCAL_ONLY_REASON,
+  makeDynamicDestinationPolicy,
+} from "@/lib/backup/backup-destinations";
+import { useSettingsStore } from "@/stores/settings-store";
+import { mockAppServices, randomId, renderWithServices } from "./helpers";
+
+jest.mock("@react-navigation/native", () => {
+  const actual = jest.requireActual("@react-navigation/native");
+  return {
+    ...actual,
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      const React = require("react");
+      React.useEffect(() => {
+        const cleanup = cb();
+        return typeof cleanup === "function" ? cleanup : undefined;
+      }, [cb]);
+    },
+  };
+});
+
+jest.mock("@/lib/providers/auth-provider", () => ({
+  useAuth: () => ({ signOut: jest.fn(async () => ({ failures: [] })) }),
+}));
+
+jest.mock("@/components/backup/backup-card", () => ({ BackupCard: () => null }));
+jest.mock("@/components/servers/servers-card", () => ({ ServersCard: () => null }));
+jest.mock("@/components/identity/app-lock-card", () => ({ AppLockCard: () => null }));
+jest.mock("@/components/security-summary-card", () => ({ SecuritySummaryCard: () => null }));
+jest.mock("@/components/storage-summary-card", () => ({ StorageSummaryCard: () => null }));
+jest.mock("@/components/profile-themes-card", () => ({ ThemesCard: () => null }));
+
+const mockSavedFiles: { uri: string; name: string; size: number }[] = [];
+jest.mock("@/lib/backup/backup-file-io", () => ({
+  listSavedBackups: jest.fn(async () => mockSavedFiles.slice()),
+  deleteBackupFile: jest.fn(async () => undefined),
+  backupDestinationIo: {
+    share: jest.fn(async () => undefined),
+    saveLocal: jest.fn(async (uri: string) => uri),
+    deleteFile: jest.fn(async () => undefined),
+  },
+}));
+
+describe("Settings & Backup Intranet local-only backup toggle", () => {
+  beforeEach(() => {
+    useSettingsStore.getState().resetTogglesToDefaults();
+    mockSavedFiles.length = 0;
+  });
+
+  it("toggles local-only backups in Settings and enforces local_save-only on BackupScreen", async () => {
+    const backupDestinationPolicy = makeDynamicDestinationPolicy(() =>
+      useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID),
+    );
+    const backupService = {
+      status: jest.fn(async () => ({ lastBackupAt: null, lastBackupBytes: null })),
+    };
+    const services = mockAppServices({ backupService, backupDestinationPolicy } as never);
+
+    // 1) Render Settings and turn ON Local-only backups (Intranet mode).
+    const settingsView = renderWithServices(<SettingsScreen />, services);
+    const toggle = screen.getByTestId("settings-toggle-" + INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID);
+    expect(toggle.props.value).toBe(false);
+
+    fireEvent(toggle, "valueChange", true);
+    expect(useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)).toBe(true);
+    expect(backupDestinationPolicy.allowedDestinations()).toEqual(["local_save"]);
+    settingsView.unmount();
+
+    // 2) Render BackupScreen with an isolated saved backup fixture; Share must be hidden and notice shown.
+    const fileId = randomId("backup");
+    mockSavedFiles.push({ uri: "file:///local/" + fileId + ".gdotbackup", name: fileId + ".gdotbackup", size: 2048 });
+    const backupView = renderWithServices(<BackupScreen />, services);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("backup-saved-row")).toBeTruthy();
+    });
+    expect(screen.getByTestId("backup-local-only-notice")).toHaveTextContent(INTRANET_LOCAL_ONLY_REASON);
+    expect(screen.queryByTestId("backup-saved-share")).toBeNull();
+    backupView.unmount();
+
+    // 3) Turn OFF Local-only backups and verify Share is allowed again.
+    useSettingsStore.getState().setToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, false);
+    renderWithServices(<BackupScreen />, services);
+    await waitFor(() => {
+      expect(screen.getByTestId("backup-saved-share")).toBeTruthy();
+    });
+    expect(screen.queryByTestId("backup-local-only-notice")).toBeNull();
+  });
+});
