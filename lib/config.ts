@@ -20,6 +20,7 @@ export const API_BASE_URL = IS_DEFAULT_PROFILE ? resolveApiBaseUrl() : apiBaseUr
  * Client:MinVersion. Keep equal to package.json / app.json "version" (a unit test checks).
  */
 export const CLIENT_VERSION = "0.3.0";
+export const CLIENT_VERSION_CODE = 1;
 export const CLIENT_VERSION_HEADER = "X-Gdot-Client";
 
 export const SIGNALR_HUB_URL =
@@ -66,3 +67,10 @@ export const KT_PUBLIC_KEY_BASE64: string | null = IS_DEFAULT_PROFILE
 export const LOGIN_ORIGIN: string = IS_DEFAULT_PROFILE
   ? (process.env.EXPO_PUBLIC_LOGIN_ORIGIN ?? "gdot-chat")
   : ACTIVE_PROFILE.loginOrigin;
+
+/**
+ * Round 5: build-time Ed25519 public key (base64, 32 bytes) used to verify self-hosted
+ * gdot/apk-update/v1 manifests. Never fetched from the server at runtime.
+ */
+export const UPDATE_SIGNING_PUBLIC_KEY_BASE64: string | null =
+  (typeof process !== "undefined" ? process.env.EXPO_PUBLIC_UPDATE_SIGNING_PUBKEY : undefined) ?? null;

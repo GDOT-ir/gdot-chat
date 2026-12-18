@@ -1,0 +1,27 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'chat.gdot'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.gdotapkupdater"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
+}
+
+dependencies {
+  compileOnly project(":gdot-tls-pinning")
+  compileOnly "com.facebook.react:react-android"
+  compileOnly "com.squareup.okhttp3:okhttp:4.9.2"
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "com.squareup.okhttp3:okhttp:4.9.2"
+  testImplementation "com.squareup.okhttp3:mockwebserver:4.9.2"
+}

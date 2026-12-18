@@ -1,0 +1,16 @@
+{
+  "platforms": [
+    "android",
+    "ios"
+  ],
+  "android": {
+    "modules": [
+      "expo.modules.gdotapkupdater.GdotApkUpdaterModule"
+    ]
+  },
+  "ios": {
+    "modules": [
+      "GdotApkUpdaterModule"
+    ]
+  }
+}
