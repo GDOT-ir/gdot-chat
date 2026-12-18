@@ -6,6 +6,7 @@
  */
 import type { NativeProbeResult } from "gdot-tls-pinning";
 
+import { witnessListsEqual } from "@/lib/identity/kt-witness-verifier";
 import { applyRotations } from "./pin-rotation";
 import type { TrustBlock } from "./pin-status";
 import type { ProfileRegistry } from "./profile-registry";
@@ -19,6 +20,7 @@ import {
   parsePin,
   parsePinList,
   ProfileError,
+  type KtWitnessConfig,
   type PinMode,
   type ServerProfile,
   type SpkiPin,
@@ -34,6 +36,8 @@ export type ServerDraft = {
   pinMode: PinMode;
   ktPublicKey: string | null;
   senderCertPublicKey?: string | null;
+  ktWitnesses?: KtWitnessConfig[];
+  ktWitnessQuorum?: number;
   loginOrigin: string | null;
   serverId: string | null;
   source: "qr" | "user" | "confirmed";
@@ -42,7 +46,7 @@ export type ServerDraft = {
 export type CheckedDraft = { draft: ServerDraft; info: ServerInfo; profile: ServerProfile; needsUpdate: boolean };
 
 export type RefreshResult =
-  | { ok: true; boundNow: boolean; rotationsApplied: number[]; rotationsRejected: { seq: number | null; reason: string }[]; ktChanged: boolean; needsUpdate: boolean }
+  | { ok: true; boundNow: boolean; rotationsApplied: number[]; rotationsRejected: { seq: number | null; reason: string }[]; ktChanged: boolean; witnessesChanged: boolean; advertisedWitnesses?: { witnesses: KtWitnessConfig[]; quorum: number }; needsUpdate: boolean }
   | { ok: false; block: TrustBlock };
 
 export type ProfileServiceDeps = {
@@ -173,6 +177,8 @@ export class ProfileService {
       // Accepted once, now; later changes are ignored (see refreshActive).
       ktPublicKey: draft.ktPublicKey ?? info.ktPublicKey,
       senderCertPublicKey: draft.senderCertPublicKey ?? info.senderCertPublicKey ?? null,
+      ktWitnesses: draft.ktWitnesses && draft.ktWitnesses.length > 0 ? draft.ktWitnesses : (info.ktWitnesses ?? []),
+      ktWitnessQuorum: draft.ktWitnesses && draft.ktWitnesses.length > 0 ? (draft.ktWitnessQuorum ?? draft.ktWitnesses.length) : (info.ktWitnessQuorum ?? 0),
       loginOrigin: draft.loginOrigin ?? info.loginOrigin,
       minClientVersion: info.minClientVersion,
     };
@@ -227,8 +233,22 @@ export class ProfileService {
       this.d.setActiveInMemory(next);
       if (applied.length) this.d.syncPins();
     }
+    const advertisedList = info.ktWitnesses ?? [];
+    const advertisedQuorum = info.ktWitnessQuorum ?? 0;
+    const pinnedList = p.ktWitnesses ?? [];
+    const pinnedQuorum = p.ktWitnessQuorum ?? 0;
+    const witnessesChanged = !witnessListsEqual(pinnedList, advertisedList) || pinnedQuorum !== advertisedQuorum;
     const needsUpdate = info.minClientVersion != null && compareVersions(this.d.clientVersion, info.minClientVersion) < 0;
-    return { ok: true, boundNow: !p.serverId, rotationsApplied: applied, rotationsRejected: rejected, ktChanged, needsUpdate };
+    return {
+      ok: true,
+      boundNow: !p.serverId,
+      rotationsApplied: applied,
+      rotationsRejected: rejected,
+      ktChanged,
+      witnessesChanged,
+      advertisedWitnesses: witnessesChanged ? { witnesses: advertisedList, quorum: advertisedQuorum } : undefined,
+      needsUpdate,
+    };
   }
 
   /**
@@ -265,6 +285,26 @@ export class ProfileService {
     const next = this.d.registry.list(s).find((p) => p.id === profileId)!;
     if (profileId === this.d.active().id) this.d.setActiveInMemory(next);
     this.d.syncPins();
+    return next;
+  }
+
+  /** Round 6 Part 6b: explicitly confirm a server's witness list & quorum (or M = 0 intranet mode). */
+  async acceptWitnessPolicy(
+    profileId: string,
+    witnesses: KtWitnessConfig[],
+    quorum: number,
+  ): Promise<ServerProfile> {
+    const clean = witnesses
+      .filter((w) => w.id.trim().length > 0 && w.publicKey.trim().length > 0)
+      .map((w) => ({ id: w.id.trim(), publicKey: w.publicKey.trim() }));
+    const clampedQuorum = Math.max(0, Math.min(Math.floor(quorum), clean.length));
+    const s = await this.d.registry.patch(profileId, (p) => ({
+      ...p,
+      ktWitnesses: clean,
+      ktWitnessQuorum: clampedQuorum,
+    }));
+    const next = this.d.registry.list(s).find((p) => p.id === profileId)!;
+    if (profileId === this.d.active().id) this.d.setActiveInMemory(next);
     return next;
   }
 

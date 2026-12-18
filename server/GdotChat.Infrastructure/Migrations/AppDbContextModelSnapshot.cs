@@ -453,6 +453,36 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("kt_tree_heads", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.KtWitnessCosignature", b =>
+                {
+                    b.Property<long>("TreeSize")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("WitnessId")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<long>("CosignedAtMs")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("RootHash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.Property<byte[]>("Signature")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("bytea");
+
+                    b.Property<long>("SthIssuedAtMs")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("TreeSize", "WitnessId");
+
+                    b.ToTable("kt_witness_cosignatures", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.LinkSession", b =>
                 {
                     b.Property<Guid>("Id")

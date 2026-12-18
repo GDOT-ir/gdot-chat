@@ -225,6 +225,14 @@ const ktVerifier = new KtVerifier({
   publicKey: KT_PUBLIC_KEY_BASE64 ? base64ToBytes(KT_PUBLIC_KEY_BASE64) : null,
   state: new SqlKtStateStore(sqlCipherDatabase),
   alerts: identityAlerts,
+  witnessPolicy: () => {
+    const p = activeProfile();
+    return {
+      serverId: p.serverId,
+      witnesses: p.ktWitnesses ?? [],
+      quorum: p.ktWitnessQuorum ?? 0,
+    };
+  },
 });
 const contactTrustStore = new ContactTrustStore(sqlCipherDatabase);
 const contactTrustRef: { current: ContactTrustService | null } = { current: null };

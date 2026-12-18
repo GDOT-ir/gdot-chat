@@ -21,6 +21,7 @@ public class AppDbContext : DbContext
     public DbSet<StoredDeviceList> DeviceLists => Set<StoredDeviceList>();
     public DbSet<KtLeaf> KtLeaves => Set<KtLeaf>();
     public DbSet<KtTreeHead> KtTreeHeads => Set<KtTreeHead>();
+    public DbSet<KtWitnessCosignature> KtWitnessCosignatures => Set<KtWitnessCosignature>();
     public DbSet<AuthChallenge> AuthChallenges => Set<AuthChallenge>();
     public DbSet<LinkSession> LinkSessions => Set<LinkSession>();
     public DbSet<HistoryBlob> HistoryBlobs => Set<HistoryBlob>();

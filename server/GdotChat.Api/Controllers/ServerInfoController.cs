@@ -33,6 +33,7 @@ public sealed class ServerInfoController : ControllerBase
     private readonly IKtSigner _ktSigner;
     private readonly ISenderCertSigner _senderCertSigner;
     private readonly SealedSenderOptions _sealedSender;
+    private readonly KtOptions _kt;
     private readonly string _minClientVersion;
     private readonly string _resolvedServerId;
 
@@ -44,6 +45,7 @@ public sealed class ServerInfoController : ControllerBase
         IKtSigner ktSigner,
         ISenderCertSigner senderCertSigner,
         IOptions<SealedSenderOptions> sealedSender,
+        IOptions<KtOptions> kt,
         IConfiguration config)
     {
         _server = server.Value;
@@ -53,6 +55,7 @@ public sealed class ServerInfoController : ControllerBase
         _ktSigner = ktSigner;
         _senderCertSigner = senderCertSigner;
         _sealedSender = sealedSender.Value;
+        _kt = kt.Value;
         _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
             ? v
             : ClientVersionGateMiddleware.DefaultMinVersion;
@@ -60,6 +63,8 @@ public sealed class ServerInfoController : ControllerBase
     }
 
     public sealed record SignedPinRotationDto(string Statement, string SignerSpki, string Signature);
+    public sealed record KtWitnessInfoDto(string Id, string PublicKey);
+
     public sealed record ServerInfoDto(
         string ServerId,
         string Name,
@@ -71,8 +76,9 @@ public sealed class ServerInfoController : ControllerBase
         bool PushFcmConfigured,
         bool UpdatesAvailable,
         bool SealedSender = false,
-        string? SenderCertPublicKey = null
-);
+        string? SenderCertPublicKey = null,
+        IReadOnlyList<KtWitnessInfoDto>? KtWitnesses = null,
+        int KtWitnessQuorum = 0);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -86,6 +92,13 @@ public sealed class ServerInfoController : ControllerBase
         var updatesAvailable = !string.IsNullOrWhiteSpace(_updates.Directory)
             && Directory.Exists(_updates.Directory);
 
+        var validWitnesses = (_kt.Witnesses ?? [])
+            .Where(w => !string.IsNullOrWhiteSpace(w.Id) && !string.IsNullOrWhiteSpace(w.PublicKey))
+            .Select(w => new KtWitnessInfoDto(w.Id.Trim(), w.PublicKey.Trim()))
+            .Take(16)
+            .ToList();
+        var witnessQuorum = Math.Clamp(_kt.WitnessQuorum ?? validWitnesses.Count, 0, validWitnesses.Count);
+
         return Ok(new ServerInfoDto(
             ServerId: _resolvedServerId,
             Name: string.IsNullOrWhiteSpace(_server.Name) ? "Gdot Server" : _server.Name.Trim(),
@@ -97,7 +110,9 @@ public sealed class ServerInfoController : ControllerBase
             PushFcmConfigured: _pushDispatcher.IsConfigured,
             UpdatesAvailable: updatesAvailable,
             SealedSender: _sealedSender.Enabled,
-            SenderCertPublicKey: _sealedSender.Enabled ? Convert.ToBase64String(_senderCertSigner.PublicKey) : null));
+            SenderCertPublicKey: _sealedSender.Enabled ? Convert.ToBase64String(_senderCertSigner.PublicKey) : null,
+            KtWitnesses: validWitnesses,
+            KtWitnessQuorum: witnessQuorum));
     }
 
     private List<SignedPinRotationDto> LoadRotations()

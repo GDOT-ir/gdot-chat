@@ -3,14 +3,13 @@ using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Options;
 using GdotChat.Application.Transparency;
-using GdotChat.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 
 namespace GdotChat.Api.Controllers;
 
-/// <summary>Read-only key-transparency log (Phase 1 step 5). There is deliberately no write or delete route.</summary>
+/// <summary>Key-transparency log + witness checkpoints (Phase 1 step 5 + Round 6 Part 6b).</summary>
 [Authorize(Policy = ScopePolicies.Users)]
 [ApiController]
 [Route("v1/kt")]
@@ -33,6 +32,13 @@ public class KtController : ControllerBase
         return Ok(await _kt.GetHeadAsync(User.GetUserId(), ct));
     }
 
+    /// <summary>Round 6 Part 6b: signed tree head bundled with all verified witness cosignatures.</summary>
+    [HttpGet("checkpoint")]
+    public async Task<ActionResult<KtCheckpointDto>> CheckpointAsync(CancellationToken ct)
+    {
+        return Ok(await _kt.GetCheckpointAsync(User.GetUserId(), ct));
+    }
+
     [HttpGet("inclusion")]
     public async Task<ActionResult<KtInclusionDto>> InclusionAsync(
         [FromQuery] Guid userId,
@@ -47,6 +53,35 @@ public class KtController : ControllerBase
     public async Task<ActionResult<KtConsistencyDto>> ConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
     {
         return Ok(await _kt.GetConsistencyAsync(User.GetUserId(), from, to, ct));
+    }
+
+    /// <summary>
+    /// Round 6 Part 6b: accept a witness cosignature (gdot/kt-witness/v1). Authenticated
+    /// cryptographically by the witness's Ed25519 signature against configured Kt:Witnesses.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("/v1/witnesses/cosignatures")]
+    public async Task<ActionResult<KtWitnessCosignatureDto>> SubmitCosignatureAsync(
+        [FromBody] SubmitKtCosignatureRequest request,
+        CancellationToken ct)
+    {
+        return Ok(await _kt.SubmitCosignatureAsync(request, ct));
+    }
+
+    /// <summary>Public STH for standalone witnesses (no user PII; purely cryptographic commitment).</summary>
+    [AllowAnonymous]
+    [HttpGet("public-head")]
+    public async Task<ActionResult<KtTreeHeadDto>> PublicHeadAsync(CancellationToken ct)
+    {
+        return Ok(await _kt.GetPublicHeadAsync(ct));
+    }
+
+    /// <summary>Public consistency proof for standalone witnesses.</summary>
+    [AllowAnonymous]
+    [HttpGet("public-consistency")]
+    public async Task<ActionResult<KtConsistencyDto>> PublicConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
+    {
+        return Ok(await _kt.GetPublicConsistencyAsync(from, to, ct));
     }
 
     /// <summary>Convenience for operators/dev: the key the app must pin. Clients must NOT trust it from here.</summary>

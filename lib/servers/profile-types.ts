@@ -29,6 +29,11 @@ export type PinMode = "anchor" | "leaf";
 export type TrustMode = "pinned" | "unconfirmed" | "system" | "dev-http";
 export type PinSource = "build" | "qr" | "user" | "confirmed" | "rotation";
 
+export type KtWitnessConfig = {
+  id: string;
+  publicKey: string;
+};
+
 export type SpkiPin = {
   /** base64 SHA-256 of the DER SubjectPublicKeyInfo. */
   sha256: string;
@@ -56,6 +61,9 @@ export type ServerProfile = {
   ktPublicKey: string | null;
   /** Round 6: pinned Ed25519 public key (base64, 32 bytes) for gdot/sender-cert/v1. */
   senderCertPublicKey?: string | null;
+  /** Round 6 Part 6b: pinned KT witnesses & required quorum M (0 = intranet / no witnesses). */
+  ktWitnesses?: KtWitnessConfig[];
+  ktWitnessQuorum?: number;
   loginOrigin: string;
   minClientVersion: string | null;
   createdAt: number;

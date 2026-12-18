@@ -42,6 +42,9 @@ builder.Services.Configure<TlsOptions>(builder.Configuration.GetSection(TlsOptio
 builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(UpdatesOptions.SectionName));
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
 builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
+builder.Services.Configure<KtOptions>(builder.Configuration.GetSection(KtOptions.SectionName));
+builder.Services.AddHttpClient("kt-witness");
+builder.Services.AddHostedService<GdotChat.Api.Services.KtWitnessCollectorService>();
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.

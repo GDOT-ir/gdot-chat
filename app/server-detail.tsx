@@ -186,6 +186,45 @@ export default function ServerDetailScreen() {
       <PrimaryButton label="Save the new pin" testID="server-detail-newpin-save" disabled={!newPin.trim()} onPress={() => replacePin(newPin)} />
       <SecondaryButton label="Scan the new pin" testID="server-detail-newpin-scan" onPress={() => setScan(true)} />
 
+      <View style={ui.card} testID="server-detail-witnesses">
+        <ThemedText type="defaultSemiBold">Key Transparency Witnesses</ThemedText>
+        <ThemedText style={ui.muted}>
+          {(profile.ktWitnessQuorum ?? 0) === 0
+            ? "Key log: no independent witnesses (M = 0 intranet mode)."
+            : "Requires " + profile.ktWitnessQuorum + " of " + (profile.ktWitnesses ?? []).length + " pinned witness(es)."}
+        </ThemedText>
+        {(profile.ktWitnesses ?? []).map((w) => (
+          <ThemedText key={w.id} style={ui.mono}>
+            {w.id}: {w.publicKey.slice(0, 20)}…
+          </ThemedText>
+        ))}
+        {(profile.ktWitnessQuorum ?? 0) > 0 ? (
+          <SecondaryButton
+            label="Use M = 0 (intranet / no witnesses)"
+            testID="server-detail-witnesses-intranet"
+            onPress={() =>
+              Alert.alert(
+                "Disable independent witnesses?",
+                "Only choose M = 0 for a single-operator LAN/intranet server. Split-view attacks will only be caught by peer gossip.",
+                [
+                  { text: "Cancel", style: "cancel" },
+                  {
+                    text: "Set M = 0",
+                    onPress: () =>
+                      guard("Set witness quorum to M = 0", () =>
+                        act(
+                          () => services.profiles.acceptWitnessPolicy(profile.id, profile.ktWitnesses ?? [], 0),
+                          "Witness quorum set to M = 0 (intranet mode).",
+                        ),
+                      ),
+                  },
+                ],
+              )
+            }
+          />
+        ) : null}
+      </View>
+
       {serverCode ? (
         <>
           <SecondaryButton label={showCode ? "Hide server code" : "Show server code"} testID="server-detail-code-toggle" onPress={() => setShowCode(!showCode)} />

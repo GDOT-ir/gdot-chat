@@ -4,7 +4,7 @@
  * and the CA pins it advertises (informational: never trusted without the user's confirmation or a
  * signed rotation).
  */
-import { parsePin } from "./profile-types";
+import { parsePin, type KtWitnessConfig } from "./profile-types";
 import type { SignedRotation } from "./pin-rotation";
 
 export type ServerInfo = {
@@ -14,6 +14,8 @@ export type ServerInfo = {
   ktPublicKey: string | null;
   sealedSender?: boolean;
   senderCertPublicKey?: string | null;
+  ktWitnesses?: KtWitnessConfig[];
+  ktWitnessQuorum?: number;
   loginOrigin: string;
   pinRotations: SignedRotation[];
   caPins: string[];
@@ -46,6 +48,18 @@ export function parseServerInfo(raw: unknown): ServerInfo {
       /* ignore malformed advertised pins */
     }
   }
+  const ktWitnesses: KtWitnessConfig[] = [];
+  if (Array.isArray(o.ktWitnesses)) {
+    for (const w of o.ktWitnesses.slice(0, 16)) {
+      const wr = w as Record<string, unknown> | null;
+      if (wr && typeof wr.id === "string" && wr.id.trim().length > 0 && wr.id.length <= 128 && typeof wr.publicKey === "string" && wr.publicKey.trim().length > 0 && wr.publicKey.length <= 100) {
+        ktWitnesses.push({ id: wr.id.trim(), publicKey: wr.publicKey.trim() });
+      }
+    }
+  }
+  const rawQuorum = typeof o.ktWitnessQuorum === "number" && Number.isSafeInteger(o.ktWitnessQuorum) ? o.ktWitnessQuorum : 0;
+  const ktWitnessQuorum = Math.max(0, Math.min(rawQuorum, ktWitnesses.length));
+
   return {
     serverId: o.serverId.toLowerCase(),
     name: o.name,
@@ -53,6 +67,8 @@ export function parseServerInfo(raw: unknown): ServerInfo {
     ktPublicKey: (o.ktPublicKey as string | null | undefined) ?? null,
     sealedSender: Boolean(o.sealedSender),
     senderCertPublicKey: (o.senderCertPublicKey as string | null | undefined) ?? null,
+    ktWitnesses,
+    ktWitnessQuorum,
     loginOrigin: o.loginOrigin,
     pinRotations,
     caPins,

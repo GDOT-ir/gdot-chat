@@ -17,6 +17,8 @@ export type IdentityAlertKind =
   | "kt_bad_signature"
   /** A device list is not in the KT log the server committed to. */
   | "kt_inclusion_failed"
+  /** Round 6 Part 6b: KT head lacked a fresh witness quorum (M > 0). */
+  | "kt_witness_quorum_failed"
   /** A contact added a device (alert always; strict mode also blocks it until acknowledged). */
   | "contact_device_added"
   /** A contact removed a device. */
@@ -40,6 +42,7 @@ export const IDENTITY_ALERT_TITLES: Record<IdentityAlertKind, string> = {
   kt_fork: "transparency log fork",
   kt_bad_signature: "transparency log signature invalid",
   kt_inclusion_failed: "device list missing from transparency log",
+  kt_witness_quorum_failed: "key log not confirmed by witnesses",
   contact_device_added: "new device",
   contact_device_removed: "device removed",
   contact_mik_changed: "identity changed",
@@ -91,6 +94,7 @@ const DEFAULT_SEVERITY: Record<IdentityAlertKind, IdentityAlertSeverity> = {
   kt_fork: "critical",
   kt_bad_signature: "critical",
   kt_inclusion_failed: "critical",
+  kt_witness_quorum_failed: "warning",
   contact_device_added: "warning",
   contact_device_removed: "info",
   contact_mik_changed: "critical",

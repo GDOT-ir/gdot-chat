@@ -25,13 +25,26 @@ public record StoredDeviceListDto(long Version, string ListHashBase64, string Si
 /// <summary>Signed tree head (RFC 9162 style). Root and signature are base64.</summary>
 public record KtTreeHeadDto(long TreeSize, string RootHashBase64, long IssuedAt, string SignatureBase64);
 
+public record KtWitnessCosignatureDto(string WitnessId, long CosignedAt, string SignatureBase64);
+
+public record KtCheckpointDto(KtTreeHeadDto Head, IReadOnlyList<KtWitnessCosignatureDto> Cosignatures);
+
+public record SubmitKtCosignatureRequest(
+    string WitnessId,
+    long TreeSize,
+    string RootHashBase64,
+    long SthIssuedAt,
+    long CosignedAt,
+    string SignatureBase64);
+
 public record KtInclusionDto(
     long LeafIndex,
     long TreeSize,
     long IssuedAt,
     string ListHashBase64,
     IReadOnlyList<string> AuditPathBase64,
-    KtTreeHeadDto Head);
+    KtTreeHeadDto Head,
+    IReadOnlyList<KtWitnessCosignatureDto>? Cosignatures = null);
 
 public record KtConsistencyDto(long From, long To, IReadOnlyList<string> ProofBase64);
 

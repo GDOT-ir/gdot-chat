@@ -8,7 +8,7 @@
  */
 import { base64UrlToBytes, bytesToBase64Url } from "@/lib/crypto/encoding";
 
-import { MAX_PINS, normalizeBaseUrl, parsePin, ProfileError, type PinMode } from "./profile-types";
+import { MAX_PINS, normalizeBaseUrl, parsePin, ProfileError, type KtWitnessConfig, type PinMode } from "./profile-types";
 
 export const SERVER_QR_PREFIX = "gdot-server:v1:";
 const MAX_QR_CHARS = 2000;
@@ -21,6 +21,8 @@ export type ServerQrData = {
   pinMode: PinMode;
   ktPublicKey: string | null;
   senderCertPublicKey?: string | null;
+  ktWitnesses?: KtWitnessConfig[];
+  ktWitnessQuorum?: number;
   loginOrigin: string | null;
   serverId: string | null;
 };
@@ -31,6 +33,8 @@ export function encodeServerQr(d: ServerQrData): string {
   if (d.backupPins.length) o.b = d.backupPins;
   if (d.pinMode === "leaf") o.m = "leaf";
   if (d.ktPublicKey) o.k = d.ktPublicKey;
+  if (d.ktWitnesses && d.ktWitnesses.length > 0) o.w = d.ktWitnesses.map((x) => [x.id, x.publicKey]);
+  if (typeof d.ktWitnessQuorum === "number" && d.ktWitnessQuorum > 0) o.wq = d.ktWitnessQuorum;
   if (d.loginOrigin) o.o = d.loginOrigin;
   if (d.serverId) o.s = d.serverId;
   return SERVER_QR_PREFIX + bytesToBase64Url(new TextEncoder().encode(JSON.stringify(o)));
@@ -67,6 +71,17 @@ export function parseServerQr(text: string): ServerQrData {
   const backupPins = list(o.b, "backup pins").filter((p) => !pins.includes(p));
   if (baseUrl.startsWith("https://") && pins.length === 0) throw bad("no pins");
   const str = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max ? v : null);
+  const ktWitnesses: KtWitnessConfig[] = [];
+  if (Array.isArray(o.w)) {
+    for (const item of o.w.slice(0, 16)) {
+      if (Array.isArray(item) && item.length === 2 && typeof item[0] === "string" && typeof item[1] === "string" && item[0].trim() && item[1].trim()) {
+        ktWitnesses.push({ id: item[0].trim().slice(0, 128), publicKey: item[1].trim().slice(0, 100) });
+      }
+    }
+  }
+  const ktWitnessQuorum = typeof o.wq === "number" && Number.isSafeInteger(o.wq)
+    ? Math.max(0, Math.min(o.wq, ktWitnesses.length))
+    : ktWitnesses.length;
   return {
     baseUrl,
     name: str(o.n, 40),
@@ -75,6 +90,8 @@ export function parseServerQr(text: string): ServerQrData {
     pinMode: o.m === "leaf" ? "leaf" : "anchor",
     ktPublicKey: str(o.k, 100),
     senderCertPublicKey: str(o.sc, 100),
+    ktWitnesses,
+    ktWitnessQuorum,
     loginOrigin: str(o.o, 100),
     serverId: str(o.s, 64)?.toLowerCase() ?? null,
   };

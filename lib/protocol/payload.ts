@@ -37,6 +37,8 @@ export interface KtGossipHead {
   r: string;
   t: number;
   g: string;
+  /** Round 6 Part 6b: optional bundled witness cosignatures. */
+  w?: { i: string; t: number; g: string }[];
 }
 
 /**
@@ -58,6 +60,10 @@ export interface TextPayload {
   /** Stable sender client id for dedupe + delivery receipts. */
   clientMessageId?: string;
   kt?: KtGossipHead;
+  /** Round 6: sender 16-byte delivery access key (base64), shared inside E2EE. */
+  dk?: string;
+  /** Round 6: group 16-byte delivery access key (base64), shared inside E2EE. */
+  gdk?: string;
 }
 
 export interface MediaPayload {
@@ -179,7 +185,17 @@ export function parseKtGossip(raw: unknown): KtGossipHead | undefined {
   if (typeof t !== "number" || !Number.isSafeInteger(t) || t < 0) return undefined;
   if (typeof r !== "string" || r.length === 0 || r.length > MAX_KT_FIELD) return undefined;
   if (typeof g !== "string" || g.length === 0 || g.length > MAX_KT_FIELD) return undefined;
-  return { s, r, t, g };
+  let w: { i: string; t: number; g: string }[] | undefined;
+  if (Array.isArray(raw.w) && raw.w.length > 0) {
+    const parsed: { i: string; t: number; g: string }[] = [];
+    for (const item of raw.w.slice(0, 16)) {
+      if (isRecord(item) && typeof item.i === "string" && item.i.length > 0 && item.i.length <= MAX_KT_FIELD && typeof item.t === "number" && Number.isSafeInteger(item.t) && item.t >= 0 && typeof item.g === "string" && item.g.length > 0 && item.g.length <= MAX_KT_FIELD) {
+        parsed.push({ i: item.i, t: item.t, g: item.g });
+      }
+    }
+    if (parsed.length > 0) w = parsed;
+  }
+  return w ? { s, r, t, g, w } : { s, r, t, g };
 }
 
 export function serializeReceiptPayload(

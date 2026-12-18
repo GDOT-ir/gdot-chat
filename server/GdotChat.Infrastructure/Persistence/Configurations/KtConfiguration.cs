@@ -29,3 +29,15 @@ public class KtTreeHeadConfiguration : IEntityTypeConfiguration<KtTreeHead>
         builder.Property(h => h.Signature).HasMaxLength(64).IsRequired();
     }
 }
+
+public class KtWitnessCosignatureConfiguration : IEntityTypeConfiguration<KtWitnessCosignature>
+{
+    public void Configure(EntityTypeBuilder<KtWitnessCosignature> builder)
+    {
+        builder.ToTable("kt_witness_cosignatures");
+        builder.HasKey(c => new { c.TreeSize, c.WitnessId });
+        builder.Property(c => c.WitnessId).HasMaxLength(128).IsRequired();
+        builder.Property(c => c.RootHash).HasMaxLength(32).IsRequired();
+        builder.Property(c => c.Signature).HasMaxLength(64).IsRequired();
+    }
+}

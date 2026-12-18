@@ -40,8 +40,12 @@ public interface IKtLog
 public interface IKtService : IKtLog
 {
     Task<KtTreeHeadDto> GetHeadAsync(Guid viewer, CancellationToken ct = default);
+    Task<KtCheckpointDto> GetCheckpointAsync(Guid viewer, CancellationToken ct = default);
     Task<KtInclusionDto> GetInclusionAsync(Guid viewer, Guid userId, long version, long? treeSize, CancellationToken ct = default);
     Task<KtConsistencyDto> GetConsistencyAsync(Guid viewer, long from, long to, CancellationToken ct = default);
+    Task<KtWitnessCosignatureDto> SubmitCosignatureAsync(SubmitKtCosignatureRequest request, CancellationToken ct = default);
+    Task<KtTreeHeadDto> GetPublicHeadAsync(CancellationToken ct = default);
+    Task<KtConsistencyDto> GetPublicConsistencyAsync(long from, long to, CancellationToken ct = default);
 }
 
 /// <summary>
