@@ -1,27 +1,85 @@
 /**
- * Step 11: full-screen blocking states (lib/app-gate). Rendered over the whole app:
- *  - the server refused this version (426) → "Update required";
+ * Step 11 & Round 5: full-screen blocking states (lib/app-gate). Rendered over the whole app:
+ *  - the server refused this version (426) → "Update required" with self-hosted update action;
  *  - a release build without the pinned key-transparency key → "This build is not configured".
  * Nothing else is usable while a gate is up (no chat could be trusted / reach the server).
  */
 import React, { useEffect, useState } from "react";
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { ProfileEscape } from "@/components/servers/profile-escape";
 import { ThemedText } from "@/components/themed-text";
 import { checkKtKeyConfigured, getAppGateState, subscribeAppGate, type AppGateState } from "@/lib/app-gate/app-gate";
 import { CLIENT_VERSION } from "@/lib/config";
 import { activeProfile } from "@/lib/servers/active-profile";
+import { useAppServices } from "@/lib/services/app-services-context";
+import type { UpdateState } from "@/lib/updates/update-service";
 
 export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBase64: string | null; isDev: boolean; children: React.ReactNode }) {
+  const { updateService } = useAppServices();
   const [state, setState] = useState<AppGateState>(() => checkKtKeyConfigured(ktPublicKeyBase64, isDev));
+  const fallbackUpdateState: UpdateState = {
+    status: "idle",
+    currentVersionName: CLIENT_VERSION,
+    currentVersionCode: 1,
+    available: null,
+    downloadedPath: null,
+    lastCheckedAt: null,
+    error: null,
+    supported: false,
+  };
+  const [updateState, setUpdateState] = useState<UpdateState>(() => updateService?.getState() ?? fallbackUpdateState);
+
   useEffect(() => {
     const unsub = subscribeAppGate(setState);
     setState(getAppGateState());
     return unsub;
   }, []);
 
+  useEffect(() => {
+    if (!updateService) return undefined;
+    setUpdateState(updateService.getState());
+    return updateService.subscribe(setUpdateState);
+  }, [updateService]);
+
   if (state.kind === "OK") return <>{children}</>;
+
+  const busy = updateState.status === "checking" || updateState.status === "downloading";
+
+  const handleUpdatePress = async () => {
+    if (!updateService) return;
+    if (updateState.status === "ready_to_install" || updateState.status === "needs_permission") {
+      await updateService.installDownloadedUpdate();
+      return;
+    }
+    if (updateState.status === "available") {
+      const next = await updateService.downloadUpdate();
+      if (next.status === "ready_to_install") {
+        await updateService.installDownloadedUpdate();
+      }
+      return;
+    }
+    const checked = await updateService.checkForUpdate();
+    if (checked.status === "available") {
+      const next = await updateService.downloadUpdate();
+      if (next.status === "ready_to_install") {
+        await updateService.installDownloadedUpdate();
+      }
+    }
+  };
+
+  const updateButtonLabel = (() => {
+    if (updateState.status === "checking") return "Checking for update…";
+    if (updateState.status === "downloading") return "Downloading & verifying…";
+    if (updateState.status === "ready_to_install") return "Install downloaded update";
+    if (updateState.status === "needs_permission") return "Allow installs & retry";
+    return "Check & Download Update";
+  })();
+
+  const minVersionSuffix = state.kind === "UPGRADE_REQUIRED" && state.minVersion
+    ? ` — version ${state.minVersion} or newer is needed`
+    : "";
+
   return (
     <View style={styles.container} testID={state.kind === "UPGRADE_REQUIRED" ? "app-gate-upgrade" : "app-gate-kt-missing"}>
       {state.kind === "UPGRADE_REQUIRED" ? (
@@ -30,10 +88,25 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
             Update required
           </ThemedText>
           <ThemedText style={styles.body}>
-            {`This version of the app (${CLIENT_VERSION}) is no longer supported by the server ${activeProfile().displayName}${
-              state.minVersion ? ` — version ${state.minVersion} or newer is needed` : ""
-            }. Install the latest version to keep chatting. Your messages stay on this phone.`}
+            {`This version of the app (${CLIENT_VERSION}) is no longer supported by the server ${activeProfile().displayName}${minVersionSuffix}. Install the latest version to keep chatting. Your messages stay on this phone.`}
           </ThemedText>
+
+          <Pressable
+            testID="app-gate-update-btn"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void handleUpdatePress()}
+            style={[styles.updateBtn, { opacity: busy ? 0.65 : 1 }]}
+          >
+            {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+            <ThemedText style={styles.updateBtnText}>{updateButtonLabel}</ThemedText>
+          </Pressable>
+
+          {updateState.status === "error" && updateState.error ? (
+            <ThemedText testID="app-gate-update-error" style={styles.errorText}>
+              {updateState.error}
+            </ThemedText>
+          ) : null}
         </>
       ) : (
         <>
@@ -56,4 +129,17 @@ const styles = StyleSheet.create({
   container: { flex: 1, padding: 32, justifyContent: "center", gap: 16 },
   title: { textAlign: "center" },
   body: { textAlign: "center", opacity: 0.8 },
+  updateBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    backgroundColor: "#2563EB",
+    borderRadius: 16,
+    paddingVertical: 13,
+    paddingHorizontal: 20,
+    alignSelf: "center",
+  },
+  updateBtnText: { color: "#FFFFFF", fontWeight: "600", fontSize: 15 },
+  errorText: { textAlign: "center", color: "#DC2626", fontSize: 13 },
 });

@@ -65,6 +65,8 @@
     "expo-video": "~3.0.16",
     "expo-web-browser": "~15.0.10",
     "fflate": "^0.8.4",
+    "gdot-apk-updater": "file:modules/gdot-apk-updater",
+    "gdot-background-sync": "file:modules/gdot-background-sync",
     "gdot-encrypted-media": "file:modules/gdot-encrypted-media",
     "gdot-hardware-keys": "file:modules/gdot-hardware-keys",
     "gdot-tls-pinning": "file:modules/gdot-tls-pinning",

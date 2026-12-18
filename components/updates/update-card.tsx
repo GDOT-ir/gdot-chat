@@ -1,0 +1,145 @@
+/**
+ * Round 5 — Settings card for self-hosted signed APK updates.
+ * Verifies Ed25519 manifest signature against the build-time public key, enforces anti-rollback,
+ * verifies SHA-256 while streaming, and hands off to Android's package installer.
+ */
+import MaterialIcons from "@expo/vector-icons/MaterialIcons";
+import React, { useEffect, useState } from "react";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+
+import { ThemedText } from "@/components/themed-text";
+import { ScalePressable } from "@/components/ui/scale-pressable";
+import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useAppServices } from "@/lib/services/app-services-context";
+import type { UpdateState } from "@/lib/updates/update-service";
+
+export function UpdateCard() {
+  const { updateService } = useAppServices();
+  const isDark = (useColorScheme() ?? "light") === "dark";
+  const fallbackState: UpdateState = {
+    status: "idle",
+    currentVersionName: "0.3.0",
+    currentVersionCode: 1,
+    available: null,
+    downloadedPath: null,
+    lastCheckedAt: null,
+    error: null,
+    supported: false,
+  };
+  const [state, setState] = useState<UpdateState>(() => updateService?.getState() ?? fallbackState);
+
+  useEffect(() => {
+    if (!updateService) return undefined;
+    setState(updateService.getState());
+    return updateService.subscribe(setState);
+  }, [updateService]);
+
+  const busy = state.status === "checking" || state.status === "downloading";
+
+  const handlePrimaryAction = () => {
+    if (!updateService) return;
+    if (state.status === "available") {
+      void updateService.downloadUpdate();
+    } else if (state.status === "ready_to_install" || state.status === "needs_permission") {
+      void updateService.installDownloadedUpdate();
+    } else {
+      void updateService.checkForUpdate();
+    }
+  };
+
+  const buttonLabel = (() => {
+    switch (state.status) {
+      case "checking":
+        return "Checking…";
+      case "available":
+        return `Download v${state.available?.versionName ?? ""}`;
+      case "downloading":
+        return "Downloading & verifying…";
+      case "ready_to_install":
+        return "Install update";
+      case "needs_permission":
+        return "Allow installs & retry";
+      default:
+        return "Check for updates";
+    }
+  })();
+
+  const statusText = (() => {
+    if (state.status === "available" && state.available) {
+      const notes = state.available.releaseNotes.trim();
+      return `Update available: v${state.available.versionName} (build ${state.available.versionCode})${notes ? ` — ${notes}` : ""}`;
+    }
+    if (state.status === "up_to_date") {
+      return `You are up to date (v${state.currentVersionName}, build ${state.currentVersionCode}).`;
+    }
+    if (state.status === "ready_to_install") {
+      return "Verified update downloaded and ready to install.";
+    }
+    if (state.status === "needs_permission") {
+      return "Allow GDOT-chat to install apps in Android Settings, then tap Install again.";
+    }
+    if (state.status === "error" && state.error) {
+      return state.error;
+    }
+    return `Current version: v${state.currentVersionName} (build ${state.currentVersionCode}). Signed updates come directly from your server.`;
+  })();
+
+  return (
+    <View
+      testID="settings-update-card"
+      style={[
+        styles.card,
+        {
+          backgroundColor: isDark ? "#122033" : "#F8FAFC",
+          borderColor: isDark ? "#23344E" : "#E2E8F0",
+        },
+      ]}
+    >
+      <View style={styles.header}>
+        <MaterialIcons name="system-update" size={24} color="#2563EB" />
+        <View style={styles.copy}>
+          <ThemedText type="defaultSemiBold">App Updates</ThemedText>
+          <ThemedText
+            testID="settings-update-status"
+            lightColor={state.status === "error" ? "#B91C1C" : "#64748B"}
+            darkColor={state.status === "error" ? "#FCA5A5" : "#AAB4C3"}
+            style={styles.subtitle}
+          >
+            {statusText}
+          </ThemedText>
+        </View>
+      </View>
+
+      <ScalePressable
+        testID="settings-update-action"
+        accessibilityRole="button"
+        disabled={busy}
+        onPress={handlePrimaryAction}
+        style={[
+          styles.button,
+          { backgroundColor: busy ? "#94A3B8" : "#2563EB" },
+        ]}
+      >
+        {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+        <ThemedText style={styles.buttonText}>{buttonLabel}</ThemedText>
+      </ScalePressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: { borderWidth: 1, borderRadius: 26, padding: 18, gap: 12 },
+  header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
+  copy: { flex: 1, gap: 4 },
+  subtitle: { fontSize: 13, lineHeight: 18 },
+  button: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+  },
+  buttonText: { color: "#FFFFFF", fontWeight: "600", fontSize: 14 },
+});

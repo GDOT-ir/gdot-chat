@@ -4,7 +4,9 @@ import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BackupCard } from "@/components/backup/backup-card";
+import { BackgroundDeliveryCard } from "@/components/push/background-delivery-card";
 import { ServersCard } from "@/components/servers/servers-card";
+import { UpdateCard } from "@/components/updates/update-card";
 import { AppLockCard } from "@/components/identity/app-lock-card";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { SecuritySummaryCard } from "@/components/security-summary-card";
@@ -148,6 +150,8 @@ export default function SettingsScreen() {
         <StorageSummaryCard />
         <BackupCard />
         <ServersCard />
+        <BackgroundDeliveryCard />
+        <UpdateCard />
 
         {sections.map((section) => (
           <View key={section.id}>

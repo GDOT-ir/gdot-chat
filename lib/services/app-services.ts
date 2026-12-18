@@ -2,14 +2,16 @@ import { ApiClient } from "@/lib/api/api-client";
 import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
-import { ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN } from "@/lib/config";
+import { API_BASE_URL, CLIENT_VERSION, CLIENT_VERSION_CODE, ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN, SIGNALR_HUB_URL, UPDATE_SIGNING_PUBLIC_KEY_BASE64 } from "@/lib/config";
 import { KtApi } from "@/lib/api/kt-api";
 import { base64ToBytes } from "@/lib/crypto/encoding";
 import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
 import { BackupStore } from "@/lib/db/backup-store";
 import { backupFilesIo, wipeTempBackups } from "@/lib/backup/backup-file-io";
 import { BackupService } from "@/lib/backup/backup-service";
-import { defaultDestinationPolicy } from "@/lib/backup/backup-destinations";
+import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, makeDynamicDestinationPolicy } from "@/lib/backup/backup-destinations";
+import { PushFallbackController } from "@/lib/push/push-transport";
+import { UpdateService } from "@/lib/updates/update-service";
 import { applyBackupSettings, readBackupSettings } from "@/lib/backup/backup-settings";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { IdentityAlertStore, SqlIdentityAlertPersistence } from "@/lib/identity/identity-alerts";
@@ -18,6 +20,7 @@ import { SqlKtStateStore } from "@/lib/identity/kt-state-store";
 import { PeerDirectory } from "@/lib/identity/peer-directory";
 import { softwareFallbackGuard } from "@/lib/identity/send-block";
 import { AuthApi } from "@/lib/api/auth-api";
+import { PushApi } from "@/lib/api/push-api";
 import { AccountsApi } from "@/lib/api/accounts-api";
 import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
@@ -723,6 +726,21 @@ void wipeTempBackups();
 // Continue an interrupted transfer once the database is open again.
 appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
 
+const pushApi = new PushApi(apiClient);
+const updateService = new UpdateService({
+  apiBaseUrl: API_BASE_URL,
+  currentVersionName: CLIENT_VERSION,
+  fallbackVersionCode: CLIENT_VERSION_CODE,
+  updateSigningPublicKeyBase64: UPDATE_SIGNING_PUBLIC_KEY_BASE64,
+});
+const pushController = new PushFallbackController({
+  api: pushApi,
+  getHubUrl: () => SIGNALR_HUB_URL,
+  getAccessToken: () => authStore.getAccessToken(),
+  clientVersion: CLIENT_VERSION,
+  onSwitchoverSync: () => syncService.pullPending(),
+});
+
 export const appServices = {
   authStore,
   profiles,
@@ -740,7 +758,10 @@ export const appServices = {
   ownDeviceControl,
   historyTransfer,
   backupService,
-  backupDestinationPolicy: defaultDestinationPolicy,
+  pushApi,
+  updateService,
+  pushController,
+  backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
   removalCosignService,
   deviceLinkService,
   identityAlerts,
