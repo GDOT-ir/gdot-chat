@@ -52,6 +52,7 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
     private readonly PeerCircuitBreaker _circuitBreaker;
     private readonly ILogger<FederationHttpClient> _logger;
     private readonly Func<FederationPeerConfig, HttpMessageHandler>? _customHandlerFactory;
+    private readonly Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? _dnsResolver;
     private readonly ConcurrentDictionary<string, HttpClient> _clients = new(StringComparer.Ordinal);
 
     public FederationHttpClient(
@@ -60,7 +61,8 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         IFederationSigner signer,
         PeerCircuitBreaker circuitBreaker,
         ILogger<FederationHttpClient> logger,
-        Func<FederationPeerConfig, HttpMessageHandler>? customHandlerFactory = null)
+        Func<FederationPeerConfig, HttpMessageHandler>? customHandlerFactory = null,
+        Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? dnsResolver = null)
     {
         _options = options;
         _peerRegistry = peerRegistry;
@@ -68,6 +70,7 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         _circuitBreaker = circuitBreaker;
         _logger = logger;
         _customHandlerFactory = customHandlerFactory;
+        _dnsResolver = dnsResolver;
     }
 
     public async Task<S2SHttpResult> SendSignedAsync(
@@ -100,7 +103,12 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
 
         try
         {
-            await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, ct: ct);
+            // SEC-06: syntax-only check up front. With the real SocketsHttpHandler, DNS resolution +
+            // IP validation happen exactly once inside ConnectCallback (no TOCTOU window). Custom test
+            // handlers bypass ConnectCallback, so validate DNS/CIDRs here for them.
+            SsrfGuard.ValidateUriSyntax(baseUri);
+            if (_customHandlerFactory is not null)
+                await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, peer.AllowedCidrs, _dnsResolver, ct);
         }
         catch (SsrfBlockedException ex)
         {
@@ -163,6 +171,12 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
 
             return new S2SHttpResult(false, code, respBody, $"Peer returned HTTP {code}");
         }
+        catch (Exception ex) when (TryUnwrapSsrfBlocked(ex, out var blocked))
+        {
+            // Policy rejection, not a transient peer outage: do NOT touch the circuit breaker.
+            _logger.LogWarning(blocked, "SSRF guard blocked outbound federation request to {Peer} at connect time", normalizedTarget);
+            return new S2SHttpResult(false, 403, string.Empty, blocked!.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _circuitBreaker.RecordFailure(normalizedTarget, ex.Message);
@@ -201,7 +215,12 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
 
         try
         {
-            await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, ct: ct);
+            // SEC-06: syntax-only check up front. With the real SocketsHttpHandler, DNS resolution +
+            // IP validation happen exactly once inside ConnectCallback (no TOCTOU window). Custom test
+            // handlers bypass ConnectCallback, so validate DNS/CIDRs here for them.
+            SsrfGuard.ValidateUriSyntax(baseUri);
+            if (_customHandlerFactory is not null)
+                await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, peer.AllowedCidrs, _dnsResolver, ct);
         }
         catch (SsrfBlockedException ex)
         {
@@ -285,6 +304,11 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
 
             return new S2SBinaryResult(false, code, ms.ToArray(), ErrorMessage: $"Peer returned HTTP {code}");
         }
+        catch (Exception ex) when (TryUnwrapSsrfBlocked(ex, out var blocked))
+        {
+            _logger.LogWarning(blocked, "SSRF guard blocked outbound federation binary request to {Peer} at connect time", normalizedTarget);
+            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: blocked!.Message);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _circuitBreaker.RecordFailure(normalizedTarget, ex.Message);
@@ -311,6 +335,13 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
                     ConnectTimeout = TimeSpan.FromSeconds(10),
                 };
 
+                // SEC-06: single-resolution SSRF guard at TCP connect time (defeats DNS rebinding).
+                // Providers are re-read per new connection, so config reloads apply without new HttpClient.
+                socketsHandler.ConnectCallback = SsrfGuard.CreateConnectCallback(
+                    () => _options.CurrentValue.AllowPrivateAddresses,
+                    () => (_peerRegistry.GetEnabledPeer(normalizedDomain) ?? peer).AllowedCidrs,
+                    _dnsResolver);
+
                 var pins = (peer.CaPins ?? new List<string>())
                     .Where(p => !string.IsNullOrWhiteSpace(p))
                     .Select(p => p.Trim())
@@ -330,6 +361,28 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
                 Timeout = TimeSpan.FromSeconds(15),
             };
         });
+    }
+
+    public static bool TryUnwrapSsrfBlocked(Exception ex, out SsrfBlockedException? blocked)
+    {
+        for (Exception? cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur is SsrfBlockedException s)
+            {
+                blocked = s;
+                return true;
+            }
+            if (cur is AggregateException agg)
+            {
+                foreach (var inner in agg.Flatten().InnerExceptions)
+                {
+                    if (TryUnwrapSsrfBlocked(inner, out blocked))
+                        return true;
+                }
+            }
+        }
+        blocked = null;
+        return false;
     }
 
     public static bool ValidateSpkiPin(X509Certificate? cert, X509Chain? chain, IReadOnlySet<string> allowedPins)

@@ -77,6 +77,12 @@ public sealed class FederationPeerConfig
     public string? SenderCertPublicKey { get; set; }
     public string? LibSignalTrustRootPublicKey { get; set; }
     public List<string> CaPins { get; set; } = new();
+
+    /// <summary>
+    /// SEC-06: optional per-peer IP allow-list (CIDRs or single IPs). When non-empty, EVERY resolved IP
+    /// for this peer must match an entry, even when AllowPrivateAddresses = true. Malformed entries fail closed.
+    /// </summary>
+    public List<string> AllowedCidrs { get; set; } = new();
     public bool Enabled { get; set; } = true;
     public bool AllowGroups { get; set; } = true;
     public bool AllowMedia { get; set; } = true;

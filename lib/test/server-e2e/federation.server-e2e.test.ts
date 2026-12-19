@@ -635,3 +635,126 @@ describe("SEC-03 Live S2S header pre-validation + strict body cap (real Kestrel)
     expect([401, 403, 413, 429]).not.toContain(getRes.status);
   });
 });
+
+
+describe("SEC-06 Live per-peer AllowedCidrs SSRF guard at connect time (real Kestrel)", () => {
+  let serverE: ApiInstance | null = null; // target peer
+  let serverBlocked: ApiInstance | null = null; // AllowedCidrs does NOT match loopback
+  let serverAllowed: ApiInstance | null = null; // AllowedCidrs matches loopback
+  const sfx = randomBytes(3).toString("hex");
+  const DOMAIN_E = "server-e-sec06-" + sfx + ".local";
+  const DOMAIN_BLOCKED = "server-blk-sec06-" + sfx + ".local";
+  const DOMAIN_ALLOWED = "server-ok-sec06-" + sfx + ".local";
+  let target: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let blockedUser: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let allowedUser: Awaited<ReturnType<typeof makeAuthedContext>>;
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+    const dbs = ["e", "blk", "ok"].map((n) => "gdot_fed_sec06_" + n + "_" + sfx);
+    createIsolatedDatabases(dbs);
+
+    const [portE, portBlk, portOk] = await Promise.all([freePort(), freePort(), freePort()]);
+    const seeds = { e: randomBytes(32), blk: randomBytes(32), ok: randomBytes(32) };
+    const pub = {
+      e: ed25519PublicKeyBase64(seeds.e),
+      blk: ed25519PublicKeyBase64(seeds.blk),
+      ok: ed25519PublicKeyBase64(seeds.ok),
+    };
+    const base = (domain: string, seed: Buffer) => ({
+      Jwt__SigningKey: randomBytes(32).toString("hex"),
+      Kt__SigningKey: randomBytes(32).toString("base64"),
+      Federation__Enabled: "true",
+      Federation__ServerDomain: domain,
+      Federation__SigningPrivateKeyBase64: seed.toString("base64"),
+      Federation__AllowPrivateAddresses: "true",
+      Federation__OutboxPollIntervalMs: "60000",
+    });
+
+    [serverE, serverBlocked, serverAllowed] = await Promise.all([
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[0]),
+        port: portE,
+        env: {
+          ...base(DOMAIN_E, seeds.e),
+          Federation__Peers__0__Domain: DOMAIN_BLOCKED,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portBlk,
+          Federation__Peers__0__PublicKeyBase64: pub.blk,
+          Federation__Peers__0__Enabled: "true",
+          Federation__Peers__1__Domain: DOMAIN_ALLOWED,
+          Federation__Peers__1__BaseUrl: "http://127.0.0.1:" + portOk,
+          Federation__Peers__1__PublicKeyBase64: pub.ok,
+          Federation__Peers__1__Enabled: "true",
+        },
+      }),
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[1]),
+        port: portBlk,
+        env: {
+          ...base(DOMAIN_BLOCKED, seeds.blk),
+          Federation__Peers__0__Domain: DOMAIN_E,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portE,
+          Federation__Peers__0__PublicKeyBase64: pub.e,
+          Federation__Peers__0__Enabled: "true",
+          Federation__Peers__0__AllowedCidrs__0: "10.255.0.0/16",
+        },
+      }),
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[2]),
+        port: portOk,
+        env: {
+          ...base(DOMAIN_ALLOWED, seeds.ok),
+          Federation__Peers__0__Domain: DOMAIN_E,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portE,
+          Federation__Peers__0__PublicKeyBase64: pub.e,
+          Federation__Peers__0__Enabled: "true",
+          Federation__Peers__0__AllowedCidrs__0: "127.0.0.1/32",
+        },
+      }),
+    ]);
+
+    target = await makeAuthedContext(serverE.apiUrl, await newMikPhone(), newMikAccount(serverE.apiUrl));
+    blockedUser = await makeAuthedContext(serverBlocked.apiUrl, await newMikPhone(), newMikAccount(serverBlocked.apiUrl));
+    allowedUser = await makeAuthedContext(serverAllowed.apiUrl, await newMikPhone(), newMikAccount(serverAllowed.apiUrl));
+  }, 240_000);
+
+  afterAll(async () => {
+    await Promise.all([serverE?.stop(), serverBlocked?.stop(), serverAllowed?.stop()]);
+  });
+
+  const lookup = async (server: ApiInstance, ctx: Awaited<ReturnType<typeof makeAuthedContext>>) =>
+    fetch(
+      server.origin + "/v1/federation/lookup?handle=" + encodeURIComponent(target.account.username + "@" + DOMAIN_E),
+      {
+        headers: {
+          Authorization: "Bearer " + ((await ctx.authStore.getAccessToken()) ?? ""),
+          "X-Gdot-Client": "0.4.0",
+        },
+      },
+    );
+
+  it("1. non-matching AllowedCidrs (10.255.0.0/16) fails closed: outbound lookup to loopback peer is blocked by the SSRF guard", async () => {
+    for (let i = 0; i < 3; i++) {
+      const res = await lookup(serverBlocked!, blockedUser);
+      expect(res.status).not.toBe(200);
+      expect([403, 502]).toContain(res.status);
+      const json = (await res.json()) as { error?: string; detail?: string };
+      expect(json.error).toBe("FEDERATED_LOOKUP_FAILED");
+      expect(json.detail ?? "").toContain("AllowedCidrs");
+    }
+    // Policy block must not trip the peer circuit breaker (detail stays the SSRF reason, not "Circuit breaker is open").
+    const again = (await (await lookup(serverBlocked!, blockedUser)).json()) as { detail?: string };
+    expect(again.detail ?? "").not.toContain("Circuit breaker");
+  });
+
+  it("2. matching AllowedCidrs (127.0.0.1/32) connects to the loopback peer and the lookup succeeds (200)", async () => {
+    const res = await lookup(serverAllowed!, allowedUser);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { userId?: string };
+    expect(json.userId).toBe(target.authRes.userId);
+  });
+});
