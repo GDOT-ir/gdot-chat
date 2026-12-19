@@ -1,3 +1,4 @@
+using GdotChat.Application.Options;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -62,11 +63,31 @@ public sealed class FederationControllersTests
             HttpMethod method,
             string pathAndQuery,
             IReadOnlyDictionary<string, string>? extraHeaders = null,
-            long maxBytes = 64 * 1024 * 1024,
+            long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
             CancellationToken ct = default)
         {
             Calls.Enqueue((targetPeerDomain, method.Method, pathAndQuery, null));
             return BinaryHandler(targetPeerDomain, method, pathAndQuery, extraHeaders);
+        }
+
+        public async Task<S2SStreamResult> SendSignedStreamAsync(
+            string targetPeerDomain,
+            HttpMethod method,
+            string pathAndQuery,
+            IReadOnlyDictionary<string, string>? extraHeaders = null,
+            long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
+            CancellationToken ct = default)
+        {
+            Calls.Enqueue((targetPeerDomain, method.Method, pathAndQuery, null));
+            var bin = await BinaryHandler(targetPeerDomain, method, pathAndQuery, extraHeaders);
+            if (!bin.IsSuccess)
+                return S2SStreamResult.Failure(bin.StatusCode, bin.ErrorMessage);
+            return S2SStreamResult.Success(
+                bin.StatusCode,
+                new MemoryStream(bin.Body, writable: false),
+                bin.Body.LongLength,
+                bin.ContentType,
+                bin.Headers);
         }
     }
 

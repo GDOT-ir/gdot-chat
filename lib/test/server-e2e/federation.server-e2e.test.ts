@@ -758,3 +758,169 @@ describe("SEC-06 Live per-peer AllowedCidrs SSRF guard at connect time (real Kes
     expect(json.userId).toBe(target.authRes.userId);
   });
 });
+describe("PERF-02 Streaming federated attachment proxy & MaxAttachmentProxyBytes (real Kestrel)", () => {
+  let serverHost: ApiInstance | null = null;
+  let serverNormal: ApiInstance | null = null;
+  let serverSmallCap: ApiInstance | null = null;
+  const sfx = randomBytes(3).toString("hex");
+  const DOMAIN_HOST = "server-host-perf02-" + sfx + ".local";
+  const DOMAIN_NORMAL = "server-norm-perf02-" + sfx + ".local";
+  const DOMAIN_SMALL = "server-small-perf02-" + sfx + ".local";
+  let sender: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let normalReader: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let smallCapReader: Awaited<ReturnType<typeof makeAuthedContext>>;
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+    const dbs = ["host", "norm", "small"].map((n) => "gdot_fed_perf02_" + n + "_" + sfx);
+    createIsolatedDatabases(dbs);
+
+    const [portHost, portNorm, portSmall] = await Promise.all([freePort(), freePort(), freePort()]);
+    const seeds = { host: randomBytes(32), norm: randomBytes(32), small: randomBytes(32) };
+    const pub = {
+      host: ed25519PublicKeyBase64(seeds.host),
+      norm: ed25519PublicKeyBase64(seeds.norm),
+      small: ed25519PublicKeyBase64(seeds.small),
+    };
+    const base = (domain: string, seed: Buffer) => ({
+      Jwt__SigningKey: randomBytes(32).toString("hex"),
+      Kt__SigningKey: randomBytes(32).toString("base64"),
+      Federation__Enabled: "true",
+      Federation__ServerDomain: domain,
+      Federation__SigningPrivateKeyBase64: seed.toString("base64"),
+      Federation__AllowPrivateAddresses: "true",
+      Federation__OutboxPollIntervalMs: "60000",
+    });
+
+    [serverHost, serverNormal, serverSmallCap] = await Promise.all([
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[0]),
+        port: portHost,
+        env: {
+          ...base(DOMAIN_HOST, seeds.host),
+          Federation__Peers__0__Domain: DOMAIN_NORMAL,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portNorm,
+          Federation__Peers__0__PublicKeyBase64: pub.norm,
+          Federation__Peers__0__Enabled: "true",
+          Federation__Peers__1__Domain: DOMAIN_SMALL,
+          Federation__Peers__1__BaseUrl: "http://127.0.0.1:" + portSmall,
+          Federation__Peers__1__PublicKeyBase64: pub.small,
+          Federation__Peers__1__Enabled: "true",
+        },
+      }),
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[1]),
+        port: portNorm,
+        env: {
+          ...base(DOMAIN_NORMAL, seeds.norm),
+          Federation__Peers__0__Domain: DOMAIN_HOST,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portHost,
+          Federation__Peers__0__PublicKeyBase64: pub.host,
+          Federation__Peers__0__Enabled: "true",
+        },
+      }),
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbs[2]),
+        port: portSmall,
+        env: {
+          ...base(DOMAIN_SMALL, seeds.small),
+          Federation__MaxAttachmentProxyBytes: "2048",
+          Federation__Peers__0__Domain: DOMAIN_HOST,
+          Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portHost,
+          Federation__Peers__0__PublicKeyBase64: pub.host,
+          Federation__Peers__0__Enabled: "true",
+        },
+      }),
+    ]);
+
+    sender = await makeAuthedContext(serverHost.apiUrl, await newMikPhone(), newMikAccount(serverHost.apiUrl));
+    normalReader = await makeAuthedContext(serverNormal.apiUrl, await newMikPhone(), newMikAccount(serverNormal.apiUrl));
+    smallCapReader = await makeAuthedContext(serverSmallCap.apiUrl, await newMikPhone(), newMikAccount(serverSmallCap.apiUrl));
+  }, 240_000);
+
+  afterAll(async () => {
+    await Promise.all([serverHost?.stop(), serverNormal?.stop(), serverSmallCap?.stop()]);
+  });
+
+  const uploadFederatedAttachment = async (plainSize: number) => {
+    const plainBytes = randomBytes(plainSize);
+    const created = await sender.api.post<{
+      attachmentId: string;
+      federationDownloadToken?: string;
+    }>("/attachments", {
+      recipientUserId: normalReader.authRes.userId,
+      sizeBytes: plainBytes.length,
+      federated: true,
+    });
+    expect(created.attachmentId).toBeTruthy();
+    expect(created.federationDownloadToken).toBeTruthy();
+
+    const encryptedChunk = new Uint8Array(plainBytes.length + 16);
+    encryptedChunk.set(plainBytes, 0);
+    encryptedChunk.set(randomBytes(16), plainBytes.length);
+
+    const senderToken = await sender.authStore.getAccessToken();
+    const putRes = await fetch(
+      serverHost!.apiUrl + "/attachments/" + created.attachmentId + "/chunks/0",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer " + (senderToken ?? ""),
+          "X-Gdot-Client": "0.4.0",
+          "Content-Type": "application/octet-stream",
+        },
+        body: encryptedChunk,
+      },
+    );
+    expect(putRes.status).toBe(204);
+    await sender.api.post("/attachments/" + created.attachmentId + "/complete", {});
+
+    return {
+      attachmentId: created.attachmentId,
+      downloadToken: created.federationDownloadToken!,
+      encryptedChunk,
+    };
+  };
+
+  it("1. streams federated attachment through home server with Content-Length and exact bytes when under MaxAttachmentProxyBytes", async () => {
+    const { attachmentId, downloadToken, encryptedChunk } = await uploadFederatedAttachment(8192);
+    const readerToken = await normalReader.authStore.getAccessToken();
+    const res = await fetch(
+      serverNormal!.origin + "/v1/federation/attachments/" + encodeURIComponent(DOMAIN_HOST) + "/" + attachmentId,
+      {
+        headers: {
+          Authorization: "Bearer " + (readerToken ?? ""),
+          "X-Gdot-Client": "0.4.0",
+          "X-Gdot-Download-Token": downloadToken,
+        },
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-length")).toBe(String(encryptedChunk.byteLength));
+    expect(res.headers.get("x-gdot-chunk-count")).toBe("1");
+    const body = new Uint8Array(await res.arrayBuffer());
+    expect(Buffer.from(body).equals(Buffer.from(encryptedChunk))).toBe(true);
+  });
+
+  it("2. rejects federated attachment exceeding Federation__MaxAttachmentProxyBytes (2048) with HTTP 413", async () => {
+    const { attachmentId, downloadToken } = await uploadFederatedAttachment(8192);
+    const readerToken = await smallCapReader.authStore.getAccessToken();
+    const res = await fetch(
+      serverSmallCap!.origin + "/v1/federation/attachments/" + encodeURIComponent(DOMAIN_HOST) + "/" + attachmentId,
+      {
+        headers: {
+          Authorization: "Bearer " + (readerToken ?? ""),
+          "X-Gdot-Client": "0.4.0",
+          "X-Gdot-Download-Token": downloadToken,
+        },
+      },
+    );
+    expect(res.status).toBe(413);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error ?? "").toContain("2048");
+  });
+});

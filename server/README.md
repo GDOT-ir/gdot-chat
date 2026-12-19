@@ -101,7 +101,8 @@ MinIO is bound to **127.0.0.1:9000** (S3 API) and **127.0.0.1:9001** (console). 
 | `Minio:AccessKey` / `Minio:SecretKey` | from env / user-secrets only |
 | `Minio:Bucket` | `gdot-attachments` |
 | `Minio:UseServerSideEncryption` | `false` locally; enable with KMS in production |
-| `Attachments:MaxSizeBytes` | default 1 GiB |
+| `Attachments:MaxSizeBytes` | default 1 GiB (1073741824 bytes) |
+| `Federation:MaxAttachmentProxyBytes` | default 1 GiB (1073741824 bytes); federated attachment proxy cap, streamed with a ~64 KB pooled buffer |
 | `Attachments:ChunkSizeBytes` | default 4 MiB |
 | `Attachments:TtlDays` | default 7 |
 

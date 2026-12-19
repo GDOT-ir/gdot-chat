@@ -217,11 +217,28 @@ public sealed class FederationProxyHardeningTests
             HttpMethod method,
             string pathAndQuery,
             IReadOnlyDictionary<string, string>? extraHeaders = null,
-            long maxBytes = 64 * 1024 * 1024,
+            long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
             CancellationToken ct = default)
         {
             Calls.Enqueue((targetPeerDomain, method.Method, pathAndQuery));
             return Task.FromResult(new S2SBinaryResult(true, 200, new byte[] { 1, 2, 3, 4 }, "application/octet-stream"));
+        }
+
+        public Task<S2SStreamResult> SendSignedStreamAsync(
+            string targetPeerDomain,
+            HttpMethod method,
+            string pathAndQuery,
+            IReadOnlyDictionary<string, string>? extraHeaders = null,
+            long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
+            CancellationToken ct = default)
+        {
+            Calls.Enqueue((targetPeerDomain, method.Method, pathAndQuery));
+            var payload = new byte[] { 1, 2, 3, 4 };
+            return Task.FromResult(S2SStreamResult.Success(
+                200,
+                new MemoryStream(payload, writable: false),
+                payload.LongLength,
+                "application/octet-stream"));
         }
     }
 

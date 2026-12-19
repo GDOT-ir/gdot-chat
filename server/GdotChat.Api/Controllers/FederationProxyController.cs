@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
 using GdotChat.Api.Authorization;
@@ -39,19 +40,22 @@ public sealed class FederationProxyController : ControllerBase
     private readonly IFederationPeerRegistry _peerRegistry;
     private readonly IFederationHttpClient _httpClient;
     private readonly IFederationDevicePeerRateLimiter _devicePeerLimiter;
+    private readonly ILogger<FederationProxyController> _logger;
 
     public FederationProxyController(
         AppDbContext db,
         IOptionsMonitor<FederationOptions> options,
         IFederationPeerRegistry peerRegistry,
         IFederationHttpClient httpClient,
-        IFederationDevicePeerRateLimiter devicePeerLimiter)
+        IFederationDevicePeerRateLimiter devicePeerLimiter,
+        ILogger<FederationProxyController> logger)
     {
         _db = db;
         _options = options;
         _peerRegistry = peerRegistry;
         _httpClient = httpClient;
         _devicePeerLimiter = devicePeerLimiter;
+        _logger = logger;
     }
 
     private ObjectResult BuildPeerRateLimitedResult(string targetDomain, FederationDevicePeerRateLimitResult decision)
@@ -303,7 +307,8 @@ public sealed class FederationProxyController : ControllerBase
             ? $"/v1/s2s/attachments/{attachmentId}?chunk={idx}"
             : $"/v1/s2s/attachments/{attachmentId}";
 
-        var res = await _httpClient.SendSignedBinaryAsync(
+        var maxProxyBytes = opts.EffectiveMaxAttachmentProxyBytes;
+        await using var res = await _httpClient.SendSignedStreamAsync(
             targetDomain,
             HttpMethod.Get,
             path,
@@ -311,9 +316,10 @@ public sealed class FederationProxyController : ControllerBase
             {
                 [FederationAttachmentToken.HeaderName] = token.Trim(),
             },
+            maxBytes: maxProxyBytes,
             ct: ct);
 
-        if (!res.IsSuccess)
+        if (!res.IsSuccess || res.Body is null)
             return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_ATTACHMENT_PROXY_FAILED" });
 
         if (res.Headers is not null)
@@ -322,7 +328,47 @@ public sealed class FederationProxyController : ControllerBase
                 Response.Headers[k] = v;
         }
 
-        return File(res.Body, res.ContentType ?? "application/octet-stream");
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = res.ContentType ?? "application/octet-stream";
+        if (res.ContentLength is { } contentLength && contentLength >= 0 && contentLength <= maxProxyBytes)
+            Response.ContentLength = contentLength;
+
+        const int chunkSize = 64 * 1024;
+        var buffer = ArrayPool<byte>.Shared.Rent(chunkSize);
+        try
+        {
+            int read;
+            while ((read = await res.Body.ReadAsync(buffer.AsMemory(0, chunkSize), ct)) > 0)
+            {
+                await Response.Body.WriteAsync(buffer.AsMemory(0, read), ct);
+            }
+        }
+        catch (S2SPayloadTooLargeException ex)
+        {
+            _logger.LogWarning(
+                "Federated attachment stream from {Peer} exceeded max proxy limit ({MaxBytes} bytes) mid-stream; aborting response",
+                targetDomain,
+                ex.MaxBytes);
+
+            if (!Response.HasStarted)
+            {
+                Response.ContentLength = null;
+                return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = ex.Message });
+            }
+
+            HttpContext.Abort();
+            return new EmptyResult();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new EmptyResult();
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return new EmptyResult();
     }
 
     // --- Round 9 Phase 9b: Home-Server Anchored Federated Groups ---

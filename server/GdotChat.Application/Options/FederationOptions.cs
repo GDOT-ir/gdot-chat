@@ -54,7 +54,15 @@ public sealed class FederationOptions
     /// <summary>Effective S2S body cap (never below 1 KB so a misconfigured value cannot disable or break S2S).</summary>
     public int EffectiveMaxS2SRequestBodyBytes => Math.Max(1024, MaxS2SRequestBodyBytes);
 
-    public long MaxAttachmentProxyBytes { get; set; } = 1024L * 1024L * 1024L;
+    /// <summary>Default maximum federated attachment proxy size (1 GiB, matching Attachments:MaxSizeBytes and client MAX_ATTACHMENT_BYTES).</summary>
+    public const long DefaultMaxAttachmentProxyBytes = 1024L * 1024L * 1024L;
+
+    /// <summary>Maximum federated attachment proxy size in bytes (default 1 GiB). Values <= 0 fall back to 1 GiB.</summary>
+    public long MaxAttachmentProxyBytes { get; set; } = DefaultMaxAttachmentProxyBytes;
+
+    /// <summary>Effective federated attachment proxy cap (always positive; values <= 0 fall back to 1 GiB).</summary>
+    public long EffectiveMaxAttachmentProxyBytes =>
+        MaxAttachmentProxyBytes > 0 ? MaxAttachmentProxyBytes : DefaultMaxAttachmentProxyBytes;
 
     public List<FederationPeerConfig> Peers { get; set; } = new();
 

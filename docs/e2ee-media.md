@@ -221,6 +221,7 @@ Clients persist uploaded/downloaded chunk indexes in SQLCipher. After an app cra
 | Setting | Default | Notes |
 |---------|---------|--------|
 | `Attachments:MaxSizeBytes` | 1 GiB | 413 when exceeded |
+| `Federation:MaxAttachmentProxyBytes` | 1 GiB | federated attachment proxy cap (matches `Attachments:MaxSizeBytes` and client `MAX_ATTACHMENT_BYTES`); streamed with ~64 KB pooled buffer, 413 when exceeded |
 | `Attachments:ChunkSizeBytes` | 4 MiB | server-enforced |
 | `Attachments:TtlDays` | 7 | cleanup worker |
 | `Attachments:MaxActivePerDevice` | 20 | create rejected with 409 |

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -40,7 +41,15 @@ public interface IFederationHttpClient
         HttpMethod method,
         string pathAndQuery,
         IReadOnlyDictionary<string, string>? extraHeaders = null,
-        long maxBytes = 64 * 1024 * 1024,
+        long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
+        CancellationToken ct = default);
+
+    Task<S2SStreamResult> SendSignedStreamAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        IReadOnlyDictionary<string, string>? extraHeaders = null,
+        long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
         CancellationToken ct = default);
 }
 
@@ -190,28 +199,76 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         HttpMethod method,
         string pathAndQuery,
         IReadOnlyDictionary<string, string>? extraHeaders = null,
-        long maxBytes = 64 * 1024 * 1024,
+        long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
+        CancellationToken ct = default)
+    {
+        await using var streamRes = await SendSignedStreamAsync(
+            targetPeerDomain,
+            method,
+            pathAndQuery,
+            extraHeaders,
+            maxBytes,
+            ct);
+
+        if (!streamRes.IsSuccess || streamRes.Body is null)
+            return new S2SBinaryResult(false, streamRes.StatusCode, Array.Empty<byte>(), ErrorMessage: streamRes.ErrorMessage);
+
+        using var ms = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            int read;
+            while ((read = await streamRes.Body.ReadAsync(buffer.AsMemory(0, 64 * 1024), ct)) > 0)
+            {
+                ms.Write(buffer, 0, read);
+            }
+        }
+        catch (S2SPayloadTooLargeException ex)
+        {
+            return new S2SBinaryResult(false, 413, Array.Empty<byte>(), ErrorMessage: ex.Message);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        return new S2SBinaryResult(
+            true,
+            streamRes.StatusCode,
+            ms.ToArray(),
+            streamRes.ContentType,
+            streamRes.Headers);
+    }
+
+    public async Task<S2SStreamResult> SendSignedStreamAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        IReadOnlyDictionary<string, string>? extraHeaders = null,
+        long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
         CancellationToken ct = default)
     {
         var opts = _options.CurrentValue;
+        var effectiveMaxBytes = maxBytes > 0 ? maxBytes : FederationOptions.DefaultMaxAttachmentProxyBytes;
+
         if (!opts.Enabled)
-            return new S2SBinaryResult(false, 503, Array.Empty<byte>(), ErrorMessage: "Federation is disabled on this server.");
+            return S2SStreamResult.Failure(503, "Federation is disabled.");
 
         if (!_signer.IsConfigured)
-            return new S2SBinaryResult(false, 500, Array.Empty<byte>(), ErrorMessage: "Federation signing key is not configured.");
+            return S2SStreamResult.Failure(500, "Federation signing key is not configured.");
 
         if (!FederationDomain.TryNormalize(targetPeerDomain, out var normalizedTarget))
-            return new S2SBinaryResult(false, 400, Array.Empty<byte>(), ErrorMessage: $"Invalid target peer domain '{targetPeerDomain}'.");
+            return S2SStreamResult.Failure(400, $"Invalid target peer domain '{targetPeerDomain}'.");
 
         var peer = _peerRegistry.GetEnabledPeer(normalizedTarget);
         if (peer is null)
-            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: $"Peer '{normalizedTarget}' is not in the active allow-list.");
+            return S2SStreamResult.Failure(403, $"Peer '{normalizedTarget}' is not in the active allow-list.");
 
         if (_circuitBreaker.IsOpen(normalizedTarget))
-            return new S2SBinaryResult(false, 503, Array.Empty<byte>(), ErrorMessage: $"Circuit breaker is open for peer '{normalizedTarget}'.");
+            return S2SStreamResult.Failure(503, $"Circuit breaker is open for peer '{normalizedTarget}'.");
 
         if (!Uri.TryCreate(peer.BaseUrl?.TrimEnd('/'), UriKind.Absolute, out var baseUri))
-            return new S2SBinaryResult(false, 500, Array.Empty<byte>(), ErrorMessage: $"Peer '{normalizedTarget}' has an invalid BaseUrl.");
+            return S2SStreamResult.Failure(500, $"Peer '{normalizedTarget}' has an invalid BaseUrl.");
 
         try
         {
@@ -224,8 +281,8 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         }
         catch (SsrfBlockedException ex)
         {
-            _logger.LogWarning(ex, "SSRF guard blocked outbound federation binary request to {Peer}", normalizedTarget);
-            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: ex.Message);
+            _logger.LogWarning(ex, "SSRF guard blocked outbound federation stream request to {Peer}", normalizedTarget);
+            return S2SStreamResult.Failure(403, ex.Message);
         }
 
         var normalizedPath = pathAndQuery.StartsWith('/') ? pathAndQuery : "/" + pathAndQuery;
@@ -251,34 +308,31 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         }
 
         var client = GetOrCreateClient(normalizedTarget, peer);
+        HttpResponseMessage? resp = null;
+        var ownershipTransferred = false;
         try
         {
-            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             var code = (int)resp.StatusCode;
 
             if (code is >= 300 and < 400)
             {
                 var err = $"Peer '{normalizedTarget}' attempted HTTP redirect ({code}), which is forbidden for S2S requests.";
                 _circuitBreaker.RecordFailure(normalizedTarget, err);
-                return new S2SBinaryResult(false, code, Array.Empty<byte>(), ErrorMessage: err);
+                return S2SStreamResult.Failure(code, err);
             }
 
-            if (resp.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+            if (!resp.IsSuccessStatusCode)
             {
-                return new S2SBinaryResult(false, 413, Array.Empty<byte>(), ErrorMessage: $"Attachment exceeds max proxy limit ({maxBytes} bytes).");
+                if (code >= 500 || code == 429)
+                    _circuitBreaker.RecordFailure(normalizedTarget, $"HTTP {code}");
+
+                return S2SStreamResult.Failure(code, $"Peer returned HTTP {code}");
             }
 
-            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
-            using var ms = new MemoryStream();
-            var buffer = new byte[64 * 1024];
-            long total = 0;
-            int read;
-            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            if (resp.Content.Headers.ContentLength is { } declared && declared > effectiveMaxBytes)
             {
-                total += read;
-                if (total > maxBytes)
-                    return new S2SBinaryResult(false, 413, Array.Empty<byte>(), ErrorMessage: $"Attachment exceeds max proxy limit ({maxBytes} bytes).");
-                ms.Write(buffer, 0, read);
+                return S2SStreamResult.Failure(413, $"Attachment exceeds max proxy limit ({effectiveMaxBytes} bytes).");
             }
 
             var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -288,32 +342,35 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
                     headers[h.Key] = string.Join(",", h.Value);
             }
 
-            if (resp.IsSuccessStatusCode)
-            {
-                _circuitBreaker.RecordSuccess(normalizedTarget);
-                return new S2SBinaryResult(
-                    true,
-                    code,
-                    ms.ToArray(),
-                    resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream",
-                    headers);
-            }
+            var rawStream = await resp.Content.ReadAsStreamAsync(ct);
+            var bounded = new BoundedReadStream(rawStream, effectiveMaxBytes);
+            _circuitBreaker.RecordSuccess(normalizedTarget);
 
-            if (code >= 500 || code == 429)
-                _circuitBreaker.RecordFailure(normalizedTarget, $"HTTP {code}");
-
-            return new S2SBinaryResult(false, code, ms.ToArray(), ErrorMessage: $"Peer returned HTTP {code}");
+            var result = S2SStreamResult.Success(
+                code,
+                bounded,
+                resp.Content.Headers.ContentLength,
+                resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream",
+                headers,
+                resp);
+            ownershipTransferred = true;
+            return result;
         }
         catch (Exception ex) when (TryUnwrapSsrfBlocked(ex, out var blocked))
         {
-            _logger.LogWarning(blocked, "SSRF guard blocked outbound federation binary request to {Peer} at connect time", normalizedTarget);
-            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: blocked!.Message);
+            _logger.LogWarning(blocked, "SSRF guard blocked outbound federation stream request to {Peer} at connect time", normalizedTarget);
+            return S2SStreamResult.Failure(403, blocked!.Message);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _circuitBreaker.RecordFailure(normalizedTarget, ex.Message);
-            _logger.LogWarning(ex, "Outbound S2S binary request to {Peer} {Path} failed", normalizedTarget, normalizedPath);
-            return new S2SBinaryResult(false, 502, Array.Empty<byte>(), ErrorMessage: ex.Message);
+            _logger.LogWarning(ex, "Outbound S2S stream request to {Peer} {Path} failed", normalizedTarget, normalizedPath);
+            return S2SStreamResult.Failure(502, ex.Message);
+        }
+        finally
+        {
+            if (!ownershipTransferred)
+                resp?.Dispose();
         }
     }
 

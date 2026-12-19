@@ -27,6 +27,7 @@ Configure `Federation` in `appsettings` or environment variables (keeping privat
     "SigningKeyPath": "/etc/gdot-chat/federation-ed25519.key",
     "AllowPrivateAddresses": false,
     "OutboxTtlHours": 72,
+    "MaxAttachmentProxyBytes": 1073741824,
     "Peers": [
       {
         "Domain": "server-b.example",
@@ -98,7 +99,7 @@ Encrypted `.genc` media chunks remain on the sender's home server (MinIO/storage
 1. Sender creates a federated attachment (`POST /v1/attachments` with `federated: true`). The server returns a deterministic, unforgeable 32-byte capability token (`federationDownloadToken = SHA256(Ed25519_Sign("gdot/fed-att-tok/v1|" + attachmentId))`).
 2. Sender uploads encrypted `.genc` chunks and places `(attachmentId, senderServerDomain, federationDownloadToken, mediaKey, noncePrefix)` inside the E2EE Signal message.
 3. Recipient's phone requests `GET /v1/federation/attachments/{serverDomain}/{attachmentId}` on its own home server with `X-Gdot-Download-Token`.
-4. Recipient's home server signs `GET /v1/s2s/attachments/{attachmentId}` to the sender's server, verifies size limits (`maxBytes`), and streams the encrypted `.genc` bytes back to the recipient's phone. Recipient identity is never disclosed to the sender's server.
+4. Recipient's home server signs `GET /v1/s2s/attachments/{attachmentId}` to the sender's server, enforces `Federation:MaxAttachmentProxyBytes` (default `1 GiB` / `1073741824` bytes, matching `Attachments:MaxSizeBytes` and client `MAX_ATTACHMENT_BYTES`; values `<= 0` fall back to `1 GiB`), and streams the encrypted `.genc` bytes straight to the recipient's phone using a bounded stream and a ~64 KB pooled buffer (zero full-file buffering in RAM). Recipient identity is never disclosed to the sender's server.
 
 ---
 
