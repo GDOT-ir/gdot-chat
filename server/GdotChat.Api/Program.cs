@@ -41,6 +41,7 @@ builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupO
 builder.Services.Configure<ServerInfoOptions>(builder.Configuration.GetSection(ServerInfoOptions.SectionName));
 builder.Services.Configure<TlsOptions>(builder.Configuration.GetSection(TlsOptions.SectionName));
 builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(UpdatesOptions.SectionName));
+builder.Services.Configure<SecurityHeadersOptions>(builder.Configuration.GetSection(SecurityHeadersOptions.SectionName));
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
 builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
 builder.Services.Configure<KtOptions>(builder.Configuration.GetSection(KtOptions.SectionName));
@@ -98,10 +99,21 @@ var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.Secti
     ?? new AttachmentOptions();
 var historyBlobOptions = builder.Configuration.GetSection(HistoryBlobOptions.SectionName).Get<HistoryBlobOptions>()
     ?? new HistoryBlobOptions();
+// SEC-05: HSTS settings (UseHsts itself runs only outside Development/Testing).
+var securityHeadersOptions = builder.Configuration.GetSection(SecurityHeadersOptions.SectionName).Get<SecurityHeadersOptions>()
+    ?? new SecurityHeadersOptions();
+builder.Services.AddHsts(hsts =>
+{
+    hsts.MaxAge = TimeSpan.FromDays(Math.Max(1, securityHeadersOptions.HstsMaxAgeDays));
+    hsts.IncludeSubDomains = securityHeadersOptions.HstsIncludeSubDomains;
+    hsts.Preload = securityHeadersOptions.HstsPreload;
+});
 var tlsOptions = builder.Configuration.GetSection(TlsOptions.SectionName).Get<TlsOptions>();
 builder.WebHost.ConfigureKestrel(kestrel =>
 {
     KestrelTlsConfigurator.Configure(kestrel, tlsOptions);
+    // SEC-05: never advertise "Server: Kestrel".
+    kestrel.AddServerHeader = false;
     kestrel.Limits.MaxRequestBodySize = Math.Max(
         30_000_000,
         attachmentOptions.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 1_048_576);
@@ -530,12 +542,6 @@ if (ktKey.Seed is not null)
 if (testHooksEnabled)
     app.Logger.LogWarning("GDOT_TEST_HOOKS=1: test-only endpoints under /v1/test-hooks are enabled.");
 
-if (app.Environment.IsDevelopment())
-{
-    app.UseSwagger();
-    app.UseSwaggerUI();
-}
-
 var migrateOnStartup = app.Configuration.GetValue<bool?>("Database:MigrateOnStartup")
     ?? (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"));
 if (migrateOnStartup)
@@ -548,11 +554,23 @@ if (migrateOnStartup)
 // SEC-02: first, so redirection, rate limiting and logging see the real client IP and scheme.
 if (reverseProxyOptions.Enabled)
     app.UseForwardedHeaders();
+// SEC-05: right after forwarded headers so every response (errors, 429s, redirects) gets them.
+app.UseMiddleware<SecurityHeadersMiddleware>();
+// Swagger (Development only) sits after the security headers so its UI responses get them too.
+if (app.Environment.IsDevelopment())
+{
+    app.UseSwagger();
+    app.UseSwaggerUI();
+}
 app.UseMiddleware<AccessTokenQueryRedactionMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 // LAN phones use http://<ip>:5066; redirecting to HTTPS breaks fetch (untrusted dev cert).
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
+{
+    if (securityHeadersOptions.Enabled && securityHeadersOptions.EnableHsts)
+        app.UseHsts();
     app.UseHttpsRedirection();
+}
 app.UseRouting();
 if (app.Environment.IsDevelopment())
     app.UseCors("DevCors");
