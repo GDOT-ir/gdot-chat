@@ -178,3 +178,18 @@ dotnet test
   - `SignalR__RedisConnectionString=127.0.0.1:6379` (or your Redis connection string with password/TLS)
   - `SignalR__RedisChannelPrefix=gdotchat` (optional; defaults to `gdotchat`)
   When configured, SignalR hub broadcasts (`EnvelopeAvailable`, `GroupMembershipChanged`, `PreKeysLow`, etc.) and cross-node forced device disconnects on logout/revocation fan out across all API nodes over Redis pub/sub.
+
+### Apple Push Notification service (APNs) — iOS Silent Wake-Ups (`FEAT-04`)
+
+APNs is disabled by default (zero outbound calls). To enable content-free silent background wake-ups for iOS devices, mount your Apple `.p8` AuthKey outside the repository and configure:
+
+```bash
+Push__Apns__Enabled=true
+Push__Apns__KeyPath=/run/secrets/AuthKey_XXXXXXXXXX.p8
+Push__Apns__KeyId=XXXXXXXXXX
+Push__Apns__TeamId=YYYYYYYYYY
+Push__Apns__BundleId=com.amirmatin.GDOTchat
+Push__Apns__UseSandbox=false # set true for Xcode debug/sandbox builds
+```
+
+Devices register their platform via `PUT /v1/devices/me/push-token` (`{ "token": "...", "platform": "apns" }`; omitting `platform` defaults to `"fcm"`). Payloads are strictly content-free (`{"aps":{"content-available":1},"type":"gdot_wake"}`) over HTTP/2 with a 45-minute cached ES256 provider JWT.

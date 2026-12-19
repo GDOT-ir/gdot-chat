@@ -23,8 +23,10 @@ import { setPendingRecoverySetup } from "@/lib/identity/pending-recovery-code";
 import { defaultDeviceName } from "@/lib/identity/device-name";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { useBiometricLabel } from "@/lib/session/biometric-label";
 
 export default function RegisterScreen() {
+  const biometric = useBiometricLabel();
   const router = useRouter();
   const existing = peekPendingRegistration();
   const [username, setUsername] = useState(existing?.username ?? "");
@@ -79,9 +81,7 @@ export default function RegisterScreen() {
         Create account
       </ThemedText>
       <ThemedText style={styles.sub}>
-        No password: your account lives on this phone, protected by its secure hardware and your
-        fingerprint or app PIN. Next you get a 24-word recovery code — the only way back in if you
-        lose all your phones.
+        {`No password: your account lives on this phone, protected by its secure hardware and your ${biometric.label} or app PIN. Next you get a 24-word recovery code — the only way back in if you lose all your phones.`}
       </ThemedText>
       <TextInput
         style={styles.input}

@@ -19,6 +19,7 @@ import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import { formatWait } from "@/lib/crypto/pin-lockout";
 import type { LockMode, PinAttemptStatus } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
+import { getBiometricLabelCapitalized, getDefaultBiometricKind, useBiometricLabel } from "@/lib/session/biometric-label";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 /** Survives React Strict Mode remounts; keyed by lockEpoch. */
@@ -42,6 +43,7 @@ export default function LockScreen() {
   const router = useRouter();
   const { kekManager } = useAppServices();
   const { unlock, isUnlocked, dbReady, lockEpoch, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
+  const biometric = useBiometricLabel();
   const [busy, setBusy] = useState(false);
   const [lockMode, setLockMode] = useState<LockMode | null>(null);
   const [pin, setPin] = useState("");
@@ -221,7 +223,7 @@ export default function LockScreen() {
       <SafeAreaView style={styles.container}>
         <ThemedText type="title">Set your app PIN</ThemedText>
         <ThemedText style={styles.sub}>
-          {`An app PIN is now required on every phone. Your fingerprint stays as a shortcut, but the PIN always works — choose one with at least ${APP_PIN_MIN_LENGTH} characters. Your chats are kept.`}
+          {`An app PIN is now required on every phone. Your ${biometric.label} stays as a shortcut, but the PIN always works — choose one with at least ${APP_PIN_MIN_LENGTH} characters. Your chats are kept.`}
         </ThemedText>
         <TextInput
           style={styles.input}
@@ -262,7 +264,7 @@ export default function LockScreen() {
       <SafeAreaView style={styles.container}>
         <ThemedText type="title">Locked</ThemedText>
         <ThemedText style={styles.sub}>
-          Unlock with your fingerprint once more, then set the app PIN that is now required.
+          {`Unlock with your ${biometric.label} once more, then set the app PIN that is now required.`}
         </ThemedText>
         <ScalePressable
           style={styles.button}
@@ -273,7 +275,7 @@ export default function LockScreen() {
           {busy ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <ThemedText style={styles.buttonText}>Unlock with fingerprint</ThemedText>
+            <ThemedText style={styles.buttonText}>{`Unlock with ${biometric.label}`}</ThemedText>
           )}
         </ScalePressable>
       </SafeAreaView>
@@ -285,7 +287,7 @@ export default function LockScreen() {
       <ThemedText type="title">Locked</ThemedText>
       <ThemedText style={styles.sub}>
         {lockMode === "pin_biometric"
-          ? "Use your fingerprint, or enter your app PIN, to open your encrypted database."
+          ? `Use ${biometric.label}, or enter your app PIN, to open your encrypted database.`
           : "Enter your app PIN to open your encrypted database."}
       </ThemedText>
       {waitLeftMs > 0 ? (
@@ -332,17 +334,17 @@ export default function LockScreen() {
           testID="biometric-unlock-button"
           onPress={() => void tryUnlock()}
         >
-          <ThemedText style={styles.secondaryText}>Unlock with fingerprint</ThemedText>
+          <ThemedText style={styles.secondaryText}>{`Unlock with ${biometric.label}`}</ThemedText>
         </ScalePressable>
       ) : null}
     </SafeAreaView>
   );
 }
 
-function showUnlockAlert(code: AppAuthErrorCode) {
+function showUnlockAlert(code: AppAuthErrorCode, biometricCapitalized: string = getBiometricLabelCapitalized(getDefaultBiometricKind())) {
   const title =
     code === "STRONG_BIOMETRIC_REQUIRED"
-      ? "Fingerprint required"
+      ? `${biometricCapitalized} required`
       : code === "NOT_ENROLLED"
         ? "Biometrics not set up"
         : code === "PIN_REQUIRED" || code === "PIN_INVALID"
@@ -354,7 +356,7 @@ function showUnlockAlert(code: AppAuthErrorCode) {
               : code === "PIN_UPGRADE_REQUIRED"
                 ? "Enter your app PIN"
                 : code === "BIOMETRIC_RESET"
-                  ? "Fingerprint shortcut reset"
+                  ? `${biometricCapitalized} shortcut reset`
                   : "Unlock failed";
   Alert.alert(title, messageForAppAuthCode(code));
 }

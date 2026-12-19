@@ -55,9 +55,25 @@ describe("Round 5 updates 426 exemption & push fallback endpoints (server E2E)",
     try {
       const pushApi = new PushApi(stack.apiClient);
 
-      // Register and overwrite push token (persisted in Postgres).
+      // Register and overwrite push token (persisted in Postgres, default "fcm" and explicit "apns").
       await pushApi.setPushToken("perf04-token-v1");
-      await pushApi.setPushToken("perf04-token-v2");
+      await pushApi.setPushToken("perf04-token-v2", "fcm");
+      await pushApi.setPushToken("feat04-ios-apns-token", "apns");
+
+      // Invalid push platform is rejected with 400 INVALID_PUSH_PLATFORM.
+      const accessTokenForPlatformCheck = await stack.authStore.getAccessToken();
+      const badPlatformRes = await fetch(`${API_BASE}/v1/devices/me/push-token`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessTokenForPlatformCheck}`,
+          "X-Gdot-Client": "0.4.0",
+        },
+        body: JSON.stringify({ token: "some-token", platform: "blackberry" }),
+      });
+      expect(badPlatformRes.status).toBe(400);
+      const badPlatformBody = (await badPlatformRes.json()) as { error?: string };
+      expect(badPlatformBody.error).toBe("INVALID_PUSH_PLATFORM");
 
       // Overlong token (> 4096 chars) is rejected with 400 INVALID_PUSH_TOKEN.
       await expect(pushApi.setPushToken("x".repeat(4097))).rejects.toSatisfy(

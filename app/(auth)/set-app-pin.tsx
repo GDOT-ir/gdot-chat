@@ -20,6 +20,7 @@ import {
   takePendingAppPinAuth,
 } from "@/lib/auth/pending-app-pin-auth";
 import { clearPendingRegistration } from "@/lib/auth/pending-registration";
+import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { zeroize } from "@/lib/identity/bytes";
 import {
   APP_PIN_MIN_LENGTH,
@@ -50,6 +51,7 @@ export default function SetAppPinScreen() {
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
   /** Strong biometric usable → offer the optional fingerprint shortcut (on by default). */
+  const biometric = useBiometricLabel();
   const [canBiometric, setCanBiometric] = useState(false);
   const [useBiometric, setUseBiometric] = useState(true);
 
@@ -163,7 +165,7 @@ export default function SetAppPinScreen() {
       </ThemedText>
       <ThemedText style={styles.sub}>
         {isCreate
-          ? `Choose an app PIN (at least ${APP_PIN_MIN_LENGTH} characters; letters and symbols allowed). It protects your encrypted database and always unlocks the app — fingerprint is only an optional shortcut on top.`
+          ? `Choose an app PIN (at least ${APP_PIN_MIN_LENGTH} characters; letters and symbols allowed). It protects your encrypted database and always unlocks the app — ${biometric.label} is only an optional shortcut on top.`
           : "Enter the app PIN that protects your encrypted database on this device."}
       </ThemedText>
       <TextInput
@@ -190,10 +192,10 @@ export default function SetAppPinScreen() {
       ) : null}
       {isCreate && canBiometric ? (
         <View style={styles.switchRow}>
-          <ThemedText style={styles.switchLabel}>Also unlock with fingerprint</ThemedText>
+          <ThemedText style={styles.switchLabel}>{`Also unlock with ${biometric.label}`}</ThemedText>
           <Switch
             testID="enable-biometric-switch"
-            accessibilityLabel="Also unlock with fingerprint"
+            accessibilityLabel={`Also unlock with ${biometric.label}`}
             value={useBiometric}
             onValueChange={setUseBiometric}
             disabled={loading}

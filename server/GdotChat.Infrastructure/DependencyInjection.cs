@@ -71,13 +71,26 @@ public static class DependencyInjection
         // Singleton: only depends on IHubContext; must be safe for EnvelopeNotifyWorker.
         services.AddSingleton<IPushTokenStore, PostgresPushTokenStore>();
         var pushOptions = configuration.GetSection(PushOptions.SectionName).Get<PushOptions>() ?? new PushOptions();
-        if (pushOptions.FcmEnabled
+        var hasFcm = pushOptions.FcmEnabled
             && !string.IsNullOrWhiteSpace(pushOptions.FcmServiceAccountPath)
-            && File.Exists(pushOptions.FcmServiceAccountPath))
+            && File.Exists(pushOptions.FcmServiceAccountPath);
+        var hasApns = pushOptions.Apns.HasRequiredSettings();
+        if (hasFcm || hasApns)
         {
-            services.AddSingleton<IPushDispatcher>(sp => new FcmPushDispatcher(
-                pushOptions,
-                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FcmPushDispatcher>>()));
+            services.AddSingleton<IPushDispatcher>(sp =>
+            {
+                IPushDispatcher? fcm = hasFcm
+                    ? new FcmPushDispatcher(
+                        pushOptions,
+                        sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<FcmPushDispatcher>>())
+                    : null;
+                IPushDispatcher? apns = hasApns
+                    ? new ApnsPushDispatcher(
+                        pushOptions.Apns,
+                        sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ApnsPushDispatcher>>())
+                    : null;
+                return new CompositePushDispatcher(fcm, apns);
+            });
         }
         else
         {

@@ -19,6 +19,7 @@ public class DeviceConfiguration : IEntityTypeConfiguration<Device>
         builder.Property(d => d.AllowUnidentifiedFromAnyone).HasDefaultValue(false).IsRequired();
         builder.Property(d => d.SealedSenderSupported).HasDefaultValue(false).IsRequired();
         builder.Property(d => d.PushToken).HasMaxLength(4096);
+        builder.Property(d => d.PushPlatform).HasMaxLength(16);
         builder.HasIndex(d => new { d.UserId, d.RegistrationId }).IsUnique();
         builder.HasOne(d => d.User).WithMany(u => u.Devices).HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
     }

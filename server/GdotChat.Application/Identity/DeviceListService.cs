@@ -261,6 +261,7 @@ public class DeviceListService : IDeviceListService
                 if (row is null) continue;
                 row.State = removed.Reason == RemovalReason.VETO ? DeviceState.Vetoed : DeviceState.Revoked;
                 row.PushToken = null;
+                row.PushPlatform = null;
                 row.PushTokenUpdatedAt = null;
                 row.LastSeenAt = now;
             }

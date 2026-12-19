@@ -176,6 +176,7 @@ public class AuthService : IAuthService
                 // Step 11 (IsActive dropped): logged out unless the signed list already removed it.
                 if (DeviceDelivery.IsLive(device)) device.State = DeviceState.LoggedOut;
                 device.PushToken = null;
+                device.PushPlatform = null;
                 device.PushTokenUpdatedAt = null;
                 device.LastSeenAt = now;
                 await _db.SaveChangesAsync(ct);

@@ -260,7 +260,7 @@ public sealed class PostgresPushTokenStoreTests
 
         public SpyPushTokenStore(Dictionary<Guid, string> tokens) => _tokens = tokens;
 
-        public Task SetTokenAsync(Guid deviceId, string token, CancellationToken ct = default)
+        public Task SetTokenAsync(Guid deviceId, string token, string platform = PushPlatforms.Fcm, CancellationToken ct = default)
         {
             _tokens[deviceId] = token;
             return Task.CompletedTask;
@@ -291,6 +291,27 @@ public sealed class PostgresPushTokenStoreTests
                     result[id] = t;
             }
             return Task.FromResult<IReadOnlyDictionary<Guid, string>>(result);
+        }
+
+        public Task<PushRegistration?> GetRegistrationAsync(Guid deviceId, CancellationToken ct = default)
+        {
+            SingleCalls++;
+            return Task.FromResult(_tokens.TryGetValue(deviceId, out var t) ? new PushRegistration(t, PushPlatforms.Fcm) : null);
+        }
+
+        public Task<IReadOnlyDictionary<Guid, PushRegistration>> GetRegistrationsAsync(
+            IReadOnlyList<Guid> deviceIds,
+            CancellationToken ct = default)
+        {
+            BatchCalls++;
+            LastBatchIds = deviceIds.ToArray();
+            var result = new Dictionary<Guid, PushRegistration>();
+            foreach (var id in deviceIds)
+            {
+                if (_tokens.TryGetValue(id, out var t))
+                    result[id] = new PushRegistration(t, PushPlatforms.Fcm);
+            }
+            return Task.FromResult<IReadOnlyDictionary<Guid, PushRegistration>>(result);
         }
     }
 

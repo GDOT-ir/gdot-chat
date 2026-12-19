@@ -1,0 +1,110 @@
+name: iOS Build & LibSignal XCFramework
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'lib/**'
+      - 'modules/**'
+      - 'plugins/**'
+      - 'ios/**'
+      - 'tools/build/build-libsignal-ios.sh'
+      - 'app.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ios.yml'
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - 'components/**'
+      - 'lib/**'
+      - 'modules/**'
+      - 'plugins/**'
+      - 'ios/**'
+      - 'tools/build/build-libsignal-ios.sh'
+      - 'app.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-libsignal-and-build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Rust with iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Cargo registry & git
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ios-cargo-${{ runner.os }}-libsignal-0.109.3
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify TypeScript & client unit tests
+        run: |
+          npx tsc --noEmit
+          npx vitest run lib/session/biometric-label.test.ts lib/intranet/ios-permissions-plugin.test.ts lib/push/push-transport.test.ts
+
+      - name: Build & test GdotLibSignal.xcframework (libsignal v0.109.3)
+        run: bash tools/build/build-libsignal-ios.sh
+
+      - name: Prebuild iOS native project with Expo plugins
+        run: npx expo prebuild --platform ios --no-install
+
+      - name: Validate generated Info.plist
+        run: |
+          plutil -lint ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSBonjourServices" ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" ios/smash/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :BGTaskSchedulerPermittedIdentifiers" ios/smash/Info.plist
+
+      - name: Cache CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: ios/Pods
+          key: ios-pods-${{ runner.os }}-${{ hashFiles('ios/Podfile.lock', 'modules/gdot-libsignal/ios/GdotLibSignal.podspec') }}
+          restore-keys: |
+            ios-pods-${{ runner.os }}-
+
+      - name: Install CocoaPods
+        working-directory: ios
+        run: pod install --repo-update
+
+      - name: Build iOS Simulator target
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -workspace smash.xcworkspace \
+            -scheme smash \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

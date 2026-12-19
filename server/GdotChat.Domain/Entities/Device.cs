@@ -28,6 +28,8 @@ public class Device
     public bool SealedSenderSupported { get; set; }
     /// <summary>PERF-04: optional content-free wake-up push token (FCM/APNs), persisted across restarts and nodes.</summary>
     public string? PushToken { get; set; }
+    /// <summary>FEAT-04: push transport platform ("fcm" or "apns").</summary>
+    public string? PushPlatform { get; set; }
     public DateTimeOffset? PushTokenUpdatedAt { get; set; }
     public ICollection<SignedPreKey> SignedPreKeys { get; set; } = [];
     public ICollection<OneTimePreKey> OneTimePreKeys { get; set; } = [];

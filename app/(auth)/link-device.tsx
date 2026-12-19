@@ -22,6 +22,7 @@ import { defaultDeviceName, formatActivation } from "@/lib/identity/device-name"
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { useBiometricLabel } from "@/lib/session/biometric-label";
 
 const LINK_POLL_MS = 2000;
 
@@ -35,6 +36,7 @@ export default function LinkDeviceScreen() {
   const [step, setStep] = useState<Step>("pin");
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
+  const biometric = useBiometricLabel();
   const [canBiometric, setCanBiometric] = useState(false);
   const [useBiometric, setUseBiometric] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -144,13 +146,13 @@ export default function LinkDeviceScreen() {
         <ScrollView contentContainerStyle={styles.scroll}>
           <ThemedText type="title">Link this phone</ThemedText>
           <ThemedText style={styles.sub}>
-            {`First choose an app PIN for this phone (at least ${APP_PIN_MIN_LENGTH} characters). It always unlocks the app; fingerprint is only an optional shortcut. Then scan the code with your other phone.`}
+            {`First choose an app PIN for this phone (at least ${APP_PIN_MIN_LENGTH} characters). It always unlocks the app; ${biometric.label} is only an optional shortcut. Then scan the code with your other phone.`}
           </ThemedText>
           <TextInput style={styles.input} placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
           <TextInput style={styles.input} placeholder="Confirm app PIN" secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
           {canBiometric ? (
             <View style={styles.switchRow}>
-              <ThemedText style={styles.switchLabel}>Also unlock with fingerprint</ThemedText>
+              <ThemedText style={styles.switchLabel}>{`Also unlock with ${biometric.label}`}</ThemedText>
               <Switch testID="link-enable-biometric-switch" value={useBiometric} onValueChange={setUseBiometric} disabled={busy} />
             </View>
           ) : null}

@@ -89,6 +89,7 @@
       "./plugins/with-gdot-tls-pinning",
       "./plugins/with-gdot-intranet",
       "./plugins/with-gdot-mesh",
+      "./plugins/with-gdot-ios-permissions",
       "./plugins/with-gdot-release-hardening"
     ],
     "experiments": {

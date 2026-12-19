@@ -3,12 +3,16 @@ import nativeBgSync, { type GdotBackgroundSyncNative } from "gdot-background-syn
 
 export type PushMode = "auto" | "direct" | "off";
 export type ActiveTransportKind = "fcm" | "direct_ws" | "off";
+export type PushPlatform = "fcm" | "apns";
 
 export type PushProbeResult = {
   fcmConfigured: boolean;
   fcmReachable: boolean;
   reason: string | null;
   probeId: string | null;
+  platform?: PushPlatform | null;
+  pushConfigured?: boolean;
+  pushReachable?: boolean;
 };
 
 export type PushTransportState = {
@@ -30,6 +34,7 @@ export interface PushTransport {
 
 export interface OptionalFcmAdapter {
   readonly isConfigured: boolean;
+  readonly platform?: PushPlatform;
   getToken(): Promise<string | null>;
 }
 
@@ -81,7 +86,7 @@ export class OptionalFcmTransport implements PushTransport {
 
   constructor(
     private readonly adapter: OptionalFcmAdapter,
-    private readonly registerToken: (token: string | null) => Promise<void>,
+    private readonly registerToken: (token: string | null, platform?: PushPlatform) => Promise<void>,
   ) {}
 
   get isConfigured(): boolean {
@@ -102,7 +107,7 @@ export class OptionalFcmTransport implements PushTransport {
       this.active = false;
       return;
     }
-    await this.registerToken(token);
+    await this.registerToken(token, this.adapter.platform);
     this.active = true;
   }
 
@@ -112,7 +117,7 @@ export class OptionalFcmTransport implements PushTransport {
 }
 
 export type PushApiClient = {
-  setPushToken: (token: string | null) => Promise<void>;
+  setPushToken: (token: string | null, platform?: PushPlatform) => Promise<void>;
   probePush: () => Promise<PushProbeResult>;
 };
 

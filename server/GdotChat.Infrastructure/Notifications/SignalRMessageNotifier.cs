@@ -33,10 +33,10 @@ public class SignalRMessageNotifier : IMessageNotifier
         if (!_pushDispatcher.IsConfigured)
             return;
 
-        string? token;
+        PushRegistration? registration;
         try
         {
-            token = await _pushTokenStore.GetTokenAsync(recipientDeviceId, ct);
+            registration = await _pushTokenStore.GetRegistrationAsync(recipientDeviceId, ct);
         }
         catch
         {
@@ -44,8 +44,8 @@ public class SignalRMessageNotifier : IMessageNotifier
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(token))
-            FirePushWake(token);
+        if (registration is not null && !string.IsNullOrWhiteSpace(registration.Token))
+            FirePushWake(registration.Token, registration.Platform);
     }
 
     public async Task NotifyEnvelopeAvailableManyAsync(
@@ -67,11 +67,11 @@ public class SignalRMessageNotifier : IMessageNotifier
         if (!_pushDispatcher.IsConfigured)
             return;
 
-        IReadOnlyDictionary<Guid, string> tokens;
+        IReadOnlyDictionary<Guid, PushRegistration> registrations;
         try
         {
             var distinctIds = recipientDeviceIds.Distinct().ToArray();
-            tokens = await _pushTokenStore.GetTokensAsync(distinctIds, ct);
+            registrations = await _pushTokenStore.GetRegistrationsAsync(distinctIds, ct);
         }
         catch
         {
@@ -79,21 +79,21 @@ public class SignalRMessageNotifier : IMessageNotifier
             return;
         }
 
-        foreach (var token in tokens.Values)
+        foreach (var reg in registrations.Values)
         {
-            if (!string.IsNullOrWhiteSpace(token))
-                FirePushWake(token);
+            if (!string.IsNullOrWhiteSpace(reg.Token))
+                FirePushWake(reg.Token, reg.Platform);
         }
     }
 
-    private void FirePushWake(string token)
+    private void FirePushWake(string token, string platform)
     {
         // Fire-and-forget content-free wake tick; push failures must never impact SignalR delivery.
         _ = Task.Run(async () =>
         {
             try
             {
-                await _pushDispatcher.SendWakeAsync(token, CancellationToken.None);
+                await _pushDispatcher.SendWakeAsync(token, platform, CancellationToken.None);
             }
             catch
             {

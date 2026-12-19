@@ -250,6 +250,10 @@ namespace GdotChat.Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("PushPlatform")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
                     b.Property<string>("PushToken")
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");

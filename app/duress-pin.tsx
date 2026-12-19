@@ -15,6 +15,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { AppAuthError, messageForAppAuthCode } from "@/lib/auth/app-auth-error";
 import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { useColors } from "@/stores/theme-store";
 
 export default function DuressPinScreen() {
@@ -25,6 +26,7 @@ export default function DuressPinScreen() {
   const [duress, setDuress] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
+  const biometric = useBiometricLabel();
   const [fingerprintOn, setFingerprintOn] = useState(false);
 
   useEffect(() => {
@@ -97,7 +99,7 @@ export default function DuressPinScreen() {
         <ThemedText style={styles.muted}>• For safety the app never shows whether a duress PIN is set. Saving again replaces it.</ThemedText>
         {fingerprintOn ? (
           <ThemedText style={styles.warning} testID="duress-fingerprint-warning">
-            • Fingerprint unlock skips the duress PIN. Consider turning the fingerprint shortcut off in Settings.
+            {`• ${biometric.capitalized} unlock skips the duress PIN. Consider turning the ${biometric.label} shortcut off in Settings.`}
           </ThemedText>
         ) : null}
       </View>
