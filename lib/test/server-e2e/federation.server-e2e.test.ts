@@ -11,7 +11,7 @@
  *   5. Unauthorized/revoked peer rejection & local blast-radius isolation
  */
 import { execFileSync } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, createPrivateKey, randomBytes, randomUUID, sign as edSign } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { ApiClient } from "@/lib/api/api-client";
@@ -515,5 +515,123 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
       headers: authHeaders(alice2Token),
     });
     expect(unaffectedRes.status).toBe(200);
+  });
+});
+
+
+describe("SEC-03 Live S2S header pre-validation + strict body cap (real Kestrel)", () => {
+  let serverC: ApiInstance | null = null;
+  const DOMAIN_C = "server-c-sec03.local";
+  const PEER = "peer-sec03.local";
+  const MAX = 4096;
+  const peerSeed = randomBytes(32);
+  const peerKey = createPrivateKey({
+    key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), peerSeed]),
+    format: "der",
+    type: "pkcs8",
+  });
+
+  function signedHeaders(method: string, pathAndQuery: string, body: Buffer): Record<string, string> {
+    const ts = String(Date.now());
+    const nonce = randomBytes(16).toString("base64url");
+    const bodyHex = createHash("sha256").update(body).digest("hex");
+    const canonical = ["gdot/s2s-req/v1", method.toUpperCase(), pathAndQuery, bodyHex, PEER, DOMAIN_C, ts, nonce].join("\n");
+    return {
+      "X-Gdot-Origin": PEER,
+      "X-Gdot-Destination": DOMAIN_C,
+      "X-Gdot-Timestamp": ts,
+      "X-Gdot-Nonce": nonce,
+      "X-Gdot-Signature": edSign(null, Buffer.from(canonical, "utf8"), peerKey).toString("base64"),
+    };
+  }
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+    const dbC = "gdot_fed_sec03_" + randomBytes(4).toString("hex");
+    createIsolatedDatabases([dbC]);
+    serverC = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbC),
+      env: {
+        Jwt__SigningKey: randomBytes(32).toString("hex"),
+        Kt__SigningKey: randomBytes(32).toString("base64"),
+        Federation__Enabled: "true",
+        Federation__ServerDomain: DOMAIN_C,
+        Federation__SigningPrivateKeyBase64: randomBytes(32).toString("base64"),
+        Federation__AllowPrivateAddresses: "true",
+        Federation__OutboxPollIntervalMs: "60000",
+        Federation__MaxS2SRequestBodyBytes: String(MAX),
+        Federation__Peers__0__Domain: PEER,
+        Federation__Peers__0__BaseUrl: "http://127.0.0.1:9",
+        Federation__Peers__0__PublicKeyBase64: ed25519PublicKeyBase64(peerSeed),
+        Federation__Peers__0__Enabled: "true",
+      },
+    });
+  }, 180_000);
+
+  afterAll(async () => {
+    await serverC?.stop();
+  });
+
+  it("1. unauthenticated oversized POST /v1/s2s/messages with no headers is rejected with 401 INVALID_ORIGIN (header check fires first)", async () => {
+    const res = await fetch(serverC!.origin + "/v1/s2s/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: Buffer.alloc(512 * 1024, 0x61),
+    });
+    expect(res.status).toBe(401);
+    const json = (await res.json()) as { error?: string };
+    expect(json.error).toBe("INVALID_ORIGIN");
+  });
+
+  it("2. allow-listed peer: oversized signed requests get 413 S2S_BODY_TOO_LARGE (Content-Length and chunked) while normal-sized signed requests still pass auth", async () => {
+    const path = "/v1/s2s/messages";
+
+    const big = Buffer.alloc(MAX * 4, 0x62);
+    const bigRes = await fetch(serverC!.origin + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...signedHeaders("POST", path, big) },
+      body: big,
+    });
+    expect(bigRes.status).toBe(413);
+    const bigJson = (await bigRes.json()) as { error?: string; maxBytes?: number };
+    expect(bigJson.error).toBe("S2S_BODY_TOO_LARGE");
+    expect(bigJson.maxBytes).toBe(MAX);
+
+    // Chunked upload (no Content-Length) must hit the streaming cap too.
+    const chunked = Buffer.alloc(MAX * 3, 0x63);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < chunked.length; i += 1024) controller.enqueue(chunked.subarray(i, i + 1024));
+        controller.close();
+      },
+    });
+    const chunkedRes = await fetch(serverC!.origin + path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...signedHeaders("POST", path, chunked) },
+      body: stream,
+      duplex: "half",
+    } as RequestInit & { duplex: "half" });
+    expect(chunkedRes.status).toBe(413);
+    expect(((await chunkedRes.json()) as { error?: string }).error).toBe("S2S_BODY_TOO_LARGE");
+
+    // Normal-sized signed requests (under the cap) pass S2S auth and reach the controller.
+    for (let i = 0; i < 3; i++) {
+      const small = Buffer.from(JSON.stringify({ probe: randomUUID(), pad: "z".repeat(1024) }), "utf8");
+      expect(small.length).toBeLessThan(MAX);
+      const okRes = await fetch(serverC!.origin + path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...signedHeaders("POST", path, small) },
+        body: small,
+      });
+      expect([401, 403, 413, 429]).not.toContain(okRes.status);
+    }
+
+    const userPath = "/v1/s2s/users/nobody" + randomBytes(3).toString("hex");
+    const getRes = await fetch(serverC!.origin + userPath, {
+      headers: signedHeaders("GET", userPath, Buffer.alloc(0)),
+    });
+    expect([401, 403, 413, 429]).not.toContain(getRes.status);
   });
 });

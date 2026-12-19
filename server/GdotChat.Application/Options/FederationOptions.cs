@@ -48,6 +48,12 @@ public sealed class FederationOptions
 
     public int CircuitBreakerFailureThreshold { get; set; } = 5;
     public int CircuitBreakerOpenSeconds { get; set; } = 60;
+    /// <summary>Maximum accepted inbound /v1/s2s/* request body size (bytes). Values below 1024 are clamped to 1024 when used.</summary>
+    public int MaxS2SRequestBodyBytes { get; set; } = 2 * 1024 * 1024;
+
+    /// <summary>Effective S2S body cap (never below 1 KB so a misconfigured value cannot disable or break S2S).</summary>
+    public int EffectiveMaxS2SRequestBodyBytes => Math.Max(1024, MaxS2SRequestBodyBytes);
+
     public long MaxAttachmentProxyBytes { get; set; } = 1024L * 1024L * 1024L;
 
     public List<FederationPeerConfig> Peers { get; set; } = new();
