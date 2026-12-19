@@ -66,9 +66,8 @@ const REQUIRED_PROGUARD_RULES = [
   "-keep class expo.modules.gdotapkupdater.** { *; }",
   "-keep class expo.modules.gdotencryptedmedia.** { *; }",
   "-keep class expo.modules.gdothardwarekeys.** { *; }",
-  "-keep class expo.modules.libsignal.** { *; }",
-  "-keep class com.amirmatin.GDOTchat.MainActivity { *; }",
-  "-keep class com.amirmatin.GDOTchat.MainApplication { *; }",
+  "-keep class com.gdotchat.app.MainActivity { *; }",
+  "-keep class com.gdotchat.app.MainApplication { *; }",
   "native <methods>;",
   "-keepattributes SourceFile,LineNumberTable",
 ];
@@ -121,7 +120,7 @@ function makeXcodeFixture(): { project: XcodeProject; section: Record<string, Xc
     PROJ_DEBUG_comment: "Debug",
     PROJ_RELEASE: { isa: "XCBuildConfiguration", name: "Release", buildSettings: { COPY_PHASE_STRIP: "YES" } },
     PROJ_RELEASE_comment: "Release",
-    TARGET_RELEASE: { isa: "XCBuildConfiguration", name: "Release", buildSettings: { PRODUCT_NAME: '"smash"' } },
+    TARGET_RELEASE: { isa: "XCBuildConfiguration", name: "Release", buildSettings: { PRODUCT_NAME: '"GDOTChat"' } },
     TARGET_RELEASE_comment: "Release",
   };
   return { project: { pbxXCBuildConfigurationSection: () => section }, section };
@@ -242,7 +241,7 @@ describe("plugins/with-gdot-release-hardening.js transforms", () => {
 
 // Checks against generated native projects run only when "expo prebuild" output exists locally.
 const hasAndroid = fs.existsSync(path.join(REPO_ROOT, "android/app/build.gradle"));
-const hasIos = fs.existsSync(path.join(REPO_ROOT, "ios/smash.xcodeproj/project.pbxproj"));
+const hasIos = fs.existsSync(path.join(REPO_ROOT, "ios/GDOTChat.xcodeproj/project.pbxproj"));
 
 describe.skipIf(!hasAndroid)("generated android/ project matches the release-hardening plugin", () => {
   it("gradle.properties enables R8 minification, resource shrinking and 768m Metaspace", () => {
@@ -264,7 +263,7 @@ describe.skipIf(!hasAndroid)("generated android/ project matches the release-har
 
 describe.skipIf(!hasIos)("generated ios/ project matches the release-hardening plugin", () => {
   it("project-level and target-level Release configs contain all 7 flags", () => {
-    const pbxproj = readRepoFile("ios/smash.xcodeproj/project.pbxproj");
+    const pbxproj = readRepoFile("ios/GDOTChat.xcodeproj/project.pbxproj");
     for (const id of ["83CBBA211A601CBA00E9B192", "13B07F951A680F5B00A75B9A"]) {
       const block = extractPbxConfigBlock(pbxproj, id);
       for (const flag of REQUIRED_IOS_FLAGS) expect(block).toContain(flag);

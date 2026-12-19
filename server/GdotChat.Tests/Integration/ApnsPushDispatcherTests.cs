@@ -70,7 +70,7 @@ public sealed class ApnsPushDispatcherTests
                 KeyPem = pem,
                 KeyId = "KEY1234567",
                 TeamId = "TEAM123456",
-                BundleId = "com.amirmatin.GDOTchat",
+                BundleId = "com.gdotchat.app",
                 UseSandbox = false,
             },
             NullLogger<ApnsPushDispatcher>.Instance,
@@ -88,7 +88,7 @@ public sealed class ApnsPushDispatcherTests
         var (req1, body1) = captured[0];
         Assert.Equal(HttpVersion.Version20, req1.Version);
         Assert.Equal("https://api.push.apple.com/3/device/apns-hex-device-token-01", req1.RequestUri!.ToString());
-        Assert.Equal("com.amirmatin.GDOTchat", req1.Headers.GetValues("apns-topic").Single());
+        Assert.Equal("com.gdotchat.app", req1.Headers.GetValues("apns-topic").Single());
         Assert.Equal("background", req1.Headers.GetValues("apns-push-type").Single());
         Assert.Equal("5", req1.Headers.GetValues("apns-priority").Single());
         Assert.Equal("bearer", req1.Headers.Authorization!.Scheme);
@@ -173,7 +173,7 @@ public sealed class ApnsPushDispatcherTests
                 KeyPem = pem,
                 KeyId = "KEY1234567",
                 TeamId = "TEAM123456",
-                BundleId = "com.amirmatin.GDOTchat",
+                BundleId = "com.gdotchat.app",
                 UseSandbox = true,
             },
             NullLogger<ApnsPushDispatcher>.Instance,

@@ -757,7 +757,7 @@ Defined in `eas.json`:
 
 **Android** (already set in `app.json`):
 
-- Package name: `com.amirmatin.GDOTchat`
+- Package name: `com.gdotchat.app`
 
 **iOS** — add a bundle identifier before App Store build. Edit `app.json`:
 
@@ -1116,7 +1116,7 @@ Push__Apns__Enabled=true
 Push__Apns__KeyPath=/run/secrets/AuthKey_XXXXXXXXXX.p8
 Push__Apns__KeyId=XXXXXXXXXX
 Push__Apns__TeamId=YYYYYYYYYY
-Push__Apns__BundleId=com.amirmatin.GDOTchat
+Push__Apns__BundleId=com.gdotchat.app
 Push__Apns__UseSandbox=false # set true for Xcode debug/sandbox builds
 ```
 

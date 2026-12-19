@@ -14,7 +14,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
-PKG="com.amirmatin.GDOTchat"
+PKG="com.gdotchat.app"
 MAIN_ACTIVITY="$PKG/.MainActivity"
 APK_PATH="$REPO_ROOT/android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk"
 COMPOSE_FILE="$REPO_ROOT/server/docker-compose.yml"

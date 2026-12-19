@@ -99,16 +99,16 @@ jobs:
             set -euo pipefail
             adb install -r apk/app-debug.apk
             adb logcat -c
-            adb shell am start -W -n com.amirmatin.GDOTchat/.MainActivity
+            adb shell am start -W -n com.gdotchat.app/.MainActivity
             sleep 30
             adb logcat -d > "$RUNNER_TEMP/logcat.txt" || true
-            if ! adb shell pidof com.amirmatin.GDOTchat | grep -q '[0-9]'; then
-              echo "::error::com.amirmatin.GDOTchat is not running after launch"
+            if ! adb shell pidof com.gdotchat.app | grep -q '[0-9]'; then
+              echo "::error::com.gdotchat.app is not running after launch"
               exit 1
             fi
             if grep -E "FATAL EXCEPTION" "$RUNNER_TEMP/logcat.txt" | grep -q "GDOTchat" || \
-               grep -A 3 -E "FATAL EXCEPTION" "$RUNNER_TEMP/logcat.txt" | grep -q "Process: com.amirmatin.GDOTchat"; then
-              echo "::error::FATAL EXCEPTION for com.amirmatin.GDOTchat found in logcat"
+               grep -A 3 -E "FATAL EXCEPTION" "$RUNNER_TEMP/logcat.txt" | grep -q "Process: com.gdotchat.app"; then
+              echo "::error::FATAL EXCEPTION for com.gdotchat.app found in logcat"
               exit 1
             fi
             echo "App launched and is running without a fatal crash."

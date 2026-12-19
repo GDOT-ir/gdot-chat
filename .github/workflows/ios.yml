@@ -77,13 +77,13 @@ jobs:
 
       - name: Validate generated Info.plist
         run: |
-          plutil -lint ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :NSBonjourServices" ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" ios/smash/Info.plist
-          /usr/libexec/PlistBuddy -c "Print :BGTaskSchedulerPermittedIdentifiers" ios/smash/Info.plist
+          plutil -lint ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSPhotoLibraryUsageDescription" ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSBluetoothAlwaysUsageDescription" ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSLocalNetworkUsageDescription" ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :NSBonjourServices" ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" ios/GDOTChat/Info.plist
+          /usr/libexec/PlistBuddy -c "Print :BGTaskSchedulerPermittedIdentifiers" ios/GDOTChat/Info.plist
 
       - name: Cache CocoaPods
         uses: actions/cache@v4
@@ -101,8 +101,8 @@ jobs:
         working-directory: ios
         run: |
           xcodebuild \
-            -workspace smash.xcworkspace \
-            -scheme smash \
+            -workspace GDOTChat.xcworkspace \
+            -scheme GDOTChat \
             -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \

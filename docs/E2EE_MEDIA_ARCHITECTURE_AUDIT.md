@@ -15,8 +15,8 @@ No code was modified during the audit. No packages were installed. No services w
 | Area | Paths |
 |---|---|
 | **Backend** | `server/GdotChat.Api` (ASP.NET Core 8 host), `server/GdotChat.Application`, `server/GdotChat.Domain`, `server/GdotChat.Infrastructure`, `server/GdotChat.Tests`. Solution: `server/GdotChat.slnx`. |
-| **Frontend / mobile** | Expo 54 / React Native 0.81 app at repo root (`app/`, `components/`, `lib/`, `stores/`, `hooks/`). Package name in `package.json` is `smash`. |
-| **Shared libraries** | No shared .NET/JS package. Client types are duplicated in `lib/api/api-types.ts`. Expo module stub: `modules/libsignal/` (native shells only; crypto is TypeScript). |
+| **Frontend / mobile** | Expo 54 / React Native 0.81 app at repo root (`app/`, `components/`, `lib/`, `stores/`, `hooks/`). Package name in `package.json` is `gdot-chat` (renamed from the `smash` prototype name). |
+| **Shared libraries** | No shared .NET/JS package. Client types are duplicated in `lib/api/api-types.ts`. Native Signal module: `modules/gdot-libsignal/` (the old `modules/libsignal/` stub was removed). |
 | **Database / migrations** | Server: EF Core + Npgsql, `server/GdotChat.Infrastructure/Migrations/`. Client: SQLCipher via `expo-sqlite` (`useSQLCipher: true` in `app.json`), migrations in `lib/db/migrations/`. |
 | **Docker** | Only `server/docker-compose.yml` (Postgres 16). **No Dockerfiles, no API container, no reverse proxy.** |
 | **Deployment** | Local: `mise.toml` tasks (`db`, `migrate`, `api`, `app`). EAS: `eas.json`. Kestrel URLs in `server/GdotChat.Api/Properties/launchSettings.json`. No nginx/Traefik/IIS/k8s/Terraform. |
@@ -123,7 +123,7 @@ Index: `(RecipientDeviceId, CreatedAt)`. Also `SenderDeviceId`.
 - Package: `@privacyresearch/libsignal-protocol-typescript` **0.0.16** (`package.json` / `package-lock.json`)
 - Curve: `@privacyresearch/curve25519-typescript`
 - Init: `ensureSignalInitialized()` → default export `libsignal()` (`lib/crypto/init-signal.ts`)
-- Native module `modules/libsignal` is a **stub** (`isNativeShell` only). Crypto runs in Hermes JS.
+- The old stub native module `modules/libsignal` has been removed; the active native module is `modules/gdot-libsignal`.
 
 Server enum (`SignalMessageType.cs`) names PreKey=2 and Whisper=3. Client decrypt treats **3 as PreKeyWhisperMessage** and **else as WhisperMessage** (`signal-engine.ts` ~183–187), which matches libsignal’s usual `WHISPER_TYPE=2`, `PREKEY_TYPE=3`. The server enum is unused in relay logic (stores the int). Treat the server names as misleading.
 

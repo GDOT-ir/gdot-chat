@@ -27,7 +27,7 @@ describe("scripts/clean-start.sh", () => {
     expect(r.stdout).toContain("expo start --dev-client --clear --port 8081");
     expect(r.stdout).toContain("-avd Pixel_10_Pro_XL");
     expect(r.stdout).toContain("adb reverse");
-    expect(r.stdout).toContain("com.amirmatin.GDOTchat");
+    expect(r.stdout).toContain("com.gdotchat.app");
   });
 
   it("--dry-run works from any working directory", () => {

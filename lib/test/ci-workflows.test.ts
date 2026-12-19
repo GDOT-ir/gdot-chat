@@ -122,8 +122,8 @@ describe("android.yml jobs", () => {
     expect(emu?.with).toMatchObject({ "api-level": 34, arch: "x86_64", target: "default" });
     const script = String(emu?.with?.script ?? "");
     expect(script).toContain("adb install");
-    expect(script).toContain("com.amirmatin.GDOTchat/.MainActivity");
-    expect(script).toContain("pidof com.amirmatin.GDOTchat");
+    expect(script).toContain("com.gdotchat.app/.MainActivity");
+    expect(script).toContain("pidof com.gdotchat.app");
     expect(script).toContain("FATAL EXCEPTION");
     const upload = job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
     expect(upload?.if).toBe("failure()");

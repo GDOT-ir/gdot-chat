@@ -1,16 +1,17 @@
 {
   "expo": {
-    "name": "smash",
-    "slug": "smash",
+    "name": "GDOT Chat",
+    "slug": "gdot-chat",
     "version": "0.4.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "smash",
+    "scheme": "gdotchat",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "1"
+      "buildNumber": "1",
+      "bundleIdentifier": "com.gdotchat.app"
     },
     "android": {
       "usesCleartextTraffic": false,
@@ -29,7 +30,7 @@
         "android.permission.USE_BIOMETRIC",
         "android.permission.USE_FINGERPRINT"
       ],
-      "package": "com.amirmatin.GDOTchat",
+      "package": "com.gdotchat.app",
       "versionCode": 1
     },
     "web": {
