@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import type { IDatabase } from "@/lib/db/database-types";
 import {
   MEDIA_BLOB_CACHE_MAX_BYTES,
@@ -22,25 +23,6 @@ export interface IMediaBlobCache {
   get(clientMessageId: string, now: number): Promise<MediaBlobEntry | null>;
   delete(clientMessageId: string): Promise<void>;
   purgeExpired(now: number): Promise<number>;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(bytes).toString("base64");
-  }
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]!);
-  return btoa(s);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  if (typeof Buffer !== "undefined") {
-    return new Uint8Array(Buffer.from(b64, "base64"));
-  }
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 /** In-memory blob cache for tests (injected clock via caller). */

@@ -1,3 +1,7 @@
+import {
+  base64ToBytes as base64ToUint8,
+  bytesToBase64 as uint8ToBase64,
+} from "@/lib/crypto/encoding";
 import type {
   GdotMeshNativeModule,
   NativeMeshEventSubscription,
@@ -27,31 +31,9 @@ const VALID_TRANSPORTS = new Set<MeshTransportKind>([
 
 function filterTransports(raw: string[] | undefined): MeshTransportKind[] {
   if (!Array.isArray(raw)) return [];
-  return raw.filter((t): t is MeshTransportKind => VALID_TRANSPORTS.has(t as MeshTransportKind));
-}
-
-function uint8ToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
-  }
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(bin);
-}
-
-function base64ToUint8(b64: string): Uint8Array {
-  if (typeof Buffer !== "undefined") {
-    const buf = Buffer.from(b64, "base64");
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  }
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
-  }
-  return out;
+  return raw.filter((t): t is MeshTransportKind =>
+    VALID_TRANSPORTS.has(t as MeshTransportKind),
+  );
 }
 
 function toMeshPeer(raw: NativeMeshPeer): MeshPeer {
@@ -140,19 +122,34 @@ export class NativeMeshTransport implements MeshTransport {
     transport: MeshTransportKind,
     data: Uint8Array,
   ): Promise<void> {
-    const ok = await this.native.sendPacket(peerId, transport, uint8ToBase64(data));
+    const ok = await this.native.sendPacket(
+      peerId,
+      transport,
+      uint8ToBase64(data),
+    );
     if (!ok) {
-      throw new Error("Native mesh sendPacket failed for peer " + peerId + " over " + transport);
+      throw new Error(
+        "Native mesh sendPacket failed for peer " +
+          peerId +
+          " over " +
+          transport,
+      );
     }
   }
 
-  async sendBestEffort(peerId: string, data: Uint8Array): Promise<MeshTransportKind> {
+  async sendBestEffort(
+    peerId: string,
+    data: Uint8Array,
+  ): Promise<MeshTransportKind> {
     const peers = await this.getPeers();
     const peer = peers.find((p) => p.peerId === peerId);
     if (!peer) {
       throw new Error("Peer not reachable: " + peerId);
     }
-    const fastest = selectFastestTransport(peer, settingsToEnabledMap(this.settings));
+    const fastest = selectFastestTransport(
+      peer,
+      settingsToEnabledMap(this.settings),
+    );
     if (!fastest) {
       throw new Error("No enabled transport available for peer: " + peerId);
     }
@@ -172,10 +169,8 @@ export class NativeMeshTransport implements MeshTransport {
     eventName: string,
     handler: (payload: Record<string, unknown>) => void,
   ): () => void {
-    const sub: NativeMeshEventSubscription | undefined = this.native.addListener?.(
-      eventName,
-      handler,
-    );
+    const sub: NativeMeshEventSubscription | undefined =
+      this.native.addListener?.(eventName, handler);
     return () => sub?.remove();
   }
 
@@ -213,24 +208,34 @@ export class NativeMeshTransport implements MeshTransport {
 
   onPairStateChanged(cb: (event: MeshPairStateEvent) => void): () => void {
     return this.subscribe("onPairStateChanged", (payload) => {
-      if (typeof payload.peerId === "string" && typeof payload.state === "string") {
+      if (
+        typeof payload.peerId === "string" &&
+        typeof payload.state === "string"
+      ) {
         cb({
           peerId: payload.peerId,
           state: payload.state as MeshPairStateEvent["state"],
-          reason: typeof payload.reason === "string" ? payload.reason : undefined,
+          reason:
+            typeof payload.reason === "string" ? payload.reason : undefined,
         });
       }
     });
   }
 
-  onTransportStatusChanged(cb: (status: MeshTransportStatus) => void): () => void {
+  onTransportStatusChanged(
+    cb: (status: MeshTransportStatus) => void,
+  ): () => void {
     return this.subscribe("onTransportStatusChanged", (payload) => {
       cb({
         running: Boolean(payload.running),
-        activeTransports: filterTransports(payload.activeTransports as string[]),
+        activeTransports: filterTransports(
+          payload.activeTransports as string[],
+        ),
         peerCount: Number(payload.peerCount ?? 0),
         isHotspotHost:
-          typeof payload.isHotspotHost === "boolean" ? payload.isHotspotHost : undefined,
+          typeof payload.isHotspotHost === "boolean"
+            ? payload.isHotspotHost
+            : undefined,
       });
     });
   }

@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import {
   canRelayMeshEnvelope,
   createMeshEnvelope,
@@ -57,23 +58,6 @@ function bytesToHex(bytes: Uint8Array): string {
   let out = "";
   for (let i = 0; i < bytes.length; i++) {
     out += bytes[i]!.toString(16).padStart(2, "0");
-  }
-  return out;
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    out[i] = binary.charCodeAt(i);
   }
   return out;
 }

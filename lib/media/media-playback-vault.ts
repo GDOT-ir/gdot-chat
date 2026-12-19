@@ -3,6 +3,7 @@
  * Durable Documents/gdot-media holds only ciphertext. No plaintext is written
  * to disk; keys are passed to native only for active playback and cleared on lock.
  */
+import { bytesToBase64 as defaultBytesToBase64 } from "@/lib/crypto/encoding";
 import type { LocalAttachment } from "@/lib/db/types";
 import {
   decryptFixedSlotCipherToPlaintext,
@@ -59,15 +60,6 @@ export type MediaPlaybackVaultDeps = {
   /** Encode bytes to standard base64 for native. */
   bytesToBase64?: (bytes: Uint8Array) => string;
 };
-
-function defaultBytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(bytes).toString("base64");
-  }
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]!);
-  return btoa(s);
-}
 
 export class MediaPlaybackVault {
   private readonly registered = new Set<string>();

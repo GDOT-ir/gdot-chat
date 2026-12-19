@@ -1,3 +1,4 @@
+import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import {
   getGdotLibSignalNativeModule,
   type GdotLibSignalNativeModule,
@@ -18,29 +19,6 @@ import {
   type SignalSealedSenderDecryptionResult,
   type SignalSenderCertificateInfo,
 } from "../signal-crypto-provider";
-
-function bytesToBase64(bytes: Uint8Array): string {
-  if (typeof Buffer !== "undefined") {
-    return Buffer.from(bytes).toString("base64");
-  }
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) {
-    bin += String.fromCharCode(bytes[i]);
-  }
-  return btoa(bin);
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  if (typeof Buffer !== "undefined") {
-    return new Uint8Array(Buffer.from(b64, "base64"));
-  }
-  const bin = atob(b64);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    out[i] = bin.charCodeAt(i);
-  }
-  return out;
-}
 
 function addrKey(address: SignalAddress): string {
   return address.name + ":" + String(address.deviceId);
