@@ -59,6 +59,7 @@ public class GroupsController : ControllerBase
     }
 
     [EnableRateLimiting("groups-mutate")]
+    [RequireActiveDevice]
     [HttpPost("{groupId:guid}/members/remove")]
     public async Task<IActionResult> RemoveMemberAsync(
         Guid groupId,
@@ -71,6 +72,7 @@ public class GroupsController : ControllerBase
     }
 
     [EnableRateLimiting("groups-mutate")]
+    [RequireActiveDevice]
     [HttpPost("{groupId:guid}/leave")]
     public async Task<IActionResult> LeaveAsync(
         Guid groupId,

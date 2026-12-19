@@ -211,6 +211,61 @@ public sealed class SecurityAndPurgeHardeningTests
         }
     }
 
+    // ───────────────────────────── SEC-13 ─────────────────────────────
+
+    [Fact]
+    public async Task SEC13_PendingDevice_Gets403DevicePending_OnGroupsAndAttachmentsEndpoints()
+    {
+        var (acct, a) = await IdentityApi.RegisterAsync(_factory);
+        using var _ = acct;
+        var b = acct.NewPhone();
+        var t = acct.NextIssuedAt();
+        var v2 = acct.SignDsk(
+            acct.Body(2, [.. acct.Carried(), acct.Entry(b, acct.Endorse(a, b), 2, pending: true, activatesAt: t + H48)], issuedAt: t),
+            a);
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v2, b.Bundle())).StatusCode);
+        var pendingAuth = await ChallengeKit.LoginAsync(_factory, b);
+        using var pendingClient = TestFlows.ClientFor(_factory, pendingAuth);
+
+        var randomGroupId = Guid.NewGuid();
+        var randomUserId = Guid.NewGuid();
+        var randomAttachmentId = Guid.NewGuid();
+
+        var requests = new (string Name, Func<Task<HttpResponseMessage>> Send)[]
+        {
+            ("Groups.RemoveMember", () => pendingClient.PostAsJsonAsync(
+                $"/v1/groups/{randomGroupId}/members/remove",
+                new RemoveGroupMemberRequest(randomUserId, null))),
+            ("Groups.Leave", () => pendingClient.PostAsJsonAsync(
+                $"/v1/groups/{randomGroupId}/leave",
+                new LeaveGroupRequest(null))),
+            ("Attachments.PutChunk", () => pendingClient.PutAsync(
+                $"/v1/attachments/{randomAttachmentId}/chunks/0",
+                new ByteArrayContent([1, 2, 3, 4]))),
+            ("Attachments.GetStatus", () => pendingClient.GetAsync(
+                $"/v1/attachments/{randomAttachmentId}")),
+            ("Attachments.Complete", () => pendingClient.PostAsync(
+                $"/v1/attachments/{randomAttachmentId}/complete",
+                null)),
+            ("Attachments.GetChunk", () => pendingClient.GetAsync(
+                $"/v1/attachments/{randomAttachmentId}/chunks/0")),
+            ("Attachments.DownloadComplete", () => pendingClient.PostAsync(
+                $"/v1/attachments/{randomAttachmentId}/download-complete",
+                null)),
+            ("Attachments.Delete", () => pendingClient.DeleteAsync(
+                $"/v1/attachments/{randomAttachmentId}")),
+        };
+
+        foreach (var (name, send) in requests)
+        {
+            var res = await send();
+            var body = await res.Content.ReadAsStringAsync();
+            Assert.True(
+                res.StatusCode == HttpStatusCode.Forbidden && body.Contains("DEVICE_PENDING", StringComparison.Ordinal),
+                $"Expected 403 DEVICE_PENDING on {name}, got {(int)res.StatusCode}: {body}");
+        }
+    }
+
     // ───────────────────────────── Helpers ─────────────────────────────
 
     private static HubConnection BuildHub(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string accessToken) =>

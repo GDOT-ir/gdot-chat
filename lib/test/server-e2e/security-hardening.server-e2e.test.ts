@@ -59,6 +59,77 @@ describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
     await account.addPending(pendingPhone, activePhone);
     const pendingAuth = await loginPhone(pendingPhone, srv.apiUrl);
 
+    const pendingHeaders = {
+      Authorization: "Bearer " + pendingAuth.accessToken,
+      "Content-Type": "application/json",
+      ...CLIENT_HEADERS,
+    };
+
+    // SEC-13: pending device gets 403 DEVICE_PENDING on group remove/leave & attachment routes
+    const grpId = randomUUID();
+    const attId = randomUUID();
+    const checks: Array<[string, Promise<Response>]> = [
+      [
+        "groups.remove",
+        fetch(srv.apiUrl + "/groups/" + grpId + "/members/remove", {
+          method: "POST",
+          headers: pendingHeaders,
+          body: JSON.stringify({ userId: randomUUID() }),
+        }),
+      ],
+      [
+        "groups.leave",
+        fetch(srv.apiUrl + "/groups/" + grpId + "/leave", {
+          method: "POST",
+          headers: pendingHeaders,
+          body: JSON.stringify({}),
+        }),
+      ],
+      [
+        "attachments.putChunk",
+        fetch(srv.apiUrl + "/attachments/" + attId + "/chunks/0", {
+          method: "PUT",
+          headers: { Authorization: "Bearer " + pendingAuth.accessToken, ...CLIENT_HEADERS },
+          body: new Uint8Array([1, 2, 3, 4]),
+        }),
+      ],
+      [
+        "attachments.complete",
+        fetch(srv.apiUrl + "/attachments/" + attId + "/complete", {
+          method: "POST",
+          headers: pendingHeaders,
+        }),
+      ],
+      [
+        "attachments.getChunk",
+        fetch(srv.apiUrl + "/attachments/" + attId + "/chunks/0", {
+          method: "GET",
+          headers: pendingHeaders,
+        }),
+      ],
+      [
+        "attachments.downloadComplete",
+        fetch(srv.apiUrl + "/attachments/" + attId + "/download-complete", {
+          method: "POST",
+          headers: pendingHeaders,
+        }),
+      ],
+      [
+        "attachments.delete",
+        fetch(srv.apiUrl + "/attachments/" + attId, {
+          method: "DELETE",
+          headers: pendingHeaders,
+        }),
+      ],
+    ];
+
+    for (const [label, req] of checks) {
+      const res = await req;
+      const body = await res.text();
+      expect(res.status, label + " status").toBe(403);
+      expect(body, label + " body").toContain("DEVICE_PENDING");
+    }
+
     // SEC-11a: pending device SignalR connection is rejected/closed by the server
     const pendingHub = buildHub(srv.origin, pendingAuth.accessToken);
     let pendingClosedResolve!: () => void;

@@ -12,6 +12,7 @@ using Microsoft.Extensions.Options;
 namespace GdotChat.Api.Controllers;
 
 [Authorize(Policy = ScopePolicies.Attachments)]
+[RequireActiveDevice]
 [ApiController]
 [Route("v1/attachments")]
 public class AttachmentsController : ControllerBase
@@ -28,7 +29,6 @@ public class AttachmentsController : ControllerBase
     }
 
     [EnableRateLimiting("attachments-create")]
-    [RequireActiveDevice]
     [HttpPost]
     public async Task<ActionResult<CreateAttachmentResponse>> CreateAsync(
         [FromBody] CreateAttachmentRequest request,
