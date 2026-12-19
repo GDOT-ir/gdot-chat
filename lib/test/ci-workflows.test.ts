@@ -107,10 +107,10 @@ describe("android.yml jobs", () => {
     const runs = runsOf(job);
     expect(runs).toContain("npm ci");
     expect(runs).toContain("npx expo prebuild --platform android");
-    const gradle = job.steps.find((s) => s.run?.includes("./gradlew assembleDebug --no-daemon"));
+    const gradle = job.steps.find((s) => s.run?.includes("./gradlew assembleIntranetDebug --no-daemon"));
     expect(gradle?.["working-directory"]).toBe("android");
     const upload = job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
-    expect(upload?.with).toMatchObject({ path: "android/app/build/outputs/apk/debug/app-debug.apk" });
+    expect(upload?.with).toMatchObject({ path: "android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk" });
     expect(raw).toContain("EXPO_PUBLIC_API_URL: http://10.0.2.2:5066/v1");
   });
 

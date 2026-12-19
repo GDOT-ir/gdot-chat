@@ -1,7 +1,15 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import withGdotIntranet, {
+  DATA_EXTRACTION_RULES_RESOURCE,
+  DATA_EXTRACTION_RULES_XML,
+  DISTRIBUTION_FLAVORS_MARKER,
   FILE_PROVIDER_AUTHORITY,
+  INTRANET_MANIFEST_XML,
+  MAIN_MANIFEST_FORBIDDEN_PERMISSIONS,
   patchAndroidManifest,
+  patchDistributionFlavors,
   patchAppBuildGradle,
   RELEASE_SIGNING_MARKER,
   REQUIRED_PERMISSIONS,
@@ -47,19 +55,21 @@ describe("plugins/with-gdot-intranet", () => {
     expect(UPDATE_FILE_PATHS_XML).not.toContain("root-path");
   });
 
-  it("disables Android Auto Backup, strips expo.modules.updates metadata, adds permissions and scoped FileProvider idempotently", () => {
+  it("hardens the main manifest: backup + D2D rules, no overlay / install permissions, no update FileProvider (idempotent)", () => {
+    type Provider = { $: Record<string, string>; "meta-data": { $: Record<string, string> }[] };
     const manifest: {
       "uses-permission": { $: { "android:name": string } }[];
       application: {
         $: Record<string, string>;
         "meta-data": { $: { "android:name": string; "android:value": string } }[];
-        provider?: {
-          $: Record<string, string>;
-          "meta-data": { $: Record<string, string> }[];
-        }[];
+        provider?: Provider[];
       }[];
     } = {
-      "uses-permission": [{ $: { "android:name": "android.permission.INTERNET" } }],
+      "uses-permission": [
+        { $: { "android:name": "android.permission.INTERNET" } },
+        { $: { "android:name": "android.permission.SYSTEM_ALERT_WINDOW" } },
+        { $: { "android:name": "android.permission.REQUEST_INSTALL_PACKAGES" } },
+      ],
       application: [
         {
           $: {
@@ -67,41 +77,103 @@ describe("plugins/with-gdot-intranet", () => {
             "android:allowBackup": "true",
             "android:fullBackupContent": "@xml/secure_store_backup_rules",
             "android:dataExtractionRules": "@xml/secure_store_data_extraction_rules",
+            "tools:replace": "android:usesCleartextTraffic",
           },
           "meta-data": [
             { $: { "android:name": "expo.modules.updates.ENABLED", "android:value": "false" } },
             { $: { "android:name": "expo.modules.updates.EXPO_UPDATES_CHECK_ON_LAUNCH", "android:value": "ALWAYS" } },
             { $: { "android:name": "com.example.KEEP_ME", "android:value": "1" } },
           ],
+          provider: [
+            {
+              $: { "android:name": "androidx.core.content.FileProvider", "android:authorities": FILE_PROVIDER_AUTHORITY },
+              "meta-data": [],
+            },
+            { $: { "android:name": "com.example.OtherProvider", "android:authorities": "x.other" }, "meta-data": [] },
+          ],
         },
       ],
     };
 
     patchAndroidManifest(manifest);
-    // Run twice to verify idempotency.
+    const once = JSON.stringify(manifest);
     patchAndroidManifest(manifest);
+    expect(JSON.stringify(manifest)).toBe(once);
 
     const app = manifest.application[0];
     expect(app.$["android:allowBackup"]).toBe("false");
     expect(app.$["android:fullBackupContent"]).toBe("false");
-    expect(app.$["android:dataExtractionRules"]).toBeUndefined();
-    expect(app.$["tools:replace"]).toContain("android:allowBackup");
+    expect(app.$["android:dataExtractionRules"]).toBe("@xml/data_extraction_rules");
+    expect(DATA_EXTRACTION_RULES_RESOURCE).toBe("@xml/data_extraction_rules");
+    expect(app.$["tools:replace"].split(",").sort()).toEqual(
+      ["android:allowBackup", "android:dataExtractionRules", "android:fullBackupContent", "android:usesCleartextTraffic"].sort(),
+    );
 
-    const metaNames = app["meta-data"].map((m) => m.$["android:name"]);
-    expect(metaNames).toEqual(["com.example.KEEP_ME"]);
+    expect(app["meta-data"].map((m) => m.$["android:name"])).toEqual(["com.example.KEEP_ME"]);
 
     const permNames = manifest["uses-permission"].map((p) => p.$["android:name"]);
     for (const required of REQUIRED_PERMISSIONS) {
       expect(permNames.filter((n) => n === required)).toHaveLength(1);
     }
+    expect(REQUIRED_PERMISSIONS).not.toContain("android.permission.REQUEST_INSTALL_PACKAGES");
+    expect(MAIN_MANIFEST_FORBIDDEN_PERMISSIONS).toEqual(
+      expect.arrayContaining(["android.permission.SYSTEM_ALERT_WINDOW", "android.permission.REQUEST_INSTALL_PACKAGES"]),
+    );
+    for (const forbidden of MAIN_MANIFEST_FORBIDDEN_PERMISSIONS) {
+      expect(permNames).not.toContain(forbidden);
+    }
 
-    const providers = app.provider ?? [];
-    const updateProviders = providers.filter((p) => p.$["android:authorities"] === FILE_PROVIDER_AUTHORITY);
-    expect(updateProviders).toHaveLength(1);
-    expect(updateProviders[0].$["android:name"]).toBe("androidx.core.content.FileProvider");
-    expect(updateProviders[0].$["android:exported"]).toBe("false");
-    expect(updateProviders[0].$["android:grantUriPermissions"]).toBe("true");
-    expect(updateProviders[0]["meta-data"][0].$["android:resource"]).toBe("@xml/gdot_update_file_paths");
+    const authorities = (app.provider ?? []).map((p) => p.$["android:authorities"]);
+    expect(authorities).toEqual(["x.other"]);
+  });
+
+  it("intranet flavor manifest declares REQUEST_INSTALL_PACKAGES and the scoped update FileProvider", () => {
+    expect(INTRANET_MANIFEST_XML).toContain('<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>');
+    expect(INTRANET_MANIFEST_XML).toContain('android:name="androidx.core.content.FileProvider"');
+    expect(INTRANET_MANIFEST_XML).toContain('android:authorities="' + FILE_PROVIDER_AUTHORITY + '"');
+    expect(INTRANET_MANIFEST_XML).toContain('android:exported="false"');
+    expect(INTRANET_MANIFEST_XML).toContain('android:grantUriPermissions="true"');
+    expect(INTRANET_MANIFEST_XML).toContain('android:resource="@xml/gdot_update_file_paths"');
+    expect(INTRANET_MANIFEST_XML).not.toContain("SYSTEM_ALERT_WINDOW");
+  });
+
+  it("data extraction rules exclude every domain from both cloud-backup and device-transfer", () => {
+    const section = (tag: string) => {
+      const m = DATA_EXTRACTION_RULES_XML.match(new RegExp("<" + tag + "[^>]*>([\\s\\S]*?)</" + tag + ">"));
+      expect(m).not.toBeNull();
+      return m![1];
+    };
+    expect(DATA_EXTRACTION_RULES_XML).toContain('<cloud-backup disableIfNoEncryptionCapabilities="true">');
+    for (const tag of ["cloud-backup", "device-transfer"]) {
+      const body = section(tag);
+      for (const domain of ["root", "file", "database", "sharedpref", "external"]) {
+        expect(body).toContain('<exclude domain="' + domain + '" path="." />');
+      }
+      expect(body).not.toContain("<include");
+    }
+  });
+
+  it("adds intranet (default) and play product flavors idempotently", () => {
+    const patched = patchAppBuildGradle(SAMPLE_GRADLE);
+    expect(patchDistributionFlavors(patched)).toBe(patched);
+    expect(patchAppBuildGradle(patched)).toBe(patched);
+    expect(patched.split(DISTRIBUTION_FLAVORS_MARKER)).toHaveLength(2);
+    expect(patched).toContain('flavorDimensions "distribution"');
+    expect(patched).toMatch(/productFlavors\s*\{\s*intranet\s*\{[\s\S]*?isDefault = true[\s\S]*?GDOT_APK_SELF_UPDATE_ENABLED", "true"[\s\S]*?\}\s*play\s*\{[\s\S]*?'"play"'[\s\S]*?GDOT_APK_SELF_UPDATE_ENABLED", "false"/);
+    expect(patched).toContain("buildConfigField \"String\", \"GDOT_DISTRIBUTION_CHANNEL\", '\"intranet\"'");
+    // Flavors live inside android { } before signingConfigs.
+    expect(patched.indexOf("productFlavors")).toBeGreaterThan(patched.indexOf("android {"));
+    expect(patched.indexOf("productFlavors")).toBeLessThan(patched.indexOf("signingConfigs {"));
+    // Release signing guard regex still matches flavored release tasks.
+    const guard = /.*(?:assemble|bundle|package).*Release.*/;
+    for (const task of ["assembleIntranetRelease", "bundlePlayRelease", "packagePlayRelease", "assembleRelease"]) {
+      expect(guard.test(task)).toBe(true);
+    }
+    expect(guard.test("processPlayReleaseMainManifest")).toBe(false);
+    // Already-signed gradle (older prebuild) still gains flavors.
+    const signedOnly = patched.replace(/\n\s*\/\/ GDOT_DISTRIBUTION_FLAVORS[\s\S]*?\n    \}\n/, "\n");
+    expect(signedOnly).not.toContain(DISTRIBUTION_FLAVORS_MARKER);
+    expect(patchAppBuildGradle(signedOnly)).toContain(DISTRIBUTION_FLAVORS_MARKER);
   });
 
   it("patches android/app/build.gradle to fail-closed release signing while preserving debug signing", () => {
@@ -125,5 +197,28 @@ describe("plugins/with-gdot-intranet", () => {
     const releaseSection = patched.slice(patched.indexOf("release {"));
     const releaseEnd = releaseSection.indexOf("}");
     expect(releaseSection.slice(0, releaseEnd)).not.toContain("signingConfigs.debug");
+  });
+
+  // android/ is generated by expo prebuild (gitignored); when present locally, verify it matches the plugin.
+  const ANDROID_APP = path.resolve(__dirname, "../../android/app");
+  it.skipIf(!fs.existsSync(ANDROID_APP))("generated android/ project matches every SEC-07 invariant", () => {
+    const read = (rel: string) => fs.readFileSync(path.join(ANDROID_APP, rel), "utf8");
+    const main = read("src/main/AndroidManifest.xml");
+    expect(main).toContain('android:dataExtractionRules="@xml/data_extraction_rules"');
+    expect(main).toContain('android:allowBackup="false"');
+    expect(main).toContain('android:fullBackupContent="false"');
+    expect(main).toMatch(/tools:replace="[^"]*android:dataExtractionRules/);
+    expect(main).not.toContain("SYSTEM_ALERT_WINDOW");
+    expect(main).not.toContain("REQUEST_INSTALL_PACKAGES");
+    expect(main).not.toContain("gdot.updateprovider");
+    expect(read("src/debug/AndroidManifest.xml")).toContain("android.permission.SYSTEM_ALERT_WINDOW");
+    expect(read("src/intranet/AndroidManifest.xml")).toBe(INTRANET_MANIFEST_XML);
+    expect(read("src/intranet/res/xml/gdot_update_file_paths.xml")).toBe(UPDATE_FILE_PATHS_XML);
+    expect(read("src/main/res/xml/data_extraction_rules.xml")).toBe(DATA_EXTRACTION_RULES_XML);
+    expect(fs.existsSync(path.join(ANDROID_APP, "src/main/res/xml/gdot_update_file_paths.xml"))).toBe(false);
+    const gradle = read("build.gradle");
+    expect(gradle).toContain(DISTRIBUTION_FLAVORS_MARKER);
+    expect(gradle).toContain('flavorDimensions "distribution"');
+    expect(gradle).toContain(RELEASE_SIGNING_MARKER);
   });
 });

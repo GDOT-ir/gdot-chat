@@ -16,7 +16,7 @@ REPO_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 
 PKG="com.amirmatin.GDOTchat"
 MAIN_ACTIVITY="$PKG/.MainActivity"
-APK_PATH="$REPO_ROOT/android/app/build/outputs/apk/debug/app-debug.apk"
+APK_PATH="$REPO_ROOT/android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk"
 COMPOSE_FILE="$REPO_ROOT/server/docker-compose.yml"
 API_LOG="/tmp/gdot-api.log"
 METRO_LOG="/tmp/gdot-metro.log"
@@ -44,7 +44,7 @@ Options:
   --dry-run          Print the steps that would run and exit (changes nothing).
   --no-wipe-server   Keep the server DB/MinIO data (skip 'docker compose down -v').
   --no-emulator      Do not boot the emulator if it isn't already running.
-  --rebuild          Force './gradlew assembleDebug' even if the debug APK exists.
+  --rebuild          Force './gradlew assembleIntranetDebug' even if the debug APK exists.
   --avd <name>       AVD to boot (default: $AVD_NAME).
   -h, --help         Show this help.
 USAGE
@@ -225,11 +225,11 @@ if [ "$DRY_RUN" = 1 ]; then
     step "skip booting the emulator (--no-emulator)"
   fi
   if [ "$REBUILD" = 1 ]; then
-    step "(cd android && ./gradlew assembleDebug)   # forced by --rebuild"
+    step "(cd android && ./gradlew assembleIntranetDebug)   # forced by --rebuild"
   elif [ -f "$APK_PATH" ]; then
     step "use existing APK $APK_PATH"
   else
-    step "APK missing: (cd android && ./gradlew assembleDebug)"
+    step "APK missing: (cd android && ./gradlew assembleIntranetDebug)"
   fi
   step "for each connected device: uninstall $PKG, adb reverse tcp:$METRO_PORT/$API_PORT/$API_TLS_PORT, install $APK_PATH, launch $MAIN_ACTIVITY"
   step "print summary"
@@ -333,8 +333,8 @@ fi
 
 # 6. APK
 if [ "$REBUILD" = 1 ] || [ ! -f "$APK_PATH" ]; then
-  log "Building debug APK (./gradlew assembleDebug)"
-  (cd "$REPO_ROOT/android" && ./gradlew assembleDebug)
+  log "Building debug APK (./gradlew assembleIntranetDebug)"
+  (cd "$REPO_ROOT/android" && ./gradlew assembleIntranetDebug)
 fi
 [ -f "$APK_PATH" ] || die "APK not found at $APK_PATH"
 

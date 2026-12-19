@@ -1,12 +1,16 @@
 /**
- * Expo config plugin for Round 5 Step 5a (Intranet & Local Reproducible Release):
- * - Disables Android/Google Auto Backup (android:allowBackup="false", android:fullBackupContent="false",
- *   removes android:dataExtractionRules).
+ * Expo config plugin for Round 5 Step 5a (Intranet & Local Reproducible Release) + SEC-07 hardening:
+ * - Disables Android/Google Auto Backup (android:allowBackup="false", android:fullBackupContent="false") and
+ *   points android:dataExtractionRules at res/xml/data_extraction_rules.xml, which excludes every domain from
+ *   both <cloud-backup> and Android 12+ <device-transfer> (D2D / Smart Switch / cable migration).
+ * - Strips SYSTEM_ALERT_WINDOW from the main manifest (src/debug keeps it for the RN dev overlay).
+ * - Adds Gradle productFlavors (dimension "distribution"): "intranet" (default, direct/sideloaded APK with the
+ *   APK self-updater) and "play" (Google Play, no REQUEST_INSTALL_PACKAGES, no update FileProvider).
+ *   REQUEST_INSTALL_PACKAGES + the scoped update FileProvider live only in src/intranet/AndroidManifest.xml.
  * - Strips leftover expo.modules.updates.* <meta-data> entries from AndroidManifest.xml.
- * - Adds Round 5 Android permissions (foreground service, notifications, APK install, boot, wake lock,
+ * - Adds Round 5 Android permissions (foreground service, notifications, boot, wake lock,
  *   battery optimization exemption).
- * - Writes android/app/src/main/res/xml/gdot_update_file_paths.xml and registers a scoped
- *   androidx.core.content.FileProvider restricted to cache/updates/.
+ * - Writes android/app/src/intranet/res/xml/gdot_update_file_paths.xml (FileProvider scoped to cache/updates/).
  * - Wires android/app/build.gradle release signing via external environment variables or Gradle
  *   properties (GDOT_RELEASE_STORE_FILE, GDOT_RELEASE_STORE_PASSWORD, GDOT_RELEASE_KEY_ALIAS,
  *   GDOT_RELEASE_KEY_PASSWORD) or ~/.gdot-release-signing.properties, failing closed on release
@@ -35,13 +39,67 @@ export const REQUIRED_PERMISSIONS = [
   "android.permission.FOREGROUND_SERVICE",
   "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
   "android.permission.POST_NOTIFICATIONS",
-  "android.permission.REQUEST_INSTALL_PACKAGES",
   "android.permission.RECEIVE_BOOT_COMPLETED",
   "android.permission.WAKE_LOCK",
   "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ];
 
 export const FILE_PROVIDER_AUTHORITY = "${applicationId}.gdot.updateprovider";
+
+/** Permissions that must never appear in src/main/AndroidManifest.xml (SEC-07). */
+export const MAIN_MANIFEST_FORBIDDEN_PERMISSIONS = [
+  "android.permission.SYSTEM_ALERT_WINDOW",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
+];
+
+export const DATA_EXTRACTION_RULES_RESOURCE = "@xml/data_extraction_rules";
+const EXCLUDED_DOMAINS = ["root", "file", "database", "sharedpref", "external"];
+
+export const DATA_EXTRACTION_RULES_XML = [
+  '<?xml version="1.0" encoding="utf-8"?>',
+  "<data-extraction-rules>",
+  '  <cloud-backup disableIfNoEncryptionCapabilities="true">',
+  ...EXCLUDED_DOMAINS.map((d) => '    <exclude domain="' + d + '" path="." />'),
+  "  </cloud-backup>",
+  "  <device-transfer>",
+  ...EXCLUDED_DOMAINS.map((d) => '    <exclude domain="' + d + '" path="." />'),
+  "  </device-transfer>",
+  "</data-extraction-rules>",
+  "",
+].join("\n");
+
+export const INTRANET_MANIFEST_XML = [
+  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+  "  <!-- intranet flavor only: direct/sideloaded APK self-updates (SEC-07). The play flavor never declares these. -->",
+  '  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>',
+  "  <application>",
+  '    <provider android:name="androidx.core.content.FileProvider" android:authorities="' + FILE_PROVIDER_AUTHORITY + '" android:exported="false" android:grantUriPermissions="true">',
+  '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/gdot_update_file_paths"/>',
+  "    </provider>",
+  "  </application>",
+  "</manifest>",
+  "",
+].join("\n");
+
+export const DISTRIBUTION_FLAVORS_MARKER = "// GDOT_DISTRIBUTION_FLAVORS";
+
+const DISTRIBUTION_FLAVORS_BLOCK = [
+  "    " + DISTRIBUTION_FLAVORS_MARKER + " (SEC-07): intranet = direct APK + self-updater (default), play = Google Play.",
+  '    flavorDimensions "distribution"',
+  "    productFlavors {",
+  "        intranet {",
+  '            dimension "distribution"',
+  "            isDefault = true",
+  "            buildConfigField \"String\", \"GDOT_DISTRIBUTION_CHANNEL\", '\"intranet\"'",
+  '            buildConfigField "boolean", "GDOT_APK_SELF_UPDATE_ENABLED", "true"',
+  "        }",
+  "        play {",
+  '            dimension "distribution"',
+  "            buildConfigField \"String\", \"GDOT_DISTRIBUTION_CHANNEL\", '\"play\"'",
+  '            buildConfigField "boolean", "GDOT_APK_SELF_UPDATE_ENABLED", "false"',
+  "        }",
+  "    }",
+].join("\n");
 export const RELEASE_SIGNING_MARKER = "// GDOT_RELEASE_SIGNING_CONFIGURED";
 
 export function patchAndroidManifest(manifest) {
@@ -51,6 +109,11 @@ export function patchAndroidManifest(manifest) {
   const existingPerms = new Set(
     manifest["uses-permission"].map((p) => p && p.$ && p.$["android:name"]).filter(Boolean),
   );
+  manifest["uses-permission"] = manifest["uses-permission"].filter((p) => {
+    const name = p && p.$ && p.$["android:name"];
+    return !MAIN_MANIFEST_FORBIDDEN_PERMISSIONS.includes(name);
+  });
+  for (const perm of MAIN_MANIFEST_FORBIDDEN_PERMISSIONS) existingPerms.delete(perm);
   for (const perm of REQUIRED_PERMISSIONS) {
     if (!existingPerms.has(perm)) {
       manifest["uses-permission"].push({ $: { "android:name": perm } });
@@ -62,12 +125,12 @@ export function patchAndroidManifest(manifest) {
   if (app && app.$) {
     app.$["android:allowBackup"] = "false";
     app.$["android:fullBackupContent"] = "false";
-    delete app.$["android:dataExtractionRules"];
+    app.$["android:dataExtractionRules"] = DATA_EXTRACTION_RULES_RESOURCE;
 
     const currentReplace = app.$["tools:replace"]
       ? app.$["tools:replace"].split(",").map((s) => s.trim()).filter(Boolean)
       : [];
-    for (const attr of ["android:allowBackup", "android:fullBackupContent"]) {
+    for (const attr of ["android:allowBackup", "android:fullBackupContent", "android:dataExtractionRules"]) {
       if (!currentReplace.includes(attr)) {
         currentReplace.push(attr);
       }
@@ -83,29 +146,12 @@ export function patchAndroidManifest(manifest) {
       });
     }
 
-    if (!Array.isArray(app.provider)) {
-      app.provider = [];
-    }
-    const hasUpdateProvider = app.provider.some(
-      (p) => p && p.$ && p.$["android:authorities"] === FILE_PROVIDER_AUTHORITY,
-    );
-    if (!hasUpdateProvider) {
-      app.provider.push({
-        $: {
-          "android:name": "androidx.core.content.FileProvider",
-          "android:authorities": FILE_PROVIDER_AUTHORITY,
-          "android:exported": "false",
-          "android:grantUriPermissions": "true",
-        },
-        "meta-data": [
-          {
-            $: {
-              "android:name": "android.support.FILE_PROVIDER_PATHS",
-              "android:resource": "@xml/gdot_update_file_paths",
-            },
-          },
-        ],
-      });
+    // The APK update FileProvider belongs to src/intranet/AndroidManifest.xml only (SEC-07).
+    if (Array.isArray(app.provider)) {
+      app.provider = app.provider.filter(
+        (p) => !(p && p.$ && p.$["android:authorities"] === FILE_PROVIDER_AUTHORITY),
+      );
+      if (app.provider.length === 0) delete app.provider;
     }
   }
 
@@ -169,7 +215,22 @@ const RELEASE_SIGNING_GUARD_BLOCK = [
   '',
 ].join("\n");
 
+export function patchDistributionFlavors(contents) {
+  if (contents.includes(DISTRIBUTION_FLAVORS_MARKER)) {
+    return contents;
+  }
+  const pattern = /\n(\s*)signingConfigs\s*\{/;
+  if (!pattern.test(contents)) {
+    throw new Error("with-gdot-intranet: could not locate signingConfigs { in android/app/build.gradle");
+  }
+  return contents.replace(pattern, (match) => "\n" + DISTRIBUTION_FLAVORS_BLOCK + match);
+}
+
 export function patchAppBuildGradle(contents) {
+  return patchDistributionFlavors(patchReleaseSigning(contents));
+}
+
+function patchReleaseSigning(contents) {
   if (contents.includes(RELEASE_SIGNING_MARKER)) {
     return contents;
   }
@@ -201,9 +262,17 @@ export default function withGdotIntranet(config) {
   config = withDangerousMod(config, [
     "android",
     async (cfg) => {
-      const xmlDir = path.join(cfg.modRequest.platformProjectRoot, "app/src/main/res/xml");
-      fs.mkdirSync(xmlDir, { recursive: true });
-      fs.writeFileSync(path.join(xmlDir, "gdot_update_file_paths.xml"), UPDATE_FILE_PATHS_XML, "utf8");
+      const appSrc = path.join(cfg.modRequest.platformProjectRoot, "app/src");
+      const mainXmlDir = path.join(appSrc, "main/res/xml");
+      fs.mkdirSync(mainXmlDir, { recursive: true });
+      fs.writeFileSync(path.join(mainXmlDir, "data_extraction_rules.xml"), DATA_EXTRACTION_RULES_XML, "utf8");
+      // The update FileProvider paths are intranet-only; never bundle them into play builds.
+      fs.rmSync(path.join(mainXmlDir, "gdot_update_file_paths.xml"), { force: true });
+
+      const intranetXmlDir = path.join(appSrc, "intranet/res/xml");
+      fs.mkdirSync(intranetXmlDir, { recursive: true });
+      fs.writeFileSync(path.join(intranetXmlDir, "gdot_update_file_paths.xml"), UPDATE_FILE_PATHS_XML, "utf8");
+      fs.writeFileSync(path.join(appSrc, "intranet/AndroidManifest.xml"), INTRANET_MANIFEST_XML, "utf8");
       return cfg;
     },
   ]);

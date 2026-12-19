@@ -89,7 +89,7 @@ if [[ $CHECK_ONLY -eq 1 ]]; then
   exit 0
 fi
 
-GRADLE_ARGS=("assembleRelease")
+GRADLE_ARGS=("assembleIntranetRelease")
 if [[ $OFFLINE -eq 1 ]]; then
   GRADLE_ARGS+=("--offline")
 fi
@@ -97,7 +97,7 @@ fi
 echo "Building locally signed release APK (${GRADLE_ARGS[*]})..."
 (cd "$REPO_ROOT/android" && ./gradlew "${GRADLE_ARGS[@]}")
 
-APK_PATH="$REPO_ROOT/android/app/build/outputs/apk/release/app-release.apk"
+APK_PATH="$REPO_ROOT/android/app/build/outputs/apk/intranet/release/app-intranet-release.apk"
 if [[ ! -f "$APK_PATH" ]]; then
   echo "ERROR: Expected APK not found at $APK_PATH" >&2
   exit 1

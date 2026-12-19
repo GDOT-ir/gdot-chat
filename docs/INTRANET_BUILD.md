@@ -55,7 +55,7 @@ tools/build/build-release-apk.sh --check-only
 tools/build/build-release-apk.sh
 ```
 
-This runs `./gradlew assembleRelease`, verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), and prints the APK path (`android/app/build/outputs/apk/release/app-release.apk`) and its SHA-256 checksum.
+This runs `./gradlew assembleIntranetRelease` (the `intranet` product flavor: direct APK with the self-updater; the `play` flavor — `./gradlew bundlePlayRelease` — omits `REQUEST_INSTALL_PACKAGES` and the update FileProvider), verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), and prints the APK path (`android/app/build/outputs/apk/release/app-release.apk`) and its SHA-256 checksum.
 
 ## 5. Offline / Air-Gapped Builds
 

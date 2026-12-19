@@ -147,15 +147,18 @@ describe("Round 5 static outbound dependency & release hygiene audit", () => {
     }
   });
 
-  it("local AndroidManifest.xml (when prebuilt) disables Auto Backup, strips expo.modules.updates, and registers scoped FileProvider", () => {
+  it("local AndroidManifest.xml (when prebuilt) disables Auto Backup, strips expo.modules.updates, and keeps the scoped FileProvider in the intranet flavor only", () => {
     const manifestPath = path.join(REPO_ROOT, "android/app/src/main/AndroidManifest.xml");
     if (!fs.existsSync(manifestPath)) return;
     const xml = fs.readFileSync(manifestPath, "utf8");
     expect(xml).toContain('android:allowBackup="false"');
     expect(xml).not.toContain('android:allowBackup="true"');
     expect(xml).not.toContain("expo.modules.updates.");
-    expect(xml).toContain("androidx.core.content.FileProvider");
-    expect(xml).toContain("@xml/gdot_update_file_paths");
+    expect(xml).not.toContain("@xml/gdot_update_file_paths");
+    expect(xml).not.toContain("REQUEST_INSTALL_PACKAGES");
+    const intranet = fs.readFileSync(path.join(REPO_ROOT, "android/app/src/intranet/AndroidManifest.xml"), "utf8");
+    expect(intranet).toContain("androidx.core.content.FileProvider");
+    expect(intranet).toContain("@xml/gdot_update_file_paths");
   });
 
   it("local android/app/build.gradle (when prebuilt) does not sign release builds with debug.keystore", () => {

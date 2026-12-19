@@ -42,7 +42,7 @@ describe("scripts/clean-start.sh", () => {
     expect(r.stdout).not.toContain("(cd server && docker compose down -v)");
     expect(r.stdout).toContain("--no-wipe-server");
     expect(r.stdout).toContain("skip booting the emulator");
-    expect(r.stdout).toContain("gradlew assembleDebug");
+    expect(r.stdout).toContain("gradlew assembleIntranetDebug");
 
     const avd = run(["--dry-run", "--avd", "Some_Other_AVD"]);
     expect(avd.status).toBe(0);
