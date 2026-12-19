@@ -58,6 +58,7 @@ builder.Services.AddSingleton<GdotChat.Application.Federation.IS2SNonceCache>(
     new GdotChat.Application.Federation.BoundedS2SNonceCache());
 builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationPeerRegistry, GdotChat.Application.Federation.FederationPeerRegistry>();
 builder.Services.AddSingleton<GdotChat.Application.Federation.PeerRateLimiter>();
+builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationDevicePeerRateLimiter, GdotChat.Application.Federation.FederationDevicePeerRateLimiter>();
 builder.Services.AddSingleton(_ => new GdotChat.Application.Federation.PeerCircuitBreaker(
     failureThreshold: federationOpts.CircuitBreakerFailureThreshold,
     openDuration: TimeSpan.FromSeconds(Math.Max(5, federationOpts.CircuitBreakerOpenSeconds))));
@@ -467,6 +468,37 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = historyBlobOptions.ChunkPermitLimit,
                 Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    // SEC-01: Layer 1 per-device rate limits on /v1/federation/* proxy endpoints.
+    options.AddPolicy("federation-lookup", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.FederationLookupPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.FederationLookupWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("federation-send", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.FederationSendPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.FederationSendWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("federation-media", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.FederationMediaPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.FederationMediaWindowSeconds)),
                 QueueLimit = 0,
             }));
 });

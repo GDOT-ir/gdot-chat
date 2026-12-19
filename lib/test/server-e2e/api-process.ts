@@ -32,6 +32,9 @@ export const unlimitedRateLimitEnv: Record<string, string> = {
   RateLimits__SessionResetPermitLimit: UNLIMITED,
   Attachments__CreatePermitLimit: UNLIMITED,
   Attachments__ChunkPermitLimit: UNLIMITED,
+  RateLimits__FederationLookupPermitLimit: UNLIMITED,
+  RateLimits__FederationSendPermitLimit: UNLIMITED,
+  RateLimits__FederationMediaPermitLimit: UNLIMITED,
 };
 
 /**

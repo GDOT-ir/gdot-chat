@@ -450,4 +450,70 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     const pendingA2 = await alice2.messagesApi.getPending();
     expect(pendingA2.some((m) => m.id === localSent.envelopeId)).toBe(true);
   });
+
+  it("6. SEC-01 Option 2: blocks Pending devices on /v1/federation/* and enforces per-(device, peer) fair-share 429 without tripping circuit breaker", async () => {
+    // 6a. Link a real PENDING device onto Alice's account on Server A
+    const pendingPhone = await newMikPhone();
+    await alice.account.addPending(pendingPhone, alice.phone);
+    const pendingAuth = await loginPhone(pendingPhone, serverA!.apiUrl);
+
+    const authHeaders = (token: string | null) => ({
+      Authorization: "Bearer " + (token ?? ""),
+      "X-Gdot-Client": "0.4.0",
+    });
+
+    // Pending device can still read /v1/federation/status
+    const statusRes = await fetch(serverA!.origin + "/v1/federation/status", {
+      headers: authHeaders(pendingAuth.accessToken),
+    });
+    expect(statusRes.status).toBe(200);
+
+    // Pending device is blocked with 403 DEVICE_PENDING on operational federation routes
+    const lookupRes = await fetch(
+      serverA!.origin + "/v1/federation/lookup?handle=" + encodeURIComponent(bob.account.username + "@" + DOMAIN_B),
+      { headers: authHeaders(pendingAuth.accessToken) },
+    );
+    expect(lookupRes.status).toBe(403);
+    expect(await lookupRes.text()).toContain("DEVICE_PENDING");
+
+    // 6b. Per-(deviceId, destinationDomain) fair-share budget (default 15 lookups/min)
+    const noisyUser = await makeAuthedContext(
+      serverA!.apiUrl,
+      await newMikPhone(),
+      newMikAccount(serverA!.apiUrl),
+    );
+    const noisyToken = await noisyUser.authStore.getAccessToken();
+    const lookupUrl =
+      serverA!.origin + "/v1/federation/lookup?handle=" + encodeURIComponent(bob.account.username + "@" + DOMAIN_B);
+
+    for (let i = 0; i < 15; i++) {
+      const okRes = await fetch(lookupUrl, {
+        headers: authHeaders(noisyToken),
+      });
+      expect(okRes.status).toBe(200);
+    }
+
+    // 16th lookup from noisyUser -> 429 with Retry-After and structured JSON error
+    const throttledRes = await fetch(lookupUrl, {
+      headers: authHeaders(noisyToken),
+    });
+    expect(throttledRes.status).toBe(429);
+    const retryAfter = Number(throttledRes.headers.get("retry-after"));
+    expect(Number.isFinite(retryAfter) && retryAfter >= 1).toBe(true);
+    const throttledJson = (await throttledRes.json()) as {
+      error: string;
+      peer: string;
+      retryAfterSeconds: number;
+    };
+    expect(throttledJson.error).toBe("FEDERATION_PEER_RATE_LIMITED");
+    expect(throttledJson.peer).toBe(DOMAIN_B);
+    expect(throttledJson.retryAfterSeconds).toBeGreaterThanOrEqual(1);
+
+    // Another active user on Server A (alice2) is completely unaffected and circuit breaker is still closed
+    const alice2Token = await alice2.authStore.getAccessToken();
+    const unaffectedRes = await fetch(lookupUrl, {
+      headers: authHeaders(alice2Token),
+    });
+    expect(unaffectedRes.status).toBe(200);
+  });
 });

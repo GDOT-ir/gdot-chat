@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
@@ -11,6 +12,7 @@ using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -36,17 +38,31 @@ public sealed class FederationProxyController : ControllerBase
     private readonly IOptionsMonitor<FederationOptions> _options;
     private readonly IFederationPeerRegistry _peerRegistry;
     private readonly IFederationHttpClient _httpClient;
+    private readonly IFederationDevicePeerRateLimiter _devicePeerLimiter;
 
     public FederationProxyController(
         AppDbContext db,
         IOptionsMonitor<FederationOptions> options,
         IFederationPeerRegistry peerRegistry,
-        IFederationHttpClient httpClient)
+        IFederationHttpClient httpClient,
+        IFederationDevicePeerRateLimiter devicePeerLimiter)
     {
         _db = db;
         _options = options;
         _peerRegistry = peerRegistry;
         _httpClient = httpClient;
+        _devicePeerLimiter = devicePeerLimiter;
+    }
+
+    private ObjectResult BuildPeerRateLimitedResult(string targetDomain, FederationDevicePeerRateLimitResult decision)
+    {
+        Response.Headers.RetryAfter = decision.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        return StatusCode(StatusCodes.Status429TooManyRequests, new
+        {
+            error = "FEDERATION_PEER_RATE_LIMITED",
+            peer = targetDomain,
+            retryAfterSeconds = decision.RetryAfterSeconds,
+        });
     }
 
     [HttpGet("status")]
@@ -62,6 +78,8 @@ public sealed class FederationProxyController : ControllerBase
         return Ok(new FederationStatusDto(opts.Enabled, domain, peers));
     }
 
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-lookup")]
     [HttpGet("lookup")]
     public async Task<ActionResult<S2SUserLookupResponse>> LookupAsync(
         [FromQuery] string? handle,
@@ -87,6 +105,10 @@ public sealed class FederationProxyController : ControllerBase
         if (peer is null)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_ALLOWED", domain = targetDomain });
 
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Lookup);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
         var path = $"/v1/s2s/users/{Uri.EscapeDataString(username)}";
         var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Get, path, ct: ct);
         if (!res.IsSuccess)
@@ -106,6 +128,8 @@ public sealed class FederationProxyController : ControllerBase
         return Ok(payload);
     }
 
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-lookup")]
     [HttpGet("prekeys")]
     public async Task<ActionResult<S2SPreKeyBundlesResponse>> GetPreKeysAsync(
         [FromQuery] string? serverDomain,
@@ -122,6 +146,10 @@ public sealed class FederationProxyController : ControllerBase
         if (!_peerRegistry.IsPeerEnabled(targetDomain))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_ALLOWED", domain = targetDomain });
 
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Lookup);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
         var path = $"/v1/s2s/users/{userId:D}/prekeys";
         var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Get, path, ct: ct);
         if (!res.IsSuccess)
@@ -135,6 +163,8 @@ public sealed class FederationProxyController : ControllerBase
     }
 
     [Authorize(Policy = ScopePolicies.Messages)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-send")]
     [HttpPost("messages")]
     public async Task<ActionResult<FederatedSendMessageResponse>> SendMessageAsync(
         [FromBody] FederatedSendMessageRequest request,
@@ -152,6 +182,10 @@ public sealed class FederationProxyController : ControllerBase
 
         if (!FederationDomain.TryNormalize(opts.ServerDomain, out var localDomain))
             return StatusCode(500, new { error = "SERVER_MISCONFIGURED" });
+
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Send);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
 
         var idempotencyKey = !string.IsNullOrWhiteSpace(request.ClientMessageId)
             ? request.ClientMessageId.Trim()
@@ -240,6 +274,9 @@ public sealed class FederationProxyController : ControllerBase
     /// the capability token carried inside the E2EE message (<c>X-Gdot-Download-Token</c>).
     /// The client never connects directly to the remote server.
     /// </summary>
+    [Authorize(Policy = ScopePolicies.Messages)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-media")]
     [HttpGet("attachments/{serverDomain}/{attachmentId:guid}")]
     public async Task<IActionResult> DownloadAttachmentAsync(
         string serverDomain,
@@ -257,6 +294,10 @@ public sealed class FederationProxyController : ControllerBase
         var token = Request.Headers[FederationAttachmentToken.HeaderName].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(token))
             return BadRequest(new { error = "MISSING_DOWNLOAD_TOKEN" });
+
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Media);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
 
         var path = chunk is int idx
             ? $"/v1/s2s/attachments/{attachmentId}?chunk={idx}"
@@ -290,6 +331,9 @@ public sealed class FederationProxyController : ControllerBase
     /// Registers or updates a Home-Server Anchored federated group on the local home server and
     /// syncs routes, metadata, and signed membership ops to every participating allow-listed peer server.
     /// </summary>
+    [Authorize(Policy = ScopePolicies.Messages)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-send")]
     [HttpPost("groups")]
     public async Task<ActionResult<FederatedGroupSyncResponse>> SyncGroupAsync(
         [FromBody] FederatedGroupSyncRequest request,
@@ -313,6 +357,28 @@ public sealed class FederationProxyController : ControllerBase
         {
             try { metadata = Convert.FromBase64String(request.EncryptedMetadataBase64); }
             catch (FormatException) { return BadRequest(new { error = "INVALID_METADATA_BASE64" }); }
+        }
+
+        // Pre-validate member domains and enforce per-(device, peer) fair-share budget before any DB writes or S2S fan-out.
+        var prevalidatedRemotePeers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var member in request.Members)
+        {
+            if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
+                return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
+
+            if (!string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
+                prevalidatedRemotePeers.Add(memberDomain);
+        }
+
+        if (prevalidatedRemotePeers.Count > 0)
+        {
+            var limitDecision = _devicePeerLimiter.TryAcquireAll(
+                User.GetDeviceId(),
+                prevalidatedRemotePeers,
+                FederationRateLimitCategory.Send,
+                out var limitedPeer);
+            if (!limitDecision.Allowed)
+                return BuildPeerRateLimitedResult(limitedPeer!, limitDecision);
         }
 
         var callerUserId = User.GetUserId();
@@ -494,6 +560,8 @@ public sealed class FederationProxyController : ControllerBase
     /// Proxies signed group membership ops from the group's home server (or serves locally if
     /// this server is the group's home server).
     /// </summary>
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-lookup")]
     [HttpGet("groups/{groupId:guid}/ops")]
     public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
         Guid groupId,
@@ -535,6 +603,10 @@ public sealed class FederationProxyController : ControllerBase
                     o.CreatedAt)).ToList()));
         }
 
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Lookup);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
         var res = await _httpClient.SendSignedAsync(
             targetDomain,
             HttpMethod.Get,
@@ -554,6 +626,9 @@ public sealed class FederationProxyController : ControllerBase
     /// Delivers encrypted group envelopes / Sender Key Distribution Messages across remote peer
     /// servers using <c>O(servers)</c> batched fan-out backed by the durable <c>federated_outbox</c>.
     /// </summary>
+    [Authorize(Policy = ScopePolicies.Messages)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-send")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public async Task<ActionResult<FederatedGroupSendResponse>> SendGroupMessagesAsync(
         Guid groupId,
@@ -584,6 +659,14 @@ public sealed class FederationProxyController : ControllerBase
             }
             list.Add(env);
         }
+
+        var limitDecision = _devicePeerLimiter.TryAcquireAll(
+            User.GetDeviceId(),
+            grouped.Keys,
+            FederationRateLimitCategory.Send,
+            out var limitedPeer);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(limitedPeer!, limitDecision);
 
         var now = DateTimeOffset.UtcNow;
         var deliveries = new List<FederatedGroupServerDeliveryResult>(grouped.Count);

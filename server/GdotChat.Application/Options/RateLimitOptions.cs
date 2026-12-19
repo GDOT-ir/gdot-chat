@@ -60,4 +60,12 @@ public class RateLimitOptions
     /// <summary>Round 6: anonymous attachment upload requests per IP per minute.</summary>
     public int SealedAttachmentIpPermitLimit { get; set; } = 120;
     public int SealedAttachmentIpWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-01: per-device rate limits for /v1/federation/* proxy endpoints.</summary>
+    public int FederationLookupPermitLimit { get; set; } = 30;
+    public int FederationLookupWindowSeconds { get; set; } = 60;
+    public int FederationSendPermitLimit { get; set; } = 60;
+    public int FederationSendWindowSeconds { get; set; } = 60;
+    public int FederationMediaPermitLimit { get; set; } = 20;
+    public int FederationMediaWindowSeconds { get; set; } = 60;
 }

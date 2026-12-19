@@ -34,6 +34,18 @@ public sealed class FederationOptions
     public int OutboxMaxAttempts { get; set; } = 12;
     public int OutboxTtlHours { get; set; } = 72;
     public int DefaultPeerRateLimitPerMinute { get; set; } = 300;
+
+    /// <summary>
+    /// SEC-01 Option 2: Per-(deviceId, destinationDomain) fair-share budgets per window
+    /// so one noisy device cannot exhaust outbound S2S capacity or trip the peer circuit breaker.
+    /// Set <= 0 to disable a category's fair-share cap.
+    /// </summary>
+    public int PerDevicePerPeerLookupPerMinute { get; set; } = 15;
+    public int PerDevicePerPeerSendPerMinute { get; set; } = 30;
+    public int PerDevicePerPeerMediaPerMinute { get; set; } = 10;
+    public int DevicePeerRateLimitWindowSeconds { get; set; } = 60;
+    public int DevicePeerRateLimitMaxBuckets { get; set; } = 100_000;
+
     public int CircuitBreakerFailureThreshold { get; set; } = 5;
     public int CircuitBreakerOpenSeconds { get; set; } = 60;
     public long MaxAttachmentProxyBytes { get; set; } = 1024L * 1024L * 1024L;
