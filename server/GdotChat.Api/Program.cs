@@ -529,6 +529,26 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 
+    // SEC-08: per-device limits for push token writes and outbound push probes.
+    options.AddPolicy("push-token", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.PushTokenPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.PushTokenWindowSeconds)),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("push-probe", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.PushProbePermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.PushProbeWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
     // Phase 3 round 1b: chat-history segments (own limits, separate from media).
     options.AddPolicy("history-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(

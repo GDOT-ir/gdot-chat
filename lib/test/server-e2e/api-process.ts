@@ -39,6 +39,8 @@ export const unlimitedRateLimitEnv: Record<string, string> = {
   RateLimits__KtWitnessPermitLimit: UNLIMITED,
   RateLimits__UpdatesManifestPermitLimit: UNLIMITED,
   RateLimits__UpdatesApkPermitLimit: UNLIMITED,
+  RateLimits__PushTokenPermitLimit: UNLIMITED,
+  RateLimits__PushProbePermitLimit: UNLIMITED,
 };
 
 /**

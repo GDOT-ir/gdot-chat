@@ -84,4 +84,12 @@ public class RateLimitOptions
     /// <summary>SEC-12: anonymous APK binary downloads per IP.</summary>
     public int UpdatesApkPermitLimit { get; set; } = 10;
     public int UpdatesApkWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-08: push token registration/clear per device.</summary>
+    public int PushTokenPermitLimit { get; set; } = 20;
+    public int PushTokenWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-08: outbound FCM/APNs push reachability probes per device.</summary>
+    public int PushProbePermitLimit { get; set; } = 5;
+    public int PushProbeWindowSeconds { get; set; } = 60;
 }

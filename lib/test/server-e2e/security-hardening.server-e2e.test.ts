@@ -1,5 +1,5 @@
 /**
- * Live server E2E tests for SEC-11, SEC-12, and SEC-13 against the real .NET API + Postgres.
+ * Live server E2E tests for SEC-08, SEC-11, SEC-12, and SEC-13 against the real .NET API + Postgres.
  * Spawns an isolated API instance with tight SignalR & rate-limit settings so it never interferes
  * with the shared global-setup API instance.
  */
@@ -22,7 +22,7 @@ function buildHub(origin: string, accessToken: string): signalR.HubConnection {
     .build();
 }
 
-describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
+describe("SEC-08, SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
   let api: ApiInstance | null = null;
 
   beforeAll(async () => {
@@ -40,6 +40,10 @@ describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
         RateLimits__KtPublicWindowSeconds: "3600",
         RateLimits__UpdatesManifestPermitLimit: "2",
         RateLimits__UpdatesManifestWindowSeconds: "3600",
+        RateLimits__PushTokenPermitLimit: "2",
+        RateLimits__PushTokenWindowSeconds: "3600",
+        RateLimits__PushProbePermitLimit: "2",
+        RateLimits__PushProbeWindowSeconds: "3600",
       },
     });
   });
@@ -195,5 +199,58 @@ describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
     expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(404);
     expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(404);
     expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(429);
+  });
+
+  it("SEC-08: pending device gets 403 on push endpoints; active devices are rate-limited per device", async () => {
+    const srv = api!;
+    const account = newMikAccount(srv.apiUrl);
+    const phoneA = await newMikPhone();
+    await account.create(phoneA);
+    const authA = await loginPhone(phoneA, srv.apiUrl);
+
+    const pendingPhone = await newMikPhone();
+    await account.addPending(pendingPhone, phoneA);
+    const pendingAuth = await loginPhone(pendingPhone, srv.apiUrl);
+
+    const otherAccount = newMikAccount(srv.apiUrl);
+    const phoneB = await newMikPhone();
+    await otherAccount.create(phoneB);
+    const authB = await loginPhone(phoneB, srv.apiUrl);
+
+    const headers = (token: string) => ({
+      Authorization: "Bearer " + token,
+      "Content-Type": "application/json",
+      ...CLIENT_HEADERS,
+    });
+    const putToken = (token: string) =>
+      fetch(srv.apiUrl + "/devices/me/push-token", {
+        method: "PUT",
+        headers: headers(token),
+        body: JSON.stringify({ token: null }),
+      });
+    const probe = (token: string) =>
+      fetch(srv.apiUrl + "/push/probe", { method: "POST", headers: headers(token) });
+
+    // Pending device: 403 DEVICE_PENDING on both endpoints
+    for (const [label, req] of [
+      ["push-token", putToken(pendingAuth.accessToken)],
+      ["push-probe", probe(pendingAuth.accessToken)],
+    ] as const) {
+      const res = await req;
+      expect(res.status, label + " status").toBe(403);
+      expect(await res.text(), label + " body").toContain("DEVICE_PENDING");
+    }
+
+    // push-token limit = 2 per device
+    expect((await putToken(authA.accessToken)).status).toBe(204);
+    expect((await putToken(authA.accessToken)).status).toBe(204);
+    expect((await putToken(authA.accessToken)).status).toBe(429);
+    expect((await putToken(authB.accessToken)).status).toBe(204);
+
+    // push-probe limit = 2 per device
+    expect((await probe(authA.accessToken)).status).toBe(200);
+    expect((await probe(authA.accessToken)).status).toBe(200);
+    expect((await probe(authA.accessToken)).status).toBe(429);
+    expect((await probe(authB.accessToken)).status).toBe(200);
   });
 });

@@ -3,6 +3,7 @@ using GdotChat.Api.Extensions;
 using GdotChat.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace GdotChat.Api.Controllers;
 
@@ -12,6 +13,7 @@ namespace GdotChat.Api.Controllers;
 /// <c>fcmConfigured: false</c> so clients switch to direct WebSocket / background sync.
 /// </summary>
 [Authorize(Policy = ScopePolicies.Devices)]
+[RequireActiveDevice]
 [ApiController]
 public sealed class PushController : ControllerBase
 {
@@ -36,6 +38,7 @@ public sealed class PushController : ControllerBase
         bool? PushReachable = null);
 
     [HttpPut("v1/devices/me/push-token")]
+    [EnableRateLimiting("push-token")]
     public async Task<IActionResult> SetMyPushTokenAsync(
         [FromBody] SetPushTokenRequest? request,
         CancellationToken ct)
@@ -60,6 +63,7 @@ public sealed class PushController : ControllerBase
     }
 
     [HttpPost("v1/push/probe")]
+    [EnableRateLimiting("push-probe")]
     public async Task<ActionResult<PushProbeResponse>> ProbeAsync(CancellationToken ct)
     {
         if (!_dispatcher.IsConfigured)
