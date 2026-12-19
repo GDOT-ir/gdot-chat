@@ -156,17 +156,32 @@ public class MessageRelayService : IMessageRelayService
 
     public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
+        // Same clock source as EnqueueAsync / GetPendingForDeviceAsync (DateTimeOffset.UtcNow).
         var now = DateTimeOffset.UtcNow;
-        var expired = await _db.Set<MessageEnvelope>()
-            .Where(e => e.ExpiresAt < now)
-            .ToListAsync(ct);
+        var batchSize = _relayOptions.PurgeBatchSize > 0 ? _relayOptions.PurgeBatchSize : 1000;
+        var envelopes = _db.Set<MessageEnvelope>();
+        var totalDeleted = 0;
 
-        if (expired.Count == 0) return 0;
+        // Deleted entirely in SQL in bounded batches (index range scan on ExpiresAt):
+        // no entity / ciphertext hydration, and each batch commits in its own short statement.
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var batchDeleted = await envelopes
+                .Where(e => envelopes
+                    .Where(x => x.ExpiresAt < now)
+                    .OrderBy(x => x.ExpiresAt)
+                    .Select(x => x.Id)
+                    .Take(batchSize)
+                    .Contains(e.Id))
+                .ExecuteDeleteAsync(ct);
 
-        _db.Set<MessageEnvelope>().RemoveRange(expired);
-        await _db.SaveChangesAsync(ct);
+            totalDeleted += batchDeleted;
+            if (batchDeleted < batchSize) break;
+        }
 
-        _logger.LogInformation("Purged {Count} expired envelopes", expired.Count);
-        return expired.Count;
+        if (totalDeleted > 0)
+            _logger.LogInformation("Purged {Count} expired envelopes", totalDeleted);
+        return totalDeleted;
     }
 }

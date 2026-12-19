@@ -15,4 +15,10 @@ public class RelayOptions
     /// 64 KiB (65536) is a documented bound with headroom without unbounded relay storage.
     /// </summary>
     public int MaxCiphertextBytes { get; set; } = 64 * 1024;
+
+    /// <summary>
+    /// Maximum number of expired envelopes deleted per SQL statement by the hourly purge.
+    /// Values &lt;= 0 fall back to 1000.
+    /// </summary>
+    public int PurgeBatchSize { get; set; } = 1000;
 }

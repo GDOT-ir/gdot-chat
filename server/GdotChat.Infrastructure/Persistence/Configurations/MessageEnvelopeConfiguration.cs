@@ -24,6 +24,7 @@ public class MessageEnvelopeConfiguration : IEntityTypeConfiguration<MessageEnve
             .IsUnique()
             .HasFilter("\"IdempotencyKey\" IS NOT NULL");
         builder.HasIndex(e => new { e.RecipientDeviceId, e.CreatedAt });
+        builder.HasIndex(e => e.ExpiresAt);
         builder.HasOne(e => e.SenderDevice).WithMany().HasForeignKey(e => e.SenderDeviceId).IsRequired(false).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(e => e.RecipientDevice).WithMany().HasForeignKey(e => e.RecipientDeviceId).OnDelete(DeleteBehavior.Restrict);
     }
