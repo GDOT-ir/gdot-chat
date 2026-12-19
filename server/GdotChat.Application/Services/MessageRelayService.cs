@@ -81,20 +81,23 @@ public class MessageRelayService : IMessageRelayService
                 $"Ciphertext exceeds maximum of {_relayOptions.MaxCiphertextBytes} bytes");
         }
 
-        var recipient = await _db.Set<Device>()
+        var recipientExists = await _db.Set<Device>()
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow)) // pending devices get nothing
-            .FirstOrDefaultAsync(
+            .AnyAsync(
                 d => d.Id == request.RecipientDeviceId
                      && d.UserId == request.RecipientUserId,
-                ct)
-            ?? throw new DeviceNotFoundException();
+                ct);
+        if (!recipientExists)
+            throw new DeviceNotFoundException();
 
+        var recipientDeviceId = request.RecipientDeviceId;
         var now = DateTimeOffset.UtcNow;
         var envelope = new MessageEnvelope
         {
             Id = Guid.NewGuid(),
             SenderDeviceId = senderDeviceId,
-            RecipientDeviceId = recipient.Id,
+            RecipientDeviceId = recipientDeviceId,
             MessageType = request.MessageType,
             Sealed = false,
             Ciphertext = ciphertext,
@@ -108,15 +111,15 @@ public class MessageRelayService : IMessageRelayService
         _logger.LogInformation(
             "Enqueued envelope {EnvelopeId} to device {RecipientDeviceId}, ciphertext length {Length}",
             envelope.Id,
-            recipient.Id,
+            recipientDeviceId,
             envelope.Ciphertext.Length);
 
-        if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(recipient.Id, envelope.Id)))
+        if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(recipientDeviceId, envelope.Id)))
         {
             _logger.LogWarning(
                 "Envelope notify queue full for 1:1 envelope {EnvelopeId}; falling back to direct notify",
                 envelope.Id);
-            await _notifier.NotifyEnvelopeAvailableAsync(recipient.Id, envelope.Id, ct);
+            await _notifier.NotifyEnvelopeAvailableAsync(recipientDeviceId, envelope.Id, ct);
         }
         return envelope.Id;
     }
@@ -130,14 +133,35 @@ public class MessageRelayService : IMessageRelayService
         var now = DateTimeOffset.UtcNow;
 
         var envelopes = await _db.Set<MessageEnvelope>()
-            .Include(e => e.SenderDevice)
+            .AsNoTracking()
             .Where(e => e.RecipientDeviceId == deviceId && e.ExpiresAt > now)
             .OrderBy(e => e.CreatedAt)
             .Take(limit)
+            .Select(e => new
+            {
+                e.Id,
+                e.SenderDeviceId,
+                SenderUserId = e.SenderDevice != null ? (Guid?)e.SenderDevice.UserId : null,
+                e.MessageType,
+                e.Ciphertext,
+                e.CreatedAt,
+                e.GroupId,
+                e.Sealed,
+                e.OriginServerDomain,
+            })
             .ToListAsync(ct);
 
         return envelopes
-            .Select(e => DtoMapper.ToDto(e, e.SenderDevice?.UserId))
+            .Select(e => new MessageEnvelopeDto(
+                e.Id,
+                e.SenderDeviceId,
+                e.SenderUserId,
+                e.MessageType,
+                DtoMapper.ToBase64(e.Ciphertext),
+                e.CreatedAt,
+                e.GroupId,
+                e.Sealed,
+                e.OriginServerDomain))
             .ToList();
     }
 

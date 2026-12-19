@@ -14,11 +14,11 @@ public class UserService : IUserService
     public UserService(DbContext db) => _db = db;
 
     public Task<User?> FindByUsernameAsync(string username, CancellationToken ct = default) =>
-        _db.Set<User>().FirstOrDefaultAsync(u => u.Username == username, ct);
+        _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Username == username, ct);
 
     public async Task<User> GetByIdAsync(Guid userId, CancellationToken ct = default)
     {
-        var user = await _db.Set<User>().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
         return user ?? throw new UserNotFoundException();
     }
 
@@ -31,12 +31,12 @@ public class UserService : IUserService
         if (string.IsNullOrEmpty(q)) return Array.Empty<UserSummaryDto>();
 
         limit = Math.Clamp(limit, 1, 30);
-        var users = await _db.Set<User>()
+        return await _db.Set<User>()
+            .AsNoTracking()
             .Where(u => u.Username.StartsWith(q))
             .OrderBy(u => u.Username)
             .Take(limit)
+            .Select(u => new UserSummaryDto(u.Id, u.Username))
             .ToListAsync(ct);
-
-        return users.Select(DtoMapper.ToDto).ToList();
     }
 }

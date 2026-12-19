@@ -217,7 +217,7 @@ public class AttachmentService : IAttachmentService
 
     public async Task CompleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default)
     {
-        var attachment = await LoadFreshAsync(attachmentId, ct);
+        var attachment = await LoadFreshAsync(attachmentId, ct, track: true);
         AssertSender(attachment, senderDeviceId);
         if (attachment.Status == AttachmentStatus.Ready)
             return;
@@ -270,6 +270,7 @@ public class AttachmentService : IAttachmentService
         CancellationToken ct = default)
     {
         var attachment = await _db.Set<Attachment>()
+            .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
         if (attachment is null)
             return;
@@ -324,6 +325,7 @@ public class AttachmentService : IAttachmentService
     public async Task DeleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default)
     {
         var attachment = await _db.Set<Attachment>()
+            .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
         if (attachment is null)
             return;
@@ -629,7 +631,7 @@ public class AttachmentService : IAttachmentService
         CancellationToken ct = default)
     {
         var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
-        var attachment = await LoadFreshAsync(attachmentId, ct);
+        var attachment = await LoadFreshAsync(attachmentId, ct, track: true);
         AssertAnonymousUploadToken(attachment, tokenHash);
         if (attachment.Status == AttachmentStatus.Ready)
             return;
@@ -657,6 +659,7 @@ public class AttachmentService : IAttachmentService
     {
         var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
         var attachment = await _db.Set<Attachment>()
+            .AsNoTracking()
             .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
         if (attachment is null)
             return;
@@ -701,9 +704,10 @@ public class AttachmentService : IAttachmentService
         }
     }
 
-    private async Task<Attachment> LoadFreshAsync(Guid attachmentId, CancellationToken ct)
+    private async Task<Attachment> LoadFreshAsync(Guid attachmentId, CancellationToken ct, bool track = false)
     {
-        var attachment = await _db.Set<Attachment>()
+        var query = track ? _db.Set<Attachment>().AsTracking() : _db.Set<Attachment>().AsNoTracking();
+        var attachment = await query
             .FirstOrDefaultAsync(a => a.Id == attachmentId, ct)
             ?? throw new AttachmentNotFoundException();
         if (attachment.ExpiresAt <= DateTimeOffset.UtcNow)

@@ -73,6 +73,7 @@ public class AuthService : IAuthService
                 .FirstAsync(t => t.TokenHash == hash, ct);
 
             var device = await _db.Set<Device>()
+                .AsNoTracking()
                 .Include(d => d.User)
                 .FirstAsync(d => d.Id == stored.DeviceId, ct);
 

@@ -64,6 +64,7 @@ public sealed class SealedSenderService : ISealedSenderService
     {
         var now = _clock.UtcNow;
         var device = await _db.Set<Device>()
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(now))
             .FirstOrDefaultAsync(d => d.Id == callerDeviceId && d.UserId == callerUserId, ct)
             ?? throw new ForbiddenDeviceException();

@@ -67,10 +67,13 @@ public class GroupService : IGroupService
         if (string.IsNullOrWhiteSpace(request.SignedMembershipBase64))
             throw new InvalidMessageRequestException("Signed membership is required");
 
-        foreach (var uid in memberIds)
+        if (memberIds.Count > 0)
         {
-            _ = await _db.Set<User>().FirstOrDefaultAsync(u => u.Id == uid, ct)
-                ?? throw new UserNotFoundException();
+            var existingUserCount = await _db.Set<User>()
+                .AsNoTracking()
+                .CountAsync(u => memberIds.Contains(u.Id), ct);
+            if (existingUserCount != memberIds.Count)
+                throw new UserNotFoundException();
         }
 
         var authority = new GroupMembershipAuthority(_db, _identityClock);
@@ -198,17 +201,22 @@ public class GroupService : IGroupService
         await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
 
         var rows = await _db.Set<GroupMember>()
+            .AsNoTracking()
             .Where(m => m.GroupId == groupId)
-            .Join(_db.Set<User>(), m => m.UserId, u => u.Id, (m, u) => new { m, u.Username })
-            .OrderBy(x => x.m.JoinedAt)
+            .Join(
+                _db.Set<User>().AsNoTracking(),
+                m => m.UserId,
+                u => u.Id,
+                (m, u) => new { m.UserId, u.Username, m.Role, m.JoinedAt, m.LeftAt })
+            .OrderBy(x => x.JoinedAt)
             .ToListAsync(ct);
 
         return rows.Select(x => new GroupMemberDto(
-            x.m.UserId,
+            x.UserId,
             x.Username,
-            x.m.Role.ToString().ToLowerInvariant(),
-            x.m.JoinedAt,
-            x.m.LeftAt)).ToList();
+            x.Role.ToString().ToLowerInvariant(),
+            x.JoinedAt,
+            x.LeftAt)).ToList();
     }
 
     public async Task AddMembersAsync(
@@ -230,6 +238,13 @@ public class GroupService : IGroupService
         if (sigs.Count != ids.Count)
             throw new InvalidMessageRequestException("Each added member needs a signed statement");
 
+        var distinctIds = ids.Distinct().ToList();
+        var existingUserCount = await _db.Set<User>()
+            .AsNoTracking()
+            .CountAsync(u => distinctIds.Contains(u.Id), ct);
+        if (existingUserCount != distinctIds.Count)
+            throw new UserNotFoundException();
+
         var currentCount = await _db.Set<GroupMember>()
             .CountAsync(m => m.GroupId == groupId && m.LeftAt == null, ct);
 
@@ -237,23 +252,31 @@ public class GroupService : IGroupService
         var now = DateTimeOffset.UtcNow;
         // A multi-add is one chained batch: all statements apply, or none do.
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
+        var existingMemberRows = await _db.Set<GroupMember>()
+            .AsNoTracking()
+            .Where(m => m.GroupId == groupId && distinctIds.Contains(m.UserId))
+            .Select(m => new { m.UserId, m.LeftAt })
+            .ToListAsync(ct);
+        var activeMemberIds = existingMemberRows
+            .Where(m => m.LeftAt == null)
+            .Select(m => m.UserId)
+            .ToHashSet();
+        var everMemberIds = existingMemberRows
+            .Select(m => m.UserId)
+            .ToHashSet();
+
         var added = new List<Guid>();
         for (var i = 0; i < ids.Count; i++)
         {
             var uid = ids[i];
-            _ = await _db.Set<User>().FirstOrDefaultAsync(u => u.Id == uid, ct)
-                ?? throw new UserNotFoundException();
-
-            var existing = await _db.Set<GroupMember>()
-                .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == uid && m.LeftAt == null, ct);
-            if (existing is not null)
+            if (activeMemberIds.Contains(uid))
                 continue;
 
             if (currentCount + 1 > MaxMembers)
                 throw new GroupFullException();
 
             var verified = await authority.VerifyNextAsync(groupId, sigs[i], ct);
-            var expect = existing is null && await _db.Set<GroupMember>().AnyAsync(m => m.GroupId == groupId && m.UserId == uid, ct)
+            var expect = everMemberIds.Contains(uid)
                 ? GroupMembershipCodec.Op.Rejoin
                 : GroupMembershipCodec.Op.Add;
             if (verified.Op.Op != expect && verified.Op.Op != GroupMembershipCodec.Op.Add && verified.Op.Op != GroupMembershipCodec.Op.Rejoin)
@@ -267,6 +290,8 @@ public class GroupService : IGroupService
 
             await authority.PersistAsync(groupId, verified, now, ct);
             await _db.SaveChangesAsync(ct);
+            activeMemberIds.Add(uid);
+            everMemberIds.Add(uid);
             currentCount += 1;
             added.Add(uid);
         }
@@ -288,9 +313,10 @@ public class GroupService : IGroupService
             throw new GroupForbiddenException("Only admins can remove members");
         if (subjectUserId == callerUserId)
             throw new GroupForbiddenException("Use leave to remove yourself");
-        _ = await _db.Set<GroupMember>()
-            .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == subjectUserId && m.LeftAt == null, ct)
-            ?? throw new NotGroupMemberException();
+        if (!await _db.Set<GroupMember>()
+                .AsNoTracking()
+                .AnyAsync(m => m.GroupId == groupId && m.UserId == subjectUserId && m.LeftAt == null, ct))
+            throw new NotGroupMemberException();
         if (string.IsNullOrWhiteSpace(signedMembershipBase64))
             throw new InvalidMessageRequestException("Signed membership is required");
 
@@ -472,19 +498,22 @@ public class GroupService : IGroupService
         Guid userId,
         CancellationToken ct)
     {
-        _ = await _db.Set<ChatGroup>().FirstOrDefaultAsync(g => g.Id == groupId, ct)
-            ?? throw new GroupNotFoundException();
+        if (!await _db.Set<ChatGroup>().AsNoTracking().AnyAsync(g => g.Id == groupId, ct))
+            throw new GroupNotFoundException();
 
         return await _db.Set<GroupMember>()
+            .AsNoTracking()
             .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == userId && m.LeftAt == null, ct)
             ?? throw new NotGroupMemberException();
     }
 
     private async Task<GroupSummaryDto> ToSummaryAsync(Guid groupId, Guid callerUserId, CancellationToken ct)
     {
-        var group = await _db.Set<ChatGroup>().FirstAsync(g => g.Id == groupId, ct);
+        var group = await _db.Set<ChatGroup>().AsNoTracking().FirstAsync(g => g.Id == groupId, ct);
         var members = await _db.Set<GroupMember>()
+            .AsNoTracking()
             .Where(m => m.GroupId == groupId && m.LeftAt == null)
+            .Select(m => new { m.UserId, m.Role })
             .ToListAsync(ct);
         var mine = members.First(m => m.UserId == callerUserId);
         return new GroupSummaryDto(

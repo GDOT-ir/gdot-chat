@@ -52,11 +52,11 @@ public class HistoryBlobService : IHistoryBlobService
             throw new InvalidAttachmentRequestException("recipientDeviceId must be another device");
 
         var now = _clock.UtcNow;
-        var sender = await _db.Set<Device>().FirstOrDefaultAsync(d => d.Id == senderDeviceId, ct)
+        var sender = await _db.Set<Device>().AsNoTracking().FirstOrDefaultAsync(d => d.Id == senderDeviceId, ct)
             ?? throw new ForbiddenDeviceException();
         if (!DeviceDelivery.IsDeliverable(sender, now))
             throw new ForbiddenDeviceException();
-        var recipient = await _db.Set<Device>().FirstOrDefaultAsync(d => d.Id == request.RecipientDeviceId, ct);
+        var recipient = await _db.Set<Device>().AsNoTracking().FirstOrDefaultAsync(d => d.Id == request.RecipientDeviceId, ct);
         // Another account's device, a pending / revoked device or an unknown id: all the same 403.
         if (recipient is null || recipient.UserId != sender.UserId || !DeviceDelivery.IsDeliverable(recipient, now))
             throw new ForbiddenDeviceException();
@@ -110,7 +110,7 @@ public class HistoryBlobService : IHistoryBlobService
 
     public async Task CompleteAsync(Guid senderDeviceId, Guid blobId, CancellationToken ct = default)
     {
-        var blob = await LoadFreshAsync(blobId, ct);
+        var blob = await LoadFreshAsync(blobId, ct, track: true);
         if (blob.SenderDeviceId != senderDeviceId)
             throw new ForbiddenDeviceException();
         if (blob.Status == AttachmentStatus.Ready)
@@ -238,15 +238,16 @@ public class HistoryBlobService : IHistoryBlobService
     {
         if (blob.RecipientDeviceId != deviceId)
             throw new ForbiddenDeviceException();
-        var device = await _db.Set<Device>().FirstOrDefaultAsync(d => d.Id == deviceId, ct);
+        var device = await _db.Set<Device>().AsNoTracking().FirstOrDefaultAsync(d => d.Id == deviceId, ct);
         // Revoked (or vetoed) since the blob was made: nothing more is served.
         if (device is null || !DeviceDelivery.IsDeliverable(device, _clock.UtcNow))
             throw new ForbiddenDeviceException();
     }
 
-    private async Task<HistoryBlob> LoadFreshAsync(Guid blobId, CancellationToken ct)
+    private async Task<HistoryBlob> LoadFreshAsync(Guid blobId, CancellationToken ct, bool track = false)
     {
-        var blob = await _db.Set<HistoryBlob>().FirstOrDefaultAsync(b => b.Id == blobId, ct)
+        var query = track ? _db.Set<HistoryBlob>().AsTracking() : _db.Set<HistoryBlob>().AsNoTracking();
+        var blob = await query.FirstOrDefaultAsync(b => b.Id == blobId, ct)
             ?? throw new AttachmentNotFoundException();
         if (blob.ExpiresAt <= _clock.UtcNow)
             throw new AttachmentNotFoundException();

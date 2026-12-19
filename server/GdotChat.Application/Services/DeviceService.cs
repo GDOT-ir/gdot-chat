@@ -40,7 +40,11 @@ public class DeviceService : IDeviceService
         if (callerDeviceId != deviceId)
             throw new ForbiddenDeviceException();
 
-        var device = await _db.Set<Device>().FirstOrDefaultAsync(d => d.Id == deviceId, ct)
+        var device = await _db.Set<Device>()
+            .AsNoTracking()
+            .Where(d => d.Id == deviceId)
+            .Select(d => new { d.Id, d.IdentityKeyPublic })
+            .FirstOrDefaultAsync(ct)
             ?? throw new DeviceNotFoundException();
 
         var now = DateTimeOffset.UtcNow;
@@ -175,11 +179,13 @@ public class DeviceService : IDeviceService
     {
         // Decision 2026-12-06 (1): a pending device's bundle is not served until it is activated.
         var device = await _db.Set<Device>()
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct)
             ?? throw new DeviceNotFoundException();
 
         var spk = await _db.Set<SignedPreKey>()
+            .AsNoTracking()
             .Where(k => k.DeviceId == deviceId)
             .OrderByDescending(k => k.CreatedAt)
             .FirstOrDefaultAsync(ct)
@@ -229,6 +235,7 @@ public class DeviceService : IDeviceService
         else
         {
             kyber = await _db.Set<KyberPreKey>()
+                .AsNoTracking()
                 .Where(k => k.DeviceId == deviceId && k.IsLastResort)
                 .OrderByDescending(k => k.CreatedAt)
                 .FirstOrDefaultAsync(ct);
@@ -251,13 +258,13 @@ public class DeviceService : IDeviceService
         CancellationToken ct = default)
     {
         // Only devices that may receive messages (pending devices are hidden until activated).
-        var devices = await _db.Set<Device>()
+        return await _db.Set<Device>()
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .Where(d => d.UserId == userId)
             .OrderByDescending(d => d.LastSeenAt)
+            .Select(d => new DeviceSummaryDto(d.Id, d.Name, d.RegistrationId))
             .ToListAsync(ct);
-
-        return devices.Select(DtoMapper.ToDto).ToList();
     }
 
     public Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default) =>

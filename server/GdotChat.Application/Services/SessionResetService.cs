@@ -37,13 +37,15 @@ public class SessionResetService : ISessionResetService
         if (!_rateLimiter.TryAcquire(callerDeviceId, targetDeviceId))
             throw new SessionResetRateLimitedException();
 
-        var target = await _db.Set<Device>()
+        var targetExists = await _db.Set<Device>()
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
-            .FirstOrDefaultAsync(d => d.Id == targetDeviceId, ct)
-            ?? throw new DeviceNotFoundException();
+            .AnyAsync(d => d.Id == targetDeviceId, ct);
+        if (!targetExists)
+            throw new DeviceNotFoundException();
 
         await _notifier.NotifySessionResetRequestedAsync(
-            target.Id,
+            targetDeviceId,
             callerDeviceId,
             callerUserId,
             ct);
