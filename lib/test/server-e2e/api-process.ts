@@ -35,6 +35,10 @@ export const unlimitedRateLimitEnv: Record<string, string> = {
   RateLimits__FederationLookupPermitLimit: UNLIMITED,
   RateLimits__FederationSendPermitLimit: UNLIMITED,
   RateLimits__FederationMediaPermitLimit: UNLIMITED,
+  RateLimits__KtPublicPermitLimit: UNLIMITED,
+  RateLimits__KtWitnessPermitLimit: UNLIMITED,
+  RateLimits__UpdatesManifestPermitLimit: UNLIMITED,
+  RateLimits__UpdatesApkPermitLimit: UNLIMITED,
 };
 
 /**

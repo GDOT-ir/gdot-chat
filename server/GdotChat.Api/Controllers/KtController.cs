@@ -5,6 +5,7 @@ using GdotChat.Application.Options;
 using GdotChat.Application.Transparency;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
 namespace GdotChat.Api.Controllers;
@@ -60,6 +61,7 @@ public class KtController : ControllerBase
     /// cryptographically by the witness's Ed25519 signature against configured Kt:Witnesses.
     /// </summary>
     [AllowAnonymous]
+    [EnableRateLimiting("kt-witness")]
     [HttpPost("/v1/witnesses/cosignatures")]
     public async Task<ActionResult<KtWitnessCosignatureDto>> SubmitCosignatureAsync(
         [FromBody] SubmitKtCosignatureRequest request,
@@ -70,6 +72,7 @@ public class KtController : ControllerBase
 
     /// <summary>Public STH for standalone witnesses (no user PII; purely cryptographic commitment).</summary>
     [AllowAnonymous]
+    [EnableRateLimiting("kt-public")]
     [HttpGet("public-head")]
     public async Task<ActionResult<KtTreeHeadDto>> PublicHeadAsync(CancellationToken ct)
     {
@@ -78,6 +81,7 @@ public class KtController : ControllerBase
 
     /// <summary>Public consistency proof for standalone witnesses.</summary>
     [AllowAnonymous]
+    [EnableRateLimiting("kt-public")]
     [HttpGet("public-consistency")]
     public async Task<ActionResult<KtConsistencyDto>> PublicConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
     {
@@ -86,6 +90,7 @@ public class KtController : ControllerBase
 
     /// <summary>Convenience for operators/dev: the key the app must pin. Clients must NOT trust it from here.</summary>
     [AllowAnonymous]
+    [EnableRateLimiting("kt-public")]
     [HttpGet("public-key")]
     public ActionResult<KtPublicKeyDto> PublicKey()
     {

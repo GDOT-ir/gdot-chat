@@ -149,6 +149,68 @@ public sealed class SecurityAndPurgeHardeningTests
         Assert.Equal(HubConnectionState.Connected, h3.State);
     }
 
+    // ───────────────────────────── SEC-12 ─────────────────────────────
+
+    [Fact]
+    public async Task SEC12_AnonymousKtAndUpdatesEndpoints_EnforcePerIpRateLimits_AndAsyncManifestRead()
+    {
+        var tempUpdatesDir = Path.Combine(Path.GetTempPath(), $"gdot-sec12-updates-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempUpdatesDir);
+        try
+        {
+            await File.WriteAllTextAsync(
+                Path.Combine(tempUpdatesDir, "manifest.json"),
+                """{"versionCode":1,"versionName":"0.4.0"}""");
+            await File.WriteAllBytesAsync(
+                Path.Combine(tempUpdatesDir, "gdot-chat-1.apk"),
+                Encoding.UTF8.GetBytes("fake-apk-bytes"));
+
+            using var limitedFactory = _factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseSetting("Updates:Directory", tempUpdatesDir);
+                builder.UseSetting("RateLimits:KtPublicPermitLimit", "2");
+                builder.UseSetting("RateLimits:KtPublicWindowSeconds", "3600");
+                builder.UseSetting("RateLimits:KtWitnessPermitLimit", "1");
+                builder.UseSetting("RateLimits:KtWitnessWindowSeconds", "3600");
+                builder.UseSetting("RateLimits:UpdatesManifestPermitLimit", "2");
+                builder.UseSetting("RateLimits:UpdatesManifestWindowSeconds", "3600");
+                builder.UseSetting("RateLimits:UpdatesApkPermitLimit", "1");
+                builder.UseSetting("RateLimits:UpdatesApkWindowSeconds", "3600");
+            });
+
+            using var client = limitedFactory.CreateClient();
+
+            // 1. kt-public (limit 2)
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1/kt/public-key")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1/kt/public-head")).StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/v1/kt/public-key")).StatusCode);
+
+            // 2. kt-witness (limit 1)
+            var badWitnessPayload = new SubmitKtCosignatureRequest("unknown-witness", 1, "AAAA", 0, 0, "AAAA");
+            var firstWitness = await client.PostAsJsonAsync("/v1/witnesses/cosignatures", badWitnessPayload);
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, firstWitness.StatusCode);
+            var secondWitness = await client.PostAsJsonAsync("/v1/witnesses/cosignatures", badWitnessPayload);
+            Assert.Equal(HttpStatusCode.TooManyRequests, secondWitness.StatusCode);
+
+            // 3. updates-manifest (limit 2, async File.ReadAllTextAsync)
+            var m1 = await client.GetAsync("/v1/updates/manifest");
+            Assert.Equal(HttpStatusCode.OK, m1.StatusCode);
+            Assert.Contains("0.4.0", await m1.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/v1/updates/manifest")).StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/v1/updates/manifest")).StatusCode);
+
+            // 4. updates-apk (limit 1)
+            var apk1 = await client.GetAsync("/v1/updates/apk/1");
+            Assert.Equal(HttpStatusCode.OK, apk1.StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await client.GetAsync("/v1/updates/apk/1")).StatusCode);
+        }
+        finally
+        {
+            if (Directory.Exists(tempUpdatesDir))
+                Directory.Delete(tempUpdatesDir, recursive: true);
+        }
+    }
+
     // ───────────────────────────── Helpers ─────────────────────────────
 
     private static HubConnection BuildHub(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string accessToken) =>

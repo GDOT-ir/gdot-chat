@@ -488,6 +488,47 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 
+    // SEC-12: privacy-hashed IP rate limits for anonymous Key Transparency & APK update endpoints.
+    options.AddPolicy("kt-public", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.KtPublicPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.KtPublicWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("kt-witness", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.KtWitnessPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.KtWitnessWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("updates-manifest", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.UpdatesManifestPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.UpdatesManifestWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("updates-apk", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.UpdatesApkPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.UpdatesApkWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
     // Phase 3 round 1b: chat-history segments (own limits, separate from media).
     options.AddPolicy("history-create", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(

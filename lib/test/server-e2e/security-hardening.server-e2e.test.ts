@@ -111,4 +111,18 @@ describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
     }
   });
 
+  it("SEC-12: enforces per-IP 429 rate limits on anonymous KT & Updates endpoints", async () => {
+    const srv = api!;
+
+    // kt-public limit = 3
+    expect((await fetch(srv.apiUrl + "/kt/public-key", { headers: CLIENT_HEADERS })).status).toBe(200);
+    expect((await fetch(srv.apiUrl + "/kt/public-head", { headers: CLIENT_HEADERS })).status).toBe(200);
+    expect((await fetch(srv.apiUrl + "/kt/public-key", { headers: CLIENT_HEADERS })).status).toBe(200);
+    expect((await fetch(srv.apiUrl + "/kt/public-head", { headers: CLIENT_HEADERS })).status).toBe(429);
+
+    // updates-manifest limit = 2 (returns 404 when Updates:Directory is unconfigured, then 429 on 3rd)
+    expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(404);
+    expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(404);
+    expect((await fetch(srv.apiUrl + "/updates/manifest", { headers: CLIENT_HEADERS })).status).toBe(429);
+  });
 });

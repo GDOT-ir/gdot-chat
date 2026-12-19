@@ -121,5 +121,9 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
         builder.UseSetting("RateLimits:FederationLookupPermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:FederationSendPermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:FederationMediaPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:KtPublicPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:KtWitnessPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:UpdatesManifestPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:UpdatesApkPermitLimit", int.MaxValue.ToString());
     }
 }

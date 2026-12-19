@@ -68,4 +68,20 @@ public class RateLimitOptions
     public int FederationSendWindowSeconds { get; set; } = 60;
     public int FederationMediaPermitLimit { get; set; } = 20;
     public int FederationMediaWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-12: anonymous Key Transparency public read endpoints per IP.</summary>
+    public int KtPublicPermitLimit { get; set; } = 60;
+    public int KtPublicWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-12: anonymous Key Transparency witness cosignature submissions per IP.</summary>
+    public int KtWitnessPermitLimit { get; set; } = 30;
+    public int KtWitnessWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-12: anonymous APK update manifest reads per IP.</summary>
+    public int UpdatesManifestPermitLimit { get; set; } = 30;
+    public int UpdatesManifestWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-12: anonymous APK binary downloads per IP.</summary>
+    public int UpdatesApkPermitLimit { get; set; } = 10;
+    public int UpdatesApkWindowSeconds { get; set; } = 60;
 }

@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using GdotChat.Application.Options;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 
@@ -28,8 +29,9 @@ public sealed partial class UpdatesController : ControllerBase
     [GeneratedRegex("^[a-z0-9_-]{1,32}$", RegexOptions.CultureInvariant)]
     private static partial Regex ChannelPattern();
 
+    [EnableRateLimiting("updates-manifest")]
     [HttpGet("manifest")]
-    public IActionResult GetManifest([FromQuery] string? channel = null)
+    public async Task<IActionResult> GetManifest([FromQuery] string? channel = null, CancellationToken ct = default)
     {
         var root = ResolveUpdatesDirectory();
         if (root is null)
@@ -56,11 +58,12 @@ public sealed partial class UpdatesController : ControllerBase
         if (selectedPath is null)
             return NotFound(new { error = "MANIFEST_NOT_FOUND" });
 
-        var json = System.IO.File.ReadAllText(selectedPath);
+        var json = await System.IO.File.ReadAllTextAsync(selectedPath, ct);
         Response.Headers.CacheControl = "no-store";
         return Content(json, "application/json");
     }
 
+    [EnableRateLimiting("updates-apk")]
     [HttpGet("apk/{versionCode}")]
     public IActionResult GetApk([FromRoute] string versionCode)
     {
