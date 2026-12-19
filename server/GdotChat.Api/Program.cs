@@ -6,6 +6,7 @@ using GdotChat.Api.Middleware;
 using GdotChat.Api.Security;
 using GdotChat.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using GdotChat.Application.Options;
 using GdotChat.Infrastructure;
 using GdotChat.Infrastructure.Hubs;
@@ -243,6 +244,14 @@ builder.Services.AddCors(options =>
     options.AddPolicy("ConfiguredCors", policy =>
         policy.WithOrigins(corsAllowedOrigins).AllowAnyHeader().AllowAnyMethod());
 });
+
+// SEC-02: trusted reverse proxy. Validated now so a malformed IP/CIDR fails startup, never widens trust.
+var reverseProxyOptions = ForwardedHeadersConfigurator.Read(builder.Configuration);
+ForwardedHeadersConfigurator.Configure(new ForwardedHeadersOptions(), reverseProxyOptions);
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(reverseProxyOptions));
+builder.Services.Configure<ForwardedHeadersOptions>(o => ForwardedHeadersConfigurator.Configure(o, reverseProxyOptions));
+// SEC-02 privacy: per-process HMAC key for IP rate-limit partitions (raw IPs never stored as keys).
+builder.Services.AddSingleton<IpPartitionKeyHasher>();
 
 var rateLimitOptions = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>()
     ?? new RateLimitOptions();
@@ -536,6 +545,9 @@ if (migrateOnStartup)
     await db.Database.MigrateAsync();
 }
 
+// SEC-02: first, so redirection, rate limiting and logging see the real client IP and scheme.
+if (reverseProxyOptions.Enabled)
+    app.UseForwardedHeaders();
 app.UseMiddleware<AccessTokenQueryRedactionMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 // LAN phones use http://<ip>:5066; redirecting to HTTPS breaks fetch (untrusted dev cert).
@@ -561,8 +573,9 @@ app.Run();
 
 
 // BUG-02 partitions. Authenticated callers get their own bucket; anonymous callers fall back to IP.
+// SEC-02: the key is an HMAC of the (forwarded) client IP, never the plaintext address.
 static string IpPartition(HttpContext ctx) =>
-    "ip:" + (ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown");
+    ctx.RequestServices.GetRequiredService<IpPartitionKeyHasher>().PartitionKey(ctx.Connection.RemoteIpAddress);
 
 static string? UserIdOf(HttpContext ctx) =>
     ctx.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ctx.User.FindFirstValue("sub");
