@@ -195,20 +195,16 @@ describe("KekManager + hardware-bound envelope (round 2)", () => {
     expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb()).toBe(passphrase);
   }, T);
 
-  it("legacy fingerprint-only install: fingerprint once, setRequiredPin seals the same key; the copy becomes P", async () => {
+  it("SEC-09: legacy fingerprint-only install (no PIN envelope) fails closed and is never unlocked", async () => {
     const hw = newHardware();
-    const pin = freshPin();
     const passphrase = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
     await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, passphrase, { requireAuthentication: true });
     await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
     const kek = new KekManager({ hardwareKeys: hw.keys });
-    expect(await kek.getLockMode()).toBe("biometric_only");
-    expect(await kek.getPassphraseForDb()).toBe(passphrase);
-    await kek.setRequiredPin(pin);
-    expect(await kek.getLockMode()).toBe("pin_biometric");
-    expect((await get(SECURE_STORE_KEK_KEY))!.startsWith("p1:")).toBe(true);
-    expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb({ pin })).toBe(passphrase);
-    expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb()).toBe(passphrase);
+    expect(await kek.getLockMode()).toBe("none");
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "KEK_MISSING" });
+    await expect(kek.getPassphraseForDb({ pin: freshPin() })).rejects.toMatchObject({ code: "KEK_MISSING" });
+    expect(kek.hasCachedPassphrase()).toBe(false);
   }, T);
 
   it("this phone's secure key gone → DEVICE_KEY_GONE for PIN and fingerprint; not counted as a wrong PIN", async () => {

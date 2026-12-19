@@ -166,9 +166,8 @@ describe("KekManager biometric unlock prompts", () => {
     ).toHaveLength(1);
   });
 
-  it("legacy present marker migrates mode without reading KEK", async () => {
+  it("SEC-09: a bare legacy present marker fails closed (no lock mode, no key read)", async () => {
     await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
-    // Simulate an existing auth-bound value without mode key.
     await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, "ab".repeat(32), {
       requireAuthentication: true,
     });
@@ -177,9 +176,9 @@ describe("KekManager biometric unlock prompts", () => {
     ).__clearCallLog?.();
 
     const kek = new KekManager();
-    // Legacy fingerprint-only install (before round 5): it must set a PIN after its next unlock.
-    expect(await kek.getLockMode()).toBe("biometric_only");
-    expect(await kek.hasKek()).toBe(true);
+    expect(await kek.getLockMode()).toBe("none");
+    expect(await kek.hasKek()).toBe(false);
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "KEK_MISSING" });
     const gets =
       (
         SecureStore as { __getGetCalls?: () => { key: string }[] }
@@ -305,24 +304,18 @@ describe("KekManager round 5: PIN required, fingerprint optional", () => {
     await expect(kek.enableBiometric()).rejects.toMatchObject({ code: "KEK_MISSING" });
   });
 
-  it("legacy fingerprint-only install: biometric unlock, then setRequiredPin keeps the SAME KEK (no data loss)", async () => {
-    const legacyHex = "cd".repeat(32);
-    await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, legacyHex, { requireAuthentication: true });
+  it("SEC-09: legacy \"biometric\" mode without a PIN never unlocks (fails closed, with or without a PIN)", async () => {
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, "cd".repeat(32), { requireAuthentication: true });
     await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "biometric");
     await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
     const kek = new KekManager();
-    expect(await kek.getLockMode()).toBe("biometric_only");
-    // A PIN cannot unlock it yet (there is none) — the fingerprint does.
-    await expect(kek.setRequiredPin(freshPin())).rejects.toMatchObject({ code: "KEK_MISSING" });
-    expect(await kek.getPassphraseForDb({ pin: freshPin() })).toBe(legacyHex);
-
-    const pin = freshPin();
-    await kek.setRequiredPin(pin);
-    expect(await kek.getLockMode()).toBe("pin_biometric");
-    kek.clearCachedPassphrase();
-    expect(await kek.getPassphraseForDb({ pin })).toBe(legacyHex);
-    kek.clearCachedPassphrase();
-    expect(await kek.getPassphraseForDb()).toBe(legacyHex);
+    expect(await kek.getLockMode()).toBe("none");
+    expect(await kek.hasKek()).toBe(false);
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "KEK_MISSING" });
+    await expect(kek.getPassphraseForDb({ pin: freshPin() })).rejects.toMatchObject({ code: "KEK_MISSING" });
+    await expect(kek.confirmPin(freshPin())).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(kek.hasCachedPassphrase()).toBe(false);
+    expect("setRequiredPin" in kek).toBe(false);
   });
 
   it("disableBiometric is refused while no PIN exists (would lock the user out)", async () => {
@@ -330,7 +323,7 @@ describe("KekManager round 5: PIN required, fingerprint optional", () => {
     await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "biometric");
     const kek = new KekManager();
     await expect(kek.disableBiometric()).rejects.toMatchObject({ code: "PIN_REQUIRED" });
-    expect(await kek.getLockMode()).toBe("biometric_only");
+    expect(await kek.getLockMode()).toBe("none");
   });
 });
 
@@ -399,3 +392,78 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
     expect(await kek.getPassphraseForDb({ pin })).toBeTruthy();
   });
 });
+
+describe("KekManager SEC-09: zeroizable Uint8Array key cache", () => {
+  beforeEach(() => {
+    resetAll();
+    setSecureStoreBiometric(false);
+    __setBiometricStub({ enrolled: false, level: SecurityLevel.NONE });
+  });
+
+  type Internals = { cachedKeyBytes: Uint8Array | null; setCachedKey(b: Uint8Array): void };
+  const internals = (k: KekManager) => k as unknown as Internals;
+
+  it("caches K as bytes and clearCachedPassphrase zeroes the retained buffer in place", async () => {
+    const pin = freshPin();
+    const kek = new KekManager();
+    await kek.createKek(pin);
+    kek.clearCachedPassphrase();
+    const hex = await kek.getPassphraseForDb({ pin });
+    const buf = internals(kek).cachedKeyBytes;
+    expect(buf).toBeInstanceOf(Uint8Array);
+    expect(buf!.length).toBe(32);
+    expect(bytesToHexForTest(buf!)).toBe(hex);
+    expect(kek.hasCachedPassphrase()).toBe(true);
+
+    kek.clearCachedPassphrase();
+    expect(buf!.every((b) => b === 0)).toBe(true);
+    expect(internals(kek).cachedKeyBytes).toBeNull();
+    expect(kek.hasCachedPassphrase()).toBe(false);
+    // The same key still unlocks afterwards.
+    expect(await kek.getPassphraseForDb({ pin })).toBe(hex);
+  });
+
+  it("replacing the cached key zeroes the previous buffer and keeps a defensive copy", () => {
+    const kek = new KekManager();
+    const first = new Uint8Array(32).fill(0xaa);
+    internals(kek).setCachedKey(first);
+    const held = internals(kek).cachedKeyBytes!;
+    expect(held).not.toBe(first);
+    first.fill(0x11); // the caller zeroing/mutating its own buffer does not touch the cache
+    expect(held.every((b) => b === 0xaa)).toBe(true);
+
+    internals(kek).setCachedKey(new Uint8Array(32).fill(0xbb));
+    expect(held.every((b) => b === 0)).toBe(true);
+    expect(internals(kek).cachedKeyBytes!.every((b) => b === 0xbb)).toBe(true);
+    kek.clearCachedPassphrase();
+  });
+
+  it("wipeKek zeroes the cached key bytes", async () => {
+    const kek = new KekManager();
+    await kek.createKek(freshPin());
+    const buf = internals(kek).cachedKeyBytes!;
+    expect(buf.some((b) => b !== 0)).toBe(true);
+    await kek.wipeKek();
+    expect(buf.every((b) => b === 0)).toBe(true);
+    expect(kek.hasCachedPassphrase()).toBe(false);
+  });
+
+  it("changePin keeps the same K and still zeroes the old cache buffer", async () => {
+    const oldPin = freshPin();
+    const newPin = freshPin();
+    const kek = new KekManager();
+    await kek.createKek(oldPin);
+    const hex = await kek.getPassphraseForDb();
+    const before = internals(kek).cachedKeyBytes!;
+    await kek.changePin(oldPin, newPin);
+    expect(before.every((b) => b === 0)).toBe(true);
+    kek.clearCachedPassphrase();
+    expect(await kek.getPassphraseForDb({ pin: newPin })).toBe(hex);
+    kek.clearCachedPassphrase();
+    await expect(kek.getPassphraseForDb({ pin: oldPin })).rejects.toMatchObject({ code: "AUTH_FAILED" });
+  }, 60_000);
+});
+
+function bytesToHexForTest(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}

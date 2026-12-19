@@ -167,7 +167,7 @@ describe("ensureKek (app lock; PIN required since round 5)", () => {
     const calls: { pin: string; biometric?: boolean }[] = [];
     const kekManager = {
       ...Object.fromEntries(
-        (["hasKek", "getLockMode", "getPassphraseForDb", "setRequiredPin", "enableBiometric", "disableBiometric", "canUseBiometric", "clearCachedPassphrase", "hasCachedPassphrase", "wipeKek"] as const).map(
+        (["hasKek", "getLockMode", "getPassphraseForDb", "enableBiometric", "disableBiometric", "canUseBiometric", "clearCachedPassphrase", "hasCachedPassphrase", "wipeKek"] as const).map(
           (k) => [k, (...a: unknown[]) => (inner[k] as (...x: unknown[]) => unknown).apply(inner, a)],
         ),
       ),
