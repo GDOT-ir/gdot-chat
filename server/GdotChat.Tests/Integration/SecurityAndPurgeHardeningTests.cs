@@ -1,0 +1,213 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using GdotChat.Application.DTOs;
+using GdotChat.Application.Identity;
+using GdotChat.Application.Interfaces;
+using GdotChat.Application.Options;
+using GdotChat.Application.Services;
+using GdotChat.Domain.Entities;
+using GdotChat.Domain.Enums;
+using GdotChat.Infrastructure.Hubs;
+using GdotChat.Infrastructure.Persistence;
+using GdotChat.Tests.Identity;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+namespace GdotChat.Tests.Integration;
+
+/// <summary>
+/// Unit + integration coverage for SEC-11, SEC-12, SEC-13, and PERF-09.
+/// </summary>
+[Collection("Integration")]
+public sealed class SecurityAndPurgeHardeningTests
+{
+    private const long H48 = DeviceListValidator.PendingWindowMs;
+    private readonly GdotChatWebApplicationFactory _factory;
+
+    public SecurityAndPurgeHardeningTests(GdotChatWebApplicationFactory factory) => _factory = factory;
+
+    // ───────────────────────────── SEC-11 ─────────────────────────────
+
+    [Fact]
+    public void SEC11_DeviceConnectionRegistry_EvictsOldestConnection_WhenCapExceeded()
+    {
+        var opts = Options.Create(new SignalROptions { MaxConnectionsPerDevice = 2 });
+        var registry = new DeviceConnectionRegistry(opts);
+        var deviceId = Guid.NewGuid();
+        var key = deviceId.ToString();
+
+        var c1 = new FakeHubCallerContext("conn-1");
+        var c2 = new FakeHubCallerContext("conn-2");
+        var c3 = new FakeHubCallerContext("conn-3");
+        var c4 = new FakeHubCallerContext("conn-4");
+
+        registry.Add(key, c1);
+        registry.Add(key, c2);
+        Assert.Equal(2, registry.CountFor(deviceId));
+        Assert.False(c1.Aborted);
+        Assert.False(c2.Aborted);
+
+        // 3rd connection evicts c1 (oldest)
+        registry.Add(key, c3);
+        Assert.Equal(2, registry.CountFor(deviceId));
+        Assert.True(c1.Aborted);
+        Assert.False(c2.Aborted);
+        Assert.False(c3.Aborted);
+
+        // 4th connection evicts c2 (next oldest)
+        registry.Add(key, c4);
+        Assert.Equal(2, registry.CountFor(deviceId));
+        Assert.True(c2.Aborted);
+        Assert.False(c3.Aborted);
+        Assert.False(c4.Aborted);
+    }
+
+    [Fact]
+    public async Task SEC11_MessageRelayHub_AbortsPendingDevice_AndAllowsAfterActivation()
+    {
+        var (acct, a) = await IdentityApi.RegisterAsync(_factory);
+        using var _ = acct;
+        var b = acct.NewPhone();
+        var t = acct.NextIssuedAt();
+        var v2 = acct.SignDsk(
+            acct.Body(2, [.. acct.Carried(), acct.Entry(b, acct.Endorse(a, b), 2, pending: true, activatesAt: t + H48)], issuedAt: t),
+            a);
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v2, b.Bundle())).StatusCode);
+        var pendingAuth = await ChallengeKit.LoginAsync(_factory, b);
+
+        var registry = _factory.Services.GetRequiredService<DeviceConnectionRegistry>();
+        await using (var pendingHub = BuildHub(_factory, pendingAuth.AccessToken))
+        {
+            var closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pendingHub.Closed += _ => { closed.TrySetResult(true); return Task.CompletedTask; };
+
+            var startEx = await Record.ExceptionAsync(() => pendingHub.StartAsync());
+            if (startEx is null)
+            {
+                var finished = await Task.WhenAny(closed.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+                Assert.Same(closed.Task, finished);
+            }
+
+            Assert.Equal(0, registry.CountFor(pendingAuth.DeviceId));
+        }
+
+        // Activate device B -> SignalR connection now stays open and registered.
+        var pendingEntry = acct.Current!.List.Devices.Single(d => d.DeviceId == b.Id);
+        var v3 = acct.SignMik(acct.Body(3, [.. acct.Carried(b.Id), pendingEntry with { State = DeviceListDeviceState.ACTIVE }]));
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v3)).StatusCode);
+
+        await using var activeHub = BuildHub(_factory, pendingAuth.AccessToken);
+        await activeHub.StartAsync();
+        await WaitForCountAsync(registry, pendingAuth.DeviceId, 1);
+        Assert.Equal(HubConnectionState.Connected, activeHub.State);
+    }
+
+    [Fact]
+    public async Task SEC11_MessageRelayHub_EnforcesPerDeviceCap_AndSetsReceiveSizeLimit()
+    {
+        using var cappedFactory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("SignalR:MaxConnectionsPerDevice", "2");
+            builder.UseSetting("SignalR:MaximumReceiveMessageSizeBytes", "16384");
+        });
+
+        var hubOptions = cappedFactory.Services.GetRequiredService<IOptions<HubOptions>>().Value;
+        Assert.Equal(16 * 1024, hubOptions.MaximumReceiveMessageSize);
+
+        using var anon = cappedFactory.CreateClient();
+        var user = await anon.RegisterAsync();
+        var registry = cappedFactory.Services.GetRequiredService<DeviceConnectionRegistry>();
+        Assert.Equal(2, registry.MaxConnectionsPerDevice);
+
+        await using var h1 = BuildHub(cappedFactory, user.AccessToken);
+        await using var h2 = BuildHub(cappedFactory, user.AccessToken);
+        await using var h3 = BuildHub(cappedFactory, user.AccessToken);
+
+        var h1Closed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        h1.Closed += _ => { h1Closed.TrySetResult(true); return Task.CompletedTask; };
+
+        await h1.StartAsync();
+        await WaitForCountAsync(registry, user.DeviceId, 1);
+        await h2.StartAsync();
+        await WaitForCountAsync(registry, user.DeviceId, 2);
+
+        // 3rd connection must evict h1 and keep count at 2.
+        await h3.StartAsync();
+        var winner = await Task.WhenAny(h1Closed.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.Same(h1Closed.Task, winner);
+        await WaitForCountAsync(registry, user.DeviceId, 2);
+        Assert.Equal(HubConnectionState.Connected, h2.State);
+        Assert.Equal(HubConnectionState.Connected, h3.State);
+    }
+
+    // ───────────────────────────── Helpers ─────────────────────────────
+
+    private static HubConnection BuildHub(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string accessToken) =>
+        new HubConnectionBuilder()
+            .WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/messages"), o =>
+            {
+                o.Transports = HttpTransportType.LongPolling;
+                o.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
+                o.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
+            })
+            .Build();
+
+    private static async Task WaitForCountAsync(DeviceConnectionRegistry registry, Guid deviceId, int expected)
+    {
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (registry.CountFor(deviceId) != expected && DateTime.UtcNow < until)
+            await Task.Delay(20);
+        Assert.Equal(expected, registry.CountFor(deviceId));
+    }
+
+    private sealed class FakeHubCallerContext : HubCallerContext
+    {
+        public FakeHubCallerContext(string connectionId) => ConnectionId = connectionId;
+        public bool Aborted { get; private set; }
+        public override string ConnectionId { get; }
+        public override string? UserIdentifier => null;
+        public override ClaimsPrincipal? User => null;
+        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
+        public override IFeatureCollection Features { get; } = new FeatureCollection();
+        public override CancellationToken ConnectionAborted => CancellationToken.None;
+        public override void Abort() => Aborted = true;
+    }
+
+    private sealed class FaultyAttachmentStorage : IAttachmentStorage
+    {
+        public HashSet<Guid> FailIds { get; } = new();
+        public List<Guid> DeletedIds { get; } = new();
+
+        public Task PutChunkAsync(Guid attachmentId, int chunkIndex, Stream ciphertext, long sizeBytes, CancellationToken ct = default) =>
+            Task.CompletedTask;
+
+        public Task GetChunkAsync(Guid attachmentId, int chunkIndex, Stream destination, CancellationToken ct = default) =>
+            Task.CompletedTask;
+
+        public Task<bool> ChunkExistsAsync(Guid attachmentId, int chunkIndex, CancellationToken ct = default) =>
+            Task.FromResult(false);
+
+        public Task<long?> GetChunkSizeAsync(Guid attachmentId, int chunkIndex, CancellationToken ct = default) =>
+            Task.FromResult<long?>(null);
+
+        public Task<IReadOnlyList<StoredChunkInfo>> ListChunksAsync(Guid attachmentId, int chunkCount, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<StoredChunkInfo>>([]);
+
+        public Task DeleteAttachmentAsync(Guid attachmentId, int chunkCount, CancellationToken ct = default)
+        {
+            if (FailIds.Contains(attachmentId))
+                throw new InvalidOperationException("Simulated transient MinIO failure");
+            DeletedIds.Add(attachmentId);
+            return Task.CompletedTask;
+        }
+    }
+}

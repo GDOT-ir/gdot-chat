@@ -243,7 +243,11 @@ builder.Services.AddAuthorization(options => options.AddScopePolicies());
 var signalROptions = builder.Configuration
     .GetSection(SignalROptions.SectionName)
     .Get<SignalROptions>() ?? new SignalROptions();
-var signalRBuilder = builder.Services.AddSignalR();
+var signalRBuilder = builder.Services.AddSignalR(options =>
+{
+    // SEC-11: /hubs/messages is server-push-only; cap incoming hub frame size explicitly.
+    options.MaximumReceiveMessageSize = signalROptions.GetNormalizedMaximumReceiveMessageSizeBytes();
+});
 if (signalROptions.HasRedisBackplane)
 {
     var redisPrefix = signalROptions.GetNormalizedChannelPrefix();

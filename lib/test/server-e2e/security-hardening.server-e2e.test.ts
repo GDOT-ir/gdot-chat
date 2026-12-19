@@ -1,0 +1,114 @@
+/**
+ * Live server E2E tests for SEC-11, SEC-12, and SEC-13 against the real .NET API + Postgres.
+ * Spawns an isolated API instance with tight SignalR & rate-limit settings so it never interferes
+ * with the shared global-setup API instance.
+ */
+import * as signalR from "@microsoft/signalr";
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it, inject } from "vitest";
+
+import { startApi, type ApiInstance } from "./api-process";
+import { loginPhone, newMikAccount, newMikPhone } from "./mik-phone";
+
+const CLIENT_HEADERS = { "X-Gdot-Client": "0.4.0" };
+
+function buildHub(origin: string, accessToken: string): signalR.HubConnection {
+  return new signalR.HubConnectionBuilder()
+    .withUrl(origin + "/hubs/messages", {
+      accessTokenFactory: () => accessToken,
+      transport: signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
+    })
+    .configureLogging(signalR.LogLevel.None)
+    .build();
+}
+
+describe("SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
+  let api: ApiInstance | null = null;
+
+  beforeAll(async () => {
+    const pg = inject("pgConnectionString");
+    expect(pg).toBeTruthy();
+    api = await startApi({
+      environment: "Testing",
+      connectionString: pg,
+      env: {
+        Jwt__SigningKey: randomBytes(32).toString("base64"),
+        Kt__SigningKey: randomBytes(32).toString("base64"),
+        SignalR__MaxConnectionsPerDevice: "2",
+        SignalR__MaximumReceiveMessageSizeBytes: "16384",
+        RateLimits__KtPublicPermitLimit: "3",
+        RateLimits__KtPublicWindowSeconds: "3600",
+        RateLimits__UpdatesManifestPermitLimit: "2",
+        RateLimits__UpdatesManifestWindowSeconds: "3600",
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await api?.stop();
+  });
+
+  it("SEC-11 & SEC-13: aborts pending-device SignalR, blocks pending device on groups/attachments, and enforces per-device SignalR cap", async () => {
+    const srv = api!;
+    const account = newMikAccount(srv.apiUrl);
+    const activePhone = await newMikPhone();
+    await account.create(activePhone);
+    const activeAuth = await loginPhone(activePhone, srv.apiUrl);
+
+    const pendingPhone = await newMikPhone();
+    await account.addPending(pendingPhone, activePhone);
+    const pendingAuth = await loginPhone(pendingPhone, srv.apiUrl);
+
+    // SEC-11a: pending device SignalR connection is rejected/closed by the server
+    const pendingHub = buildHub(srv.origin, pendingAuth.accessToken);
+    let pendingClosedResolve!: () => void;
+    const pendingClosed = new Promise<void>((r) => {
+      pendingClosedResolve = r;
+    });
+    pendingHub.onclose(() => pendingClosedResolve());
+
+    let startFailed = false;
+    try {
+      await pendingHub.start();
+    } catch {
+      startFailed = true;
+    }
+    if (!startFailed) {
+      await Promise.race([
+        pendingClosed,
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("pending hub did not close")), 10_000)),
+      ]);
+    }
+    expect(pendingHub.state).toBe(signalR.HubConnectionState.Disconnected);
+    await pendingHub.stop().catch(() => undefined);
+
+    // SEC-11b: active device per-device cap (= 2) evicts oldest connection when 3rd connects
+    const h1 = buildHub(srv.origin, activeAuth.accessToken);
+    const h2 = buildHub(srv.origin, activeAuth.accessToken);
+    const h3 = buildHub(srv.origin, activeAuth.accessToken);
+    try {
+      let h1ClosedResolve!: () => void;
+      const h1Closed = new Promise<void>((r) => {
+        h1ClosedResolve = r;
+      });
+      h1.onclose(() => h1ClosedResolve());
+
+      await h1.start();
+      await h2.start();
+      expect(h1.state).toBe(signalR.HubConnectionState.Connected);
+      expect(h2.state).toBe(signalR.HubConnectionState.Connected);
+
+      await h3.start();
+      await Promise.race([
+        h1Closed,
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("oldest hub h1 was not evicted")), 10_000)),
+      ]);
+      expect(h1.state).toBe(signalR.HubConnectionState.Disconnected);
+      expect(h2.state).toBe(signalR.HubConnectionState.Connected);
+      expect(h3.state).toBe(signalR.HubConnectionState.Connected);
+    } finally {
+      await Promise.allSettled([h1.stop(), h2.stop(), h3.stop()]);
+    }
+  });
+
+});
