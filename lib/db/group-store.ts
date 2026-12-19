@@ -18,6 +18,8 @@ export type LocalGroup = {
   membershipEpoch?: number;
   /** True once a verified signed genesis is stored. */
   membershipConfirmed?: boolean;
+  /** Round 9: remote group home server domain (null/undefined for local home server). */
+  homeServerDomain?: string | null;
 };
 
 export type LocalGroupMember = {
@@ -81,6 +83,7 @@ type GroupRow = {
   unread_count: number;
   gm_epoch: number | null;
   gm_confirmed: number | null;
+  home_server_domain?: string | null;
 };
 
 type MemberRow = {
@@ -97,6 +100,7 @@ type MemberRow = {
   pinned_mik: Uint8Array | null;
   mik_mismatch: number | null;
   accepted_mik: Uint8Array | null;
+  server_domain?: string | null;
 };
 
 function mapGroup(r: GroupRow): LocalGroup {
@@ -111,6 +115,7 @@ function mapGroup(r: GroupRow): LocalGroup {
     unreadCount: r.unread_count,
     membershipEpoch: r.gm_epoch ?? 0,
     membershipConfirmed: (r.gm_confirmed ?? 0) === 1,
+    homeServerDomain: r.home_server_domain ?? null,
   };
 }
 

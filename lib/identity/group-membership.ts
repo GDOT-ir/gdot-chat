@@ -29,7 +29,9 @@ import { sha256 } from "@noble/hashes/sha2.js";
 import { ByteReader, ByteWriter, bytesEqual, compareBytes, concatBytes, utf8, uuidToBytes, bytesToUuid } from "./bytes";
 
 export const GM_VERSION = 1;
+export const GM_VERSION_2 = 2;
 export const GM_MAX_MEMBERS = 256;
+export const GM_MAX_SERVER_DOMAIN_BYTES = 253;
 export const DOMAIN_GM_HASH = "gdot/gm/v1";
 export const DOMAIN_GM_SIG = "gdot/gm-sig/v1";
 
@@ -48,7 +50,7 @@ export class GroupMembershipError extends Error {
   }
 }
 
-export type MemberPin = { userId: string; role: GroupRole; mik: Uint8Array };
+export type MemberPin = { userId: string; role: GroupRole; mik: Uint8Array; serverDomain?: string | null };
 
 export type MembershipBody = {
   groupId: string;
@@ -62,6 +64,7 @@ export type MembershipBody = {
   subjectUserId?: string;
   subjectMik?: Uint8Array;
   successorUserId?: string | null;
+  subjectServerDomain?: string | null;
 };
 
 export const UNAUTHORIZED_MEMBER_TEXT =
@@ -93,8 +96,22 @@ export function encodeMembershipBody(op: MembershipBody): Uint8Array {
   if (op.epoch === 1 && !isZero(op.prevHash)) throw new GroupMembershipError("BAD_VALUE", "epoch 1 prevHash must be zero");
   if (op.epoch !== 1 && isZero(op.prevHash)) throw new GroupMembershipError("BAD_VALUE", "prevHash");
   if (op.signerListVersion < 1 || op.signerListVersion > 0xffffffff) throw new GroupMembershipError("BAD_VALUE", "list version");
+  const writeDomain = (writer: ByteWriter, d?: string | null) => {
+    if (!d || !d.trim()) {
+      writer.u16(0);
+      return;
+    }
+    const bytes = utf8(d.trim().toLowerCase());
+    if (bytes.length > GM_MAX_SERVER_DOMAIN_BYTES) {
+      throw new GroupMembershipError("BAD_LENGTH", "serverDomain");
+    }
+    writer.u16(bytes.length).bytes(bytes);
+  };
+  const useV2 =
+    Boolean(op.subjectServerDomain && op.subjectServerDomain.trim()) ||
+    Boolean(op.members?.some((m) => m.serverDomain && m.serverDomain.trim()));
   const w = new ByteWriter()
-    .u8(GM_VERSION)
+    .u8(useV2 ? GM_VERSION_2 : GM_VERSION)
     .bytes(uuidToBytes(op.groupId))
     .u32(op.epoch)
     .bytes(op.prevHash)
@@ -113,10 +130,12 @@ export function encodeMembershipBody(op: MembershipBody): Uint8Array {
       if (m.mik.length !== 32) throw new GroupMembershipError("BAD_LENGTH", "mik");
       prev = id;
       w.bytes(id).u8(ROLE_CODE[m.role]).bytes(m.mik);
+      if (useV2) writeDomain(w, m.serverDomain);
     }
   } else if (op.op === "add" || op.op === "rejoin") {
     if (!op.subjectUserId || !op.subjectMik || op.subjectMik.length !== 32) throw new GroupMembershipError("BAD_VALUE", "subject");
     w.bytes(uuidToBytes(op.subjectUserId)).bytes(op.subjectMik);
+    if (useV2) writeDomain(w, op.subjectServerDomain);
   } else if (op.op === "remove") {
     if (!op.subjectUserId) throw new GroupMembershipError("BAD_VALUE", "subject");
     w.bytes(uuidToBytes(op.subjectUserId));
@@ -133,7 +152,15 @@ export function encodeMembershipBody(op: MembershipBody): Uint8Array {
 
 export function decodeMembershipBody(raw: Uint8Array): MembershipBody {
   const r = new ByteReader(raw);
-  if (r.u8("version") !== GM_VERSION) throw new GroupMembershipError("BAD_VALUE", "version");
+  const version = r.u8("version");
+  if (version !== GM_VERSION && version !== GM_VERSION_2) throw new GroupMembershipError("BAD_VALUE", "version");
+  const isV2 = version === GM_VERSION_2;
+  const readDomain = (): string | undefined => {
+    const len = r.u16("serverDomainLen");
+    if (len === 0) return undefined;
+    if (len > GM_MAX_SERVER_DOMAIN_BYTES) throw new GroupMembershipError("BAD_LENGTH", "serverDomain");
+    return new TextDecoder().decode(r.bytes(len, "serverDomain")).trim().toLowerCase();
+  };
   const op: MembershipBody = {
     groupId: uuid(r.bytes(16, "groupId")),
     epoch: r.u32("epoch"),
@@ -155,12 +182,18 @@ export function decodeMembershipBody(raw: Uint8Array): MembershipBody {
       prev = id;
       const role = ROLE_BY_CODE.get(r.u8("role"));
       if (!role) throw new GroupMembershipError("BAD_VALUE", "role");
-      members.push({ userId: uuid(id), role, mik: r.bytes(32, "mik") });
+      const mik = r.bytes(32, "mik");
+      const serverDomain = isV2 ? readDomain() : undefined;
+      members.push(serverDomain ? { userId: uuid(id), role, mik, serverDomain } : { userId: uuid(id), role, mik });
     }
     op.members = members;
   } else if (op.op === "add" || op.op === "rejoin") {
     op.subjectUserId = uuid(r.bytes(16, "subject"));
     op.subjectMik = r.bytes(32, "mik");
+    if (isV2) {
+      const sd = readDomain();
+      if (sd) op.subjectServerDomain = sd;
+    }
   } else if (op.op === "remove") {
     op.subjectUserId = uuid(r.bytes(16, "subject"));
   } else {
@@ -203,6 +236,7 @@ export type ChainMember = {
   joinedEpoch: number;
   /** Epoch of the statement that removed them, or null while active. */
   leftEpoch: number | null;
+  serverDomain?: string | null;
 };
 export type ChainState = { epoch: number; lastHash: Uint8Array; members: ChainMember[] };
 
@@ -234,7 +268,7 @@ export function applyMembershipOp(state: ChainState, op: MembershipBody, body: U
     const next: ChainState = {
       epoch: 1,
       lastHash: membershipHash(body),
-      members: pins.map((m) => ({ userId: m.userId, role: m.role, mik: m.mik.slice(), active: true, joinedEpoch: 1, leftEpoch: null })),
+      members: pins.map((m) => ({ userId: m.userId, role: m.role, mik: m.mik.slice(), active: true, joinedEpoch: 1, leftEpoch: null, ...(m.serverDomain ? { serverDomain: m.serverDomain } : {}) })),
     };
     return next;
   }
@@ -252,7 +286,7 @@ export function applyMembershipOp(state: ChainState, op: MembershipBody, body: U
       existing.joinedEpoch = op.epoch;
       existing.leftEpoch = null;
     } else {
-      members.push({ userId: subject, role: "member", mik: op.subjectMik!.slice(), active: true, joinedEpoch: op.epoch, leftEpoch: null });
+      members.push({ userId: subject, role: "member", mik: op.subjectMik!.slice(), active: true, joinedEpoch: op.epoch, leftEpoch: null, ...(op.subjectServerDomain ? { serverDomain: op.subjectServerDomain } : {}) });
     }
   } else if (op.op === "remove") {
     requireAdmin(state, op.signerUserId);

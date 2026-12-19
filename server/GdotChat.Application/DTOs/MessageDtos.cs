@@ -14,7 +14,8 @@ public record MessageEnvelopeDto(
     string CiphertextBase64,
     DateTimeOffset CreatedAt,
     Guid? GroupId = null,
-    bool Sealed = false);
+    bool Sealed = false,
+    string? OriginServerDomain = null);
 
 public record SessionResetRequest(Guid TargetDeviceId);
 

@@ -37,7 +37,9 @@ public sealed class ClientVersionGateMiddleware
 
     public static bool IsExemptPath(PathString path) =>
         path.StartsWithSegments("/v1/updates", StringComparison.OrdinalIgnoreCase)
-        || path.Equals("/v1/server/info", StringComparison.OrdinalIgnoreCase);
+        || path.Equals("/v1/server/info", StringComparison.OrdinalIgnoreCase)
+        || path.StartsWithSegments("/v1/s2s", StringComparison.OrdinalIgnoreCase)
+        || path.Equals("/v1/federation/info", StringComparison.OrdinalIgnoreCase);
 
     public async Task InvokeAsync(HttpContext context)
     {

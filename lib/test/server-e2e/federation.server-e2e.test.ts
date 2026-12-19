@@ -1,0 +1,453 @@
+/**
+ * Round 9 Phase 9b: Live Two-Server Federation E2E Suite.
+ *
+ * Spawns two completely isolated real GdotChat.Api .NET processes (Server A & Server B)
+ * on free localhost ports with separate PostgreSQL databases, distinct Ed25519 S2S keys,
+ * AllowPrivateAddresses = true, and mutual allow-lists, and verifies all 5 live flows:
+ *   1. Federated lookup, signed device list & KT witness policy (M=0 warning, M>0 fail-closed) + pinning
+ *   2. Real libsignal PQXDH/Kyber-1024 1:1 bidirectional messaging & Sealed Sender across servers
+ *   3. Cross-server encrypted .genc media upload + capability-token proxy download (and wrong-token rejection)
+ *   4. Home-Server Anchored federated groups (GroupMembershipCodec v2 sync, ops fetch, batched group messages)
+ *   5. Unauthorized/revoked peer rejection & local blast-radius isolation
+ */
+import { execFileSync } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+
+import { ApiClient } from "@/lib/api/api-client";
+import { MessagesApi } from "@/lib/api/messages-api";
+import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
+import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import {
+  evaluateRemoteKtWitnessPolicy,
+  MemoryFederatedServerTrustStore,
+} from "@/lib/federation/federated-trust-store";
+import {
+  createApiFederationTransport,
+  FederationClient,
+} from "@/lib/federation/federation-client";
+import {
+  decodeMembershipBody,
+  encodeMembershipBody,
+  GM_VERSION_2,
+} from "@/lib/identity/group-membership";
+import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
+import { freePort, startApi, type ApiInstance } from "./api-process";
+import { ed25519PublicKeyBase64 } from "./global-setup";
+import { loginPhone, newMikAccount, newMikPhone, type MikPhone } from "./mik-phone";
+
+function withDatabase(connStr: string, dbName: string): string {
+  return connStr.replace(/Database=[^;]+/i, "Database=" + dbName);
+}
+
+function createIsolatedDatabases(dbNames: string[]) {
+  const cid = execFileSync("docker", ["ps", "-q", "--filter", "label=gdot-server-e2e=1"], {
+    encoding: "utf8",
+  })
+    .trim()
+    .split("\n")[0];
+  if (!cid) {
+    throw new Error("Could not find gdot-server-e2e Postgres container for two-server federation test");
+  }
+  for (const db of dbNames) {
+    execFileSync(
+      "docker",
+      ["exec", cid, "psql", "-U", "gdot", "-d", "gdot_server_e2e", "-c", "DROP DATABASE IF EXISTS " + db + ";"],
+      { stdio: "ignore" },
+    );
+    execFileSync(
+      "docker",
+      ["exec", cid, "psql", "-U", "gdot", "-d", "gdot_server_e2e", "-c", "CREATE DATABASE " + db + ";"],
+      { stdio: "ignore" },
+    );
+  }
+}
+
+async function makeAuthedContext(apiUrl: string, phone: MikPhone, account: ReturnType<typeof newMikAccount>) {
+  await account.create(phone);
+  const authRes = await loginPhone(phone, apiUrl);
+  const authStore = new MemoryAuthStore();
+  await authStore.setTokens(authRes);
+  await phone.stores.identityStore.saveLocalIdentity({
+    userId: authRes.userId,
+    deviceId: authRes.deviceId,
+    username: account.username,
+    registrationId: phone.registrationId,
+    identityKeyPublic: phone.identityKey,
+  });
+  const api = new ApiClient(authStore, apiUrl);
+  const trustStore = new MemoryFederatedServerTrustStore();
+  const fedClient = new FederationClient(
+    createApiFederationTransport({
+      get: api.get.bind(api),
+      post: api.post.bind(api),
+      baseUrl: apiUrl,
+      getAccessToken: () => authStore.getAccessToken(),
+    }),
+    trustStore,
+  );
+  const messagesApi = new MessagesApi(api);
+  const signal = new LibSignalAdapter(
+    phone.stores.identityStore,
+    phone.cryptoKeyStore,
+    phone.stores.sessionStore,
+  );
+  return { authRes, authStore, api, trustStore, fedClient, messagesApi, signal, phone, account };
+}
+
+describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () => {
+  let serverA: ApiInstance | null = null;
+  let serverB: ApiInstance | null = null;
+  let alice: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let alice2: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let bob: Awaited<ReturnType<typeof makeAuthedContext>>;
+
+  const DOMAIN_A = "server-a.local";
+  const DOMAIN_B = "server-b.local";
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+
+    const suffix = randomBytes(4).toString("hex");
+    const dbA = "gdot_fed_a_" + suffix;
+    const dbB = "gdot_fed_b_" + suffix;
+    createIsolatedDatabases([dbA, dbB]);
+
+    const portA = await freePort();
+    const portB = await freePort();
+    const fedSeedA = randomBytes(32);
+    const fedSeedB = randomBytes(32);
+    const fedPubA = ed25519PublicKeyBase64(fedSeedA);
+    const fedPubB = ed25519PublicKeyBase64(fedSeedB);
+    const ktSeedA = randomBytes(32);
+    const ktSeedB = randomBytes(32);
+
+    const commonEnv = (
+      domain: string,
+      fedSeed: Buffer,
+      ktSeed: Buffer,
+      peerDomain: string,
+      peerPort: number,
+      peerPub: string,
+    ) => ({
+      Jwt__SigningKey: randomBytes(32).toString("hex"),
+      Kt__SigningKey: ktSeed.toString("base64"),
+      Federation__Enabled: "true",
+      Federation__ServerDomain: domain,
+      Federation__SigningPrivateKeyBase64: fedSeed.toString("base64"),
+      Federation__AllowPrivateAddresses: "true",
+      Federation__OutboxPollIntervalMs: "60000",
+      Federation__Peers__0__Domain: peerDomain,
+      Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + peerPort,
+      Federation__Peers__0__PublicKeyBase64: peerPub,
+      Federation__Peers__0__Enabled: "true",
+    });
+
+    [serverA, serverB] = await Promise.all([
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbA),
+        port: portA,
+        env: commonEnv(DOMAIN_A, fedSeedA, ktSeedA, DOMAIN_B, portB, fedPubB),
+      }),
+      startApi({
+        environment: "Testing",
+        connectionString: withDatabase(basePg, dbB),
+        port: portB,
+        env: commonEnv(DOMAIN_B, fedSeedB, ktSeedB, DOMAIN_A, portA, fedPubA),
+      }),
+    ]);
+
+    const [alicePhone, alice2Phone, bobPhone] = await Promise.all([
+      newMikPhone(),
+      newMikPhone(),
+      newMikPhone(),
+    ]);
+
+    alice = await makeAuthedContext(serverA.apiUrl, alicePhone, newMikAccount(serverA.apiUrl));
+    alice2 = await makeAuthedContext(serverA.apiUrl, alice2Phone, newMikAccount(serverA.apiUrl));
+    bob = await makeAuthedContext(serverB.apiUrl, bobPhone, newMikAccount(serverB.apiUrl));
+  }, 180_000);
+
+  afterAll(async () => {
+    await Promise.all([serverA?.stop(), serverB?.stop()]);
+  });
+
+  it("1. looks up Bob@server-b.local via Server A, verifies KT policy (M=0 warning & M>0 fail-closed), and pins Server B", async () => {
+    const statusA = await alice.fedClient.getFederationStatus();
+    expect(statusA.enabled).toBe(true);
+    expect(statusA.serverDomain).toBe(DOMAIN_A);
+    expect(statusA.peers).toContain(DOMAIN_B);
+
+    const lookup = await alice.fedClient.lookupFederatedUser(
+      bob.account.username + "@" + DOMAIN_B,
+      DOMAIN_A,
+    );
+    expect(lookup.userId).toBe(bob.authRes.userId);
+    expect(lookup.serverDomain).toBe(DOMAIN_B);
+    expect(lookup.newlyPinned).toBe(true);
+    expect(lookup.raw.latestDeviceList).toBeTruthy();
+    expect(lookup.raw.ktInclusion).toBeTruthy();
+    expect(lookup.raw.ktCheckpoint).toBeTruthy();
+    // M = 0 witness policy: allowed with explicit warning
+    expect(lookup.ktPolicy.allowed).toBe(true);
+    expect(lookup.ktPolicy.unwitnessedWarning).toBe(true);
+
+    // Verify M > 0 fail-closed policy rejects when no witnesses are present
+    const failClosed = evaluateRemoteKtWitnessPolicy({
+      serverId: lookup.serverId,
+      witnesses: [],
+      quorum: 1,
+      checkpoint: lookup.raw.ktCheckpoint ?? null,
+    });
+    expect(failClosed.allowed).toBe(false);
+
+    // Second lookup confirms pin persisted
+    const pinned = await alice.trustStore.get(DOMAIN_B);
+    expect(pinned?.federationPublicKey).toBe(lookup.raw.serverInfo.federationPublicKey);
+  });
+
+  it("2. exchanges real libsignal PQXDH/Kyber-1024 1:1 messages bidirectionally & Sealed Sender across Server A <-> Server B", async () => {
+    // Alice fetches Bob's prekeys via Server A's federation proxy
+    const prekeys = await alice.fedClient.fetchFederatedPreKeys(DOMAIN_B, bob.authRes.userId);
+    expect(prekeys.bundles.length).toBeGreaterThan(0);
+    const bobBundle = prekeys.bundles.find((b) => b.deviceId === bob.authRes.deviceId) ?? prekeys.bundles[0]!;
+
+    const bobAddr = bob.authRes.userId + ":" + bobBundle.deviceId;
+    const aliceAddr = alice.authRes.userId + ":" + alice.authRes.deviceId;
+
+    // Establish real libsignal PQXDH/Kyber-1024 session on Alice's phone
+    await alice.signal.ensureSession(bobAddr, bobBundle);
+
+    // Alice encrypts & sends 1:1 message to Bob@server-b.local via Server A
+    const aliceMsg = "Hello Bob across servers! " + randomUUID();
+    const enc1 = await alice.signal.encrypt(bobAddr, aliceMsg);
+    const send1 = await alice.fedClient.sendFederatedMessage({
+      recipientServerDomain: DOMAIN_B,
+      recipientUserId: bob.authRes.userId,
+      recipientDeviceId: bobBundle.deviceId,
+      messageType: enc1.messageType,
+      ciphertextBase64: bytesToBase64(enc1.ciphertext),
+      sealed: false,
+      clientMessageId: "fed-1to1-" + randomUUID(),
+    });
+    expect(send1.status).toBe("delivered");
+    expect(send1.remoteEnvelopeId).toBeTruthy();
+
+    // Bob pulls from Server B and decrypts with libsignal
+    const bobPending = await bob.messagesApi.getPending();
+    const env1 = bobPending.find((e) => e.id === send1.remoteEnvelopeId);
+    expect(env1).toBeTruthy();
+    const dec1 = await bob.signal.decrypt(
+      aliceAddr,
+      base64ToBytes(env1!.ciphertextBase64),
+      env1!.messageType as 2 | 3,
+    );
+    expect(dec1).toBe(aliceMsg);
+    await bob.messagesApi.ack(env1!.id);
+
+    // Bob replies back to Alice@server-a.local via Server B -> Server A
+    const bobReply = "Hi Alice back from Server B! " + randomUUID();
+    const enc2 = await bob.signal.encrypt(aliceAddr, bobReply);
+    const send2 = await bob.fedClient.sendFederatedMessage({
+      recipientServerDomain: DOMAIN_A,
+      recipientUserId: alice.authRes.userId,
+      recipientDeviceId: alice.authRes.deviceId,
+      messageType: enc2.messageType,
+      ciphertextBase64: bytesToBase64(enc2.ciphertext),
+      sealed: false,
+      clientMessageId: "fed-reply-" + randomUUID(),
+    });
+    expect(send2.status).toBe("delivered");
+
+    const alicePending = await alice.messagesApi.getPending();
+    const env2 = alicePending.find((e) => e.id === send2.remoteEnvelopeId);
+    expect(env2).toBeTruthy();
+    const dec2 = await alice.signal.decrypt(
+      bobAddr,
+      base64ToBytes(env2!.ciphertextBase64),
+      env2!.messageType as 2 | 3,
+    );
+    expect(dec2).toBe(bobReply);
+    await alice.messagesApi.ack(env2!.id);
+
+    // Sealed Sender delivery across servers (when recipient allows unidentified)
+    await bob.api.put("/devices/me/delivery-access", { deliveryAccessKeyHashBase64: null, allowUnidentifiedFromAnyone: true });
+    const sealedSend = await alice.fedClient.sendFederatedMessage({
+      recipientServerDomain: DOMAIN_B,
+      recipientUserId: bob.authRes.userId,
+      recipientDeviceId: bob.authRes.deviceId,
+      messageType: 0,
+      ciphertextBase64: bytesToBase64(new Uint8Array([9, 8, 7, 6, 5])),
+      sealed: true,
+      clientMessageId: "fed-sealed-" + randomUUID(),
+    });
+    expect(sealedSend.status).toBe("delivered");
+    const bobPending2 = await bob.messagesApi.getPending();
+    const sealedEnv = bobPending2.find((e) => e.id === sealedSend.remoteEnvelopeId);
+    expect(sealedEnv?.sealed).toBe(true);
+    await bob.messagesApi.ack(sealedEnv!.id);
+  });
+
+  it("3. proxies encrypted .genc media from Server A to Bob@server-b.local with capability token and rejects bad tokens", async () => {
+    const plainBytes = randomBytes(2048);
+    // Create federated attachment on Server A
+    const created = await alice.api.post<{
+      attachmentId: string;
+      chunkSizeBytes: number;
+      chunkCount: number;
+      federationDownloadToken?: string;
+    }>("/attachments", {
+      recipientUserId: bob.authRes.userId,
+      sizeBytes: plainBytes.length,
+      federated: true,
+    });
+    expect(created.attachmentId).toBeTruthy();
+    expect(created.federationDownloadToken).toBeTruthy();
+
+    // Upload encrypted chunk (plainSize + 16-byte GCM tag)
+    const encryptedChunk = new Uint8Array(plainBytes.length + 16);
+    encryptedChunk.set(plainBytes, 0);
+    encryptedChunk.set(randomBytes(16), plainBytes.length);
+
+    const aliceToken = await alice.authStore.getAccessToken();
+    const putRes = await fetch(
+      serverA!.apiUrl + "/attachments/" + created.attachmentId + "/chunks/0",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: "Bearer " + aliceToken,
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(encryptedChunk.length),
+          "X-Gdot-Client": "0.4.0",
+        },
+        body: encryptedChunk,
+      },
+    );
+    expect(putRes.status).toBe(204);
+
+    await alice.api.post("/attachments/" + created.attachmentId + "/complete", {});
+
+    // Bob downloads via Server B proxy with valid capability token -> exact ciphertext bytes
+    const downloaded = await bob.fedClient.downloadFederatedAttachment({
+      serverDomain: DOMAIN_A,
+      attachmentId: created.attachmentId,
+      downloadToken: created.federationDownloadToken!,
+    });
+    expect(downloaded.bytes).toEqual(encryptedChunk);
+    expect(downloaded.chunkCount).toBe(1);
+
+    // Wrong capability token is rejected
+    await expect(
+      bob.fedClient.downloadFederatedAttachment({
+        serverDomain: DOMAIN_A,
+        attachmentId: created.attachmentId,
+        downloadToken: "tampered-invalid-token",
+      }),
+    ).rejects.toThrow(/403/);
+  });
+
+  it("4. syncs Home-Server Anchored federated group (GroupMembershipCodec v2) and delivers batched group messages", async () => {
+    const groupId = randomUUID();
+    const genesisBody = encodeMembershipBody({
+      groupId,
+      epoch: 1,
+      prevHash: new Uint8Array(32),
+      op: "genesis",
+      signerUserId: alice.authRes.userId,
+      signerDeviceId: alice.authRes.deviceId,
+      signerListVersion: 1,
+      members: [
+        { userId: alice.authRes.userId, role: "admin", mik: alice.account.mikPublic, serverDomain: DOMAIN_A },
+        { userId: bob.authRes.userId, role: "member", mik: bob.account.mikPublic, serverDomain: DOMAIN_B },
+      ],
+    });
+    expect(genesisBody[0]).toBe(GM_VERSION_2);
+    const decodedGenesis = decodeMembershipBody(genesisBody);
+    expect(decodedGenesis.members?.find((m) => m.userId === bob.authRes.userId)?.serverDomain).toBe(DOMAIN_B);
+
+    // Alice syncs the group on Server A (which pushes /v1/s2s/groups/{id}/sync to Server B)
+    const syncRes = await alice.fedClient.syncFederatedGroup({
+      groupId,
+      encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("enc-federated-group")),
+      members: [
+        { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
+        { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
+      ],
+      ops: [
+        {
+          epoch: 1,
+          bodyBase64: bytesToBase64(genesisBody),
+          signatureBase64: bytesToBase64(randomBytes(64)),
+          signerUserId: alice.authRes.userId,
+          signerDeviceId: alice.authRes.deviceId,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    expect(syncRes.homeServerDomain).toBe(DOMAIN_A);
+    expect(syncRes.peerResults).toEqual([{ serverDomain: DOMAIN_B, synced: true, error: null }]);
+
+    // Bob fetches the signed membership ops from Server A through Server B's proxy
+    const ops = await bob.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0);
+    expect(ops.homeServerDomain).toBe(DOMAIN_A);
+    expect(ops.ops.length).toBe(1);
+    expect(ops.ops[0].epoch).toBe(1);
+
+    // Alice sends a batched federated group message to Bob@server-b.local
+    const grpPayload = bytesToBase64(new TextEncoder().encode("group-sender-key-ciphertext"));
+    const grpSend = await alice.fedClient.sendFederatedGroupMessage(groupId, [
+      {
+        recipientServerDomain: DOMAIN_B,
+        recipientUserId: bob.authRes.userId,
+        recipientDeviceId: bob.authRes.deviceId,
+        messageType: 4,
+        ciphertextBase64: grpPayload,
+        sealed: false,
+        clientMessageId: "grp-msg-" + randomUUID(),
+      },
+    ]);
+    expect(grpSend.deliveries).toHaveLength(1);
+    expect(grpSend.deliveries[0].targetServerDomain).toBe(DOMAIN_B);
+    expect(grpSend.deliveries[0].status).toBe("delivered");
+
+    // Bob receives the group envelope on Server B with groupId intact
+    const bobPending = await bob.messagesApi.getPending();
+    const grpEnv = bobPending.find((e) => e.groupId === groupId);
+    expect(grpEnv).toBeTruthy();
+    expect(grpEnv!.ciphertextBase64).toBe(grpPayload);
+    await bob.messagesApi.ack(grpEnv!.id);
+  });
+
+  it("5. rejects unauthorized/unlisted peers on S2S while keeping local Server A messaging unaffected", async () => {
+    // Direct S2S call claiming to be an unlisted/revoked peer -> rejected immediately
+    const rogueRes = await fetch(serverA!.origin + "/v1/s2s/users/" + alice.account.username, {
+      method: "GET",
+      headers: {
+        "X-Gdot-Origin": "rogue-server.evil",
+        "X-Gdot-Destination": DOMAIN_A,
+        "X-Gdot-Timestamp": String(Date.now()),
+        "X-Gdot-Nonce": randomUUID(),
+        "X-Gdot-Signature": bytesToBase64(randomBytes(64)),
+      },
+    });
+    expect([401, 403]).toContain(rogueRes.status);
+
+    // Outbound lookup to an unlisted peer is rejected by Server A's allow-list
+    await expect(
+      alice.fedClient.lookupFederatedUser("mallory@unlisted.evil", DOMAIN_A),
+    ).rejects.toThrow();
+
+    // Local messaging on Server A (Alice -> Alice2) continues working normally
+    const localSent = await alice.messagesApi.send({
+      recipientUserId: alice2.authRes.userId,
+      recipientDeviceId: alice2.authRes.deviceId,
+      messageType: 3,
+      ciphertextBase64: bytesToBase64(new TextEncoder().encode("local-still-works")),
+    });
+    expect(localSent.envelopeId).toBeTruthy();
+    const pendingA2 = await alice2.messagesApi.getPending();
+    expect(pendingA2.some((m) => m.id === localSent.envelopeId)).toBe(true);
+  });
+});

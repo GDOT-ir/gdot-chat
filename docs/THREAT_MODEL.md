@@ -342,3 +342,14 @@ See E2EE plan §8: T1–T4, T6 (server integration tests + two-device manual T2)
 - **Existing sessions only:** Mesh does not perform offline new-contact key exchange; peers must already have an established 1:1 or group session.
 - **iOS platform radio limits:** iOS supports the full Apple-permitted maximum — **Local Wi-Fi / Hotspot LAN** (`Network.framework`), **MultipeerConnectivity** (`MCSession` with `.required` encryption for iOS ↔ iOS P2P Wi-Fi/BLE), and **CoreBluetooth BLE GATT** (interoperable with Android's BLE transport, with `bluetooth-central`/`bluetooth-peripheral` background modes) — all with unlimited disk-streamed media. Apple blocks Wi-Fi Direct (`WifiP2p`) and non-MFi Classic Bluetooth RFCOMM on iOS, and throttles background BLE advertising compared to Android's foreground service.
 
+---
+
+## Round 9 — Server-to-Server Federation Threats & Mitigations
+
+| Threat | Mitigation |
+| --- | --- |
+| **SSRF / arbitrary outbound dialing** | Strict operator allow-list (`Federation:Peers`), `AllowAutoRedirect = false`, and `SsrfGuard` blocking loopback/private/metadata IP ranges unless `AllowPrivateAddresses = true` is explicitly configured for intranet peering. |
+| **Rogue or compromised peer server** | Ed25519 request authentication (`gdot/s2s-req/v1`) pinned to operator-configured public keys, replay cache + +/- 60s timestamp window, per-peer circuit breaker & rate limits, and instant revocation (`Enabled = false`) with zero impact on local users. |
+| **Compromised home server swapping remote user/server keys** | Clients independently verify remote signed device lists, KT witness quorum (`M > 0` fail-closed; `M = 0` explicit warning), and pin remote server keys in SQLCipher `federated_server_trust` with anti-downgrade checks. |
+| **Client IP / metadata leakage to remote servers** | Phones never connect directly to remote servers; all lookups, prekeys, messages, media, and group ops proxy through the user's home server. Sealed Sender omits `OriginServerDomain` on stored envelopes, and capability-token media proxy hides recipient identity. |
+| **Unauthorized peer scraping group ops or flooding media proxy** | `/v1/s2s/groups/{id}/ops` and `/messages` verify active `FederatedGroupRoute` membership for the calling origin domain; media proxy enforces capability token verification and a streaming `maxBytes` cap. |

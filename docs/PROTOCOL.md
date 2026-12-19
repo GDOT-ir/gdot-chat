@@ -450,3 +450,14 @@ When both the internet and local server are unreachable, GDOT-chat can exchange 
   - `mesh_relay_queue`, `mesh_seen_envelopes`, `mesh_media_transfers`, `mesh_settings`, and `messages.delivery_transport` (`'server'` default or `'mesh'`).
   - Inbound mesh messages deduplicate against server delivery by `clientMessageId`.
 
+---
+
+## Round 9 — Server-to-Server Federation
+
+See `docs/FEDERATION.md` for the full federation specification. Key protocol additions:
+
+- **S2S Request Signing (`gdot/s2s-req/v1`):** Ed25519 signature over `(METHOD, PATH_AND_QUERY, SHA256_HEX(BODY), ORIGIN_DOMAIN, DESTINATION_DOMAIN, TIMESTAMP_MS, NONCE)` with +/- 60s clock window and single-use nonce replay cache (`S2SAuthFilter`).
+- **Capability-Token Media Proxy (`gdot/fed-att-tok/v1`):** `SHA256(Ed25519_Sign("gdot/fed-att-tok/v1|" || attachmentId))` passed in `X-Gdot-Download-Token` over `GET /v1/federation/attachments/{serverDomain}/{attachmentId}` -> `GET /v1/s2s/attachments/{attachmentId}`.
+- **`GroupMembershipCodec` v2:** Additive version byte `2` appends `u16 len || utf8(serverDomain)` to each member entry in `Genesis` and to `Add`/`Rejoin` subjects; version `1` remains byte-for-byte unchanged for local groups.
+- **Home-Server Anchored Federated Groups:** `POST /v1/s2s/groups/{groupId}/sync`, `GET /v1/s2s/groups/{groupId}/ops`, and `O(servers)` batched `POST /v1/s2s/groups/{groupId}/messages` with per-item idempotency keys.
+- **Client Trust Pinning & KT Policy:** SQLCipher migration `028-federation.ts` stores `federated_server_trust` (anti-downgrade pins on `serverId`, `federationPublicKey`, `ktPublicKey`, `senderCertPublicKey`, `libSignalTrustRootPublicKey`, `ktWitnessQuorum`), enforcing fail-closed KT witness verification when `M > 0` and an explicit warning badge when `M = 0`.

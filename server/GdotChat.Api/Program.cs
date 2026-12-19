@@ -43,8 +43,28 @@ builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(Upda
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
 builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
 builder.Services.Configure<KtOptions>(builder.Configuration.GetSection(KtOptions.SectionName));
+builder.Services.Configure<FederationOptions>(builder.Configuration.GetSection(FederationOptions.SectionName));
 builder.Services.AddHttpClient("kt-witness");
 builder.Services.AddHostedService<GdotChat.Api.Services.KtWitnessCollectorService>();
+
+// Round 9: Server-to-Server Federation (OFF by default when Federation:Enabled = false)
+var federationOpts = builder.Configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>() ?? new FederationOptions();
+var federationKey = FederationSigningKeyResolver.Resolve(builder.Environment, federationOpts);
+builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationSigner>(
+    federationKey.Seed is not null
+        ? new GdotChat.Application.Federation.Ed25519FederationSigner(federationKey.Seed)
+        : new GdotChat.Application.Federation.DisabledFederationSigner());
+builder.Services.AddSingleton<GdotChat.Application.Federation.IS2SNonceCache>(
+    new GdotChat.Application.Federation.BoundedS2SNonceCache());
+builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationPeerRegistry, GdotChat.Application.Federation.FederationPeerRegistry>();
+builder.Services.AddSingleton<GdotChat.Application.Federation.PeerRateLimiter>();
+builder.Services.AddSingleton(_ => new GdotChat.Application.Federation.PeerCircuitBreaker(
+    failureThreshold: federationOpts.CircuitBreakerFailureThreshold,
+    openDuration: TimeSpan.FromSeconds(Math.Max(5, federationOpts.CircuitBreakerOpenSeconds))));
+builder.Services.AddSingleton<GdotChat.Application.Federation.S2SRequestVerifier>();
+builder.Services.AddScoped<S2SAuthFilter>();
+builder.Services.AddSingleton<GdotChat.Infrastructure.Federation.IFederationHttpClient, GdotChat.Infrastructure.Federation.FederationHttpClient>();
+builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.FederatedOutboxWorker>();
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.

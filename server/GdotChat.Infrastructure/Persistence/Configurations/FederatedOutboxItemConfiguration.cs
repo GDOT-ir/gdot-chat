@@ -1,0 +1,23 @@
+using GdotChat.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace GdotChat.Infrastructure.Persistence.Configurations;
+
+public class FederatedOutboxItemConfiguration : IEntityTypeConfiguration<FederatedOutboxItem>
+{
+    public void Configure(EntityTypeBuilder<FederatedOutboxItem> builder)
+    {
+        builder.ToTable("federated_outbox");
+        builder.HasKey(o => o.Id);
+        builder.Property(o => o.IdempotencyKey).HasMaxLength(128).IsRequired();
+        builder.HasIndex(o => o.IdempotencyKey).IsUnique();
+        builder.Property(o => o.TargetServerDomain).HasMaxLength(255).IsRequired();
+        builder.Property(o => o.EndpointPath).HasMaxLength(512).IsRequired();
+        builder.Property(o => o.PayloadJson).IsRequired();
+        builder.Property(o => o.Status).HasMaxLength(32).HasDefaultValue("pending").IsRequired();
+        builder.Property(o => o.LastError).HasMaxLength(1024);
+        builder.HasIndex(o => new { o.Status, o.NextAttemptAt });
+        builder.HasIndex(o => o.TargetServerDomain);
+    }
+}

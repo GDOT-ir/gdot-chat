@@ -1,0 +1,130 @@
+using System.Text.RegularExpressions;
+
+namespace GdotChat.Application.Options;
+
+/// <summary>
+/// Round 9: Server-to-Server Federation options.
+/// OFF by default (Enabled = false). Only explicitly allow-listed peers in <see cref="Peers"/>
+/// are permitted to communicate over /v1/s2s/*.
+/// </summary>
+public sealed class FederationOptions
+{
+    public const string SectionName = "Federation";
+
+    public bool Enabled { get; set; } = false;
+    public string ServerDomain { get; set; } = string.Empty;
+
+    /// <summary>Base64-encoded 32-byte Ed25519 private seed (never committed to git).</summary>
+    public string? SigningPrivateKeyBase64 { get; set; }
+
+    /// <summary>Alias for <see cref="SigningPrivateKeyBase64"/> (e.g. Federation__SigningKey).</summary>
+    public string? SigningKey { get; set; }
+
+    /// <summary>Optional external file path containing the base64 32-byte Ed25519 seed.</summary>
+    public string? SigningKeyPath { get; set; }
+
+    /// <summary>
+    /// When false (default), SSRF guard rejects loopback, RFC1918, link-local, and metadata IPs.
+    /// Set true only for intranet / LAN / localhost test deployments.
+    /// </summary>
+    public bool AllowPrivateAddresses { get; set; } = false;
+
+    public int ClockSkewSeconds { get; set; } = 60;
+    public int OutboxPollIntervalMs { get; set; } = 5000;
+    public int OutboxMaxAttempts { get; set; } = 12;
+    public int OutboxTtlHours { get; set; } = 72;
+    public int DefaultPeerRateLimitPerMinute { get; set; } = 300;
+    public int CircuitBreakerFailureThreshold { get; set; } = 5;
+    public int CircuitBreakerOpenSeconds { get; set; } = 60;
+    public long MaxAttachmentProxyBytes { get; set; } = 1024L * 1024L * 1024L;
+
+    public List<FederationPeerConfig> Peers { get; set; } = new();
+
+    public string? EffectiveSigningKey =>
+        !string.IsNullOrWhiteSpace(SigningPrivateKeyBase64) ? SigningPrivateKeyBase64 : SigningKey;
+}
+
+public sealed class FederationPeerConfig
+{
+    public string Domain { get; set; } = string.Empty;
+    public string BaseUrl { get; set; } = string.Empty;
+
+    /// <summary>Base64-encoded 32-byte Ed25519 S2S request-signing public key.</summary>
+    public string PublicKeyBase64 { get; set; } = string.Empty;
+
+    /// <summary>Alias for <see cref="PublicKeyBase64"/>.</summary>
+    public string? SigningPublicKey { get; set; }
+
+    public string? KtPublicKey { get; set; }
+    public string? SenderCertPublicKey { get; set; }
+    public string? LibSignalTrustRootPublicKey { get; set; }
+    public List<string> CaPins { get; set; } = new();
+    public bool Enabled { get; set; } = true;
+    public bool AllowGroups { get; set; } = true;
+    public bool AllowMedia { get; set; } = true;
+    public int? MaxRequestsPerMinute { get; set; }
+
+    public string EffectivePublicKeyBase64 =>
+        !string.IsNullOrWhiteSpace(PublicKeyBase64) ? PublicKeyBase64 : (SigningPublicKey ?? string.Empty);
+}
+
+/// <summary>
+/// Strict canonicalization for federated server domains (lowercase, no path traversal, no userinfo).
+/// Allows optional numeric :port for dev/intranet peers.
+/// </summary>
+public static partial class FederationDomain
+{
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.Compiled)]
+    private static partial Regex HostnameRegex();
+
+    public static bool TryNormalize(string? raw, out string normalized)
+    {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var trimmed = raw.Trim().ToLowerInvariant();
+        if (trimmed.Length is 0 or > 253) return false;
+
+        // Reject any path, query, fragment, userinfo, whitespace, or control chars.
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '/' or '\\' or '?' or '#' or '@' or '%')
+                return false;
+        }
+
+        string hostPart = trimmed;
+        string? portPart = null;
+
+        var colonIdx = trimmed.IndexOf(':');
+        if (colonIdx >= 0)
+        {
+            // Only one colon allowed (host:port)
+            if (trimmed.IndexOf(':', colonIdx + 1) >= 0) return false;
+            hostPart = trimmed[..colonIdx];
+            portPart = trimmed[(colonIdx + 1)..];
+            if (!int.TryParse(portPart, out var port) || port is < 1 or > 65535)
+                return false;
+            // Canonicalize leading zeros in port
+            portPart = port.ToString();
+        }
+
+        if (hostPart.EndsWith('.'))
+            hostPart = hostPart[..^1];
+
+        if (hostPart.Length is 0 or > 253 || hostPart.Contains("..", StringComparison.Ordinal))
+            return false;
+
+        if (!HostnameRegex().IsMatch(hostPart))
+            return false;
+
+        normalized = portPart is null ? hostPart : $"{hostPart}:{portPart}";
+        return true;
+    }
+
+    public static string NormalizeOrThrow(string? raw, string paramName = "domain")
+    {
+        if (!TryNormalize(raw, out var normalized))
+            throw new ArgumentException($"Invalid federated server domain: '{raw}'", paramName);
+        return normalized;
+    }
+}

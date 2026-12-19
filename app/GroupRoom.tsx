@@ -54,6 +54,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
 import { BleMediaSpeedupModal } from "@/components/mesh/ble-media-speedup-modal";
+import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
 import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAttachmentSender } from "@/hooks/use-attachment-sender";
 import { useMeshBleSpeedup } from "@/hooks/use-mesh-ble-speedup";
@@ -97,10 +98,12 @@ export default function GroupRoomScreen() {
   const groupId = id || "";
   const title = name || "Group";
 
-  const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys, groupSenderKeyService } = useAppServices();
+  const { syncService, groupStore, mediaTransfer, contactTrust, hardwareKeys, groupSenderKeyService, federatedTrustStore } = useAppServices();
   const strictGroups = useSettingsStore((s) => s.toggles["group-unverified-block"] === true);
   const [unverifiedBlock, setUnverifiedBlock] = useState<string | null>(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
+  const [homeServerDomain, setHomeServerDomain] = useState<string | null>(null);
+  const [groupUnwitnessedKt, setGroupUnwitnessedKt] = useState(false);
   // Phase 2 round 0: this phone may not send (app gate, software-key fallback) → send + record are
   // greyed out and disabled. A member whose identity changed does not block the group (the
   // sender-key fan-out skips them), so no peer block here.
@@ -195,6 +198,14 @@ export default function GroupRoomScreen() {
     let cancelled = false;
     void (async () => {
       const group = await groupStore.getGroup(groupId).catch(() => null);
+      const hDom = group?.homeServerDomain ?? null;
+      setHomeServerDomain(hDom);
+      if (hDom && federatedTrustStore) {
+        const pin = await federatedTrustStore.get(hDom).catch(() => null);
+        setGroupUnwitnessedKt((pin?.ktWitnessQuorum ?? 0) === 0);
+      } else {
+        setGroupUnwitnessedKt(false);
+      }
       const mine = (await groupStore.listMembers(groupId, true).catch(() => [])) ?? [];
       if (cancelled) return;
       setNeedsConfirm(!!group && group.membershipConfirmed === false && group.myRole === "admin" && mine.length > 0);

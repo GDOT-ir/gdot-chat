@@ -1,0 +1,376 @@
+using System.Collections.Concurrent;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using GdotChat.Application.Federation;
+using GdotChat.Application.Options;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace GdotChat.Infrastructure.Federation;
+
+public sealed record S2SHttpResult(
+    bool IsSuccess,
+    int StatusCode,
+    string ResponseBody,
+    string? ErrorMessage = null);
+
+public sealed record S2SBinaryResult(
+    bool IsSuccess,
+    int StatusCode,
+    byte[] Body,
+    string? ContentType = null,
+    IReadOnlyDictionary<string, string>? Headers = null,
+    string? ErrorMessage = null);
+
+public interface IFederationHttpClient
+{
+    Task<S2SHttpResult> SendSignedAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        string? jsonBody = null,
+        string? idempotencyKey = null,
+        CancellationToken ct = default);
+
+    Task<S2SBinaryResult> SendSignedBinaryAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        IReadOnlyDictionary<string, string>? extraHeaders = null,
+        long maxBytes = 64 * 1024 * 1024,
+        CancellationToken ct = default);
+}
+
+public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
+{
+    private readonly IOptionsMonitor<FederationOptions> _options;
+    private readonly IFederationPeerRegistry _peerRegistry;
+    private readonly IFederationSigner _signer;
+    private readonly PeerCircuitBreaker _circuitBreaker;
+    private readonly ILogger<FederationHttpClient> _logger;
+    private readonly Func<FederationPeerConfig, HttpMessageHandler>? _customHandlerFactory;
+    private readonly ConcurrentDictionary<string, HttpClient> _clients = new(StringComparer.Ordinal);
+
+    public FederationHttpClient(
+        IOptionsMonitor<FederationOptions> options,
+        IFederationPeerRegistry peerRegistry,
+        IFederationSigner signer,
+        PeerCircuitBreaker circuitBreaker,
+        ILogger<FederationHttpClient> logger,
+        Func<FederationPeerConfig, HttpMessageHandler>? customHandlerFactory = null)
+    {
+        _options = options;
+        _peerRegistry = peerRegistry;
+        _signer = signer;
+        _circuitBreaker = circuitBreaker;
+        _logger = logger;
+        _customHandlerFactory = customHandlerFactory;
+    }
+
+    public async Task<S2SHttpResult> SendSignedAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        string? jsonBody = null,
+        string? idempotencyKey = null,
+        CancellationToken ct = default)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return new S2SHttpResult(false, 503, string.Empty, "Federation is disabled on this server.");
+
+        if (!_signer.IsConfigured)
+            return new S2SHttpResult(false, 500, string.Empty, "Federation signing key is not configured.");
+
+        if (!FederationDomain.TryNormalize(targetPeerDomain, out var normalizedTarget))
+            return new S2SHttpResult(false, 400, string.Empty, $"Invalid target peer domain '{targetPeerDomain}'.");
+
+        var peer = _peerRegistry.GetEnabledPeer(normalizedTarget);
+        if (peer is null)
+            return new S2SHttpResult(false, 403, string.Empty, $"Peer '{normalizedTarget}' is not in the active allow-list.");
+
+        if (_circuitBreaker.IsOpen(normalizedTarget))
+            return new S2SHttpResult(false, 503, string.Empty, $"Circuit breaker is open for peer '{normalizedTarget}'.");
+
+        if (!Uri.TryCreate(peer.BaseUrl?.TrimEnd('/'), UriKind.Absolute, out var baseUri))
+            return new S2SHttpResult(false, 500, string.Empty, $"Peer '{normalizedTarget}' has an invalid BaseUrl.");
+
+        try
+        {
+            await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, ct: ct);
+        }
+        catch (SsrfBlockedException ex)
+        {
+            _logger.LogWarning(ex, "SSRF guard blocked outbound federation request to {Peer}", normalizedTarget);
+            return new S2SHttpResult(false, 403, string.Empty, ex.Message);
+        }
+
+        var normalizedPath = pathAndQuery.StartsWith('/') ? pathAndQuery : "/" + pathAndQuery;
+        var fullUri = new Uri(baseUri, normalizedPath);
+        var bodyBytes = string.IsNullOrEmpty(jsonBody) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(jsonBody);
+
+        var signed = S2SRequestSigner.Sign(
+            _signer,
+            method.Method,
+            normalizedPath,
+            bodyBytes,
+            opts.ServerDomain,
+            normalizedTarget);
+
+        using var req = new HttpRequestMessage(method, fullUri);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Origin, signed.OriginDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Destination, signed.DestinationDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Timestamp, signed.TimestampMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Nonce, signed.Nonce);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Signature, signed.SignatureBase64);
+        if (!string.IsNullOrWhiteSpace(idempotencyKey))
+            req.Headers.TryAddWithoutValidation(S2SHeaders.IdempotencyKey, idempotencyKey);
+
+        if (bodyBytes.Length > 0)
+        {
+            req.Content = new ByteArrayContent(bodyBytes);
+            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+        }
+
+        var client = GetOrCreateClient(normalizedTarget, peer);
+        try
+        {
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            var respBody = await resp.Content.ReadAsStringAsync(ct);
+            var code = (int)resp.StatusCode;
+
+            // Reject redirects explicitly (AllowAutoRedirect = false)
+            if (code is >= 300 and < 400)
+            {
+                var err = $"Peer '{normalizedTarget}' attempted HTTP redirect ({code}), which is forbidden for S2S requests.";
+                _circuitBreaker.RecordFailure(normalizedTarget, err);
+                return new S2SHttpResult(false, code, respBody, err);
+            }
+
+            if (resp.IsSuccessStatusCode)
+            {
+                _circuitBreaker.RecordSuccess(normalizedTarget);
+                return new S2SHttpResult(true, code, respBody);
+            }
+
+            if (code >= 500 || code == 429)
+            {
+                _circuitBreaker.RecordFailure(normalizedTarget, $"HTTP {code}");
+            }
+
+            return new S2SHttpResult(false, code, respBody, $"Peer returned HTTP {code}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _circuitBreaker.RecordFailure(normalizedTarget, ex.Message);
+            _logger.LogWarning(ex, "Outbound S2S request to {Peer} {Path} failed", normalizedTarget, normalizedPath);
+            return new S2SHttpResult(false, 502, string.Empty, ex.Message);
+        }
+    }
+
+    public async Task<S2SBinaryResult> SendSignedBinaryAsync(
+        string targetPeerDomain,
+        HttpMethod method,
+        string pathAndQuery,
+        IReadOnlyDictionary<string, string>? extraHeaders = null,
+        long maxBytes = 64 * 1024 * 1024,
+        CancellationToken ct = default)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return new S2SBinaryResult(false, 503, Array.Empty<byte>(), ErrorMessage: "Federation is disabled on this server.");
+
+        if (!_signer.IsConfigured)
+            return new S2SBinaryResult(false, 500, Array.Empty<byte>(), ErrorMessage: "Federation signing key is not configured.");
+
+        if (!FederationDomain.TryNormalize(targetPeerDomain, out var normalizedTarget))
+            return new S2SBinaryResult(false, 400, Array.Empty<byte>(), ErrorMessage: $"Invalid target peer domain '{targetPeerDomain}'.");
+
+        var peer = _peerRegistry.GetEnabledPeer(normalizedTarget);
+        if (peer is null)
+            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: $"Peer '{normalizedTarget}' is not in the active allow-list.");
+
+        if (_circuitBreaker.IsOpen(normalizedTarget))
+            return new S2SBinaryResult(false, 503, Array.Empty<byte>(), ErrorMessage: $"Circuit breaker is open for peer '{normalizedTarget}'.");
+
+        if (!Uri.TryCreate(peer.BaseUrl?.TrimEnd('/'), UriKind.Absolute, out var baseUri))
+            return new S2SBinaryResult(false, 500, Array.Empty<byte>(), ErrorMessage: $"Peer '{normalizedTarget}' has an invalid BaseUrl.");
+
+        try
+        {
+            await SsrfGuard.ValidateUriAsync(baseUri, opts.AllowPrivateAddresses, ct: ct);
+        }
+        catch (SsrfBlockedException ex)
+        {
+            _logger.LogWarning(ex, "SSRF guard blocked outbound federation binary request to {Peer}", normalizedTarget);
+            return new S2SBinaryResult(false, 403, Array.Empty<byte>(), ErrorMessage: ex.Message);
+        }
+
+        var normalizedPath = pathAndQuery.StartsWith('/') ? pathAndQuery : "/" + pathAndQuery;
+        var fullUri = new Uri(baseUri, normalizedPath);
+        var signed = S2SRequestSigner.Sign(
+            _signer,
+            method.Method,
+            normalizedPath,
+            Array.Empty<byte>(),
+            opts.ServerDomain,
+            normalizedTarget);
+
+        using var req = new HttpRequestMessage(method, fullUri);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Origin, signed.OriginDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Destination, signed.DestinationDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Timestamp, signed.TimestampMs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Nonce, signed.Nonce);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Signature, signed.SignatureBase64);
+        if (extraHeaders is not null)
+        {
+            foreach (var (k, v) in extraHeaders)
+                req.Headers.TryAddWithoutValidation(k, v);
+        }
+
+        var client = GetOrCreateClient(normalizedTarget, peer);
+        try
+        {
+            using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            var code = (int)resp.StatusCode;
+
+            if (code is >= 300 and < 400)
+            {
+                var err = $"Peer '{normalizedTarget}' attempted HTTP redirect ({code}), which is forbidden for S2S requests.";
+                _circuitBreaker.RecordFailure(normalizedTarget, err);
+                return new S2SBinaryResult(false, code, Array.Empty<byte>(), ErrorMessage: err);
+            }
+
+            if (resp.Content.Headers.ContentLength is { } declared && declared > maxBytes)
+            {
+                return new S2SBinaryResult(false, 413, Array.Empty<byte>(), ErrorMessage: $"Attachment exceeds max proxy limit ({maxBytes} bytes).");
+            }
+
+            await using var stream = await resp.Content.ReadAsStreamAsync(ct);
+            using var ms = new MemoryStream();
+            var buffer = new byte[64 * 1024];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                    return new S2SBinaryResult(false, 413, Array.Empty<byte>(), ErrorMessage: $"Attachment exceeds max proxy limit ({maxBytes} bytes).");
+                ms.Write(buffer, 0, read);
+            }
+
+            var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in resp.Headers)
+            {
+                if (h.Key.StartsWith("X-Gdot-", StringComparison.OrdinalIgnoreCase))
+                    headers[h.Key] = string.Join(",", h.Value);
+            }
+
+            if (resp.IsSuccessStatusCode)
+            {
+                _circuitBreaker.RecordSuccess(normalizedTarget);
+                return new S2SBinaryResult(
+                    true,
+                    code,
+                    ms.ToArray(),
+                    resp.Content.Headers.ContentType?.ToString() ?? "application/octet-stream",
+                    headers);
+            }
+
+            if (code >= 500 || code == 429)
+                _circuitBreaker.RecordFailure(normalizedTarget, $"HTTP {code}");
+
+            return new S2SBinaryResult(false, code, ms.ToArray(), ErrorMessage: $"Peer returned HTTP {code}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _circuitBreaker.RecordFailure(normalizedTarget, ex.Message);
+            _logger.LogWarning(ex, "Outbound S2S binary request to {Peer} {Path} failed", normalizedTarget, normalizedPath);
+            return new S2SBinaryResult(false, 502, Array.Empty<byte>(), ErrorMessage: ex.Message);
+        }
+    }
+
+    private HttpClient GetOrCreateClient(string normalizedDomain, FederationPeerConfig peer)
+    {
+        return _clients.GetOrAdd(normalizedDomain, _ =>
+        {
+            HttpMessageHandler handler;
+            if (_customHandlerFactory is not null)
+            {
+                handler = _customHandlerFactory(peer);
+            }
+            else
+            {
+                var socketsHandler = new SocketsHttpHandler
+                {
+                    AllowAutoRedirect = false,
+                    PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+                    ConnectTimeout = TimeSpan.FromSeconds(10),
+                };
+
+                var pins = (peer.CaPins ?? new List<string>())
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Select(p => p.Trim())
+                    .ToHashSet(StringComparer.Ordinal);
+
+                if (pins.Count > 0)
+                {
+                    socketsHandler.SslOptions.RemoteCertificateValidationCallback = (_, cert, chain, _) =>
+                        ValidateSpkiPin(cert, chain, pins);
+                }
+
+                handler = socketsHandler;
+            }
+
+            return new HttpClient(handler, disposeHandler: true)
+            {
+                Timeout = TimeSpan.FromSeconds(15),
+            };
+        });
+    }
+
+    public static bool ValidateSpkiPin(X509Certificate? cert, X509Chain? chain, IReadOnlySet<string> allowedPins)
+    {
+        if (allowedPins.Count == 0) return true;
+
+        if (chain is not null && chain.ChainElements.Count > 0)
+        {
+            foreach (var elem in chain.ChainElements)
+            {
+                var pin = ComputeSpkiSha256Base64(elem.Certificate);
+                if (allowedPins.Contains(pin))
+                    return true;
+            }
+        }
+
+        if (cert is X509Certificate2 cert2)
+        {
+            return allowedPins.Contains(ComputeSpkiSha256Base64(cert2));
+        }
+
+        if (cert is not null)
+        {
+            using var wrapped = new X509Certificate2(cert);
+            return allowedPins.Contains(ComputeSpkiSha256Base64(wrapped));
+        }
+
+        return false;
+    }
+
+    public static string ComputeSpkiSha256Base64(X509Certificate2 cert)
+    {
+        var spki = cert.PublicKey.ExportSubjectPublicKeyInfo();
+        var hash = SHA256.HashData(spki);
+        return Convert.ToBase64String(hash);
+    }
+
+    public void Dispose()
+    {
+        foreach (var client in _clients.Values)
+            client.Dispose();
+        _clients.Clear();
+    }
+}

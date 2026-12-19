@@ -11,6 +11,7 @@ import {
 import { TextInput } from "@/components/ui/activity-text-input";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -20,6 +21,8 @@ import {
   StartChatError,
   startChatWithUser,
 } from "@/lib/chat/start-chat-with-user";
+import { FederationVerificationError, type VerifiedFederatedLookupResult } from "@/lib/federation/federation-client";
+import { parseFederatedHandle } from "@/lib/federation/handle-parser";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
@@ -32,6 +35,7 @@ export default function AddContactScreen() {
   const services = useAppServices();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<UserSummaryDto[]>([]);
+  const [federatedResult, setFederatedResult] = useState<VerifiedFederatedLookupResult | null>(null);
   const [searching, setSearching] = useState(false);
   const [startingId, setStartingId] = useState<string | null>(null);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -56,18 +60,33 @@ export default function AddContactScreen() {
 
       setSearching(true);
       setSearchError(null);
+      setFederatedResult(null);
       try {
+        const parsed = parseFederatedHandle(trimmed);
+        if (parsed && parsed.isRemote && services.federationClient) {
+          const fed = await services.federationClient.lookupFederatedUser(trimmed);
+          setResults([]);
+          setFederatedResult(fed);
+          return;
+        }
         const users = await services.usersApi.search(trimmed);
         setResults(
           selfUserId ? users.filter((u) => u.id !== selfUserId) : users,
         );
       } catch (e) {
         setResults([]);
-        if (e instanceof ApiError) {
+        setFederatedResult(null);
+        if (e instanceof FederationVerificationError) {
+          setSearchError(e.message);
+        } else if (e instanceof ApiError) {
           setSearchError(
             e.status === 401
               ? "Sign in again to search for users."
-              : "Could not search users. Check your connection.",
+              : e.status === 403
+                ? "That remote server is not in your home server's federation allow-list."
+                : e.status === 503
+                  ? "Federation is disabled on your home server."
+                  : "Could not search users. Check your connection.",
           );
         } else {
           setSearchError("Could not search users. Try again.");
@@ -76,7 +95,7 @@ export default function AddContactScreen() {
         setSearching(false);
       }
     },
-    [services.usersApi, selfUserId],
+    [services.usersApi, services.federationClient, selfUserId],
   );
 
   useEffect(() => {
@@ -122,6 +141,45 @@ export default function AddContactScreen() {
     }
   };
 
+  const onSelectFederatedUser = async (fed: VerifiedFederatedLookupResult) => {
+    setStartingId(fed.userId);
+    try {
+      const prekeys = await services.federationClient.fetchFederatedPreKeys(
+        fed.serverDomain,
+        fed.userId,
+      );
+      const firstBundle = prekeys.bundles[0];
+      const peerDeviceId = firstBundle?.deviceId ?? fed.userId;
+      const existing = await services.conversationStore.getByPeer(fed.userId);
+      const conv = existing ?? {
+        id: "conv:" + fed.userId,
+        peerUserId: fed.userId,
+        peerUsername: fed.canonicalHandle,
+        peerDeviceId,
+        peerServerDomain: fed.serverDomain,
+        lastMessagePreview: "",
+        lastMessageAt: Date.now(),
+        unreadCount: 0,
+      };
+      await services.conversationStore.upsert({
+        ...conv,
+        peerServerDomain: fed.serverDomain,
+      });
+      router.replace({
+        pathname: "/ChatRoom",
+        params: {
+          id: conv.id,
+          name: fed.canonicalHandle,
+        },
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : "Could not start federated chat.";
+      Alert.alert("Unable to start federated chat", message);
+    } finally {
+      setStartingId(null);
+    }
+  };
+
   const hint =
     query.trim().length < MIN_QUERY_LEN
       ? `Type at least ${MIN_QUERY_LEN} characters to search by username.`
@@ -129,7 +187,7 @@ export default function AddContactScreen() {
         ? "Searching…"
         : searchError
           ? searchError
-          : results.length === 0
+          : results.length === 0 && !federatedResult
             ? "No users found. Try another username."
             : null;
 
@@ -167,7 +225,7 @@ export default function AddContactScreen() {
               borderColor: colors.surfaceBorder,
             },
           ]}
-          placeholder="Username"
+          placeholder="Username or user@server-domain"
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -192,6 +250,56 @@ export default function AddContactScreen() {
               {hint}
             </ThemedText>
           </View>
+        ) : null}
+
+        {federatedResult ? (
+          <ScalePressable
+            testID="federated-contact-result"
+            style={[
+              styles.row,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.surfaceBorder,
+                marginBottom: 12,
+              },
+            ]}
+            disabled={startingId !== null}
+            onPress={() => void onSelectFederatedUser(federatedResult)}
+          >
+            <View
+              style={[
+                styles.avatar,
+                {
+                  backgroundColor: colors.backgroundSecondary,
+                  borderColor: colors.surfaceBorder,
+                },
+              ]}
+            >
+              <ThemedText
+                style={[styles.avatarLetter, { color: colors.primary }]}
+                lightColor={colors.primary}
+                darkColor={colors.primary}
+              >
+                {federatedResult.username[0]?.toUpperCase() ?? "?"}
+              </ThemedText>
+            </View>
+            <View style={styles.rowBody}>
+              <ThemedText
+                type="defaultSemiBold"
+                numberOfLines={1}
+                style={{ color: colors.text }}
+                lightColor={colors.text}
+                darkColor={colors.text}
+              >
+                {federatedResult.canonicalHandle}
+              </ThemedText>
+              <FederatedDomainBadge
+                serverDomain={federatedResult.serverDomain}
+                unwitnessedWarning={federatedResult.ktPolicy.unwitnessedWarning}
+                testID="add-contact-federated-badge"
+              />
+            </View>
+          </ScalePressable>
         ) : null}
 
         <FlatList

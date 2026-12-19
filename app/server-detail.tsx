@@ -11,6 +11,7 @@ import QRCode from "react-native-qrcode-svg";
 import { useStore } from "zustand";
 
 import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, ui, usePinGuard } from "@/components/servers/server-ui";
+import { FederationStatusCard } from "@/components/federation/federation-status-card";
 import { ThemedText } from "@/components/themed-text";
 import { pinStatus } from "@/lib/servers/pin-status";
 import { hostPortOf, type ServerProfile } from "@/lib/servers/profile-types";
@@ -279,6 +280,7 @@ export default function ServerDetailScreen() {
         }}
       />
       {prompt}
+          {active ? <FederationStatusCard /> : null}
     </ScrollView>
   );
 }

@@ -1,5 +1,7 @@
 import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
 import { MeshRelayStore } from "@/lib/db/mesh-relay-store";
+import { FederatedServerTrustStore } from "@/lib/federation/federated-trust-store";
+import { createApiFederationTransport, FederationClient } from "@/lib/federation/federation-client";
 import { MeshRelayService } from "@/lib/mesh/mesh-relay-service";
 import { getMeshTransport } from "@/lib/mesh/resolve-mesh-transport";
 import { AsyncStorageSealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
@@ -817,6 +819,17 @@ const pushController = new PushFallbackController({
   onSwitchoverSync: () => syncService.pullPending(),
 });
 
+const federatedTrustStore = new FederatedServerTrustStore(sqlCipherDatabase);
+const federationClient = new FederationClient(
+  createApiFederationTransport({
+    get: apiClient.get.bind(apiClient),
+    post: apiClient.post.bind(apiClient),
+    baseUrl: API_BASE_URL,
+    getAccessToken: () => authStore.getAccessToken(),
+  }),
+  federatedTrustStore,
+);
+
 const meshRelayStore = new MeshRelayStore(sqlCipherDatabase);
 const meshRelayService = new MeshRelayService({
   transport: getMeshTransport(),
@@ -851,6 +864,8 @@ export const appServices = {
   sealedSenderApi,
   sealedSenderService,
   libSignalCutover,
+  federatedTrustStore,
+  federationClient,
   meshRelayStore,
   meshRelayService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),

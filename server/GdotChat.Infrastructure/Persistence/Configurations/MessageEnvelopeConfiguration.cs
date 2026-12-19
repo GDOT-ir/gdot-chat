@@ -18,6 +18,11 @@ public class MessageEnvelopeConfiguration : IEntityTypeConfiguration<MessageEnve
         builder.Property(e => e.MessageType).IsRequired();
         builder.Property(e => e.Sealed).HasDefaultValue(false).IsRequired();
         builder.Property(e => e.Ciphertext).IsRequired();
+        builder.Property(e => e.OriginServerDomain).HasMaxLength(255);
+        builder.Property(e => e.IdempotencyKey).HasMaxLength(128);
+        builder.HasIndex(e => e.IdempotencyKey)
+            .IsUnique()
+            .HasFilter("\"IdempotencyKey\" IS NOT NULL");
         builder.HasIndex(e => new { e.RecipientDeviceId, e.CreatedAt });
         builder.HasOne(e => e.SenderDevice).WithMany().HasForeignKey(e => e.SenderDeviceId).IsRequired(false).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(e => e.RecipientDevice).WithMany().HasForeignKey(e => e.RecipientDeviceId).OnDelete(DeleteBehavior.Restrict);

@@ -34,6 +34,7 @@ public sealed class ServerInfoController : ControllerBase
     private readonly ISenderCertSigner _senderCertSigner;
     private readonly SealedSenderOptions _sealedSender;
     private readonly KtOptions _kt;
+    private readonly IOptionsMonitor<FederationOptions>? _federation;
     private readonly string _minClientVersion;
     private readonly string _resolvedServerId;
 
@@ -46,7 +47,8 @@ public sealed class ServerInfoController : ControllerBase
         ISenderCertSigner senderCertSigner,
         IOptions<SealedSenderOptions> sealedSender,
         IOptions<KtOptions> kt,
-        IConfiguration config)
+        IConfiguration config,
+        IOptionsMonitor<FederationOptions>? federation = null)
     {
         _server = server.Value;
         _identity = identity.Value;
@@ -56,6 +58,7 @@ public sealed class ServerInfoController : ControllerBase
         _senderCertSigner = senderCertSigner;
         _sealedSender = sealedSender.Value;
         _kt = kt.Value;
+        _federation = federation;
         _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
             ? v
             : ClientVersionGateMiddleware.DefaultMinVersion;
@@ -79,7 +82,9 @@ public sealed class ServerInfoController : ControllerBase
         string? SenderCertPublicKey = null,
         IReadOnlyList<KtWitnessInfoDto>? KtWitnesses = null,
         int KtWitnessQuorum = 0,
-        string? LibSignalTrustRootPublicKey = null);
+        string? LibSignalTrustRootPublicKey = null,
+        bool FederationEnabled = false,
+        string? ServerDomain = null);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -116,7 +121,9 @@ public sealed class ServerInfoController : ControllerBase
             KtWitnessQuorum: witnessQuorum,
             LibSignalTrustRootPublicKey: _sealedSender.Enabled
                 ? Convert.ToBase64String(_senderCertSigner.LibSignalTrustRootPublicKey)
-                : null));
+                : null,
+            FederationEnabled: _federation?.CurrentValue.Enabled ?? false,
+            ServerDomain: (_federation?.CurrentValue.Enabled == true && FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var fedDom)) ? fedDom : null));
     }
 
     private List<SignedPinRotationDto> LoadRotations()

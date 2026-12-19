@@ -8,6 +8,7 @@ import { KtWitnessCard } from "@/components/identity/kt-witness-card";
 import { MeshCard } from "@/components/mesh/mesh-card";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { BackgroundDeliveryCard } from "@/components/push/background-delivery-card";
+import { FederationStatusCard } from "@/components/federation/federation-status-card";
 import { ServersCard } from "@/components/servers/servers-card";
 import { UpdateCard } from "@/components/updates/update-card";
 import { AppLockCard } from "@/components/identity/app-lock-card";
@@ -153,6 +154,7 @@ export default function SettingsScreen() {
         <StorageSummaryCard />
         <BackupCard />
         <ServersCard />
+        <FederationStatusCard />
         <SealedSenderCard />
         <KtWitnessCard />
         <BackgroundDeliveryCard />

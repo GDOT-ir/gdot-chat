@@ -36,6 +36,7 @@ type ConversationRow = {
   last_message_preview: string;
   last_message_at: number;
   unread_count: number;
+  peer_server_domain?: string | null;
 };
 
 function mapRow(row: ConversationRow): Conversation {
@@ -47,6 +48,7 @@ function mapRow(row: ConversationRow): Conversation {
     lastMessagePreview: row.last_message_preview,
     lastMessageAt: row.last_message_at,
     unreadCount: row.unread_count,
+    peerServerDomain: row.peer_server_domain ?? null,
   };
 }
 
@@ -54,6 +56,31 @@ export class ConversationStore implements IConversationStore {
   constructor(private readonly db: IDatabase) {}
 
   async upsert(c: Conversation): Promise<void> {
+    if (c.peerServerDomain) {
+      await this.db.run(
+        `INSERT INTO conversations (id, peer_user_id, peer_username, peer_device_id,
+          last_message_preview, last_message_at, unread_count, peer_server_domain)
+         VALUES (?,?,?,?,?,?,?,?)
+         ON CONFLICT(id) DO UPDATE SET
+           peer_username = excluded.peer_username,
+           peer_device_id = excluded.peer_device_id,
+           last_message_preview = excluded.last_message_preview,
+           last_message_at = excluded.last_message_at,
+           unread_count = excluded.unread_count,
+           peer_server_domain = COALESCE(excluded.peer_server_domain, conversations.peer_server_domain)`,
+        [
+          c.id,
+          c.peerUserId,
+          c.peerUsername,
+          c.peerDeviceId,
+          c.lastMessagePreview,
+          c.lastMessageAt,
+          c.unreadCount,
+          c.peerServerDomain,
+        ],
+      );
+      return;
+    }
     await this.db.run(
       `INSERT INTO conversations (id, peer_user_id, peer_username, peer_device_id,
         last_message_preview, last_message_at, unread_count)

@@ -55,6 +55,7 @@ import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
 import { BleMediaSpeedupModal } from "@/components/mesh/ble-media-speedup-modal";
+import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
 import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAttachmentSender } from "@/hooks/use-attachment-sender";
 import { useMeshBleSpeedup } from "@/hooks/use-mesh-ble-speedup";
@@ -94,7 +95,7 @@ export default function ChatRoomScreen() {
   const chatId = id || "default";
 
   const [composerError, setComposerError] = useState<string | null>(null);
-  const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys } =
+  const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys, federatedTrustStore } =
     useAppServices();
   const activePlaybackId = useMessagesStore((state) => state.activePlaybackId);
   const setActivePlayback = useMessagesStore(
@@ -182,6 +183,8 @@ export default function ChatRoomScreen() {
   });
   const [peerDeviceId, setPeerDeviceId] = useState("");
   const [peerUserId, setPeerUserId] = useState("");
+  const [peerServerDomain, setPeerServerDomain] = useState<string | null>(null);
+  const [peerUnwitnessedKt, setPeerUnwitnessedKt] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
   const [pickerAnchor, setPickerAnchor] = useState({ x: 0, y: 0 });
   const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
@@ -193,8 +196,16 @@ export default function ChatRoomScreen() {
       if (!conv) return;
       setPeerDeviceId(conv.peerDeviceId);
       setPeerUserId(conv.peerUserId);
+      const dom = conv.peerServerDomain ?? null;
+      setPeerServerDomain(dom);
+      if (dom && federatedTrustStore) {
+        const pin = await federatedTrustStore.get(dom).catch(() => null);
+        setPeerUnwitnessedKt((pin?.ktWitnessQuorum ?? 0) === 0);
+      } else {
+        setPeerUnwitnessedKt(false);
+      }
     })();
-  }, [chatId, conversationStore]);
+  }, [chatId, conversationStore, federatedTrustStore]);
 
   // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
   // changes show a banner (alerts are always on).
@@ -877,6 +888,7 @@ export default function ChatRoomScreen() {
                 />
               ) : null}
 
+              <FederatedDomainBadge serverDomain={peerServerDomain} unwitnessedWarning={peerUnwitnessedKt} testID="chat-federated-badge" />
               <DisappearingTimerBar conversationId={chatId} isGroup={false} testIDPrefix="chat" />
 
               <FlashList

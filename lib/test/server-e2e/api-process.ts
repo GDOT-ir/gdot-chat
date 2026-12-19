@@ -98,6 +98,8 @@ export type StartApiOptions = {
   environment: "Testing" | "Development" | "Staging" | "Production";
   /** Connection string of the throwaway Postgres. */
   connectionString: string;
+  /** Optional explicit port (used when two servers need each other's BaseUrl at boot). */
+  port?: number;
   /** Extra env vars (win over defaults). */
   env?: Record<string, string>;
   /** Host to bind (default 127.0.0.1). Port is always random. */
@@ -105,7 +107,7 @@ export type StartApiOptions = {
 };
 
 export async function spawnApi(opts: StartApiOptions): Promise<ApiInstance & { process: ChildProcess }> {
-  const port = await freePort();
+  const port = opts.port ?? (await freePort());
   const host = opts.bindHost ?? "127.0.0.1";
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const k of SCRUB) env[k] = "";

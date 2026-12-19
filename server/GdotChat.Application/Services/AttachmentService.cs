@@ -1,4 +1,5 @@
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Interfaces;
 using System.Security.Cryptography;
 using GdotChat.Application.Options;
@@ -19,6 +20,7 @@ public class AttachmentService : IAttachmentService
     private readonly IAttachmentStorage _storage;
     private readonly AttachmentOptions _options;
     private readonly SealedSenderOptions _sealedOptions;
+    private readonly IFederationSigner? _federationSigner;
     private readonly ILogger<AttachmentService> _logger;
 
     public AttachmentService(
@@ -27,13 +29,15 @@ public class AttachmentService : IAttachmentService
         IOptions<AttachmentOptions> options,
         ILogger<AttachmentService> logger,
         GdotChat.Application.Identity.IdentityClock? identityClock = null,
-        IOptions<SealedSenderOptions>? sealedOptions = null)
+        IOptions<SealedSenderOptions>? sealedOptions = null,
+        IFederationSigner? federationSigner = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
         _storage = storage;
         _options = options.Value;
         _sealedOptions = sealedOptions?.Value ?? new SealedSenderOptions();
+        _federationSigner = federationSigner;
         _logger = logger;
     }
 
@@ -69,6 +73,19 @@ public class AttachmentService : IAttachmentService
                     .Where(d => d.Id != senderDeviceId
                                 && _db.Set<GroupMember>().Any(m =>
                                     m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
+                    .Select(d => new { d.Id, d.UserId })
+                    .ToListAsync(ct))
+                .Select(d => (d.Id, d.UserId))
+                .ToList();
+        }
+        else if (request.Federated)
+        {
+            // Round 9 Phase 9b: cross-server 1:1 attachment. Remote recipient is not in local users,
+            // so RecipientUserId stays null (no local FK violation) and the blob is fetched via
+            // signed S2S proxy using the capability token returned in CreateAttachmentResponse.
+            recipients = (await _db.Set<Device>()
+                    .Where(deliverable)
+                    .Where(d => d.UserId == senderUserId && d.Id != senderDeviceId)
                     .Select(d => new { d.Id, d.UserId })
                     .ToListAsync(ct))
                 .Select(d => (d.Id, d.UserId))
@@ -137,11 +154,16 @@ public class AttachmentService : IAttachmentService
         }
         await _db.SaveChangesAsync(ct);
 
+        var federationToken = _federationSigner is { IsConfigured: true }
+            ? FederationAttachmentToken.Compute(_federationSigner, attachment.Id)
+            : null;
+
         return new CreateAttachmentResponse(
             attachment.Id,
             attachment.ChunkSizeBytes,
             attachment.ChunkCount,
-            attachment.ExpiresAt);
+            attachment.ExpiresAt,
+            federationToken);
     }
 
     public async Task PutChunkAsync(

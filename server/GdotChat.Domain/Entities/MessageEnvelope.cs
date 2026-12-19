@@ -3,7 +3,7 @@ namespace GdotChat.Domain.Entities;
 public class MessageEnvelope
 {
     public Guid Id { get; set; }
-    /// <summary>Null for sealed-sender envelopes (Round 6).</summary>
+    /// <summary>Null for sealed-sender envelopes (Round 6) or federated envelopes without local sender device FK.</summary>
     public Guid? SenderDeviceId { get; set; }
     public Device? SenderDevice { get; set; }
     public Guid RecipientDeviceId { get; set; }
@@ -15,6 +15,15 @@ public class MessageEnvelope
     public Guid? GroupId { get; set; }
     public ChatGroup? Group { get; set; }
     public byte[] Ciphertext { get; set; } = null!;
+    /// <summary>
+    /// Round 9: nullable origin server domain for identified S2S federated envelopes.
+    /// Null for local and sealed-sender envelopes.
+    /// </summary>
+    public string? OriginServerDomain { get; set; }
+    /// <summary>
+    /// Round 9: optional S2S idempotency key for deduplicating retried federated deliveries.
+    /// </summary>
+    public string? IdempotencyKey { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? DeliveredAt { get; set; }

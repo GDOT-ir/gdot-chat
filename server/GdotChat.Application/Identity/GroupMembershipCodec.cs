@@ -8,18 +8,22 @@ namespace GdotChat.Application.Identity;
 /// Canonical group-membership body. Byte-for-byte mirror of <c>lib/identity/group-membership.ts</c>.
 /// There is no promote or demote op: the app has no role-change action. The only role change is
 /// the successor inside a last-admin leave.
+/// Round 9 Phase 9b: additive Version 2 carries optional UTF-8 <c>ServerDomain</c> per member/subject
+/// for Home-Server Anchored federated groups while keeping Version 1 100% byte-for-byte compatible.
 /// </summary>
 public static class GroupMembershipCodec
 {
     public const byte Version = 1;
+    public const byte Version2 = 2;
     public const int MaxMembers = 256;
+    public const int MaxServerDomainBytes = 253;
     public const string DomainHash = "gdot/gm/v1";
     public const string DomainSig = "gdot/gm-sig/v1";
 
     public enum Op : byte { Genesis = 1, Add = 2, Remove = 3, Leave = 4, Rejoin = 5 }
     public enum Role : byte { Admin = 1, Member = 2 }
 
-    public sealed record MemberPin(Guid UserId, Role Role, byte[] Mik);
+    public sealed record MemberPin(Guid UserId, Role Role, byte[] Mik, string? ServerDomain = null);
 
     public sealed record Body(
         Guid GroupId,
@@ -32,7 +36,8 @@ public static class GroupMembershipCodec
         IReadOnlyList<MemberPin>? Members,
         Guid? SubjectUserId,
         byte[]? SubjectMik,
-        Guid? SuccessorUserId);
+        Guid? SuccessorUserId,
+        string? SubjectServerDomain = null);
 
     public static byte[] Hash(byte[] body)
     {
@@ -53,6 +58,16 @@ public static class GroupMembershipCodec
         return buf;
     }
 
+    private static string? NormalizeOptionalDomain(string? domain)
+    {
+        if (string.IsNullOrWhiteSpace(domain)) return null;
+        var d = domain.Trim().ToLowerInvariant();
+        var bytes = Encoding.UTF8.GetBytes(d);
+        if (bytes.Length > MaxServerDomainBytes)
+            throw new InvalidOperationException("serverDomain");
+        return d;
+    }
+
     public static byte[] Encode(Body op)
     {
         using var ms = new MemoryStream();
@@ -61,10 +76,22 @@ public static class GroupMembershipCodec
         void U32(uint v) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); ms.Write(b); }
         void Raw(byte[] b) => ms.Write(b);
         void GuidB(Guid g) => Raw(DeviceListCodec.GuidToBytes(g));
+        void DomainStr(string? domain)
+        {
+            var norm = NormalizeOptionalDomain(domain);
+            if (norm is null) { U16(0); return; }
+            var bytes = Encoding.UTF8.GetBytes(norm);
+            U16((ushort)bytes.Length);
+            Raw(bytes);
+        }
 
         if (op.Epoch < 1) throw new InvalidOperationException("epoch");
         if (op.PrevHash.Length != 32) throw new InvalidOperationException("prevHash");
-        U8(Version);
+
+        var useV2 = !string.IsNullOrWhiteSpace(op.SubjectServerDomain)
+            || (op.Members?.Any(m => !string.IsNullOrWhiteSpace(m.ServerDomain)) ?? false);
+
+        U8(useV2 ? Version2 : Version);
         GuidB(op.GroupId);
         U32((uint)op.Epoch);
         Raw(op.PrevHash);
@@ -91,20 +118,21 @@ public static class GroupMembershipCodec
                     Raw(id);
                     U8((byte)m.Role);
                     Raw(m.Mik);
+                    if (useV2) DomainStr(m.ServerDomain);
                 }
                 break;
             }
             case Op.Add or Op.Rejoin:
                 GuidB(op.SubjectUserId ?? throw new InvalidOperationException("subject"));
                 Raw(op.SubjectMik ?? throw new InvalidOperationException("mik"));
+                if (useV2) DomainStr(op.SubjectServerDomain);
                 break;
             case Op.Remove:
                 GuidB(op.SubjectUserId ?? throw new InvalidOperationException("subject"));
                 break;
             case Op.Leave:
                 GuidB(op.SubjectUserId ?? throw new InvalidOperationException("subject"));
-                if (op.SuccessorUserId is { } sid) { U8(1); GuidB(sid); }
-                else U8(0);
+                if (op.SuccessorUserId is { } s) { U8(1); GuidB(s); } else U8(0);
                 break;
             default:
                 throw new InvalidOperationException("op");
@@ -115,44 +143,64 @@ public static class GroupMembershipCodec
     public static Body Decode(byte[] raw)
     {
         var o = 0;
-        byte U8() => raw[o++];
-        ushort U16() { var v = BinaryPrimitives.ReadUInt16BigEndian(raw.AsSpan(o, 2)); o += 2; return v; }
-        uint U32() { var v = BinaryPrimitives.ReadUInt32BigEndian(raw.AsSpan(o, 4)); o += 4; return v; }
-        byte[] Take(int n) { var b = raw.AsSpan(o, n).ToArray(); o += n; return b; }
+        byte[] Take(int n)
+        {
+            if (o + n > raw.Length) throw new InvalidOperationException("truncated");
+            var s = raw[o..(o + n)];
+            o += n;
+            return s;
+        }
+        byte U8() => Take(1)[0];
+        ushort U16() => BinaryPrimitives.ReadUInt16BigEndian(Take(2));
+        uint U32() => BinaryPrimitives.ReadUInt32BigEndian(Take(4));
         Guid G() => DeviceListCodec.BytesToGuid(Take(16));
-        if (U8() != Version) throw new InvalidOperationException("version");
+        string? DomainStr()
+        {
+            var len = U16();
+            if (len == 0) return null;
+            if (len > MaxServerDomainBytes) throw new InvalidOperationException("serverDomain");
+            return Encoding.UTF8.GetString(Take(len)).Trim().ToLowerInvariant();
+        }
+
+        var v = U8();
+        if (v != Version && v != Version2) throw new InvalidOperationException("version");
+        var isV2 = v == Version2;
         var groupId = G();
         var epoch = (int)U32();
+        if (epoch < 1) throw new InvalidOperationException("epoch");
         var prev = Take(32);
         var op = (Op)U8();
         var signer = G();
         var device = G();
         var ver = U32();
-        IReadOnlyList<MemberPin>? members = null;
-        Guid? subject = null;
+        List<MemberPin>? members = null;
+        Guid? subject = null, successor = null;
         byte[]? mik = null;
-        Guid? successor = null;
+        string? subjectDomain = null;
         switch (op)
         {
             case Op.Genesis:
-            {
-                var n = U16();
-                var list = new List<MemberPin>(n);
+                var count = U16();
+                if (count < 1 || count > MaxMembers) throw new InvalidOperationException("count");
+                members = new List<MemberPin>(count);
                 byte[]? prevId = null;
-                for (var i = 0; i < n; i++)
+                for (var i = 0; i < count; i++)
                 {
-                    var id = Take(16);
-                    if (prevId is not null && prevId.AsSpan().SequenceCompareTo(id) >= 0) throw new InvalidOperationException("order");
-                    prevId = id;
+                    var idBytes = Take(16);
+                    if (prevId is not null && prevId.AsSpan().SequenceCompareTo(idBytes) >= 0)
+                        throw new InvalidOperationException("order");
+                    prevId = idBytes;
                     var role = (Role)U8();
-                    list.Add(new MemberPin(DeviceListCodec.BytesToGuid(id), role, Take(32)));
+                    if (role is not (Role.Admin or Role.Member)) throw new InvalidOperationException("role");
+                    var memberMik = Take(32);
+                    var memberDomain = isV2 ? DomainStr() : null;
+                    members.Add(new MemberPin(DeviceListCodec.BytesToGuid(idBytes), role, memberMik, memberDomain));
                 }
-                members = list;
                 break;
-            }
             case Op.Add or Op.Rejoin:
                 subject = G();
                 mik = Take(32);
+                subjectDomain = isV2 ? DomainStr() : null;
                 break;
             case Op.Remove:
                 subject = G();
@@ -167,7 +215,7 @@ public static class GroupMembershipCodec
                 throw new InvalidOperationException("op");
         }
         if (o != raw.Length) throw new InvalidOperationException("trailing");
-        return new Body(groupId, epoch, prev, op, signer, device, ver, members, subject, mik, successor);
+        return new Body(groupId, epoch, prev, op, signer, device, ver, members, subject, mik, successor, subjectDomain);
     }
 
     public static (byte[] Body, byte[] Signature) DecodeSigned(byte[] raw)
@@ -183,7 +231,7 @@ public static class GroupMembershipCodec
 /// <summary>Replay rules shared with <c>applyMembershipOp</c> in the TypeScript module.</summary>
 public static class GroupMembershipChain
 {
-    public sealed record Member(Guid UserId, GroupMembershipCodec.Role Role, byte[] Mik, bool Active);
+    public sealed record Member(Guid UserId, GroupMembershipCodec.Role Role, byte[] Mik, bool Active, string? ServerDomain = null);
     public sealed record State(int Epoch, byte[] LastHash, List<Member> Members);
 
     public static State Empty() => new(0, new byte[32], []);
@@ -192,14 +240,14 @@ public static class GroupMembershipChain
     {
         if (op.Epoch != state.Epoch + 1) throw new InvalidOperationException("epoch");
         if (!op.PrevHash.AsSpan().SequenceEqual(state.LastHash)) throw new InvalidOperationException("prevHash");
-        var members = state.Members.Select(m => new Member(m.UserId, m.Role, m.Mik.ToArray(), m.Active)).ToList();
+        var members = state.Members.Select(m => new Member(m.UserId, m.Role, m.Mik.ToArray(), m.Active, m.ServerDomain)).ToList();
         if (op.Op == GroupMembershipCodec.Op.Genesis)
         {
             if (state.Epoch != 0) throw new InvalidOperationException("genesis");
             var pins = op.Members ?? throw new InvalidOperationException("members");
             if (!pins.Any(m => m.Role == GroupMembershipCodec.Role.Admin && m.UserId == op.SignerUserId))
                 throw new InvalidOperationException("signer");
-            return new State(1, GroupMembershipCodec.Hash(body), pins.Select(m => new Member(m.UserId, m.Role, m.Mik.ToArray(), true)).ToList());
+            return new State(1, GroupMembershipCodec.Hash(body), pins.Select(m => new Member(m.UserId, m.Role, m.Mik.ToArray(), true, m.ServerDomain)).ToList());
         }
         Member? Active(Guid id) => members.FirstOrDefault(m => m.UserId == id && m.Active);
         void RequireAdmin()
@@ -219,11 +267,11 @@ public static class GroupMembershipChain
                 if (existing is not null)
                 {
                     var i = members.FindIndex(m => m.UserId == subject);
-                    members[i] = new Member(subject, GroupMembershipCodec.Role.Member, op.SubjectMik!.ToArray(), true);
+                    members[i] = new Member(subject, GroupMembershipCodec.Role.Member, op.SubjectMik!.ToArray(), true, op.SubjectServerDomain ?? existing.ServerDomain);
                 }
                 else
                 {
-                    members.Add(new Member(subject, GroupMembershipCodec.Role.Member, op.SubjectMik!.ToArray(), true));
+                    members.Add(new Member(subject, GroupMembershipCodec.Role.Member, op.SubjectMik!.ToArray(), true, op.SubjectServerDomain));
                 }
                 break;
             case GroupMembershipCodec.Op.Remove:

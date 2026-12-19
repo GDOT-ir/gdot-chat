@@ -27,6 +27,9 @@ public class AppDbContext : DbContext
     public DbSet<LinkSession> LinkSessions => Set<LinkSession>();
     public DbSet<HistoryBlob> HistoryBlobs => Set<HistoryBlob>();
     public DbSet<AnonymousUploadToken> AnonymousUploadTokens => Set<AnonymousUploadToken>();
+    public DbSet<FederatedPeer> FederatedPeers => Set<FederatedPeer>();
+    public DbSet<FederatedOutboxItem> FederatedOutbox => Set<FederatedOutboxItem>();
+    public DbSet<FederatedGroupRoute> FederatedGroupRoutes => Set<FederatedGroupRoute>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

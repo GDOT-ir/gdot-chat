@@ -41,7 +41,8 @@ public static class DtoMapper
             ToBase64(entity.Ciphertext),
             entity.CreatedAt,
             entity.GroupId,
-            entity.Sealed);
+            entity.Sealed,
+            entity.OriginServerDomain);
 
     public static UserSummaryDto ToDto(User user) => new(user.Id, user.Username);
 

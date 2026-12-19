@@ -1,0 +1,661 @@
+using System.Text.Json;
+using GdotChat.Api.Authorization;
+using GdotChat.Api.Extensions;
+using GdotChat.Application.DTOs;
+using GdotChat.Application.Identity;
+using GdotChat.Domain.Enums;
+using GdotChat.Application.Federation;
+using GdotChat.Application.Options;
+using GdotChat.Domain.Entities;
+using GdotChat.Infrastructure.Federation;
+using GdotChat.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+namespace GdotChat.Api.Controllers;
+
+/// <summary>
+/// Round 9: Authenticated client-to-home-server proxy endpoints (<c>/v1/federation/*</c>).
+/// Phones NEVER connect directly to remote servers; all federated lookups, prekeys, and messages
+/// traverse the user's home server over signed <c>/v1/s2s/*</c> calls.
+/// </summary>
+[Authorize(Policy = ScopePolicies.Users)]
+[ApiController]
+[Route("v1/federation")]
+public sealed class FederationProxyController : ControllerBase
+{
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+    };
+
+    private readonly AppDbContext _db;
+    private readonly IOptionsMonitor<FederationOptions> _options;
+    private readonly IFederationPeerRegistry _peerRegistry;
+    private readonly IFederationHttpClient _httpClient;
+
+    public FederationProxyController(
+        AppDbContext db,
+        IOptionsMonitor<FederationOptions> options,
+        IFederationPeerRegistry peerRegistry,
+        IFederationHttpClient httpClient)
+    {
+        _db = db;
+        _options = options;
+        _peerRegistry = peerRegistry;
+        _httpClient = httpClient;
+    }
+
+    [HttpGet("status")]
+    public ActionResult<FederationStatusDto> GetStatus()
+    {
+        var opts = _options.CurrentValue;
+        var domain = FederationDomain.TryNormalize(opts.ServerDomain, out var d) ? d : string.Empty;
+        var peers = _peerRegistry.GetEnabledPeers()
+            .Select(p => FederationDomain.TryNormalize(p.Domain, out var pd) ? pd : p.Domain)
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToList();
+
+        return Ok(new FederationStatusDto(opts.Enabled, domain, peers));
+    }
+
+    [HttpGet("lookup")]
+    public async Task<ActionResult<S2SUserLookupResponse>> LookupAsync(
+        [FromQuery] string? handle,
+        CancellationToken ct)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return NotFound(new { error = "FEDERATION_DISABLED" });
+
+        if (string.IsNullOrWhiteSpace(handle))
+            return BadRequest(new { error = "INVALID_HANDLE" });
+
+        var atIdx = handle.IndexOf('@');
+        if (atIdx <= 0 || atIdx == handle.Length - 1 || handle.IndexOf('@', atIdx + 1) >= 0)
+            return BadRequest(new { error = "INVALID_HANDLE", message = "Handle must be in username@server-domain format." });
+
+        var username = handle[..atIdx].Trim().ToLowerInvariant();
+        var rawDomain = handle[(atIdx + 1)..];
+        if (!FederationDomain.TryNormalize(rawDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        var peer = _peerRegistry.GetEnabledPeer(targetDomain);
+        if (peer is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_ALLOWED", domain = targetDomain });
+
+        var path = $"/v1/s2s/users/{Uri.EscapeDataString(username)}";
+        var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Get, path, ct: ct);
+        if (!res.IsSuccess)
+            return StatusCode(res.StatusCode == 404 ? 404 : 502, new { error = "FEDERATED_LOOKUP_FAILED", detail = res.ErrorMessage });
+
+        var payload = JsonSerializer.Deserialize<S2SUserLookupResponse>(res.ResponseBody, JsonOpts);
+        if (payload is null)
+            return StatusCode(502, new { error = "INVALID_PEER_RESPONSE" });
+
+        // Pin-check remote KT public key against operator allow-list if configured.
+        if (!string.IsNullOrWhiteSpace(peer.KtPublicKey) &&
+            !string.Equals(peer.KtPublicKey.Trim(), payload.ServerInfo.KtPublicKey?.Trim(), StringComparison.Ordinal))
+        {
+            return StatusCode(502, new { error = "PEER_KT_KEY_MISMATCH" });
+        }
+
+        return Ok(payload);
+    }
+
+    [HttpGet("prekeys")]
+    public async Task<ActionResult<S2SPreKeyBundlesResponse>> GetPreKeysAsync(
+        [FromQuery] string? serverDomain,
+        [FromQuery] Guid userId,
+        CancellationToken ct)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return NotFound(new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(serverDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        if (!_peerRegistry.IsPeerEnabled(targetDomain))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_ALLOWED", domain = targetDomain });
+
+        var path = $"/v1/s2s/users/{userId:D}/prekeys";
+        var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Get, path, ct: ct);
+        if (!res.IsSuccess)
+            return StatusCode(res.StatusCode == 404 ? 404 : 502, new { error = "FEDERATED_PREKEY_FETCH_FAILED", detail = res.ErrorMessage });
+
+        var payload = JsonSerializer.Deserialize<S2SPreKeyBundlesResponse>(res.ResponseBody, JsonOpts);
+        if (payload is null)
+            return StatusCode(502, new { error = "INVALID_PEER_RESPONSE" });
+
+        return Ok(payload);
+    }
+
+    [Authorize(Policy = ScopePolicies.Messages)]
+    [HttpPost("messages")]
+    public async Task<ActionResult<FederatedSendMessageResponse>> SendMessageAsync(
+        [FromBody] FederatedSendMessageRequest request,
+        CancellationToken ct)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return NotFound(new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(request.RecipientServerDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        if (!_peerRegistry.IsPeerEnabled(targetDomain))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_ALLOWED", domain = targetDomain });
+
+        if (!FederationDomain.TryNormalize(opts.ServerDomain, out var localDomain))
+            return StatusCode(500, new { error = "SERVER_MISCONFIGURED" });
+
+        var idempotencyKey = !string.IsNullOrWhiteSpace(request.ClientMessageId)
+            ? request.ClientMessageId.Trim()
+            : Guid.NewGuid().ToString("N");
+
+        var s2sPayload = new S2SDeliverMessageRequest(
+            IdempotencyKey: idempotencyKey,
+            OriginServerDomain: localDomain,
+            RecipientUserId: request.RecipientUserId,
+            RecipientDeviceId: request.RecipientDeviceId,
+            MessageType: request.MessageType,
+            CiphertextBase64: request.CiphertextBase64,
+            Sealed: request.Sealed,
+            DeliveryAccessKeyBase64: request.DeliveryAccessKeyBase64,
+            GroupId: request.GroupId);
+
+        var payloadJson = JsonSerializer.Serialize(s2sPayload, JsonOpts);
+        var now = DateTimeOffset.UtcNow;
+
+        var outboxItem = new FederatedOutboxItem
+        {
+            Id = Guid.NewGuid(),
+            IdempotencyKey = idempotencyKey,
+            TargetServerDomain = targetDomain,
+            EndpointPath = "/v1/s2s/messages",
+            PayloadJson = payloadJson,
+            AttemptCount = 0,
+            NextAttemptAt = now,
+            Status = "pending",
+            CreatedAt = now,
+            ExpiresAt = now.AddHours(Math.Max(1, opts.OutboxTtlHours)),
+        };
+
+        _db.FederatedOutbox.Add(outboxItem);
+        await _db.SaveChangesAsync(ct);
+
+        // Attempt immediate S2S delivery; fall back to durable outbox retry on transient failure.
+        var res = await _httpClient.SendSignedAsync(
+            targetDomain,
+            HttpMethod.Post,
+            outboxItem.EndpointPath,
+            outboxItem.PayloadJson,
+            outboxItem.IdempotencyKey,
+            ct);
+
+        outboxItem.AttemptCount++;
+        Guid? remoteEnvelopeId = null;
+
+        if (res.IsSuccess)
+        {
+            outboxItem.Status = "delivered";
+            outboxItem.LastError = null;
+            try
+            {
+                var delivered = JsonSerializer.Deserialize<S2SDeliverMessageResponse>(res.ResponseBody, JsonOpts);
+                remoteEnvelopeId = delivered?.EnvelopeId;
+            }
+            catch (JsonException) { }
+        }
+        else
+        {
+            var nonRetryable = res.StatusCode is 400 or 401 or 403 or 404 or 422;
+            outboxItem.LastError = res.ErrorMessage ?? $"HTTP {res.StatusCode}";
+            outboxItem.Status = nonRetryable ? "dead_letter" : "pending";
+            if (!nonRetryable)
+                outboxItem.NextAttemptAt = now.AddSeconds(5);
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        var response = new FederatedSendMessageResponse(
+            OutboxId: outboxItem.Id,
+            IdempotencyKey: outboxItem.IdempotencyKey,
+            Status: outboxItem.Status,
+            RemoteEnvelopeId: remoteEnvelopeId);
+
+        return outboxItem.Status == "delivered"
+            ? Ok(response)
+            : Accepted(response);
+    }
+
+    // --- Round 9 Phase 9b: Cross-Server Encrypted Media Proxy ---
+
+    /// <summary>
+    /// Proxies an encrypted attachment download from an allow-listed remote peer server using
+    /// the capability token carried inside the E2EE message (<c>X-Gdot-Download-Token</c>).
+    /// The client never connects directly to the remote server.
+    /// </summary>
+    [HttpGet("attachments/{serverDomain}/{attachmentId:guid}")]
+    public async Task<IActionResult> DownloadAttachmentAsync(
+        string serverDomain,
+        Guid attachmentId,
+        [FromQuery] int? chunk = null,
+        CancellationToken ct = default)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(serverDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        var token = Request.Headers[FederationAttachmentToken.HeaderName].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(token))
+            return BadRequest(new { error = "MISSING_DOWNLOAD_TOKEN" });
+
+        var path = chunk is int idx
+            ? $"/v1/s2s/attachments/{attachmentId}?chunk={idx}"
+            : $"/v1/s2s/attachments/{attachmentId}";
+
+        var res = await _httpClient.SendSignedBinaryAsync(
+            targetDomain,
+            HttpMethod.Get,
+            path,
+            extraHeaders: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [FederationAttachmentToken.HeaderName] = token.Trim(),
+            },
+            ct: ct);
+
+        if (!res.IsSuccess)
+            return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_ATTACHMENT_PROXY_FAILED" });
+
+        if (res.Headers is not null)
+        {
+            foreach (var (k, v) in res.Headers)
+                Response.Headers[k] = v;
+        }
+
+        return File(res.Body, res.ContentType ?? "application/octet-stream");
+    }
+
+    // --- Round 9 Phase 9b: Home-Server Anchored Federated Groups ---
+
+    /// <summary>
+    /// Registers or updates a Home-Server Anchored federated group on the local home server and
+    /// syncs routes, metadata, and signed membership ops to every participating allow-listed peer server.
+    /// </summary>
+    [HttpPost("groups")]
+    public async Task<ActionResult<FederatedGroupSyncResponse>> SyncGroupAsync(
+        [FromBody] FederatedGroupSyncRequest request,
+        CancellationToken ct)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain))
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_OWN_DOMAIN" });
+
+        if (request.GroupId == Guid.Empty)
+            return BadRequest(new { error = "INVALID_GROUP_ID" });
+
+        if (request.Members is null || request.Members.Count == 0)
+            return BadRequest(new { error = "MEMBERS_REQUIRED" });
+
+        byte[]? metadata = null;
+        if (!string.IsNullOrWhiteSpace(request.EncryptedMetadataBase64))
+        {
+            try { metadata = Convert.FromBase64String(request.EncryptedMetadataBase64); }
+            catch (FormatException) { return BadRequest(new { error = "INVALID_METADATA_BASE64" }); }
+        }
+
+        var callerUserId = User.GetUserId();
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. Ensure local ChatGroup + local GroupMember rows exist
+        var group = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == request.GroupId, ct);
+        if (group is null)
+        {
+            group = new ChatGroup
+            {
+                Id = request.GroupId,
+                EncryptedMetadata = metadata,
+                CreatedByUserId = callerUserId,
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
+            _db.ChatGroups.Add(group);
+        }
+        else if (metadata is not null)
+        {
+            group.EncryptedMetadata = metadata;
+            group.LastActivityAt = now;
+        }
+
+        var existingRoutes = await _db.FederatedGroupRoutes
+            .Where(r => r.GroupId == request.GroupId)
+            .ToListAsync(ct);
+
+        var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
+        var remotePeers = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var member in request.Members)
+        {
+            if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
+                return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
+
+            var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
+            normalizedMembers.Add(new FederatedGroupMemberRouteDto(member.UserId, memberDomain, role, member.Active));
+
+            var existing = existingRoutes.FirstOrDefault(r =>
+                r.RemoteUserId == member.UserId &&
+                string.Equals(r.RemoteServerDomain, memberDomain, StringComparison.Ordinal));
+
+            if (existing is null)
+            {
+                _db.FederatedGroupRoutes.Add(new FederatedGroupRoute
+                {
+                    Id = Guid.NewGuid(),
+                    GroupId = request.GroupId,
+                    HomeServerDomain = ownDomain,
+                    RemoteUserId = member.UserId,
+                    RemoteServerDomain = memberDomain,
+                    Role = role,
+                    JoinedAt = now,
+                    LeftAt = member.Active ? null : now,
+                });
+            }
+            else
+            {
+                existing.HomeServerDomain = ownDomain;
+                existing.Role = role;
+                existing.LeftAt = member.Active ? null : (existing.LeftAt ?? now);
+            }
+
+            if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
+            {
+                var localExists = await _db.Users.AsNoTracking().AnyAsync(u => u.Id == member.UserId, ct);
+                if (localExists)
+                {
+                    var gm = await _db.GroupMembers.FirstOrDefaultAsync(
+                        m => m.GroupId == request.GroupId && m.UserId == member.UserId, ct);
+                    var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
+                    if (gm is null)
+                    {
+                        _db.GroupMembers.Add(new GroupMember
+                        {
+                            GroupId = request.GroupId,
+                            UserId = member.UserId,
+                            Role = roleEnum,
+                            JoinedAt = now,
+                            LeftAt = member.Active ? null : now,
+                        });
+                    }
+                    else
+                    {
+                        gm.Role = roleEnum;
+                        gm.LeftAt = member.Active ? null : (gm.LeftAt ?? now);
+                    }
+                }
+            }
+            else
+            {
+                remotePeers.Add(memberDomain);
+            }
+        }
+
+        // 2. Persist signed membership ops idempotently
+        if (request.Ops is not null && request.Ops.Count > 0)
+        {
+            var existingEpochs = (await _db.GroupMembershipOps
+                .AsNoTracking()
+                .Where(o => o.GroupId == request.GroupId)
+                .Select(o => o.Epoch)
+                .ToListAsync(ct))
+                .ToHashSet();
+
+            foreach (var op in request.Ops.OrderBy(o => o.Epoch))
+            {
+                if (existingEpochs.Contains(op.Epoch))
+                    continue;
+
+                byte[] bodyBytes;
+                byte[] sigBytes;
+                try
+                {
+                    bodyBytes = Convert.FromBase64String(op.BodyBase64);
+                    sigBytes = Convert.FromBase64String(op.SignatureBase64);
+                    var decoded = GroupMembershipCodec.Decode(bodyBytes);
+                    if (decoded.GroupId != request.GroupId || decoded.Epoch != op.Epoch)
+                        return BadRequest(new { error = $"INVALID_MEMBERSHIP_OP_EPOCH:{op.Epoch}" });
+                }
+                catch (Exception)
+                {
+                    return BadRequest(new { error = $"MALFORMED_MEMBERSHIP_OP:{op.Epoch}" });
+                }
+
+                if (sigBytes.Length != 64)
+                    return BadRequest(new { error = $"INVALID_OP_SIGNATURE_LENGTH:{op.Epoch}" });
+
+                _db.GroupMembershipOps.Add(new GroupMembershipOpRecord
+                {
+                    Id = Guid.NewGuid(),
+                    GroupId = request.GroupId,
+                    Epoch = op.Epoch,
+                    Body = bodyBytes,
+                    Signature = sigBytes,
+                    SignerUserId = op.SignerUserId,
+                    SignerDeviceId = op.SignerDeviceId,
+                    CreatedAt = op.CreatedAt == default ? now : op.CreatedAt,
+                });
+                existingEpochs.Add(op.Epoch);
+            }
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        // 3. Push sync to each distinct remote peer server (O(servers))
+        var syncPayload = JsonSerializer.Serialize(
+            new S2SGroupSyncRequest(
+                GroupId: request.GroupId,
+                HomeServerDomain: ownDomain,
+                EncryptedMetadataBase64: request.EncryptedMetadataBase64,
+                Members: normalizedMembers,
+                Ops: request.Ops ?? Array.Empty<FederatedGroupOpDto>()),
+            JsonOpts);
+
+        var peerResults = new List<FederatedGroupPeerSyncStatusDto>(remotePeers.Count);
+        foreach (var peerDomain in remotePeers)
+        {
+            var res = await _httpClient.SendSignedAsync(
+                peerDomain,
+                HttpMethod.Post,
+                $"/v1/s2s/groups/{request.GroupId}/sync",
+                syncPayload,
+                idempotencyKey: $"grp-sync:{request.GroupId:N}:{now.ToUnixTimeMilliseconds()}",
+                ct: ct);
+
+            peerResults.Add(new FederatedGroupPeerSyncStatusDto(
+                peerDomain,
+                res.IsSuccess,
+                res.IsSuccess ? null : (res.ErrorMessage ?? $"HTTP {res.StatusCode}")));
+        }
+
+        return Ok(new FederatedGroupSyncResponse(request.GroupId, ownDomain, peerResults));
+    }
+
+    /// <summary>
+    /// Proxies signed group membership ops from the group's home server (or serves locally if
+    /// this server is the group's home server).
+    /// </summary>
+    [HttpGet("groups/{groupId:guid}/ops")]
+    public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
+        Guid groupId,
+        [FromQuery] string homeServerDomain,
+        [FromQuery] int afterEpoch = 0,
+        CancellationToken ct = default)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(homeServerDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_HOME_SERVER_DOMAIN" });
+
+        if (FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain) &&
+            string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
+        {
+            var routes = await _db.FederatedGroupRoutes
+                .AsNoTracking()
+                .Where(r => r.GroupId == groupId)
+                .ToListAsync(ct);
+
+            var ops = await _db.GroupMembershipOps
+                .AsNoTracking()
+                .Where(o => o.GroupId == groupId && o.Epoch > afterEpoch)
+                .OrderBy(o => o.Epoch)
+                .ToListAsync(ct);
+
+            return Ok(new S2SGroupOpsResponse(
+                groupId,
+                ownDomain,
+                routes.Select(r => new FederatedGroupMemberRouteDto(r.RemoteUserId, r.RemoteServerDomain, r.Role, r.LeftAt == null)).ToList(),
+                ops.Select(o => new FederatedGroupOpDto(
+                    o.Epoch,
+                    Convert.ToBase64String(o.Body),
+                    Convert.ToBase64String(o.Signature),
+                    o.SignerUserId,
+                    o.SignerDeviceId,
+                    o.CreatedAt)).ToList()));
+        }
+
+        var res = await _httpClient.SendSignedAsync(
+            targetDomain,
+            HttpMethod.Get,
+            $"/v1/s2s/groups/{groupId}/ops?afterEpoch={afterEpoch}",
+            ct: ct);
+
+        if (!res.IsSuccess)
+            return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_GROUP_OPS_FAILED" });
+
+        var dto = JsonSerializer.Deserialize<S2SGroupOpsResponse>(res.ResponseBody, JsonOpts);
+        return dto is null
+            ? StatusCode(StatusCodes.Status502BadGateway, new { error = "INVALID_PEER_RESPONSE" })
+            : Ok(dto);
+    }
+
+    /// <summary>
+    /// Delivers encrypted group envelopes / Sender Key Distribution Messages across remote peer
+    /// servers using <c>O(servers)</c> batched fan-out backed by the durable <c>federated_outbox</c>.
+    /// </summary>
+    [HttpPost("groups/{groupId:guid}/messages")]
+    public async Task<ActionResult<FederatedGroupSendResponse>> SendGroupMessagesAsync(
+        Guid groupId,
+        [FromBody] FederatedGroupSendRequest request,
+        CancellationToken ct)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain))
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_OWN_DOMAIN" });
+
+        if (request.Envelopes is null || request.Envelopes.Count == 0)
+            return BadRequest(new { error = "EMPTY_ENVELOPES" });
+
+        // Group envelopes by normalized target server domain (O(servers) fan-out)
+        var grouped = new Dictionary<string, List<FederatedGroupMessageEnvelopeDto>>(StringComparer.Ordinal);
+        foreach (var env in request.Envelopes)
+        {
+            if (!FederationDomain.TryNormalize(env.RecipientServerDomain, out var targetDomain))
+                return BadRequest(new { error = $"INVALID_SERVER_DOMAIN:{env.RecipientServerDomain}" });
+
+            if (!grouped.TryGetValue(targetDomain, out var list))
+            {
+                list = new List<FederatedGroupMessageEnvelopeDto>();
+                grouped[targetDomain] = list;
+            }
+            list.Add(env);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var deliveries = new List<FederatedGroupServerDeliveryResult>(grouped.Count);
+
+        foreach (var (targetDomain, batch) in grouped)
+        {
+            var batchKey = $"grp:{groupId:N}:{Guid.NewGuid():N}";
+            var items = batch.Select((e, i) => new S2SGroupMessageItemDto(
+                IdempotencyKey: string.IsNullOrWhiteSpace(e.ClientMessageId)
+                    ? $"{batchKey}:{i}"
+                    : $"{e.ClientMessageId.Trim()}:{e.RecipientDeviceId:N}",
+                RecipientUserId: e.RecipientUserId,
+                RecipientDeviceId: e.RecipientDeviceId,
+                MessageType: e.MessageType,
+                CiphertextBase64: e.CiphertextBase64,
+                Sealed: e.Sealed,
+                DeliveryAccessKeyBase64: e.DeliveryAccessKeyBase64)).ToList();
+
+            var s2sPayload = JsonSerializer.Serialize(
+                new S2SGroupMessagesRequest(ownDomain, items),
+                JsonOpts);
+
+            var outboxItem = new FederatedOutboxItem
+            {
+                Id = Guid.NewGuid(),
+                IdempotencyKey = batchKey,
+                TargetServerDomain = targetDomain,
+                EndpointPath = $"/v1/s2s/groups/{groupId}/messages",
+                PayloadJson = s2sPayload,
+                AttemptCount = 0,
+                NextAttemptAt = now,
+                Status = "pending",
+                CreatedAt = now,
+                ExpiresAt = now.AddHours(Math.Max(1, opts.OutboxTtlHours)),
+            };
+
+            _db.FederatedOutbox.Add(outboxItem);
+            await _db.SaveChangesAsync(ct);
+
+            var res = await _httpClient.SendSignedAsync(
+                targetDomain,
+                HttpMethod.Post,
+                outboxItem.EndpointPath,
+                outboxItem.PayloadJson,
+                outboxItem.IdempotencyKey,
+                ct);
+
+            outboxItem.AttemptCount++;
+            if (res.IsSuccess)
+            {
+                outboxItem.Status = "delivered";
+                outboxItem.LastError = null;
+            }
+            else
+            {
+                var nonRetryable = res.StatusCode is 400 or 401 or 403 or 404 or 422;
+                outboxItem.LastError = res.ErrorMessage ?? $"HTTP {res.StatusCode}";
+                outboxItem.Status = nonRetryable ? "dead_letter" : "pending";
+                if (!nonRetryable)
+                    outboxItem.NextAttemptAt = now.AddSeconds(5);
+            }
+
+            await _db.SaveChangesAsync(ct);
+
+            deliveries.Add(new FederatedGroupServerDeliveryResult(
+                TargetServerDomain: targetDomain,
+                OutboxId: outboxItem.Id,
+                IdempotencyKey: outboxItem.IdempotencyKey,
+                Status: outboxItem.Status,
+                EnvelopeCount: items.Count));
+        }
+
+        return Ok(new FederatedGroupSendResponse(groupId, deliveries));
+    }
+}

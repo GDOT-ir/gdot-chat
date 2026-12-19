@@ -1,0 +1,190 @@
+import React, { useEffect, useState } from "react";
+import { StyleSheet, View } from "react-native";
+
+import { ThemedText } from "@/components/themed-text";
+import type { FederationStatusResponse } from "@/lib/federation/federation-client";
+import type { FederatedServerTrustRecord } from "@/lib/federation/federation-types";
+import { useAppServices } from "@/lib/services/app-services-context";
+import { useColors } from "@/stores/theme-store";
+
+export interface FederationStatusCardProps {
+  /** Optional overrides for deterministic testing or preloaded views. */
+  statusOverride?: FederationStatusResponse | null;
+  pinnedOverride?: FederatedServerTrustRecord[] | null;
+}
+
+/**
+ * Round 9: Displays active server federation status (OFF by default), own server domain,
+ * allow-listed peer servers, and locally pinned remote server trust records.
+ */
+export function FederationStatusCard({
+  statusOverride,
+  pinnedOverride,
+}: FederationStatusCardProps = {}) {
+  const colors = useColors();
+  const services = useAppServices();
+  const [status, setStatus] = useState<FederationStatusResponse | null>(statusOverride ?? null);
+  const [pinned, setPinned] = useState<FederatedServerTrustRecord[]>(pinnedOverride ?? []);
+  const [loaded, setLoaded] = useState(statusOverride !== undefined || pinnedOverride !== undefined);
+
+  useEffect(() => {
+    if (statusOverride !== undefined) {
+      setStatus(statusOverride);
+    }
+    if (pinnedOverride !== undefined) {
+      setPinned(pinnedOverride ?? []);
+    }
+    if (statusOverride !== undefined && pinnedOverride !== undefined) {
+      setLoaded(true);
+      return;
+    }
+
+    let alive = true;
+    const load = async () => {
+      try {
+        const [st, pins] = await Promise.all([
+          statusOverride !== undefined
+            ? Promise.resolve(statusOverride)
+            : (services.federationClient ? services.federationClient.getFederationStatus().catch(() => null) : Promise.resolve(null)),
+          pinnedOverride !== undefined
+            ? Promise.resolve(pinnedOverride ?? [])
+            : (services.federatedTrustStore ? services.federatedTrustStore.list().catch(() => []) : Promise.resolve([])),
+        ]);
+        if (!alive) return;
+        setStatus(st);
+        setPinned(pins);
+      } finally {
+        if (alive) setLoaded(true);
+      }
+    };
+    void load();
+    return () => {
+      alive = false;
+    };
+  }, [services.federationClient, services.federatedTrustStore, statusOverride, pinnedOverride]);
+
+  const enabled = Boolean(status?.enabled);
+
+  return (
+    <View
+      testID="federation-status-card"
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
+        },
+      ]}
+    >
+      <View style={styles.header}>
+        <ThemedText type="defaultSemiBold" style={{ color: colors.text }}>
+          Server Federation
+        </ThemedText>
+        <View
+          testID="federation-enabled-badge"
+          style={[
+            styles.badge,
+            {
+              backgroundColor: enabled ? "rgba(16,185,129,0.14)" : colors.backgroundSecondary,
+              borderColor: enabled ? "#10B981" : colors.surfaceBorder,
+            },
+          ]}
+        >
+          <ThemedText
+            style={styles.badgeText}
+            lightColor={enabled ? "#047857" : colors.textMuted}
+            darkColor={enabled ? "#34D399" : colors.textMuted}
+          >
+            {!loaded ? "Checking..." : enabled ? "Enabled" : "Disabled"}
+          </ThemedText>
+        </View>
+      </View>
+
+      <ThemedText
+        style={[styles.desc, { color: colors.textMuted }]}
+        lightColor={colors.textMuted}
+        darkColor={colors.textMuted}
+      >
+        {enabled
+          ? "Allow-listed server-to-server messaging is active for @" + (status?.serverDomain || "this server") + ". Your phone only connects to your home server."
+          : "Federation is off by default on this server. Only local accounts can be reached unless your server operator enables an allow-list."}
+      </ThemedText>
+
+      {enabled && status?.peers && status.peers.length > 0 ? (
+        <View style={styles.section} testID="federation-allowlist-section">
+          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
+            Allow-listed peers ({status.peers.length})
+          </ThemedText>
+          {status.peers.map((peer) => (
+            <ThemedText
+              key={peer}
+              style={[styles.itemText, { color: colors.textMuted }]}
+              lightColor={colors.textMuted}
+              darkColor={colors.textMuted}
+            >
+              {"• @" + peer}
+            </ThemedText>
+          ))}
+        </View>
+      ) : null}
+
+      {pinned.length > 0 ? (
+        <View style={styles.section} testID="federation-pinned-section">
+          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
+            Pinned remote server keys ({pinned.length})
+          </ThemedText>
+          {pinned.map((rec) => (
+            <ThemedText
+              key={rec.serverDomain}
+              style={[styles.itemText, { color: colors.textMuted }]}
+              lightColor={colors.textMuted}
+              darkColor={colors.textMuted}
+            >
+              {"• @" + rec.serverDomain + " (KT quorum M=" + rec.ktWitnessQuorum + ")"}
+            </ThemedText>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 8,
+  },
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  badge: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  badgeText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  desc: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  section: {
+    marginTop: 4,
+    gap: 2,
+  },
+  sectionTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  itemText: {
+    fontSize: 12,
+  },
+});

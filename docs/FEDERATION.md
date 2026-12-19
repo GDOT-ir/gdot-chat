@@ -1,0 +1,118 @@
+# GDOT-chat Server-to-Server Federation (Round 9)
+
+GDOT-chat supports **allow-list Server-to-Server (S2S) Federation** so users on separately operated GDOT-chat servers can discover each other (`username@server-domain`), exchange end-to-end encrypted 1:1 messages (including Sealed Sender), stream encrypted `.genc` media attachments, and participate in Home-Server Anchored federated groups — **without phones ever connecting directly to remote servers**.
+
+---
+
+## 1. Design Principles
+
+- **OFF by default:** `Federation:Enabled` defaults to `false`. Single-server deployments expose no `/.well-known/gdot-federation` or `/v1/s2s/*` routes (both return `404`).
+- **Strict operator allow-list (no open federation):** A server only accepts S2S requests from and dials peers explicitly listed and Ed25519 key-pinned in `Federation:Peers`. There is no arbitrary DNS-based TOFU dialing.
+- **Zero direct client-to-remote connections:** Phones communicate **only** with their own home server (`/v1/federation/*`), which proxies lookups, `libsignal` PQXDH/Kyber-1024 prekey fetches, messages, encrypted media, and group sync over signed `/v1/s2s/*` calls.
+- **Intranet & LAN ready:** Works with private IPs, private CAs, and air-gapped LANs via `Federation:AllowPrivateAddresses = true` (default `false`), with zero external internet dependencies.
+- **Blast-radius isolation:** Every peer has an independent circuit breaker, per-peer rate limits, durable Postgres `federated_outbox` retries with exponential backoff, and instant operator revocation.
+
+---
+
+## 2. Operator Configuration & Discovery
+
+### Enabling Federation
+Configure `Federation` in `appsettings` or environment variables (keeping private keys **outside git**):
+
+```json
+{
+  "Federation": {
+    "Enabled": true,
+    "ServerDomain": "server-a.example",
+    "SigningKeyPath": "/etc/gdot-chat/federation-ed25519.key",
+    "AllowPrivateAddresses": false,
+    "OutboxTtlHours": 72,
+    "Peers": [
+      {
+        "Domain": "server-b.example",
+        "BaseUrl": "https://server-b.example",
+        "PublicKeyBase64": "<32-byte Ed25519 public key from peer /.well-known/gdot-federation>",
+        "KtPublicKey": "<optional peer KT public key pin>",
+        "CaPins": ["<optional SPKI SHA-256 base64 pin>"],
+        "Enabled": true
+      }
+    ]
+  }
+}
+```
+
+### Discovery Endpoint (`GET /.well-known/gdot-federation`)
+When enabled, the server publishes its public federation descriptor (unauthenticated, for out-of-band operator key exchange):
+- `protocolVersion`, `enabled`, `serverDomain`, `serverId`
+- `federationPublicKey`, `ktPublicKey`, `senderCertPublicKey`, `libSignalTrustRootPublicKey`
+- `ktWitnesses`, `ktWitnessQuorum`, `caPins`
+
+---
+
+## 3. S2S Request Authentication (`gdot/s2s-req/v1`) & Replay Protection
+
+Every request to `/v1/s2s/*` is authenticated by `S2SAuthFilter` using Ed25519 signatures over a canonical payload:
+
+```
+gdot/s2s-req/v1
+<METHOD>
+<PATH_AND_QUERY>
+<SHA256_HEX(BODY)>
+<ORIGIN_DOMAIN>
+<DESTINATION_DOMAIN>
+<TIMESTAMP_MS>
+<NONCE>
+```
+
+Headers:
+- `X-Gdot-Origin`: normalized sender server domain (must match an active entry in `Federation:Peers`)
+- `X-Gdot-Destination`: normalized receiver server domain (must match own `Federation:ServerDomain`)
+- `X-Gdot-Timestamp`: Unix epoch milliseconds (enforced within +/- 60 seconds)
+- `X-Gdot-Nonce`: single-use random nonce (checked against an in-memory replay cache)
+- `X-Gdot-Signature`: Base64 64-byte Ed25519 signature verified against the allow-listed peer's `PublicKeyBase64`
+- `X-Gdot-Idempotency-Key` (optional): deduplicates retried deliveries
+
+---
+
+## 4. SSRF Protection & Intranet Peering
+
+- Outbound S2S calls only dial `BaseUrl` values configured in `Federation:Peers`, with `AllowAutoRedirect = false` (HTTP `3xx` redirects are explicitly rejected).
+- `SsrfGuard` resolves target hostnames and blocks loopback, RFC-1918 private ranges, link-local, and cloud metadata IPs (`169.254.169.254`, `fd00::/8`, etc.) unless the operator explicitly sets `Federation:AllowPrivateAddresses = true` for domestic/intranet peering.
+- Optional per-peer SPKI TLS certificate pinning (`CaPins`) is enforced on `HttpClientHandler.ServerCertificateCustomValidationCallback`.
+
+---
+
+## 5. End-to-End Key Transparency & Anti-Downgrade Pinning
+
+Even though lookups traverse the user's home server (`/v1/federation/lookup?handle=bob@server-b.example`), the **phone itself** verifies:
+1. **Remote server trust pinning (`federated_server_trust` in SQLCipher migration 028):** On first contact with a remote domain, the client pins `serverId`, `federationPublicKey`, `ktPublicKey`, `senderCertPublicKey`, `libSignalTrustRootPublicKey`, and `ktWitnessQuorum`. Any subsequent key change, key removal, or quorum downgrade is rejected (`TRUST_PIN_MISMATCH`), preventing even a compromised home server from silently swapping a remote server's keys.
+2. **Remote KT witness quorum policy:**
+   - **When `M > 0`:** Fail-closed — lookup is rejected unless at least `M` fresh valid witness cosignatures verify.
+   - **When `M = 0`:** Allowed with an explicit UI warning badge (`No KT witnesses (M=0)`) so intranet/LAN servers without third-party witnesses can federate transparently.
+
+---
+
+## 6. Cross-Server Encrypted Media Proxy
+
+Encrypted `.genc` media chunks remain on the sender's home server (MinIO/storage is never exposed externally):
+1. Sender creates a federated attachment (`POST /v1/attachments` with `federated: true`). The server returns a deterministic, unforgeable 32-byte capability token (`federationDownloadToken = SHA256(Ed25519_Sign("gdot/fed-att-tok/v1|" + attachmentId))`).
+2. Sender uploads encrypted `.genc` chunks and places `(attachmentId, senderServerDomain, federationDownloadToken, mediaKey, noncePrefix)` inside the E2EE Signal message.
+3. Recipient's phone requests `GET /v1/federation/attachments/{serverDomain}/{attachmentId}` on its own home server with `X-Gdot-Download-Token`.
+4. Recipient's home server signs `GET /v1/s2s/attachments/{attachmentId}` to the sender's server, verifies size limits (`maxBytes`), and streams the encrypted `.genc` bytes back to the recipient's phone. Recipient identity is never disclosed to the sender's server.
+
+---
+
+## 7. Home-Server Anchored Federated Groups
+
+- **`GroupMembershipCodec` v2 (additive):** Extends v1 wire format (`version = 2`) with optional length-prefixed UTF-8 `serverDomain` per member on `Genesis`, `Add`, and `Rejoin` ops while keeping v1 local groups 100% byte-for-byte unchanged.
+- **Sync & Membership Ops:** The group creator's home server anchors the group (`POST /v1/federation/groups`) and pushes `POST /v1/s2s/groups/{groupId}/sync` to each participating remote peer server (`O(servers)`). Remote peers can fetch signed ops via `GET /v1/federation/groups/{groupId}/ops?homeServerDomain=...` -> `GET /v1/s2s/groups/{groupId}/ops`.
+- **Batched `O(servers)` Message Fan-Out:** `POST /v1/federation/groups/{groupId}/messages` groups recipient envelopes by target `serverDomain`, persists one durable `federated_outbox` item per remote peer server, and delivers batched envelopes to `POST /v1/s2s/groups/{groupId}/messages` with per-item idempotency deduplication and SignalR delivery to local member devices.
+
+---
+
+## 8. Instant Peer Revocation
+
+To cut off a misbehaving or compromised peer server immediately:
+1. Set `Enabled: false` (or remove the peer) in `Federation:Peers`.
+2. `S2SAuthFilter` immediately rejects all inbound requests from that domain (`403`), and `FederationHttpClient` refuses all outbound requests (`403`).
+3. Local users and all other allow-listed peers continue operating unaffected.

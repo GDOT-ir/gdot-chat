@@ -98,6 +98,8 @@ export interface Conversation {
   lastMessagePreview: string;
   lastMessageAt: number;
   unreadCount: number;
+  /** Round 9: remote peer server domain (null/undefined for local home server). */
+  peerServerDomain?: string | null;
 }
 
 export interface LocalIdentity {
