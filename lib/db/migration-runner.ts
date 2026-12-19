@@ -28,6 +28,7 @@ import { MIGRATION_025_SQL } from "./migrations/025-profile-meta";
 import { MIGRATION_026_SQL } from "./migrations/026-libsignal-pqxdh-sender-keys";
 import { MIGRATION_027_SQL } from "./migrations/027-mesh-relay";
 import { MIGRATION_028_SQL } from "./migrations/028-federation";
+import { MIGRATION_029_SQL } from "./migrations/029-messages-fts";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -59,6 +60,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 26, sql: MIGRATION_026_SQL },
   { version: 27, sql: MIGRATION_027_SQL },
   { version: 28, sql: MIGRATION_028_SQL },
+  { version: 29, sql: MIGRATION_029_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */

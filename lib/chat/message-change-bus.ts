@@ -127,6 +127,11 @@ export function withMessageChangeNotifications<T extends IMessageStore>(
       index.forget(id);
       bus.emit(conversationId);
     },
+    async searchMessages(options) {
+      const rows = await store.searchMessages(options);
+      for (const r of rows) index.remember(r);
+      return rows;
+    },
   };
   // Keep any extra members of the concrete store (e.g. test helpers) reachable.
   return new Proxy(store, {

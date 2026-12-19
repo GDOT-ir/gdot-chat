@@ -6,7 +6,7 @@ import type { LocalIdentity, RemoteIdentity , Conversation, LocalAttachment, Loc
 
 import type { IAttachmentStore } from "@/lib/db/attachment-store";
 import type { IConversationStore } from "@/lib/db/conversation-store";
-import type { IMessageStore } from "@/lib/db/message-store";
+import type { IMessageStore, SearchMessagesOptions } from "@/lib/db/message-store";
 import type { IReactionStore, ReactionApplyOp } from "@/lib/db/reaction-store";
 import type { Reaction } from "@/components/reactions/types";
 
@@ -262,6 +262,22 @@ export class MemoryMessageStore implements IMessageStore {
         (m) => m.serverEnvelopeId === serverEnvelopeId,
       ) ?? null
     );
+  }
+
+  async searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]> {
+    const trimmed = options.query.trim();
+    if (trimmed.length === 0) return [];
+    const needle = trimmed.toLowerCase();
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)));
+    const offset = Math.max(0, Math.floor(options.offset ?? 0));
+    return [...this.messages.values()]
+      .filter(
+        (m) =>
+          (options.conversationId === undefined || m.conversationId === options.conversationId) &&
+          m.plaintext.toLowerCase().includes(needle),
+      )
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(offset, offset + limit);
   }
 }
 

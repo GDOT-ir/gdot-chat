@@ -1,4 +1,4 @@
-import { MESSAGE_FULL_SELECT, MESSAGE_LIST_SELECT } from "./message-list-columns";
+import { MESSAGE_FULL_SELECT, MESSAGE_LIST_COLUMNS, MESSAGE_LIST_SELECT } from "./message-list-columns";
 import type { IDatabase } from "./database-types";
 import { isMediaMessageKind, type LocalMessage, type MessageStatus } from "./types";
 import { GROUP_ANCHOR_PREFIX } from "./conversation-store";
@@ -22,6 +22,29 @@ export interface IMessageStore {
   getByServerEnvelopeId(serverEnvelopeId: string): Promise<LocalMessage | null>;
   /** Round 6: remove one message row (disappearing messages). */
   delete(id: string): Promise<void>;
+  /** PERF-07: full-text search (FTS5 trigram for >= 3 code points, escaped LIKE for 1-2 chars), newest-first. */
+  searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]>;
+}
+
+export interface SearchMessagesOptions {
+  query: string;
+  conversationId?: string;
+  limit?: number;
+  offset?: number;
+}
+
+const DEFAULT_SEARCH_LIMIT = 50;
+const MAX_SEARCH_LIMIT = 200;
+const MESSAGE_LIST_SELECT_M = MESSAGE_LIST_COLUMNS.map((c) => `m.${c}`).join(", ");
+
+/** Escape a user query as an FTS5 phrase literal so operators/punctuation cannot cause syntax errors. */
+export function buildFts5PhraseQuery(term: string): string {
+  return `"${term.replace(/"/g, '""')}"`;
+}
+
+/** Escape LIKE wildcards (\\, %, _) for the 1-2 character fallback query. */
+export function escapeLikePattern(term: string): string {
+  return `%${term.replace(/[\\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
 type MessageRow = {
@@ -220,5 +243,72 @@ export class MessageStore implements IMessageStore {
       [serverEnvelopeId],
     );
     return row ? mapRow(row) : null;
+  }
+
+  async searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]> {
+    const trimmed = options.query.trim();
+    if (trimmed.length === 0) return [];
+
+    const rawLimit = options.limit ?? DEFAULT_SEARCH_LIMIT;
+    const limit = Number.isFinite(rawLimit)
+      ? Math.min(MAX_SEARCH_LIMIT, Math.max(1, Math.floor(rawLimit)))
+      : DEFAULT_SEARCH_LIMIT;
+    const rawOffset = options.offset ?? 0;
+    const offset = Number.isFinite(rawOffset) ? Math.max(0, Math.floor(rawOffset)) : 0;
+
+    const codePointCount = [...trimmed].length;
+    const conversationId = options.conversationId;
+
+    const runQuery = (cols: string) => {
+      if (codePointCount >= 3) {
+        const ftsQuery = buildFts5PhraseQuery(trimmed);
+        return conversationId !== undefined
+          ? this.db.getAll<MessageRow>(
+              `SELECT ${cols} FROM messages_fts
+               JOIN messages m ON m.rowid = messages_fts.rowid
+               WHERE messages_fts MATCH ? AND m.conversation_id = ?
+               ORDER BY m.created_at DESC, m.rowid DESC
+               LIMIT ? OFFSET ?`,
+              [ftsQuery, conversationId, limit, offset],
+            )
+          : this.db.getAll<MessageRow>(
+              `SELECT ${cols} FROM messages_fts
+               JOIN messages m ON m.rowid = messages_fts.rowid
+               WHERE messages_fts MATCH ?
+               ORDER BY m.created_at DESC, m.rowid DESC
+               LIMIT ? OFFSET ?`,
+              [ftsQuery, limit, offset],
+            );
+      }
+      const likePattern = escapeLikePattern(trimmed);
+      return conversationId !== undefined
+        ? this.db.getAll<MessageRow>(
+            `SELECT ${cols} FROM messages m
+             WHERE m.plaintext LIKE ? ESCAPE '\\' AND m.conversation_id = ?
+             ORDER BY m.created_at DESC, m.rowid DESC
+             LIMIT ? OFFSET ?`,
+            [likePattern, conversationId, limit, offset],
+          )
+        : this.db.getAll<MessageRow>(
+            `SELECT ${cols} FROM messages m
+             WHERE m.plaintext LIKE ? ESCAPE '\\'
+             ORDER BY m.created_at DESC, m.rowid DESC
+             LIMIT ? OFFSET ?`,
+            [likePattern, limit, offset],
+          );
+    };
+
+    let rows: MessageRow[];
+    try {
+      rows = await runQuery(MESSAGE_LIST_SELECT_M);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes("delivery_transport")) {
+        rows = await runQuery(MESSAGE_LIST_SELECT_M.replace(", m.delivery_transport", ""));
+      } else {
+        throw err;
+      }
+    }
+    return rows.map(mapRow);
   }
 }
