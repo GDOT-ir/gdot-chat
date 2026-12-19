@@ -9,6 +9,8 @@ export interface GdotApkUpdaterNative {
   isSupported(): boolean;
   /** Currently installed Android versionCode (0 on unsupported platforms). */
   getInstalledVersionCode(): number;
+  /** Ordered list of Android Build.SUPPORTED_ABIS (empty on non-Android/web). */
+  getSupportedAbis(): string[];
   /** Whether Android's "Install unknown apps" permission is granted for this package. */
   canRequestPackageInstalls(): boolean;
   /** Open Android Settings to grant "Install unknown apps" for this package. */

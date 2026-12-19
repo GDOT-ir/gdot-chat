@@ -9,6 +9,7 @@ function makeNative(overrides: Partial<GdotApkUpdaterNative> = {}): GdotApkUpdat
   return {
     isSupported: () => true,
     getInstalledVersionCode: () => 2,
+    getSupportedAbis: () => ["arm64-v8a", "armeabi-v7a"],
     canRequestPackageInstalls: () => true,
     openUnknownAppSourcesSettings: vi.fn(async () => true),
     downloadAndVerifyApk: vi.fn(async (_url, vc, sha, size) => ({
@@ -22,7 +23,7 @@ function makeNative(overrides: Partial<GdotApkUpdaterNative> = {}): GdotApkUpdat
   };
 }
 
-function makeSignedManifest(versionCode: number) {
+function makeSignedManifest(versionCode: number, extra: Record<string, unknown> = {}) {
   const seed = ed25519.utils.randomPrivateKey();
   const pub = bytesToBase64(ed25519.getPublicKey(seed));
   const sha = "b".repeat(64);
@@ -37,6 +38,7 @@ function makeSignedManifest(versionCode: number) {
     apkPath: `/v1/updates/apk/${versionCode}`,
     publishedAt: "2026-12-20T12:00:00Z",
     releaseNotes: "Security fix",
+    ...extra,
   });
   const signature = bytesToBase64(ed25519.sign(new TextEncoder().encode(statement), seed));
   return { pub, envelope: { statement, signature }, sha };
@@ -128,5 +130,77 @@ describe("UpdateService", () => {
     const s = await svc.downloadUpdate();
     expect(s.status).toBe("error");
     expect(native.clearCachedUpdates).toHaveBeenCalled();
+  });
+
+  it("downloads ABI-specific split APK and verifies its SHA-256 when supportedAbis matches apksByAbi (PERF-08)", async () => {
+    const arm64Sha = "c".repeat(64);
+    const { pub, envelope } = makeSignedManifest(6, {
+      apksByAbi: {
+        "arm64-v8a": {
+          apkPath: "/v1/updates/apk/6/arm64-v8a",
+          apkSha256: arm64Sha,
+          apkSizeBytes: 512,
+        },
+        "armeabi-v7a": {
+          apkPath: "/v1/updates/apk/6/armeabi-v7a",
+          apkSha256: "d".repeat(64),
+          apkSizeBytes: 480,
+        },
+      },
+    });
+    const native = makeNative({
+      getSupportedAbis: () => ["arm64-v8a", "armeabi-v7a"],
+    });
+    const svc = new UpdateService({
+      apiBaseUrl: "https://chat.example.org/v1",
+      currentVersionName: "0.3.0",
+      fallbackVersionCode: 1,
+      updateSigningPublicKeyBase64: pub,
+      nativeModule: native,
+      fetchFn: vi.fn(async () => new Response(JSON.stringify(envelope), { status: 200 })) as unknown as typeof fetch,
+    });
+
+    await svc.checkForUpdate();
+    const s = await svc.downloadUpdate();
+    expect(s.status).toBe("ready_to_install");
+    expect(native.downloadAndVerifyApk).toHaveBeenCalledWith(
+      "https://chat.example.org/v1/updates/apk/6/arm64-v8a",
+      6,
+      arm64Sha,
+      512,
+    );
+  });
+
+  it("falls back to universal APK when device ABIs do not match apksByAbi (PERF-08)", async () => {
+    const { pub, envelope, sha } = makeSignedManifest(6, {
+      apksByAbi: {
+        "arm64-v8a": {
+          apkPath: "/v1/updates/apk/6/arm64-v8a",
+          apkSha256: "c".repeat(64),
+          apkSizeBytes: 512,
+        },
+      },
+    });
+    const native = makeNative({
+      getSupportedAbis: () => ["x86_64"],
+    });
+    const svc = new UpdateService({
+      apiBaseUrl: "https://chat.example.org/v1",
+      currentVersionName: "0.3.0",
+      fallbackVersionCode: 1,
+      updateSigningPublicKeyBase64: pub,
+      nativeModule: native,
+      fetchFn: vi.fn(async () => new Response(JSON.stringify(envelope), { status: 200 })) as unknown as typeof fetch,
+    });
+
+    await svc.checkForUpdate();
+    const s = await svc.downloadUpdate();
+    expect(s.status).toBe("ready_to_install");
+    expect(native.downloadAndVerifyApk).toHaveBeenCalledWith(
+      "https://chat.example.org/v1/updates/apk/6",
+      6,
+      sha,
+      1024,
+    );
   });
 });

@@ -27,6 +27,19 @@ describe("Round 5 updates 426 exemption & push fallback endpoints (server E2E)",
     // 404 when Updates:Directory is unconfigured, never 426.
     expect(manifestRes.status).toBe(404);
 
+    // PERF-08: per-ABI route is also exempt from 426 and rejects invalid ABIs with 400.
+    const abiRes = await fetch(`${API_BASE}/v1/updates/apk/42/arm64-v8a`, {
+      headers: { "X-Gdot-Client": "0.1.0" },
+    });
+    expect(abiRes.status).toBe(404);
+
+    const badAbiRes = await fetch(`${API_BASE}/v1/updates/apk/42/mips64`, {
+      headers: { "X-Gdot-Client": "0.1.0" },
+    });
+    expect(badAbiRes.status).toBe(400);
+    const badAbiBody = (await badAbiRes.json()) as { error?: string };
+    expect(badAbiBody.error).toBe("INVALID_ABI");
+
     const gatedRes = await fetch(`${API_BASE}/v1/kt/public-key`, {
       headers: { "X-Gdot-Client": "0.1.0" },
     });

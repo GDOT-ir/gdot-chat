@@ -1,9 +1,10 @@
 /**
  * Expo config plugin for release-build hardening (survives "expo prebuild --clean"):
  * - Android: enables R8 minification + resource shrinking, bumps Gradle Metaspace for R8,
- *   uses proguard-android-optimize.txt, strips emulator ABIs (x86, x86_64) from release
- *   variants only (debug keeps them for the emulator), and injects verified keep-rules for
- *   libsignal, SQLCipher, Expo Modules Core, React Native/Nitro and all GDOT native modules.
+ *   uses proguard-android-optimize.txt, enables per-ABI split APKs (arm64-v8a, armeabi-v7a,
+ *   x86_64, x86) + universal fallback for release APK builds (skipped for AAB bundle* tasks),
+ *   and injects verified keep-rules for libsignal, SQLCipher, Expo Modules Core, React Native/Nitro
+ *   and all GDOT native modules.
  * - iOS: sets explicit stripping / optimization flags on every Release XCBuildConfiguration.
  * Every transform is exported and idempotent (applying it twice yields identical output).
  */
@@ -24,25 +25,29 @@ export const ABI_BLOCK_END = "// <<< GDOT_RELEASE_HARDENING_ABI_END";
 export const PROGUARD_BLOCK_START = "# >>> GDOT_RELEASE_HARDENING_PROGUARD_START";
 export const PROGUARD_BLOCK_END = "# <<< GDOT_RELEASE_HARDENING_PROGUARD_END";
 
+export const TARGET_RELEASE_ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"];
+
 export const ABI_BLOCK = [
   ABI_BLOCK_START,
-  "// Strip emulator ABIs (x86, x86_64) from release APKs/AABs only, keeping them for debug emulator builds.",
-  "// Keeps a single app-release.apk compatible with tools/build/build-release-apk.sh, gdot-apk-updater and bundleRelease.",
-  "androidComponents {",
-  '    onVariants(selector().withBuildType("release")) { variant ->',
-  "        // Scope wildcard pickFirsts (e.g. from React Native) to arm64-v8a / armeabi-v7a so they never re-admit x86 libs.",
-  "        def scopedPickFirsts = new LinkedHashSet<String>()",
-  "        android.packagingOptions.jniLibs.pickFirsts.each { pattern ->",
-  '            if (pattern.startsWith("**/")) {',
-  "                def libName = pattern.substring(3)",
-  '                scopedPickFirsts.add("**/arm64-v8a/" + libName)',
-  '                scopedPickFirsts.add("**/armeabi-v7a/" + libName)',
-  "            } else {",
-  "                scopedPickFirsts.add(pattern)",
-  "            }",
+  "// PERF-08: Per-ABI split APKs + universal fallback for release APK builds.",
+  "// Automatically disabled for Google Play AAB (bundle*) tasks (Play splits AABs itself and AGP rejects splits.abi on bundle tasks)",
+  "// and for debug builds so debug/CI workflows continue emitting a single app-intranet-debug.apk.",
+  "// Override target ABIs via -PgdotSplitAbis=arm64-v8a,armeabi-v7a,x86_64,x86.",
+  "def gdotTaskNames = gradle.startParameter.taskNames.collect { it.toLowerCase() }",
+  'def gdotIsBundleTask = gdotTaskNames.any { it.contains("bundle") }',
+  'def gdotIsReleaseTask = gdotTaskNames.any { it.contains("release") }',
+  'def gdotEnableAbiSplits = !gdotIsBundleTask && (gdotIsReleaseTask || (findProperty("gdotEnableAbiSplits") ?: "false").toString().toBoolean())',
+  'def gdotSplitAbisRaw = (findProperty("gdotSplitAbis") ?: "' + TARGET_RELEASE_ABIS.join(",") + '").toString()',
+  'def gdotSplitAbis = gdotSplitAbisRaw.split(",").collect { it.trim() }.findAll { !it.isEmpty() }',
+  "",
+  "android {",
+  "    splits {",
+  "        abi {",
+  "            enable gdotEnableAbiSplits",
+  "            reset()",
+  "            include(*gdotSplitAbis)",
+  "            universalApk true",
   "        }",
-  "        variant.packaging.jniLibs.pickFirsts.set(scopedPickFirsts)",
-  '        variant.packaging.jniLibs.excludes.addAll("**/x86/**", "**/x86_64/**")',
   "    }",
   "}",
   ABI_BLOCK_END,

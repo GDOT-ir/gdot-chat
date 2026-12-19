@@ -19,6 +19,7 @@ type PluginModule = {
   PROGUARD_BLOCK_END: string;
   ABI_BLOCK_START: string;
   ABI_BLOCK_END: string;
+  TARGET_RELEASE_ABIS: string[];
 };
 
 let plugin: PluginModule;
@@ -171,10 +172,14 @@ describe("plugins/with-gdot-release-hardening.js transforms", () => {
     expect(once).not.toContain('getDefaultProguardFile("proguard-android.txt")');
     expect(count(once, plugin.ABI_BLOCK_START)).toBe(1);
     expect(count(once, plugin.ABI_BLOCK_END)).toBe(1);
-    expect(once).toContain('onVariants(selector().withBuildType("release"))');
-    expect(once).toContain('variant.packaging.jniLibs.excludes.addAll("**/x86/**", "**/x86_64/**")');
-    expect(once).toContain('scopedPickFirsts.add("**/arm64-v8a/" + libName)');
-    expect(once).toContain('scopedPickFirsts.add("**/armeabi-v7a/" + libName)');
+    expect(plugin.TARGET_RELEASE_ABIS).toEqual(["arm64-v8a", "armeabi-v7a", "x86_64", "x86"]);
+    expect(once).toContain("splits {");
+    expect(once).toContain("abi {");
+    expect(once).toContain("enable gdotEnableAbiSplits");
+    expect(once).toContain("universalApk true");
+    expect(once).toContain("arm64-v8a,armeabi-v7a,x86_64,x86");
+    expect(once).toContain('def gdotIsBundleTask = gdotTaskNames.any { it.contains("bundle") }');
+    expect(once).toContain('def gdotIsReleaseTask = gdotTaskNames.any { it.contains("release") }');
     // ABI block sits after the android {} block and before the packagingOptions loop.
     expect(once.indexOf(plugin.ABI_BLOCK_START)).toBeLessThan(once.indexOf('["pickFirsts", "excludes"'));
     // Debug build type is left untouched (no ABI filtering there).

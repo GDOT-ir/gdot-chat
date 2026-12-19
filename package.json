@@ -16,7 +16,8 @@
     "test:server-e2e": "vitest run --config vitest.server-e2e.config.ts",
     "postinstall": "patch-package",
     "test:ui": "jest --config jest.config.cjs",
-    "clean-start": "bash scripts/clean-start.sh"
+    "clean-start": "bash scripts/clean-start.sh",
+    "check:android-abis": "node scripts/check-android-abis.mjs"
   },
   "dependencies": {
     "@borewit/text-codec": "^0.2.2",

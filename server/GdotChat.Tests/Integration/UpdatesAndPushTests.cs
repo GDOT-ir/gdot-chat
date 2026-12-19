@@ -132,6 +132,70 @@ public sealed class UpdatesAndPushTests
     }
 
     [Fact]
+    public async Task UpdatesEndpoints_ServePerAbiApks_WithValidationAndUniversalFallback()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"gdot-updates-abi-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var arm64Bytes = new byte[2048];
+            var x86Bytes = new byte[1536];
+            var universalBytes = new byte[4096];
+            Random.Shared.NextBytes(arm64Bytes);
+            Random.Shared.NextBytes(x86Bytes);
+            Random.Shared.NextBytes(universalBytes);
+
+            await File.WriteAllBytesAsync(Path.Combine(dir, "gdot-chat-7-arm64-v8a.apk"), arm64Bytes);
+            await File.WriteAllBytesAsync(Path.Combine(dir, "7-x86.apk"), x86Bytes);
+            await File.WriteAllBytesAsync(Path.Combine(dir, "gdot-chat-7.apk"), universalBytes);
+
+            await using var custom = _factory.WithWebHostBuilder(b =>
+            {
+                b.UseSetting("Updates:Directory", dir);
+            });
+            using var client = custom.CreateClient();
+            client.DefaultRequestHeaders.Remove(ClientVersionGateMiddleware.HeaderName);
+            client.DefaultRequestHeaders.Add(ClientVersionGateMiddleware.HeaderName, "0.1.0");
+
+            // Valid ABI split APK (gdot-chat-{v}-{abi}.apk)
+            var arm64Res = await client.GetAsync("/v1/updates/apk/7/arm64-v8a");
+            Assert.Equal(HttpStatusCode.OK, arm64Res.StatusCode);
+            Assert.Equal("application/vnd.android.package-archive", arm64Res.Content.Headers.ContentType?.MediaType);
+            Assert.NotNull(arm64Res.Headers.ETag);
+            Assert.Equal(arm64Bytes, await arm64Res.Content.ReadAsByteArrayAsync());
+
+            // Valid ABI split APK ({v}-{abi}.apk naming)
+            var x86Res = await client.GetAsync("/v1/updates/apk/7/x86");
+            Assert.Equal(HttpStatusCode.OK, x86Res.StatusCode);
+            Assert.Equal(x86Bytes, await x86Res.Content.ReadAsByteArrayAsync());
+
+            // Missing ABI split returns 404 APK_NOT_FOUND
+            var missingRes = await client.GetAsync("/v1/updates/apk/7/x86_64");
+            Assert.Equal(HttpStatusCode.NotFound, missingRes.StatusCode);
+
+            // Universal ABI falls back to gdot-chat-{v}.apk when gdot-chat-{v}-universal.apk is absent
+            var universalRes = await client.GetAsync("/v1/updates/apk/7/universal");
+            Assert.Equal(HttpStatusCode.OK, universalRes.StatusCode);
+            Assert.Equal(universalBytes, await universalRes.Content.ReadAsByteArrayAsync());
+
+            // Legacy route continues to serve universal APK
+            var legacyRes = await client.GetAsync("/v1/updates/apk/7");
+            Assert.Equal(HttpStatusCode.OK, legacyRes.StatusCode);
+            Assert.Equal(universalBytes, await legacyRes.Content.ReadAsByteArrayAsync());
+
+            // Invalid ABI rejected with 400 INVALID_ABI
+            var badAbiRes = await client.GetAsync("/v1/updates/apk/7/mips64");
+            Assert.Equal(HttpStatusCode.BadRequest, badAbiRes.StatusCode);
+            var badAbiBody = await badAbiRes.Content.ReadAsStringAsync();
+            Assert.Contains("INVALID_ABI", badAbiBody);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task PushProbe_DefaultsToNoOp_AndSupportsConfiguredDispatcherWithTokenLifecycle()
     {
         // 1. Default server: NoOpPushDispatcher -> fcmConfigured=false, fcmReachable=false.

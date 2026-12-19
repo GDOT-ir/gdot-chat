@@ -1,6 +1,7 @@
 import nativeApkUpdater, { type GdotApkUpdaterNative } from "gdot-apk-updater";
 
 import {
+  selectApkForAbis,
   verifySignedUpdateManifest,
   type VerifiedUpdateManifest,
 } from "@/lib/updates/update-manifest";
@@ -168,14 +169,17 @@ export class UpdateService {
 
     this.emit({ status: "downloading", error: null });
     try {
-      const apkUrl = `${this.apiOrigin}${manifest.apkPath}`;
+      const supportedAbis =
+        typeof this.native.getSupportedAbis === "function" ? this.native.getSupportedAbis() : [];
+      const selected = selectApkForAbis(manifest, supportedAbis);
+      const apkUrl = `${this.apiOrigin}${selected.apkPath}`;
       const result = await this.native.downloadAndVerifyApk(
         apkUrl,
         manifest.versionCode,
-        manifest.apkSha256,
-        manifest.apkSizeBytes,
+        selected.apkSha256,
+        selected.apkSizeBytes,
       );
-      if (result.sha256Hex.toLowerCase() !== manifest.apkSha256.toLowerCase()) {
+      if (result.sha256Hex.toLowerCase() !== selected.apkSha256.toLowerCase()) {
         await this.native.clearCachedUpdates();
         throw new Error("Downloaded APK SHA-256 verification failed.");
       }

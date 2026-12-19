@@ -49,6 +49,9 @@ jobs:
         working-directory: android
         run: ./gradlew assembleIntranetDebug --no-daemon
 
+      - name: Verify Android ABI compatibility
+        run: npm run check:android-abis
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

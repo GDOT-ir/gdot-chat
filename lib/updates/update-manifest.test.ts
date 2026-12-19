@@ -2,7 +2,11 @@ import { ed25519 } from "@noble/curves/ed25519";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { describe, expect, it } from "vitest";
 
-import { verifySignedUpdateManifest } from "@/lib/updates/update-manifest";
+import {
+  canonicalizeUpdateStatement,
+  selectApkForAbis,
+  verifySignedUpdateManifest,
+} from "@/lib/updates/update-manifest";
 
 function makeSignedEnvelope(
   overrides: Record<string, unknown> = {},
@@ -99,5 +103,110 @@ describe("verifySignedUpdateManifest", () => {
       ok: false,
       code: "INVALID_STATEMENT",
     });
+  });
+
+  it("verifies Ed25519 signature over apksByAbi, rejects tampering/invalid entries, and selects best ABI with universal fallback (PERF-08)", () => {
+    const apksByAbi = {
+      "arm64-v8a": {
+        apkPath: "/v1/updates/apk/6/arm64-v8a",
+        apkSha256: "1".repeat(64),
+        apkSizeBytes: 8_000_000,
+      },
+      "armeabi-v7a": {
+        apkPath: "/v1/updates/apk/6/armeabi-v7a",
+        apkSha256: "2".repeat(64),
+        apkSizeBytes: 7_500_000,
+      },
+      x86_64: {
+        apkPath: "/v1/updates/apk/6/x86_64",
+        apkSha256: "3".repeat(64),
+        apkSizeBytes: 8_200_000,
+      },
+      x86: {
+        apkPath: "/v1/updates/apk/6/x86",
+        apkSha256: "4".repeat(64),
+        apkSizeBytes: 7_900_000,
+      },
+    };
+    const { publicKeyBase64, envelope } = makeSignedEnvelope({
+      versionCode: 6,
+      apkPath: "/v1/updates/apk/6",
+      apksByAbi,
+    });
+
+    const verified = verifySignedUpdateManifest(envelope, publicKeyBase64, 5);
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+
+    // Selects first matching ABI in Android preference order.
+    expect(selectApkForAbis(verified.manifest, ["arm64-v8a", "armeabi-v7a"])).toEqual({
+      abi: "arm64-v8a",
+      ...apksByAbi["arm64-v8a"],
+    });
+    expect(selectApkForAbis(verified.manifest, ["x86_64", "x86"])).toEqual({
+      abi: "x86_64",
+      ...apksByAbi.x86_64,
+    });
+    // Falls back to top-level universal APK when no ABI matches or list is empty.
+    expect(selectApkForAbis(verified.manifest, ["riscv64"])).toEqual({
+      abi: "universal",
+      apkPath: "/v1/updates/apk/6",
+      apkSha256: "a".repeat(64),
+      apkSizeBytes: 12_345_678,
+    });
+    expect(selectApkForAbis(verified.manifest, [])).toEqual({
+      abi: "universal",
+      apkPath: "/v1/updates/apk/6",
+      apkSha256: "a".repeat(64),
+      apkSizeBytes: 12_345_678,
+    });
+
+    // Tampering with an ABI hash invalidates the Ed25519 signature.
+    const tamperedHash = {
+      ...envelope,
+      statement: envelope.statement.replace("1".repeat(64), "9".repeat(64)),
+    };
+    expect(verifySignedUpdateManifest(tamperedHash, publicKeyBase64, 5)).toMatchObject({
+      ok: false,
+      code: "INVALID_SIGNATURE",
+    });
+
+    // Unknown ABI key or mismatched apkPath is rejected as INVALID_STATEMENT.
+    const badAbi = makeSignedEnvelope({
+      versionCode: 6,
+      apkPath: "/v1/updates/apk/6",
+      apksByAbi: {
+        mips64: {
+          apkPath: "/v1/updates/apk/6/mips64",
+          apkSha256: "1".repeat(64),
+          apkSizeBytes: 1024,
+        },
+      },
+    });
+    expect(verifySignedUpdateManifest(badAbi.envelope, badAbi.publicKeyBase64, 5)).toMatchObject({
+      ok: false,
+      code: "INVALID_STATEMENT",
+    });
+
+    const badAbiPath = makeSignedEnvelope({
+      versionCode: 6,
+      apkPath: "/v1/updates/apk/6",
+      apksByAbi: {
+        "arm64-v8a": {
+          apkPath: "/v1/updates/apk/6/armeabi-v7a",
+          apkSha256: "1".repeat(64),
+          apkSizeBytes: 1024,
+        },
+      },
+    });
+    expect(verifySignedUpdateManifest(badAbiPath.envelope, badAbiPath.publicKeyBase64, 5)).toMatchObject({
+      ok: false,
+      code: "INVALID_STATEMENT",
+    });
+
+    // Canonicalization produces identical JSON regardless of input key insertion order.
+    const c1 = canonicalizeUpdateStatement({ b: 1, a: { y: 2, x: 3 } });
+    const c2 = canonicalizeUpdateStatement({ a: { x: 3, y: 2 }, b: 1 });
+    expect(c1).toBe(c2);
   });
 });

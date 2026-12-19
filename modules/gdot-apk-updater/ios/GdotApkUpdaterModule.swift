@@ -5,6 +5,7 @@ public class GdotApkUpdaterModule: Module {
     Name("GdotApkUpdater")
 
     Function("isSupported") { false }
+    Function("getSupportedAbis") { [String]() }
     Function("getInstalledVersionCode") { 0 }
     Function("canRequestPackageInstalls") { false }
 

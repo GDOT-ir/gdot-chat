@@ -19,6 +19,10 @@ class GdotApkUpdaterModule : Module() {
 
     Function("isSupported") { true }
 
+    Function("getSupportedAbis") {
+      Build.SUPPORTED_ABIS?.toList() ?: emptyList<String>()
+    }
+
     Function("getInstalledVersionCode") {
       val ctx = appContext.reactContext ?: return@Function 0
       val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)

@@ -2,6 +2,7 @@ import type { GdotApkUpdaterNative } from "../modules/gdot-apk-updater/src/types
 
 const mock: GdotApkUpdaterNative = {
   isSupported: () => true,
+  getSupportedAbis: () => ["arm64-v8a", "armeabi-v7a"],
   getInstalledVersionCode: () => 1,
   canRequestPackageInstalls: () => true,
   openUnknownAppSourcesSettings: async () => true,
@@ -15,3 +16,4 @@ const mock: GdotApkUpdaterNative = {
 };
 
 export default mock;
+
