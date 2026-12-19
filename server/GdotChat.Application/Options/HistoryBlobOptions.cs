@@ -17,4 +17,7 @@ public class HistoryBlobOptions
     public int CreatePermitLimit { get; set; } = 600;
     /// <summary>Piece uploads / downloads per device per minute.</summary>
     public int ChunkPermitLimit { get; set; } = 600;
+
+    /// <summary>PERF-09: max expired history blobs purged per batch (<= 0 falls back to 100).</summary>
+    public int PurgeBatchSize { get; set; } = 100;
 }

@@ -111,6 +111,8 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ExpiresAt");
+
                     b.HasIndex("GroupId");
 
                     b.HasIndex("RecipientUserId", "ExpiresAt");

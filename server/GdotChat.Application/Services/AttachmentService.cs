@@ -334,31 +334,107 @@ public class AttachmentService : IAttachmentService
     public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
-        var expired = await _db.Set<Attachment>()
-            .Where(a => a.ExpiresAt < now)
-            .ToListAsync(ct);
-        foreach (var attachment in expired)
+        var batchSize = _options.PurgeBatchSize > 0 ? _options.PurgeBatchSize : 100;
+        var totalDeleted = 0;
+        var failedIds = new HashSet<Guid>();
+
+        // PERF-09: bounded batches ordered by ExpiresAt; only delete DB rows whose MinIO
+        // objects were deleted cleanly so transient S3 failures are retried without orphans.
+        while (true)
         {
-            try
+            ct.ThrowIfCancellationRequested();
+            IQueryable<Attachment> query = _db.Set<Attachment>()
+                .Where(a => a.ExpiresAt < now);
+            if (failedIds.Count > 0)
+                query = query.Where(a => !failedIds.Contains(a.Id));
+
+            var batch = await query
+                .OrderBy(a => a.ExpiresAt)
+                .ThenBy(a => a.Id)
+                .Take(batchSize)
+                .ToListAsync(ct);
+
+            if (batch.Count == 0)
+                break;
+
+            var succeeded = new List<Attachment>(batch.Count);
+            foreach (var attachment in batch)
             {
-                await _storage.DeleteAttachmentAsync(attachment.Id, attachment.ChunkCount, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to delete expired attachment objects {AttachmentId}", attachment.Id);
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await _storage.DeleteAttachmentAsync(attachment.Id, attachment.ChunkCount, ct);
+                    succeeded.Add(attachment);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedIds.Add(attachment.Id);
+                    _logger.LogWarning(
+                        ex,
+                        "Failed to delete expired attachment objects {AttachmentId}; keeping DB row for retry",
+                        attachment.Id);
+                }
             }
 
-            _db.Set<Attachment>().Remove(attachment);
+            if (succeeded.Count > 0)
+            {
+                _db.Set<Attachment>().RemoveRange(succeeded);
+                await _db.SaveChangesAsync(ct);
+                totalDeleted += succeeded.Count;
+            }
+
+            // Stop this tick if an entire batch failed (storage likely unreachable) or we drained.
+            if (succeeded.Count == 0 || batch.Count < batchSize || failedIds.Count >= 1000)
+                break;
         }
 
-        var expiredTokens = await _db.Set<AnonymousUploadToken>()
-            .Where(t => t.ExpiresAt < now)
-            .ToListAsync(ct);
-        if (expiredTokens.Count > 0)
-            _db.Set<AnonymousUploadToken>().RemoveRange(expiredTokens);
-        if (expired.Count > 0 || expiredTokens.Count > 0)
-            await _db.SaveChangesAsync(ct);
-        return expired.Count;
+        // PERF-09: purge expired AnonymousUploadToken rows in bounded SQL batches.
+        var tokens = _db.Set<AnonymousUploadToken>();
+        if (_db.Database.IsRelational())
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var batchDeleted = await tokens
+                    .Where(t => tokens
+                        .Where(x => x.ExpiresAt < now)
+                        .OrderBy(x => x.ExpiresAt)
+                        .Select(x => x.Id)
+                        .Take(batchSize)
+                        .Contains(t.Id))
+                    .ExecuteDeleteAsync(ct);
+
+                if (batchDeleted < batchSize)
+                    break;
+            }
+        }
+        else
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                var expiredTokens = await tokens
+                    .Where(t => t.ExpiresAt < now)
+                    .OrderBy(t => t.ExpiresAt)
+                    .Take(batchSize)
+                    .ToListAsync(ct);
+
+                if (expiredTokens.Count == 0)
+                    break;
+
+                tokens.RemoveRange(expiredTokens);
+                await _db.SaveChangesAsync(ct);
+
+                if (expiredTokens.Count < batchSize)
+                    break;
+            }
+        }
+
+        return totalDeleted;
     }
 
 

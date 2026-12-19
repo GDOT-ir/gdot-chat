@@ -16,6 +16,7 @@ public class AttachmentConfiguration : IEntityTypeConfiguration<Attachment>
         builder.Property(a => a.Anonymous).HasDefaultValue(false).IsRequired();
         builder.Property(a => a.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(a => new { a.RecipientUserId, a.ExpiresAt });
+        builder.HasIndex(a => a.ExpiresAt);
         builder.HasIndex(a => new { a.SenderDeviceId, a.Status });
         builder.HasOne(a => a.SenderDevice).WithMany().HasForeignKey(a => a.SenderDeviceId).IsRequired(false).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(a => a.RecipientUser).WithMany().HasForeignKey(a => a.RecipientUserId).OnDelete(DeleteBehavior.Restrict);

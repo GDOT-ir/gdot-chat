@@ -266,6 +266,248 @@ public sealed class SecurityAndPurgeHardeningTests
         }
     }
 
+    // ───────────────────────────── PERF-09 ─────────────────────────────
+
+    [Fact]
+    public async Task PERF09_AttachmentModel_HasLeadingExpiresAtIndex()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var entityType = db.Model.FindEntityType(typeof(Attachment));
+        Assert.NotNull(entityType);
+
+        var hasLeadingExpiresAt = entityType!.GetIndexes()
+            .Any(idx => idx.Properties.Count >= 1 && idx.Properties[0].Name == nameof(Attachment.ExpiresAt));
+        Assert.True(hasLeadingExpiresAt, "Attachment entity must have a leading index on ExpiresAt");
+    }
+
+    [Fact]
+    public async Task PERF09_AttachmentService_PurgeExpiredAsync_Batches_RetainsFailedMinioForRetry_AndPurgesTokens()
+    {
+        using var anon = _factory.CreateClient();
+        var sender = await anon.RegisterAsync();
+        var recipient = await anon.RegisterAsync();
+
+        var expiredIds = new List<Guid>();
+        var liveId = Guid.NewGuid();
+        var expiredTokenIds = new List<Guid>();
+        var liveTokenId = Guid.NewGuid();
+
+        await using (var seedScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<DbContext>();
+            for (var i = 0; i < 5; i++)
+            {
+                var id = Guid.NewGuid();
+                expiredIds.Add(id);
+                db.Set<Attachment>().Add(new Attachment
+                {
+                    Id = id,
+                    SenderDeviceId = sender.DeviceId,
+                    RecipientUserId = recipient.UserId,
+                    PlainSizeBytes = 128,
+                    ChunkSizeBytes = 4096,
+                    ChunkCount = 1,
+                    Status = AttachmentStatus.Ready,
+                    CreatedAt = DateTimeOffset.UtcNow.AddDays(-10),
+                    ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-(10 - i)),
+                });
+            }
+
+            db.Set<Attachment>().Add(new Attachment
+            {
+                Id = liveId,
+                SenderDeviceId = sender.DeviceId,
+                RecipientUserId = recipient.UserId,
+                PlainSizeBytes = 128,
+                ChunkSizeBytes = 4096,
+                ChunkCount = 1,
+                Status = AttachmentStatus.Ready,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddDays(5),
+            });
+
+            for (var i = 0; i < 5; i++)
+            {
+                var tid = Guid.NewGuid();
+                expiredTokenIds.Add(tid);
+                db.Set<AnonymousUploadToken>().Add(new AnonymousUploadToken
+                {
+                    Id = tid,
+                    TokenHash = RandomNumberGenerator.GetBytes(32),
+                    RecipientUserId = recipient.UserId,
+                    MaxSizeBytes = 1024,
+                    CreatedAt = DateTimeOffset.UtcNow.AddHours(-5),
+                    ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-(10 - i)),
+                });
+            }
+
+            db.Set<AnonymousUploadToken>().Add(new AnonymousUploadToken
+            {
+                Id = liveTokenId,
+                TokenHash = RandomNumberGenerator.GetBytes(32),
+                RecipientUserId = recipient.UserId,
+                MaxSizeBytes = 1024,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(2),
+            });
+
+            await db.SaveChangesAsync();
+        }
+
+        var failingId = expiredIds[2];
+        var storage = new FaultyAttachmentStorage();
+        storage.FailIds.Add(failingId);
+
+        await using (var purgeScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = purgeScope.ServiceProvider.GetRequiredService<DbContext>();
+            var svc = new AttachmentService(
+                db,
+                storage,
+                Options.Create(new AttachmentOptions { PurgeBatchSize = 2 }),
+                NullLogger<AttachmentService>.Instance);
+
+            var removed = await svc.PurgeExpiredAsync();
+            Assert.True(removed >= 4, $"Expected at least 4 deleted on first pass, got {removed}");
+        }
+
+        await using (var verifyScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = verifyScope.ServiceProvider.GetRequiredService<DbContext>();
+            Assert.True(await db.Set<Attachment>().AnyAsync(a => a.Id == failingId));
+            foreach (var id in expiredIds.Where(x => x != failingId))
+                Assert.False(await db.Set<Attachment>().AnyAsync(a => a.Id == id));
+            Assert.True(await db.Set<Attachment>().AnyAsync(a => a.Id == liveId));
+
+            foreach (var tid in expiredTokenIds)
+                Assert.False(await db.Set<AnonymousUploadToken>().AnyAsync(t => t.Id == tid));
+            Assert.True(await db.Set<AnonymousUploadToken>().AnyAsync(t => t.Id == liveTokenId));
+        }
+
+        // Storage recovers -> next purge tick retries and deletes the previously failed row.
+        storage.FailIds.Clear();
+        await using (var retryScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = retryScope.ServiceProvider.GetRequiredService<DbContext>();
+            var svc = new AttachmentService(
+                db,
+                storage,
+                Options.Create(new AttachmentOptions { PurgeBatchSize = 2 }),
+                NullLogger<AttachmentService>.Instance);
+
+            var removedOnRetry = await svc.PurgeExpiredAsync();
+            Assert.True(removedOnRetry >= 1);
+        }
+
+        await using (var finalScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = finalScope.ServiceProvider.GetRequiredService<DbContext>();
+            Assert.False(await db.Set<Attachment>().AnyAsync(a => a.Id == failingId));
+            Assert.True(await db.Set<Attachment>().AnyAsync(a => a.Id == liveId));
+        }
+    }
+
+    [Fact]
+    public async Task PERF09_HistoryBlobService_PurgeExpiredAsync_Batches_AndRetainsFailedMinioForRetry()
+    {
+        using var anon = _factory.CreateClient();
+        var phone = await anon.RegisterAsync();
+        var tablet = await TestFlows.LinkSecondDeviceAsync(_factory, phone);
+
+        var expiredIds = new List<Guid>();
+        var liveId = Guid.NewGuid();
+
+        await using (var seedScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = seedScope.ServiceProvider.GetRequiredService<DbContext>();
+            for (var i = 0; i < 5; i++)
+            {
+                var id = Guid.NewGuid();
+                expiredIds.Add(id);
+                db.Set<HistoryBlob>().Add(new HistoryBlob
+                {
+                    Id = id,
+                    UserId = phone.UserId,
+                    SenderDeviceId = phone.DeviceId,
+                    RecipientDeviceId = tablet.DeviceId,
+                    SizeBytes = 256,
+                    ChunkSizeBytes = 4096,
+                    ChunkCount = 1,
+                    Status = AttachmentStatus.Ready,
+                    CreatedAt = DateTimeOffset.UtcNow.AddDays(-2),
+                    ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-(10 - i)),
+                });
+            }
+
+            db.Set<HistoryBlob>().Add(new HistoryBlob
+            {
+                Id = liveId,
+                UserId = phone.UserId,
+                SenderDeviceId = phone.DeviceId,
+                RecipientDeviceId = tablet.DeviceId,
+                SizeBytes = 256,
+                ChunkSizeBytes = 4096,
+                ChunkCount = 1,
+                Status = AttachmentStatus.Ready,
+                CreatedAt = DateTimeOffset.UtcNow,
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(12),
+            });
+
+            await db.SaveChangesAsync();
+        }
+
+        var failingId = expiredIds[1];
+        var storage = new FaultyAttachmentStorage();
+        storage.FailIds.Add(failingId);
+
+        await using (var purgeScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = purgeScope.ServiceProvider.GetRequiredService<DbContext>();
+            var svc = new HistoryBlobService(
+                db,
+                storage,
+                Options.Create(new HistoryBlobOptions { PurgeBatchSize = 2 }),
+                NullLogger<HistoryBlobService>.Instance,
+                IdentityClock.System);
+
+            var removed = await svc.PurgeExpiredAsync();
+            Assert.True(removed >= 4, $"Expected at least 4 deleted on first pass, got {removed}");
+        }
+
+        await using (var verifyScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = verifyScope.ServiceProvider.GetRequiredService<DbContext>();
+            Assert.True(await db.Set<HistoryBlob>().AnyAsync(b => b.Id == failingId));
+            foreach (var id in expiredIds.Where(x => x != failingId))
+                Assert.False(await db.Set<HistoryBlob>().AnyAsync(b => b.Id == id));
+            Assert.True(await db.Set<HistoryBlob>().AnyAsync(b => b.Id == liveId));
+        }
+
+        // Storage recovers -> retry deletes the remaining expired row.
+        storage.FailIds.Clear();
+        await using (var retryScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = retryScope.ServiceProvider.GetRequiredService<DbContext>();
+            var svc = new HistoryBlobService(
+                db,
+                storage,
+                Options.Create(new HistoryBlobOptions { PurgeBatchSize = 2 }),
+                NullLogger<HistoryBlobService>.Instance,
+                IdentityClock.System);
+
+            var removedOnRetry = await svc.PurgeExpiredAsync();
+            Assert.True(removedOnRetry >= 1);
+        }
+
+        await using (var finalScope = _factory.Services.CreateAsyncScope())
+        {
+            var db = finalScope.ServiceProvider.GetRequiredService<DbContext>();
+            Assert.False(await db.Set<HistoryBlob>().AnyAsync(b => b.Id == failingId));
+            Assert.True(await db.Set<HistoryBlob>().AnyAsync(b => b.Id == liveId));
+        }
+    }
+
     // ───────────────────────────── Helpers ─────────────────────────────
 
     private static HubConnection BuildHub(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string accessToken) =>

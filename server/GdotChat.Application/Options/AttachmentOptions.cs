@@ -11,4 +11,7 @@ public class AttachmentOptions
     public int MaxActivePerDevice { get; set; } = 20;
     public int CreatePermitLimit { get; set; } = 20;
     public int ChunkPermitLimit { get; set; } = 180;
+
+    /// <summary>PERF-09: max expired attachments/tokens purged per batch (<= 0 falls back to 100).</summary>
+    public int PurgeBatchSize { get; set; } = 100;
 }

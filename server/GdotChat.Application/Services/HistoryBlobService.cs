@@ -168,22 +168,64 @@ public class HistoryBlobService : IHistoryBlobService
     public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
         var now = _clock.UtcNow;
-        var expired = await _db.Set<HistoryBlob>().Where(b => b.ExpiresAt <= now).ToListAsync(ct);
-        foreach (var blob in expired)
+        var batchSize = _options.PurgeBatchSize > 0 ? _options.PurgeBatchSize : 100;
+        var totalDeleted = 0;
+        var failedIds = new HashSet<Guid>();
+
+        // PERF-09: bounded batches ordered by ExpiresAt; only delete DB rows whose MinIO
+        // objects were deleted cleanly so transient S3 failures are retried without orphans.
+        while (true)
         {
-            try
+            ct.ThrowIfCancellationRequested();
+            IQueryable<HistoryBlob> query = _db.Set<HistoryBlob>()
+                .Where(b => b.ExpiresAt <= now);
+            if (failedIds.Count > 0)
+                query = query.Where(b => !failedIds.Contains(b.Id));
+
+            var batch = await query
+                .OrderBy(b => b.ExpiresAt)
+                .ThenBy(b => b.Id)
+                .Take(batchSize)
+                .ToListAsync(ct);
+
+            if (batch.Count == 0)
+                break;
+
+            var succeeded = new List<HistoryBlob>(batch.Count);
+            foreach (var blob in batch)
             {
-                await _storage.DeleteAttachmentAsync(blob.Id, blob.ChunkCount, ct);
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    await _storage.DeleteAttachmentAsync(blob.Id, blob.ChunkCount, ct);
+                    succeeded.Add(blob);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    failedIds.Add(blob.Id);
+                    _logger.LogWarning(
+                        ex,
+                        "Failed to delete expired history segment objects {BlobId}; keeping DB row for retry",
+                        blob.Id);
+                }
             }
-            catch (Exception ex)
+
+            if (succeeded.Count > 0)
             {
-                _logger.LogWarning(ex, "Failed to delete expired history segment objects {BlobId}", blob.Id);
+                _db.Set<HistoryBlob>().RemoveRange(succeeded);
+                await _db.SaveChangesAsync(ct);
+                totalDeleted += succeeded.Count;
             }
-            _db.Set<HistoryBlob>().Remove(blob);
+
+            if (succeeded.Count == 0 || batch.Count < batchSize || failedIds.Count >= 1000)
+                break;
         }
-        if (expired.Count > 0)
-            await _db.SaveChangesAsync(ct);
-        return expired.Count;
+
+        return totalDeleted;
     }
 
     /// <summary>Piece i: ChunkSizeBytes, the last one the remainder (opaque bytes, no tag math).</summary>
