@@ -327,6 +327,9 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<int>("AttemptCount")
                         .HasColumnType("integer");
 
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -346,6 +349,9 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<string>("LastError")
                         .HasMaxLength(1024)
                         .HasColumnType("character varying(1024)");
+
+                    b.Property<DateTimeOffset?>("LockedUntil")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
@@ -372,6 +378,10 @@ namespace GdotChat.Infrastructure.Migrations
                         .IsUnique();
 
                     b.HasIndex("TargetServerDomain");
+
+                    b.HasIndex("Status", "CompletedAt");
+
+                    b.HasIndex("Status", "LockedUntil");
 
                     b.HasIndex("Status", "NextAttemptAt");
 

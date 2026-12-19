@@ -924,3 +924,149 @@ describe("PERF-02 Streaming federated attachment proxy & MaxAttachmentProxyBytes
     expect(json.error ?? "").toContain("2048");
   });
 });
+
+describe("PERF-03 Fair outbox claiming, lease/completion columns & retention purge (real Kestrel)", () => {
+  let serverA: ApiInstance | null = null;
+  let serverB: ApiInstance | null = null;
+  const sfx = randomBytes(3).toString("hex");
+  const DOMAIN_A = "server-a-perf03-" + sfx + ".local";
+  const DOMAIN_B = "server-b-perf03-" + sfx + ".local";
+  const dbs = ["a", "b"].map((n) => "gdot_fed_perf03_" + n + "_" + sfx);
+  let pgContainer = "";
+  let bob: Awaited<ReturnType<typeof makeAuthedContext>>;
+  const oldIds = [randomUUID(), randomUUID(), randomUUID()];
+  const recentId = randomUUID();
+  const queuedId = randomUUID();
+  const queuedKey = "perf03-e2e-" + randomUUID().replace(/-/g, "");
+  const queuedCiphertext = randomBytes(48).toString("base64");
+
+  const psqlA = (sql: string): string =>
+    execFileSync(
+      "docker",
+      ["exec", "-i", pgContainer, "psql", "-U", "gdot", "-d", dbs[0], "-At", "-v", "ON_ERROR_STOP=1", "-c", sql],
+      { encoding: "utf8" },
+    ).trim();
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+    createIsolatedDatabases(dbs);
+    pgContainer = execFileSync("docker", ["ps", "-q", "--filter", "label=gdot-server-e2e=1"], { encoding: "utf8" })
+      .trim()
+      .split("\n")[0];
+
+    const [portA, portB] = await Promise.all([freePort(), freePort()]);
+    const seedA = randomBytes(32);
+    const seedB = randomBytes(32);
+    const base = (domain: string, seed: Buffer) => ({
+      Jwt__SigningKey: randomBytes(32).toString("hex"),
+      Kt__SigningKey: randomBytes(32).toString("base64"),
+      Federation__Enabled: "true",
+      Federation__ServerDomain: domain,
+      Federation__SigningPrivateKeyBase64: seed.toString("base64"),
+      Federation__AllowPrivateAddresses: "true",
+    });
+    const envA = {
+      ...base(DOMAIN_A, seedA),
+      Federation__OutboxPollIntervalMs: "300",
+      Federation__OutboxRetentionDays: "1",
+      Federation__OutboxPurgeIntervalMinutes: "1",
+      Federation__OutboxPurgeBatchSize: "2",
+      Federation__Peers__0__Domain: DOMAIN_B,
+      Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portB,
+      Federation__Peers__0__PublicKeyBase64: ed25519PublicKeyBase64(seedB),
+      Federation__Peers__0__Enabled: "true",
+    };
+
+    // First boot of A only applies migrations (creates federated_outbox with the PERF-03 columns).
+    const firstA = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbs[0]),
+      port: portA,
+      env: envA,
+    });
+    // Wait until the migration that adds the PERF-03 columns is visible before stopping.
+    const migrated = () =>
+      psqlA(
+        "SELECT count(*) FROM information_schema.columns WHERE table_name = 'federated_outbox' AND column_name IN ('LockedUntil','CompletedAt')",
+      ) === "2";
+    for (let i = 0; i < 120 && !migrated(); i++) await new Promise((r) => setTimeout(r, 250));
+    expect(migrated()).toBe(true);
+    await firstA.stop();
+
+    serverB = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbs[1]),
+      port: portB,
+      env: {
+        ...base(DOMAIN_B, seedB),
+        Federation__OutboxPollIntervalMs: "60000",
+        Federation__Peers__0__Domain: DOMAIN_A,
+        Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + portA,
+        Federation__Peers__0__PublicKeyBase64: ed25519PublicKeyBase64(seedA),
+        Federation__Peers__0__Enabled: "true",
+      },
+    });
+    bob = await makeAuthedContext(serverB.apiUrl, await newMikPhone(), newMikAccount(serverB.apiUrl));
+
+    // Seed A's outbox while A is down: 3 old completed rows (one legacy NULL CompletedAt),
+    // 1 recent delivered row, and 1 real queued message for Bob on B.
+    const ins = (id: string, key: string, status: string, completedAt: string, created: string, payload: string) =>
+      "INSERT INTO federated_outbox (\"Id\",\"IdempotencyKey\",\"TargetServerDomain\",\"EndpointPath\",\"PayloadJson\",\"AttemptCount\",\"NextAttemptAt\",\"Status\",\"CreatedAt\",\"ExpiresAt\",\"CompletedAt\") VALUES ('" +
+      id + "','" + key + "','" + DOMAIN_B + "','/v1/s2s/messages','" + payload + "',1," + created + ",'" + status + "'," + created + ",now() + interval '3 days'," + completedAt + ");";
+    const oldTs = "now() - interval '10 days'";
+    const payload = JSON.stringify({
+      idempotencyKey: queuedKey,
+      originServerDomain: DOMAIN_A,
+      recipientUserId: bob.authRes.userId,
+      recipientDeviceId: bob.authRes.deviceId,
+      messageType: 3,
+      ciphertextBase64: queuedCiphertext,
+      sealed: false,
+    });
+    psqlA(
+      ins(oldIds[0], "old-a-" + sfx, "delivered", oldTs, oldTs, "{}") +
+        ins(oldIds[1], "old-b-" + sfx, "dead_letter", oldTs, oldTs, "{}") +
+        ins(oldIds[2], "old-c-" + sfx, "delivered", "NULL", oldTs, "{}") +
+        ins(recentId, "recent-" + sfx, "delivered", "now() - interval '1 hour'", oldTs, "{}") +
+        ins(queuedId, queuedKey, "pending", "NULL", "now() - interval '1 second'", payload).replace(",1,now() - interval '1 second'", ",0,now() - interval '1 second'"),
+    );
+    expect(psqlA("SELECT count(*) FROM federated_outbox")).toBe("5");
+
+    serverA = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbs[0]),
+      port: portA,
+      env: envA,
+    });
+  }, 240_000);
+
+  afterAll(async () => {
+    await Promise.all([serverA?.stop(), serverB?.stop()]);
+  });
+
+  it("1. creates IX_federated_outbox_Status_CompletedAt and IX_federated_outbox_Status_LockedUntil on live Postgres", () => {
+    const idx = psqlA("SELECT indexname FROM pg_indexes WHERE tablename = 'federated_outbox' ORDER BY indexname").split("\n");
+    expect(idx).toContain("IX_federated_outbox_Status_CompletedAt");
+    expect(idx).toContain("IX_federated_outbox_Status_LockedUntil");
+  });
+
+  it("2. worker delivers the queued row to the real peer (delivered, CompletedAt set, LockedUntil cleared) and boot purge removes old completed rows", async () => {
+    const deadline = Date.now() + 30_000;
+    let row = "";
+    while (Date.now() < deadline) {
+      row = psqlA(
+        "SELECT \"Status\" || '|' || (\"CompletedAt\" IS NOT NULL) || '|' || (\"LockedUntil\" IS NULL) || '|' || \"AttemptCount\" FROM federated_outbox WHERE \"Id\" = '" + queuedId + "'",
+      );
+      if (row.startsWith("delivered") || row.startsWith("dead_letter")) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    expect(row).toBe("delivered|true|true|1");
+
+    const pending = await bob.messagesApi.getPending();
+    expect(pending.some((m) => JSON.stringify(m).includes(queuedCiphertext))).toBe(true);
+
+    expect(psqlA("SELECT count(*) FROM federated_outbox WHERE \"Id\" IN ('" + oldIds.join("','") + "')")).toBe("0");
+    expect(psqlA("SELECT count(*) FROM federated_outbox WHERE \"Id\" = '" + recentId + "'")).toBe("1");
+  });
+});

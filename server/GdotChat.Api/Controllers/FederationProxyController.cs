@@ -241,6 +241,7 @@ public sealed class FederationProxyController : ControllerBase
         if (res.IsSuccess)
         {
             outboxItem.Status = "delivered";
+            outboxItem.CompletedAt = DateTimeOffset.UtcNow;
             outboxItem.LastError = null;
             try
             {
@@ -254,6 +255,7 @@ public sealed class FederationProxyController : ControllerBase
             var nonRetryable = res.StatusCode is 400 or 401 or 403 or 404 or 422;
             outboxItem.LastError = res.ErrorMessage ?? $"HTTP {res.StatusCode}";
             outboxItem.Status = nonRetryable ? "dead_letter" : "pending";
+            if (nonRetryable) outboxItem.CompletedAt = DateTimeOffset.UtcNow;
             if (!nonRetryable)
                 outboxItem.NextAttemptAt = now.AddSeconds(5);
         }
@@ -764,6 +766,7 @@ public sealed class FederationProxyController : ControllerBase
             if (res.IsSuccess)
             {
                 outboxItem.Status = "delivered";
+                outboxItem.CompletedAt = DateTimeOffset.UtcNow;
                 outboxItem.LastError = null;
             }
             else
@@ -771,6 +774,7 @@ public sealed class FederationProxyController : ControllerBase
                 var nonRetryable = res.StatusCode is 400 or 401 or 403 or 404 or 422;
                 outboxItem.LastError = res.ErrorMessage ?? $"HTTP {res.StatusCode}";
                 outboxItem.Status = nonRetryable ? "dead_letter" : "pending";
+                if (nonRetryable) outboxItem.CompletedAt = DateTimeOffset.UtcNow;
                 if (!nonRetryable)
                     outboxItem.NextAttemptAt = now.AddSeconds(5);
             }

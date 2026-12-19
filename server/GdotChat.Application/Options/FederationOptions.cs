@@ -33,6 +33,29 @@ public sealed class FederationOptions
     public int OutboxPollIntervalMs { get; set; } = 5000;
     public int OutboxMaxAttempts { get; set; } = 12;
     public int OutboxTtlHours { get; set; } = 72;
+
+    /// <summary>PERF-03: max rows claimed per worker batch (clamped 1..500).</summary>
+    public int OutboxBatchSize { get; set; } = 50;
+    /// <summary>PERF-03: max rows per peer in one batch so one backed-up peer cannot starve others (clamped &gt;= 1).</summary>
+    public int OutboxMaxPerPeerPerBatch { get; set; } = 10;
+    /// <summary>PERF-03: distinct peers dispatched in parallel (clamped 1..64).</summary>
+    public int OutboxMaxConcurrentPeers { get; set; } = 8;
+    /// <summary>PERF-03: processing lease length; expired leases are reclaimed (clamped &gt;= 5).</summary>
+    public int OutboxLeaseSeconds { get; set; } = 120;
+    /// <summary>PERF-03: days delivered/dead-letter rows are kept before purge (clamped &gt;= 1).</summary>
+    public int OutboxRetentionDays { get; set; } = 7;
+    /// <summary>PERF-03: rows deleted per purge statement (&lt;= 0 falls back to 1000).</summary>
+    public int OutboxPurgeBatchSize { get; set; } = 1000;
+    /// <summary>PERF-03: minutes between retention purges (clamped &gt;= 1).</summary>
+    public int OutboxPurgeIntervalMinutes { get; set; } = 60;
+
+    public int EffectiveOutboxBatchSize => Math.Clamp(OutboxBatchSize, 1, 500);
+    public int EffectiveOutboxMaxPerPeerPerBatch => Math.Max(1, OutboxMaxPerPeerPerBatch);
+    public int EffectiveOutboxMaxConcurrentPeers => Math.Clamp(OutboxMaxConcurrentPeers, 1, 64);
+    public int EffectiveOutboxLeaseSeconds => Math.Max(5, OutboxLeaseSeconds);
+    public int EffectiveOutboxRetentionDays => Math.Max(1, OutboxRetentionDays);
+    public int EffectiveOutboxPurgeBatchSize => OutboxPurgeBatchSize <= 0 ? 1000 : OutboxPurgeBatchSize;
+    public int EffectiveOutboxPurgeIntervalMinutes => Math.Max(1, OutboxPurgeIntervalMinutes);
     public int DefaultPeerRateLimitPerMinute { get; set; } = 300;
 
     /// <summary>

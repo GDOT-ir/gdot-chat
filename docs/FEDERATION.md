@@ -10,7 +10,7 @@ GDOT-chat supports **allow-list Server-to-Server (S2S) Federation** so users on 
 - **Strict operator allow-list (no open federation):** A server only accepts S2S requests from and dials peers explicitly listed and Ed25519 key-pinned in `Federation:Peers`. There is no arbitrary DNS-based TOFU dialing.
 - **Zero direct client-to-remote connections:** Phones communicate **only** with their own home server (`/v1/federation/*`), which proxies lookups, `libsignal` PQXDH/Kyber-1024 prekey fetches, messages, encrypted media, and group sync over signed `/v1/s2s/*` calls.
 - **Intranet & LAN ready:** Works with private IPs, private CAs, and air-gapped LANs via `Federation:AllowPrivateAddresses = true` (default `false`), with zero external internet dependencies.
-- **Blast-radius isolation:** Every peer has an independent circuit breaker, per-peer rate limits, durable Postgres `federated_outbox` retries with exponential backoff, and instant operator revocation.
+- **Blast-radius isolation:** Every peer has an independent circuit breaker, per-peer rate limits, durable Postgres `federated_outbox` retries with exponential backoff (fair `FOR UPDATE SKIP LOCKED` claiming capped per peer by `OutboxMaxPerPeerPerBatch`, up to `OutboxMaxConcurrentPeers` peers dispatched in parallel under a `LockedUntil` lease of `OutboxLeaseSeconds` that other replicas reclaim if it expires, and batched purge of delivered/dead-letter rows after `OutboxRetentionDays`), and instant operator revocation.
 
 ---
 
@@ -27,6 +27,13 @@ Configure `Federation` in `appsettings` or environment variables (keeping privat
     "SigningKeyPath": "/etc/gdot-chat/federation-ed25519.key",
     "AllowPrivateAddresses": false,
     "OutboxTtlHours": 72,
+    "OutboxBatchSize": 50,
+    "OutboxMaxPerPeerPerBatch": 10,
+    "OutboxMaxConcurrentPeers": 8,
+    "OutboxLeaseSeconds": 120,
+    "OutboxRetentionDays": 7,
+    "OutboxPurgeBatchSize": 1000,
+    "OutboxPurgeIntervalMinutes": 60,
     "MaxAttachmentProxyBytes": 1073741824,
     "Peers": [
       {

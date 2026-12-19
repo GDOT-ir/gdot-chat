@@ -19,5 +19,7 @@ public class FederatedOutboxItemConfiguration : IEntityTypeConfiguration<Federat
         builder.Property(o => o.LastError).HasMaxLength(1024);
         builder.HasIndex(o => new { o.Status, o.NextAttemptAt });
         builder.HasIndex(o => o.TargetServerDomain);
+        builder.HasIndex(o => new { o.Status, o.CompletedAt });
+        builder.HasIndex(o => new { o.Status, o.LockedUntil });
     }
 }

@@ -12,9 +12,13 @@ public class FederatedOutboxItem
     public string PayloadJson { get; set; } = null!;
     public int AttemptCount { get; set; }
     public DateTimeOffset NextAttemptAt { get; set; }
-    /// <summary>"pending" | "delivered" | "dead_letter"</summary>
+    /// <summary>"pending" | "processing" | "delivered" | "dead_letter"</summary>
     public string Status { get; set; } = "pending";
     public string? LastError { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
+    /// <summary>PERF-03: lease expiry while <see cref="Status"/> is "processing"; expired leases are reclaimed by any replica.</summary>
+    public DateTimeOffset? LockedUntil { get; set; }
+    /// <summary>PERF-03: set when the item reaches "delivered" or "dead_letter"; drives retention purge.</summary>
+    public DateTimeOffset? CompletedAt { get; set; }
 }
