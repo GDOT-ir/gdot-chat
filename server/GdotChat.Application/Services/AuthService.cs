@@ -175,6 +175,8 @@ public class AuthService : IAuthService
                     """, ct);
                 // Step 11 (IsActive dropped): logged out unless the signed list already removed it.
                 if (DeviceDelivery.IsLive(device)) device.State = DeviceState.LoggedOut;
+                device.PushToken = null;
+                device.PushTokenUpdatedAt = null;
                 device.LastSeenAt = now;
                 await _db.SaveChangesAsync(ct);
                 // Nobody can ever read these: the phone wiped the keys.

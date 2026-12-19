@@ -1,3 +1,4 @@
+using StackExchange.Redis;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -239,7 +240,19 @@ builder.Services
 
 builder.Services.AddSingleton<IAuthorizationHandler, ScopeAuthorizationHandler>();
 builder.Services.AddAuthorization(options => options.AddScopePolicies());
-builder.Services.AddSignalR();
+var signalROptions = builder.Configuration
+    .GetSection(SignalROptions.SectionName)
+    .Get<SignalROptions>() ?? new SignalROptions();
+var signalRBuilder = builder.Services.AddSignalR();
+if (signalROptions.HasRedisBackplane)
+{
+    var redisPrefix = signalROptions.GetNormalizedChannelPrefix();
+    signalRBuilder.AddStackExchangeRedis(signalROptions.RedisConnectionString!, options =>
+    {
+        options.Configuration.ChannelPrefix = RedisChannel.Literal(redisPrefix);
+        options.Configuration.AbortOnConnectFail = false;
+    });
+}
 
 // SEC-02: any-origin CORS only in Development. Everywhere else only Cors:AllowedOrigins (none = no CORS).
 var corsAllowedOrigins = (builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>() ?? [])

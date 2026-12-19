@@ -26,6 +26,9 @@ public class Device
     public bool AllowUnidentifiedFromAnyone { get; set; }
     /// <summary>Round 6: advertises that this device can open gdot/sealed-sender/v1 envelopes.</summary>
     public bool SealedSenderSupported { get; set; }
+    /// <summary>PERF-04: optional content-free wake-up push token (FCM/APNs), persisted across restarts and nodes.</summary>
+    public string? PushToken { get; set; }
+    public DateTimeOffset? PushTokenUpdatedAt { get; set; }
     public ICollection<SignedPreKey> SignedPreKeys { get; set; } = [];
     public ICollection<OneTimePreKey> OneTimePreKeys { get; set; } = [];
     public ICollection<KyberPreKey> KyberPreKeys { get; set; } = [];

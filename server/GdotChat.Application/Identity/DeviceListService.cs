@@ -260,6 +260,8 @@ public class DeviceListService : IDeviceListService
                 var row = rows.FirstOrDefault(r => r.Id == removed.DeviceId);
                 if (row is null) continue;
                 row.State = removed.Reason == RemovalReason.VETO ? DeviceState.Vetoed : DeviceState.Revoked;
+                row.PushToken = null;
+                row.PushTokenUpdatedAt = null;
                 row.LastSeenAt = now;
             }
 

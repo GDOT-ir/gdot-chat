@@ -250,6 +250,13 @@ namespace GdotChat.Infrastructure.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<string>("PushToken")
+                        .HasMaxLength(4096)
+                        .HasColumnType("character varying(4096)");
+
+                    b.Property<DateTimeOffset?>("PushTokenUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int>("RegistrationId")
                         .HasColumnType("integer");
 

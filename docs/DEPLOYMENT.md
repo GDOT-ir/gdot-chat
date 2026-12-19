@@ -574,6 +574,21 @@ Paste the output as `SigningKey`.
 
 > **Critical:** Never use the dev signing key from `appsettings.json` in production. Never commit production passwords to Git.
 
+#### Optional: Multi-node horizontal scaling (Redis SignalR backplane)
+
+By default, `SignalR:RedisConnectionString` is empty and the server runs single-node in-memory SignalR with **no Redis required** (push tokens are persisted in PostgreSQL, so single-VPS restarts already preserve them).
+
+When running **2 or more API nodes** behind a load balancer, configure a shared Redis instance so SignalR real-time events and cross-node logout/revocation disconnects fan out across all nodes:
+
+```json
+  "SignalR": {
+    "RedisConnectionString": "127.0.0.1:6379,password=CHANGE_ME",
+    "RedisChannelPrefix": "gdotchat"
+  }
+```
+
+Or via environment variables: `SignalR__RedisConnectionString` and `SignalR__RedisChannelPrefix`. Locally, you can start the optional Redis container via `docker compose --profile scale up -d`.
+
 ### Step 6.8 — Run database migrations (production)
 
 **Important:** In Production mode, the server does **not** auto-migrate. You must run migrations manually.

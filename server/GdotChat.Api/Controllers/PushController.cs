@@ -33,20 +33,22 @@ public sealed class PushController : ControllerBase
         string? ProbeId);
 
     [HttpPut("v1/devices/me/push-token")]
-    public IActionResult SetMyPushToken([FromBody] SetPushTokenRequest? request)
+    public async Task<IActionResult> SetMyPushTokenAsync(
+        [FromBody] SetPushTokenRequest? request,
+        CancellationToken ct)
     {
         var deviceId = User.GetDeviceId();
         var token = request?.Token?.Trim();
         if (string.IsNullOrEmpty(token))
         {
-            _tokenStore.ClearToken(deviceId);
+            await _tokenStore.ClearTokenAsync(deviceId, ct);
             return NoContent();
         }
 
         if (token.Length > 4096)
             return BadRequest(new { error = "INVALID_PUSH_TOKEN" });
 
-        _tokenStore.SetToken(deviceId, token);
+        await _tokenStore.SetTokenAsync(deviceId, token, ct);
         return NoContent();
     }
 
@@ -63,7 +65,7 @@ public sealed class PushController : ControllerBase
         }
 
         var deviceId = User.GetDeviceId();
-        var token = _tokenStore.GetToken(deviceId);
+        var token = await _tokenStore.GetTokenAsync(deviceId, ct);
         if (string.IsNullOrWhiteSpace(token))
         {
             return Ok(new PushProbeResponse(

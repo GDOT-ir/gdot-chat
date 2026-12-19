@@ -29,7 +29,23 @@ public class SignalRMessageNotifier : IMessageNotifier
         await _hubContext.Clients
             .Group(DeviceGroup(recipientDeviceId))
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeId), ct);
-        TryFirePushWake(recipientDeviceId);
+
+        if (!_pushDispatcher.IsConfigured)
+            return;
+
+        string? token;
+        try
+        {
+            token = await _pushTokenStore.GetTokenAsync(recipientDeviceId, ct);
+        }
+        catch
+        {
+            // Optional wake push lookup must never impact SignalR delivery.
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(token))
+            FirePushWake(token);
     }
 
     public async Task NotifyEnvelopeAvailableManyAsync(
@@ -48,20 +64,30 @@ public class SignalRMessageNotifier : IMessageNotifier
             .Groups(groups)
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeIdForPayload), ct);
 
-        if (_pushDispatcher.IsConfigured)
+        if (!_pushDispatcher.IsConfigured)
+            return;
+
+        IReadOnlyDictionary<Guid, string> tokens;
+        try
         {
-            foreach (var deviceId in recipientDeviceIds.Distinct())
-                TryFirePushWake(deviceId);
+            var distinctIds = recipientDeviceIds.Distinct().ToArray();
+            tokens = await _pushTokenStore.GetTokensAsync(distinctIds, ct);
+        }
+        catch
+        {
+            // Optional wake push lookup must never impact SignalR delivery.
+            return;
+        }
+
+        foreach (var token in tokens.Values)
+        {
+            if (!string.IsNullOrWhiteSpace(token))
+                FirePushWake(token);
         }
     }
 
-    private void TryFirePushWake(Guid deviceId)
+    private void FirePushWake(string token)
     {
-        if (!_pushDispatcher.IsConfigured)
-            return;
-        var token = _pushTokenStore.GetToken(deviceId);
-        if (string.IsNullOrWhiteSpace(token))
-            return;
         // Fire-and-forget content-free wake tick; push failures must never impact SignalR delivery.
         _ = Task.Run(async () =>
         {

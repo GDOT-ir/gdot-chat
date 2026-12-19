@@ -16,12 +16,16 @@ public interface IPushDispatcher
 }
 
 /// <summary>
-/// Stores optional per-device push tokens in memory. Cleared when a user switches to Direct/Intranet
-/// mode, signs out, or triggers duress wipe.
+/// PERF-04: stores optional per-device push tokens (persisted in PostgreSQL in production).
+/// Cleared when a user switches to Direct/Intranet mode, signs out, has their device revoked/vetoed,
+/// or triggers duress wipe.
 /// </summary>
 public interface IPushTokenStore
 {
-    void SetToken(Guid deviceId, string token);
-    void ClearToken(Guid deviceId);
-    string? GetToken(Guid deviceId);
+    Task SetTokenAsync(Guid deviceId, string token, CancellationToken ct = default);
+    Task ClearTokenAsync(Guid deviceId, CancellationToken ct = default);
+    Task<string?> GetTokenAsync(Guid deviceId, CancellationToken ct = default);
+    Task<IReadOnlyDictionary<Guid, string>> GetTokensAsync(
+        IReadOnlyList<Guid> deviceIds,
+        CancellationToken ct = default);
 }

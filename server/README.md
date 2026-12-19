@@ -169,3 +169,12 @@ dotnet test
 
 - **Self-hosted APK updates (optional, off by default):** set `Updates__Directory=/path/to/updates` containing `manifest.json` (signed offline via `tools/updates/sign-release.sh`) and `gdot-chat-<versionCode>.apk`. Endpoints `GET /v1/updates/manifest` and `GET /v1/updates/apk/{versionCode}` (as well as `GET /v1/server/info`) are exempted from the `426` minimum-version gate so outdated clients can self-update.
 - **Optional FCM wake-up push (off by default — zero outbound calls):** by default the server uses `NoOpPushDispatcher`. To enable optional content-free wake-up ticks, set `Push__FcmEnabled=true` and `Push__FcmServiceAccountPath=/path/outside/repo/firebase-sa.json`. Clients in `Auto` mode use `POST /v1/push/probe` to detect server->Google or phone->Google blocks and automatically fall back to the direct foreground-service WebSocket.
+
+## Multi-Node Scaling (Optional Redis SignalR Backplane)
+
+- **Push tokens (`PERF-04`):** Device push tokens registered via `PUT /v1/devices/me/push-token` are stored in PostgreSQL (`devices.PushToken`, `devices.PushTokenUpdatedAt`), so tokens survive API restarts and are shared across API nodes automatically. Tokens are cleared on logout and device revocation/veto.
+- **Single-node default (no Redis required):** By default `SignalR:RedisConnectionString` is empty (`""`), so SignalR runs in-memory with zero Redis dependency.
+- **Multi-node horizontal scaling:** Start the optional Redis profile with `docker compose --profile scale up -d` (or point to a managed Redis instance) and set:
+  - `SignalR__RedisConnectionString=127.0.0.1:6379` (or your Redis connection string with password/TLS)
+  - `SignalR__RedisChannelPrefix=gdotchat` (optional; defaults to `gdotchat`)
+  When configured, SignalR hub broadcasts (`EnvelopeAvailable`, `GroupMembershipChanged`, `PreKeysLow`, etc.) and cross-node forced device disconnects on logout/revocation fan out across all API nodes over Redis pub/sub.

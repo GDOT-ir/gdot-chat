@@ -1,3 +1,4 @@
+using StackExchange.Redis;
 using GdotChat.Infrastructure.Hubs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
@@ -68,7 +69,7 @@ public static class DependencyInjection
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IRefreshSuccessorProtector, RefreshSuccessorProtector>();
         // Singleton: only depends on IHubContext; must be safe for EnvelopeNotifyWorker.
-        services.AddSingleton<IPushTokenStore, InMemoryPushTokenStore>();
+        services.AddSingleton<IPushTokenStore, PostgresPushTokenStore>();
         var pushOptions = configuration.GetSection(PushOptions.SectionName).Get<PushOptions>() ?? new PushOptions();
         if (pushOptions.FcmEnabled
             && !string.IsNullOrWhiteSpace(pushOptions.FcmServiceAccountPath)
@@ -89,8 +90,25 @@ public static class DependencyInjection
         services.AddSingleton<IPreKeyBundleRateLimiter, PreKeyBundleRateLimiter>();
         services.AddSingleton<ILoginChallengeRateLimiter>(_ => new LoginChallengeRateLimiter());
         services.AddSingleton<ISessionResetRateLimiter, SessionResetRateLimiter>();
+        services.Configure<SignalROptions>(configuration.GetSection(SignalROptions.SectionName));
+        var signalROptions = configuration.GetSection(SignalROptions.SectionName).Get<SignalROptions>() ?? new SignalROptions();
         services.AddSingleton<DeviceConnectionRegistry>();
-        services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<DeviceConnectionRegistry>());
+        if (signalROptions.HasRedisBackplane)
+        {
+            services.AddSingleton<IConnectionMultiplexer>(_ =>
+            {
+                var configOptions = ConfigurationOptions.Parse(signalROptions.RedisConnectionString!);
+                configOptions.AbortOnConnectFail = false;
+                return ConnectionMultiplexer.Connect(configOptions);
+            });
+            services.AddSingleton<RedisDeviceConnectionTerminator>();
+            services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<RedisDeviceConnectionTerminator>());
+            services.AddHostedService(sp => sp.GetRequiredService<RedisDeviceConnectionTerminator>());
+        }
+        else
+        {
+            services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<DeviceConnectionRegistry>());
+        }
 
         services.AddHostedService<EnvelopePurgeWorker>();
         services.AddHostedService<AttachmentPurgeWorker>();
