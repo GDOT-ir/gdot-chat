@@ -95,14 +95,13 @@ export class SqlDisappearingStore implements IDisappearingStore {
     const changed: ExpiryEntry[] = [];
     for (const id of ids) {
       const cur = await this.get(id);
-      if (!cur || cur.direction !== "incoming" || cur.displayedAtMs != null) continue;
+      if (!cur || cur.direction !== "incoming" || (cur.displayedAtMs != null && cur.displayedAtMs <= atMs)) continue;
       const received = (await receivedAt(id)) ?? atMs;
       const next: ExpiryEntry = { ...cur, displayedAtMs: atMs, expiresAtMs: incomingExpiresAt(received, cur.ttlSec, atMs) };
-      await this.db.run(`UPDATE message_expiry SET displayed_at_ms = ?, expires_at_ms = ? WHERE message_id = ? AND displayed_at_ms IS NULL`, [
-        atMs,
-        next.expiresAtMs,
-        id,
-      ]);
+      await this.db.run(
+        `UPDATE message_expiry SET displayed_at_ms = ?, expires_at_ms = ? WHERE message_id = ? AND (displayed_at_ms IS NULL OR displayed_at_ms > ?)`,
+        [atMs, next.expiresAtMs, id, atMs],
+      );
       changed.push(next);
     }
     return changed;
@@ -175,7 +174,7 @@ export class MemoryDisappearingStore implements IDisappearingStore {
     const changed: ExpiryEntry[] = [];
     for (const id of ids) {
       const cur = this.expiry.get(id);
-      if (!cur || cur.direction !== "incoming" || cur.displayedAtMs != null) continue;
+      if (!cur || cur.direction !== "incoming" || (cur.displayedAtMs != null && cur.displayedAtMs <= atMs)) continue;
       const received = (await receivedAt(id)) ?? atMs;
       const next = { ...cur, displayedAtMs: atMs, expiresAtMs: incomingExpiresAt(received, cur.ttlSec, atMs) };
       this.expiry.set(id, next);

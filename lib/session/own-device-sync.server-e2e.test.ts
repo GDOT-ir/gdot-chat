@@ -249,4 +249,90 @@ describe("own-device sync (server E2E)", () => {
     },
     T,
   );
+
+  it(
+    "9 (P2-01): disappearing messages — reading on one own device starts the clock on sibling devices (1:1 and group)",
+    async () => {
+      // 1:1: Bob sends disappearing text to Alice (phone + tablet).
+      const x = await pair();
+      await x.bob.disappearing.setConversationTimer(x.bobSide.id, 300);
+      await pumpAll(x.all);
+      const dmText = "ephemeral-dm-" + crypto.randomUUID();
+      await x.bob.syncService.sendOutgoing(x.bobSide.id, dmText);
+      await pumpAll(x.all);
+      expect(msgs(x.phone, x.bobChatPhone.id).map((m) => m.plaintext)).toContain(dmText);
+      expect(msgs(x.tablet, x.bobChatTablet.id).map((m) => m.plaintext)).toContain(dmText);
+
+      // Alice reads on her phone ONLY; tablet never opens the chat.
+      const incomingOnPhone = msgs(x.phone, x.bobChatPhone.id).filter((m) => m.direction === "incoming" && m.kind !== "system");
+      expect(await x.phone.syncService.markMessagesRead(x.bobChatPhone.id, incomingOnPhone)).toBe(1);
+      await x.phone.syncService.flushReadSync();
+      await pumpAll(x.all);
+
+      // 299 s later: still present on tablet; 301 s later: purged on BOTH phone and tablet (no 4-week wait).
+      for (const s of [x.phone, x.tablet]) {
+        s.disappearingClock.offsetMs += 299_000;
+        await s.disappearing.sweep();
+      }
+      expect(msgs(x.tablet, x.bobChatTablet.id).map((m) => m.plaintext)).toContain(dmText);
+      for (const s of [x.phone, x.tablet]) {
+        s.disappearingClock.offsetMs += 2_000;
+        await s.disappearing.sweep();
+      }
+      expect(msgs(x.phone, x.bobChatPhone.id).filter((m) => m.kind !== "system")).toEqual([]);
+      expect(msgs(x.tablet, x.bobChatTablet.id).filter((m) => m.kind !== "system")).toEqual([]);
+
+      // Group: Alice (phone + tablet) and Bob; Bob sends disappearing message; tablet reads → phone expires on schedule.
+      const g = await x.phone.groupsApi.create({ memberUserIds: [x.bob.userId] });
+      await x.phone.groupSyncService.syncGroup(g.id, g);
+      for (const s of [x.tablet, x.bob]) await s.syncService.syncGroups();
+      await pumpAll(x.all);
+      await x.phone.disappearing.setGroupTimer(g.id, 300);
+      await pumpAll(x.all);
+
+      const grpText = "ephemeral-grp-" + crypto.randomUUID();
+      await x.bob.syncService.sendGroupOutgoing(g.id, grpText);
+      await pumpAll(x.all);
+      const grpOnTablet = msgs(x.tablet, g.id).filter((m) => m.plaintext === grpText);
+      expect(await x.tablet.syncService.markMessagesRead(g.id, grpOnTablet)).toBe(1);
+      await x.tablet.syncService.flushReadSync();
+      await pumpAll(x.all);
+
+      for (const s of [x.phone, x.tablet]) {
+        s.disappearingClock.offsetMs += 301_000;
+        await s.disappearing.sweep();
+      }
+      expect(msgs(x.phone, g.id).map((m) => m.plaintext)).not.toContain(grpText);
+      expect(msgs(x.tablet, g.id).map((m) => m.plaintext)).not.toContain(grpText);
+    },
+    T,
+  );
+
+  it(
+    "10 (P2-01): offline sibling device coming online after disappearing expiry purges immediately on pull",
+    async () => {
+      const x = await pair();
+      await x.bob.disappearing.setConversationTimer(x.bobSide.id, 300);
+      await pumpAll(x.all);
+
+      const text = "offline-expired-" + crypto.randomUUID();
+      await x.bob.syncService.sendOutgoing(x.bobSide.id, text);
+      // Only Alice's phone is online: it receives and reads the message and sends sync_read.
+      await x.phone.syncService.pullPending();
+      const incoming = msgs(x.phone, x.bobChatPhone.id).filter((m) => m.direction === "incoming" && m.kind !== "system");
+      expect(incoming).toHaveLength(1);
+      const clientId = incoming[0]!.clientId;
+      await x.phone.syncService.markMessagesRead(x.bobChatPhone.id, incoming);
+      await x.phone.syncService.flushReadSync();
+
+      // Tablet was offline for 10 min (past the 5-min timer), then comes online and pulls.
+      x.tablet.disappearingClock.offsetMs += 600_000;
+      await x.tablet.syncService.pullPending();
+
+      // Message is immediately purged and tombstoned without needing a separate sweep().
+      expect(msgs(x.tablet, x.bobChatTablet.id).filter((m) => m.kind !== "system")).toEqual([]);
+      expect(await x.tablet.disappearing.isGone({ clientId })).toBe(true);
+    },
+    T,
+  );
 });

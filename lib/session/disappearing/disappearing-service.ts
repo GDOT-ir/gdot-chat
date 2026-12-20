@@ -287,7 +287,13 @@ export class DisappearingService {
       const m = await this.d.messageStore.getById(id);
       return m?.createdAt ?? null;
     });
-    if (changed.length > 0) this.schedule();
+    if (changed.length > 0) {
+      if (changed.some((e) => e.expiresAtMs <= now)) {
+        await this.sweep();
+      } else {
+        this.schedule();
+      }
+    }
     return changed.length;
   }
 

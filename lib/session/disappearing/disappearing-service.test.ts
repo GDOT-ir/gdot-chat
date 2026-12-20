@@ -163,4 +163,43 @@ describe("scheduler", () => {
     await r.flush();
     expect(r.timers.length).toBe(before);
   });
+
+  it("MemoryDisappearingStore parity: earlier synced read shortens expiry and already-due read purges immediately", async () => {
+    const r = await rig();
+    const createdAt = r.now();
+    const id1 = randomUUID();
+    const id2 = randomUUID();
+    for (const id of [id1, id2]) {
+      await r.messages.insert({
+        id,
+        clientId: randomUUID(),
+        conversationId: r.chatId,
+        direction: "incoming",
+        kind: "text",
+        plaintext: "secret",
+        status: "delivered",
+        senderDeviceId: "peer-dev",
+        senderUserId: randomUUID(),
+        serverEnvelopeId: randomUUID(),
+        createdAt,
+      });
+      await r.svc.trackIncoming({ id, conversationId: r.chatId, isGroup: false }, 300, createdAt);
+    }
+
+    // id1: displayed locally at +120s, then earlier synced read at +30s shortens expiry; later +200s ignored.
+    r.advance(120_000);
+    expect(await r.svc.markDisplayed([id1])).toBe(1);
+    expect(await r.svc.markDisplayed([id1], createdAt + 200_000)).toBe(0);
+    expect(await r.svc.markDisplayed([id1], createdAt + 30_000)).toBe(1);
+    expect((await r.store.get(id1))?.displayedAtMs).toBe(createdAt + 30_000);
+    expect((await r.store.get(id1))?.expiresAtMs).toBe(createdAt + 330_000);
+
+    // id2: device offline for 10 min; synced read at +10s is already past expiry → purged immediately.
+    r.advance(480_000); // now = createdAt + 600s
+    const changed = vi.fn();
+    r.svc.onChange(changed);
+    expect(await r.svc.markDisplayed([id2], createdAt + 10_000)).toBe(1);
+    expect(r.messages.messages.has(id2)).toBe(false);
+    expect(changed).toHaveBeenCalledWith([r.chatId]);
+  });
 });

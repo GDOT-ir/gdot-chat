@@ -947,7 +947,9 @@ export class InboundEnvelopeProcessor {
       if (row) await this.applyParkedReads(row);
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
       // Decision 4: our own devices always fetch media we sent (the relay keeps it for them).
-      if (fromOwnDevice || useMediaStore.getState().autoDownloadPolicy !== "never") {
+      // Skip auto-download if a parked own-device read notice already expired and purged this message.
+      const stillPresent = !row || (await this.deps.messageStore.getById(row.id)) !== null;
+      if (fromOwnDevice || (stillPresent && useMediaStore.getState().autoDownloadPolicy !== "never")) {
         void this.deps.mediaTransfer.downloadAttachment(
           parsed.payload.attachmentId,
         );

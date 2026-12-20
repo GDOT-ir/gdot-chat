@@ -331,4 +331,71 @@ describe.skipIf(!hasSqlite).each([
     expect(await r.svc.sweep()).toBe(1);
     expect((await relatedRows(r, future)).messages).toBe(0);
   });
+
+  it("P2-01: earlier synced read shortens an already-displayed expiry; later read never extends it", async () => {
+    const r = await rig();
+    const id = await chat(r, isGroup);
+    const createdAt = r.now();
+    const m: LocalMessage = {
+      id: randomUUID(),
+      clientId: randomUUID(),
+      conversationId: id,
+      direction: "incoming",
+      kind: "text",
+      plaintext: "in-" + randomUUID(),
+      status: "delivered",
+      senderDeviceId: randomUUID(),
+      senderUserId: randomUUID(),
+      serverEnvelopeId: randomUUID(),
+      createdAt,
+    };
+    await r.messages.insert(m);
+    await r.svc.trackIncoming({ id: m.id, conversationId: id, isGroup }, 3600, createdAt);
+
+    // Displayed locally 20 min after arrival.
+    r.advance(1_200_000);
+    expect(await r.svc.markDisplayed([m.id])).toBe(1);
+    // A later timestamp never extends the clock.
+    expect(await r.svc.markDisplayed([m.id], createdAt + 1_500_000)).toBe(0);
+    // An earlier synced read (5 min after arrival) pulls the expiry earlier.
+    expect(await r.svc.markDisplayed([m.id], createdAt + 300_000)).toBe(1);
+    const entry = await r.store.get(m.id);
+    expect(entry?.displayedAtMs).toBe(createdAt + 300_000);
+    expect(entry?.expiresAtMs).toBe(createdAt + 300_000 + 3_600_000);
+
+    // Advance to 1 ms before shortened expiry → still present; +1 ms → gone.
+    r.advance(300_000 + 3_600_000 - 1_200_000 - 1);
+    expect(await r.svc.sweep()).toBe(0);
+    r.advance(1);
+    expect(await r.svc.sweep()).toBe(1);
+    expect((await relatedRows(r, m)).messages).toBe(0);
+  });
+
+  it("P2-01: synced read whose expiry is already past purges and tombstones immediately without waiting for sweep()", async () => {
+    const r = await rig();
+    const id = await chat(r, isGroup);
+    const createdAt = r.now();
+    const m: LocalMessage = {
+      id: randomUUID(),
+      clientId: randomUUID(),
+      conversationId: id,
+      direction: "incoming",
+      kind: "text",
+      plaintext: "in-" + randomUUID(),
+      status: "delivered",
+      senderDeviceId: randomUUID(),
+      senderUserId: randomUUID(),
+      serverEnvelopeId: randomUUID(),
+      createdAt,
+    };
+    await r.messages.insert(m);
+    await r.svc.trackIncoming({ id: m.id, conversationId: id, isGroup }, 300, createdAt);
+
+    // Device was offline for 10 min; other device read it 10 s after arrival (expired 5 min ago).
+    r.advance(600_000);
+    expect(await r.svc.markDisplayed([m.id], createdAt + 10_000)).toBe(1);
+    // Already purged and tombstoned immediately inside markDisplayed.
+    expect(await relatedRows(r, m)).toEqual(NONE);
+    expect(await r.svc.isGone({ serverEnvelopeId: m.serverEnvelopeId, clientId: m.clientId })).toBe(true);
+  });
 });
