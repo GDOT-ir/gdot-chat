@@ -16,6 +16,23 @@ import {
 
 const STORAGE_KEY = "smash_theme_palette_v1";
 
+function isValidThemeId(value: unknown): value is ThemeId {
+  return typeof value === "string" && APP_THEMES.some((t) => t.id === value);
+}
+
+/** Parses both Zustand persist JSON and legacy plain-string values stored under smash_theme_palette_v1. */
+export function parseStoredThemeId(raw: string | null): ThemeId | null {
+  if (!raw) return null;
+  if (isValidThemeId(raw)) return raw;
+  try {
+    const parsed = JSON.parse(raw) as { state?: { themeId?: unknown } };
+    const candidate = parsed?.state?.themeId;
+    return isValidThemeId(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
 type ThemeState = {
   themeId: ThemeId;
   ready: boolean;
@@ -32,7 +49,7 @@ type ThemeStore = ThemeState & ThemeActions;
 
 export const useThemeStore = create<ThemeStore>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       themeId: DEFAULT_THEME_ID,
       ready: false,
       mode: "light",
@@ -40,8 +57,9 @@ export const useThemeStore = create<ThemeStore>()(
       initializeTheme: async () => {
         try {
           const raw = await AsyncStorage.getItem(STORAGE_KEY);
-          if (raw && APP_THEMES.some((t) => t.id === raw)) {
-            set({ themeId: raw as ThemeId, ready: true });
+          const stored = parseStoredThemeId(raw);
+          if (stored) {
+            set({ themeId: stored, ready: true });
           } else {
             set({ ready: true });
           }
@@ -52,7 +70,6 @@ export const useThemeStore = create<ThemeStore>()(
 
       setThemeId: (id: ThemeId) => {
         set({ themeId: id });
-        void AsyncStorage.setItem(STORAGE_KEY, id);
       },
 
       setSystemMode: (mode: "light" | "dark") => {
@@ -69,7 +86,6 @@ export const useThemeStore = create<ThemeStore>()(
   ),
 );
 
-// Selector functions to compute derived values
 export const selectColors = (state: ThemeStore): AppColorScheme => {
   return resolveThemeColors(state.themeId, state.mode);
 };
@@ -82,8 +98,7 @@ export const selectNavigationTheme = (state: ThemeStore): Theme => {
   return buildNavigationTheme(state.mode, selectColors(state));
 };
 
-// Hooks with shallow comparison for object selectors (prevents infinite re-renders)
 export const useColors = () => useThemeStore(useShallow(selectColors));
 export const useLegacyColors = () => useThemeStore(useShallow(selectLegacyColors));
-/** Prefer `useMemo(() => buildNavigationTheme(mode, colors), [mode, colors])` in UI: `Theme` has nested objects so `useShallow(selectNavigationTheme)` does not stabilize snapshots. */
+/** Prefer useMemo(() => buildNavigationTheme(mode, colors), [mode, colors]) in UI. */
 export const useNavigationTheme = () => useThemeStore(useShallow(selectNavigationTheme));

@@ -5,10 +5,12 @@
  *   - With a second device: active as soon as another of your devices also approves;
  *   - With your recovery code: active at once (24 words, + passphrase if you set one).
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRouter } from "expo-router";
 import { useStore } from "zustand";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useRef, useState , useMemo } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
@@ -30,6 +32,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 type Mode = "pending" | "cosign" | "mik";
 
 export default function LinkApproveScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const services = useAppServices();
   const [permission, requestPermission] = useCameraPermissions();
@@ -118,7 +122,7 @@ export default function LinkApproveScreen() {
         <ThemedText style={styles.sub}>Or paste the link text:</ThemedText>
         <TextInput testID="link-manual-input" style={styles.input} placeholder="gdot-link:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
         <ScalePressable style={styles.button} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
-          {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
+          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
         </ScalePressable>
       </ScrollView>
     );
@@ -154,7 +158,7 @@ export default function LinkApproveScreen() {
         </>
       ) : null}
       <ScalePressable testID="link-approve-button" style={styles.button} disabled={busy} onPress={() => void onApprove()}>
-        {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Add device</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Add device</ThemedText>}
       </ScalePressable>
       <ScalePressable style={styles.secondary} disabled={busy} onPress={() => setScanned(null)}>
         <ThemedText>Numbers don&apos;t match — cancel</ThemedText>
@@ -163,16 +167,16 @@ export default function LinkApproveScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 12 },
   sub: { opacity: 0.75 },
   camera: { height: 280, borderRadius: 12, overflow: "hidden" },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
   words: { minHeight: 90, textAlignVertical: "top" },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
   secondary: { padding: 12, alignItems: "center" },
-  option: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, gap: 4 },
-  optionSelected: { borderColor: "#3B82F6", borderWidth: 2 },
+  option: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 10, padding: 12, gap: 4 },
+  optionSelected: { borderColor: colors.tint, borderWidth: 2 },
   code: { textAlign: "center", letterSpacing: 4 },
 });

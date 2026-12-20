@@ -1,6 +1,7 @@
 /**
  * Phase 3 round 4 — Settings entry for server profiles: shows the server in use and opens the list.
  */
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { type Href, useRouter } from "expo-router";
 import React from "react";
@@ -13,6 +14,7 @@ import { activeProfile } from "@/lib/servers/active-profile";
 import { trustLabel } from "@/lib/servers/server-ui-text";
 
 export function ServersCard() {
+  const colors = useColors();
   const router = useRouter();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const p = activeProfile();
@@ -21,17 +23,17 @@ export function ServersCard() {
       testID="settings-servers-card"
       accessibilityRole="button"
       onPress={() => router.push("/servers" as Href)}
-      style={[styles.card, { backgroundColor: isDark ? "#122033" : "#EFF6FF", borderColor: isDark ? "#23344E" : "#DBEAFE" }]}
+      style={[styles.card, { backgroundColor: colors.infoSurface, borderColor: colors.infoBorder }]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="dns" size={24} color="#2563EB" />
+        <MaterialIcons name="dns" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">Servers</ThemedText>
-          <ThemedText testID="settings-servers-active" lightColor="#64748B" darkColor="#AAB4C3" style={styles.subtitle}>
+          <ThemedText testID="settings-servers-active" style={[styles.subtitle, { color: colors.textMuted }]}>
             {p.displayName} · {trustLabel(p)}
           </ThemedText>
         </View>
-        <MaterialIcons name="chevron-right" size={22} color="#94A3B8" />
+        <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
       </View>
     </ScalePressable>
   );

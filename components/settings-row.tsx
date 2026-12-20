@@ -1,3 +1,4 @@
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native';
 
@@ -12,6 +13,7 @@ type SettingsRowProps = {
 };
 
 export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
+  const colors = useColors();
   const colorScheme = useColorScheme() ?? 'light';
   const isDark = colorScheme === 'dark';
   const handlePress = () => {
@@ -30,20 +32,20 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
       style={({ pressed }) => [
         styles.row,
         {
-          borderBottomColor: isDark ? '#2F3A4A' : '#EDF2F7',
+          borderBottomColor: colors.surfaceBorder,
           borderBottomWidth: isLast ? 0 : StyleSheet.hairlineWidth,
           opacity: pressed ? 0.72 : 1,
         },
       ]}>
-      <View style={[styles.iconWrap, { backgroundColor: isDark ? '#243044' : '#EEF5FF' }]}>
-        <MaterialIcons name={item.icon} size={22} color="#3B82F6" />
+      <View style={[styles.iconWrap, { backgroundColor: colors.infoSurface }]}>
+        <MaterialIcons name={item.icon} size={22} color={colors.tint} />
       </View>
 
       <View style={styles.copy}>
         <ThemedText type="defaultSemiBold" style={styles.title}>
           {item.title}
         </ThemedText>
-        <ThemedText style={styles.subtitle} lightColor="#64748B" darkColor="#AAB4C3">
+        <ThemedText style={[styles.subtitle, { color: colors.textMuted }]}>
           {item.subtitle}
         </ThemedText>
       </View>
@@ -53,17 +55,17 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
           testID={'settings-toggle-' + item.id}
           value={item.enabled}
           onValueChange={(enabled) => onToggle?.(item.id, enabled)}
-          trackColor={{ false: isDark ? '#334155' : '#CBD5E1', true: '#93C5FD' }}
-          thumbColor={item.enabled ? '#2563EB' : '#F8FAFC'}
+          trackColor={{ false: colors.surfaceBorder, true: colors.tintMuted }}
+          thumbColor={item.enabled ? colors.tint : colors.surfaceElevated}
         />
       ) : (
         <View style={styles.valueWrap}>
           {item.value ? (
-            <ThemedText style={styles.value} lightColor="#64748B" darkColor="#AAB4C3">
+            <ThemedText style={[styles.value, { color: colors.textMuted }]}>
               {item.value}
             </ThemedText>
           ) : null}
-          <MaterialIcons name="chevron-right" size={22} color={isDark ? '#748095' : '#94A3B8'} />
+          <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
         </View>
       )}
     </Pressable>

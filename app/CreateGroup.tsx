@@ -180,9 +180,9 @@ export default function CreateGroupScreen() {
           ]}
         >
           {busy ? (
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.onTint} />
           ) : (
-            <ThemedText style={styles.submitText}>Create group</ThemedText>
+            <ThemedText style={[styles.submitText, { color: colors.onTint }]}>Create group</ThemedText>
           )}
         </ScalePressable>
       </SafeAreaView>
@@ -213,5 +213,5 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: "center",
   },
-  submitText: { color: "#fff", fontWeight: "700" },
+  submitText: { fontWeight: "700" },
 });

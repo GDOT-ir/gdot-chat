@@ -1,5 +1,7 @@
 import { Stack, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useCallback, useEffect, useState , useMemo } from "react";
 import { FlatList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -10,6 +12,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 
 /** Minimal UI hook for unknown-sender message requests. */
 export default function MessageRequestsScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { syncService } = useAppServices();
   const router = useRouter();
   const [items, setItems] = useState<QuarantinedEnvelope[]>([]);
@@ -83,13 +87,13 @@ export default function MessageRequestsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 16 },
   empty: { opacity: 0.7, marginTop: 24 },
   row: {
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: "#444",
+    borderBottomColor: colors.surfaceBorder,
   },
   actions: { flexDirection: "row", gap: 12, marginTop: 8 },
   btn: { padding: 8 },

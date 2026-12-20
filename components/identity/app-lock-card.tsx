@@ -2,8 +2,9 @@
  * Settings: app lock. The app PIN is always on (required for everyone); fingerprint is an optional
  * shortcut that can be switched on/off here. Also links to Devices.
  */
+import type { AppColorScheme } from "@/constants/theme";
 import { type Href, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState , useMemo } from "react";
 import { Alert, StyleSheet, Switch, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -25,6 +26,7 @@ export function AppLockCard() {
   const { kekManager } = useAppServices();
   const { beginSuppressBackgroundLock, endSuppressBackgroundLock, lockPrefs, setLockPrefs } = useAppLock();
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [mode, setMode] = useState<LockMode | null>(null);
   const [canBio, setCanBio] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -176,7 +178,7 @@ export function AppLockCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontSize: 18 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 36 },
@@ -185,6 +187,6 @@ const styles = StyleSheet.create({
   limitBlock: { gap: 4 },
   chips: { flexDirection: "row", gap: 6 },
   chip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
-  chipOn: { backgroundColor: "#3B82F6", borderColor: "#3B82F6" },
-  chipOnText: { color: "#fff", fontWeight: "600" },
+  chipOn: { backgroundColor: colors.tint, borderColor: colors.tint },
+  chipOnText: { color: colors.onTint, fontWeight: "600" },
 });

@@ -20,6 +20,7 @@ import { SyncProvider } from "@/lib/providers/sync-provider";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { useSyncSystemBackground } from "@/hooks/use-sync-system-background";
 
 export const unstable_settings = {
   initialRouteName: "index",
@@ -45,6 +46,7 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
 function RootNavigation() {
   const mode = useThemeStore((state) => state.mode);
   const colors = useColors();
+  useSyncSystemBackground(colors.background);
   const navigationTheme = useMemo(
     () => buildNavigationTheme(mode, colors),
     [mode, colors],

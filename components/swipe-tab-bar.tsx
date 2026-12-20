@@ -84,7 +84,7 @@ export function SwipeTabBar({ state, descriptors, navigation }: MaterialTopTabBa
           {
             backgroundColor: colors.surfaceElevated,
             borderColor: colors.surfaceBorder,
-            shadowColor: "#000",
+            shadowColor: colors.shadow,
           },
         ]}
       >

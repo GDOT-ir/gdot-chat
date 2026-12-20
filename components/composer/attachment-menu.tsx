@@ -1,5 +1,6 @@
+import type { AppColorScheme } from "@/constants/theme";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React from "react";
+import React, { useMemo } from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,6 +25,7 @@ export type AttachmentMenuProps = {
 /** GC-15: the attachment button's menu — Gallery, Camera, File. */
 export function AttachmentMenu({ visible, onSelect, onClose, testIDPrefix = "attach" }: AttachmentMenuProps) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} testID={`${testIDPrefix}-menu`}>
@@ -68,8 +70,8 @@ export function AttachmentMenu({ visible, onSelect, onClose, testIDPrefix = "att
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.35)" },
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
+  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
   sheet: {
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,

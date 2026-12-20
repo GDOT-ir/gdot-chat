@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { StyleSheet, View } from "react-native";
 
@@ -5,6 +8,8 @@ import { ThemedText } from "@/components/themed-text";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export function StorageSummaryCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const colorScheme = useColorScheme() ?? "light";
   const isDark = colorScheme === "dark";
 
@@ -13,14 +18,14 @@ export function StorageSummaryCard() {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? "#122033" : "#EFF6FF",
-          borderColor: isDark ? "#23344E" : "#DBEAFE",
+          backgroundColor: colors.infoSurface,
+          borderColor: colors.infoBorder,
         },
       ]}
     >
       <View style={styles.header}>
         <View style={styles.iconWrap}>
-          <MaterialIcons name="cloud-done" size={24} color="#2563EB" />
+          <MaterialIcons name="cloud-done" size={24} color={colors.tint} />
         </View>
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold" style={styles.title}>
@@ -28,8 +33,8 @@ export function StorageSummaryCard() {
           </ThemedText>
           <ThemedText
             style={styles.subtitle}
-            lightColor="#64748B"
-            darkColor="#AAB4C3"
+            lightColor={colors.textMuted}
+            darkColor={colors.textMuted}
           >
             Photos, videos, voice notes, APKs, and shared files
           </ThemedText>
@@ -37,8 +42,8 @@ export function StorageSummaryCard() {
         <ThemedText
           type="defaultSemiBold"
           style={styles.percent}
-          lightColor="#2563EB"
-          darkColor="#93C5FD"
+          lightColor={colors.tint}
+          darkColor={colors.tint}
         >
           25%
         </ThemedText>
@@ -47,7 +52,7 @@ export function StorageSummaryCard() {
       <View
         style={[
           styles.track,
-          { backgroundColor: isDark ? "#334155" : "#BFDBFE" },
+          { backgroundColor: colors.surfaceBorder },
         ]}
       >
         <View style={styles.progress} />
@@ -56,15 +61,15 @@ export function StorageSummaryCard() {
       <View style={styles.footer}>
         <ThemedText
           style={styles.footerText}
-          lightColor="#64748B"
-          darkColor="#AAB4C3"
+          lightColor={colors.textMuted}
+          darkColor={colors.textMuted}
         >
           12.4 GB used
         </ThemedText>
         <ThemedText
           style={styles.footerText}
-          lightColor="#64748B"
-          darkColor="#AAB4C3"
+          lightColor={colors.textMuted}
+          darkColor={colors.textMuted}
         >
           29.6 GB free
         </ThemedText>
@@ -73,7 +78,7 @@ export function StorageSummaryCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
     borderWidth: 1,
     borderRadius: 26,
@@ -91,7 +96,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 18,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surfaceElevated,
   },
   copy: {
     flex: 1,
@@ -116,7 +121,7 @@ const styles = StyleSheet.create({
     width: "42%",
     height: "100%",
     borderRadius: 999,
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
   },
   footer: {
     flexDirection: "row",

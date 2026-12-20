@@ -4,8 +4,10 @@
  * and log in with the device keys. Runs once on arrival; failures can be retried or the username
  * changed without a new recovery code.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState , useMemo } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -23,6 +25,8 @@ import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function FinishRegistrationScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { refresh } = useAuth();
   const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
@@ -106,17 +110,17 @@ export default function FinishRegistrationScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
   title: { marginBottom: 8 },
   busyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  error: { color: "#dc2626" },
+  error: { color: colors.error },
   button: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.tint,
     padding: 14,
     borderRadius: 10,
     alignItems: "center",
     marginTop: 8,
   },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

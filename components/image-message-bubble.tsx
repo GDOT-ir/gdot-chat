@@ -4,6 +4,7 @@
  * The photo is decrypted in memory into a data URI (no plaintext file) and dropped when the app
  * locks or the bubble leaves the screen.
  */
+import type { AppColorScheme } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useMemo, useState } from "react";
 import { Image, Pressable, StyleSheet, View } from "react-native";
@@ -70,6 +71,7 @@ export function ImageMessageBubble({
   onDownload,
 }: ImageMessageBubbleProps) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { mediaVault } = useAppServices();
   const row = useAttachmentRow(attachmentId, transferState);
   const [fullUri, setFullUri] = useState<string | null>(null);
@@ -162,7 +164,7 @@ export function ImageMessageBubble({
         ) : needsDownload ? (
           <View style={styles.overlay} testID={`image-bubble-download-${messageId}`}>
             <View style={styles.badge}>
-              <Ionicons name="arrow-down" size={24} color="#fff" />
+              <Ionicons name="arrow-down" size={24} color={colors.mediaText} />
             </View>
           </View>
         ) : state === "unavailable" ? (
@@ -185,7 +187,7 @@ export function ImageMessageBubble({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   frame: {
     borderRadius: 12,
     overflow: "hidden",
@@ -196,15 +198,15 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.25)",
+    backgroundColor: colors.overlaySubtle,
   },
   badge: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: colors.mediaOverlay,
     alignItems: "center",
     justifyContent: "center",
   },
-  failText: { color: "#fff", fontWeight: "600" },
+  failText: { color: colors.mediaText, fontWeight: "600" },
 });

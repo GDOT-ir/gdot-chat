@@ -7,6 +7,8 @@
 import { DarkTheme, DefaultTheme, type Theme } from "@react-navigation/native";
 import { Platform } from "react-native";
 
+import { highestContrastCandidate, withAlpha } from "@/lib/ui/contrast";
+
 /** Keys consumed by `useThemeColor` and classic themed components */
 export type ThemeColorName =
   | "text"
@@ -34,7 +36,7 @@ export type ThemeId =
   | "hiveAmber"
   | "velvetGroove";
 
-export type AppColorScheme = {
+export type BaseAppColorScheme = {
   text: string;
   textSecondary: string;
   textMuted: string;
@@ -73,12 +75,46 @@ export type AppColorScheme = {
   bubbleMetaMedia?: string;
 };
 
+export type AppColorScheme = BaseAppColorScheme & {
+  /** Semantic warning accent (text, icon, border) */
+  warning: string;
+  /** High-contrast foreground on error background */
+  onError: string;
+  /** High-contrast foreground on success background */
+  onSuccess: string;
+  /** High-contrast foreground on warning background */
+  onWarning: string;
+  /** High-contrast foreground on tint background */
+  onTint: string;
+  /** Subtle tinted surface & border for status banners / pills / cards */
+  errorSurface: string;
+  errorBorder: string;
+  warningSurface: string;
+  warningBorder: string;
+  successSurface: string;
+  successBorder: string;
+  infoSurface: string;
+  infoBorder: string;
+  /** Modal & sheet scrims */
+  overlay: string;
+  overlaySubtle: string;
+  /** Drop shadow color */
+  shadow: string;
+  /** Fullscreen / dark media chrome (video, image viewer, media overlays) */
+  mediaBackdrop: string;
+  mediaOverlay: string;
+  mediaText: string;
+  mediaTextMuted: string;
+  /** High-contrast white quiet zone required by QR scanners */
+  qrBackground: string;
+};
+
 export type ThemeDefinition = {
   id: ThemeId;
   label: string;
   tagline: string;
-  light: AppColorScheme;
-  dark: AppColorScheme;
+  light: BaseAppColorScheme;
+  dark: BaseAppColorScheme;
 };
 
 function navTheme(
@@ -1072,12 +1108,51 @@ export function getThemeDefinition(id: ThemeId): ThemeDefinition {
   return APP_THEMES.find((t) => t.id === id) ?? APP_THEMES[0];
 }
 
+const resolvedThemeCache = new Map<string, AppColorScheme>();
+
+function deriveSemanticColors(
+  base: BaseAppColorScheme,
+  mode: "light" | "dark",
+): AppColorScheme {
+  const isDark = mode === "dark";
+  const warning = isDark ? "#FBBF24" : "#B45309";
+  return {
+    ...base,
+    warning,
+    onError: highestContrastCandidate(base.error, ["#FFFFFF", "#000000"]),
+    onSuccess: highestContrastCandidate(base.success, ["#FFFFFF", "#000000"]),
+    onWarning: highestContrastCandidate(warning, ["#FFFFFF", "#000000"]),
+    onTint: highestContrastCandidate(base.tint, ["#FFFFFF", "#000000"]),
+    errorSurface: withAlpha(base.error, isDark ? 0.16 : 0.1),
+    errorBorder: withAlpha(base.error, isDark ? 0.42 : 0.3),
+    warningSurface: withAlpha(warning, isDark ? 0.16 : 0.12),
+    warningBorder: withAlpha(warning, isDark ? 0.45 : 0.35),
+    successSurface: withAlpha(base.success, isDark ? 0.16 : 0.12),
+    successBorder: withAlpha(base.success, isDark ? 0.45 : 0.35),
+    infoSurface: withAlpha(base.tint, isDark ? 0.16 : 0.1),
+    infoBorder: withAlpha(base.tint, isDark ? 0.42 : 0.28),
+    overlay: isDark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.45)",
+    overlaySubtle: isDark ? "rgba(255,255,255,0.14)" : "rgba(15,23,42,0.1)",
+    shadow: "#000000",
+    mediaBackdrop: "#000000",
+    mediaOverlay: "rgba(0,0,0,0.6)",
+    mediaText: "#FFFFFF",
+    mediaTextMuted: "rgba(255,255,255,0.78)",
+    qrBackground: "#FFFFFF",
+  };
+}
+
 export function resolveThemeColors(
   id: ThemeId,
   mode: "light" | "dark",
 ): AppColorScheme {
   const def = getThemeDefinition(id);
-  return mode === "dark" ? def.dark : def.light;
+  const cacheKey = def.id + ":" + mode;
+  const cached = resolvedThemeCache.get(cacheKey);
+  if (cached) return cached;
+  const resolved = deriveSemanticColors(mode === "dark" ? def.dark : def.light, mode);
+  resolvedThemeCache.set(cacheKey, resolved);
+  return resolved;
 }
 
 export const Fonts = Platform.select({

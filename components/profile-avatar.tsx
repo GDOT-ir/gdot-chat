@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import {
   Image,
   type ImageSourcePropType,
@@ -18,6 +21,8 @@ export function ProfileAvatar({
   source,
   size = 86,
 }: ProfileAvatarProps) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dim = { width: size, height: size, borderRadius: size / 2 };
   return (
     <View style={[styles.avatar, dim]}>
@@ -26,7 +31,7 @@ export function ProfileAvatar({
       ) : (
         <ThemedText
           style={[styles.initials, { fontSize: size * 0.34 }]}
-          lightColor="#FFFFFF"
+          lightColor={colors.onTint}
         >
           {initials}
         </ThemedText>
@@ -36,15 +41,15 @@ export function ProfileAvatar({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   image: {
     overflow: "hidden",
   },
   avatar: {
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#3B82F6",
-    shadowColor: "#1D4ED8",
+    backgroundColor: colors.tint,
+    shadowColor: colors.shadow,
     shadowOffset: { width: 0, height: 12 },
     shadowOpacity: 0.25,
     shadowRadius: 18,
@@ -62,7 +67,7 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 3,
-    borderColor: "#FFFFFF",
-    backgroundColor: "#22C55E",
+    borderColor: colors.surfaceElevated,
+    backgroundColor: colors.success,
   },
 });

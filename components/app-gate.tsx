@@ -4,7 +4,9 @@
  *  - a release build without the pinned key-transparency key → "This build is not configured".
  * Nothing else is usable while a gate is up (no chat could be trusted / reach the server).
  */
-import React, { useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useEffect, useState , useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { ProfileEscape } from "@/components/servers/profile-escape";
@@ -16,6 +18,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
 export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBase64: string | null; isDev: boolean; children: React.ReactNode }) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { updateService } = useAppServices();
   const [state, setState] = useState<AppGateState>(() => checkKtKeyConfigured(ktPublicKeyBase64, isDev));
   const fallbackUpdateState: UpdateState = {
@@ -98,7 +102,7 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
             onPress={() => void handleUpdatePress()}
             style={[styles.updateBtn, { opacity: busy ? 0.65 : 1 }]}
           >
-            {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+            {busy ? <ActivityIndicator size="small" color={colors.onTint} /> : null}
             <ThemedText style={styles.updateBtnText}>{updateButtonLabel}</ThemedText>
           </Pressable>
 
@@ -125,7 +129,7 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 32, justifyContent: "center", gap: 16 },
   title: { textAlign: "center" },
   body: { textAlign: "center", opacity: 0.8 },
@@ -134,12 +138,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 8,
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     borderRadius: 16,
     paddingVertical: 13,
     paddingHorizontal: 20,
     alignSelf: "center",
   },
-  updateBtnText: { color: "#FFFFFF", fontWeight: "600", fontSize: 15 },
-  errorText: { textAlign: "center", color: "#DC2626", fontSize: 13 },
+  updateBtnText: { color: colors.onTint, fontWeight: "600", fontSize: 15 },
+  errorText: { textAlign: "center", color: colors.error, fontSize: 13 },
 });

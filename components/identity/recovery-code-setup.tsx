@@ -2,6 +2,8 @@
  * Show the 24-word recovery code once (screen capture blocked), then ask for 3 random
  * positions before continuing. Presentational: the caller owns the entropy.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import React, { useEffect, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -33,6 +35,8 @@ type Props = {
 };
 
 export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCaptureBlocked, pickPositions = randomWordPositions }: Props) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [phase, setPhase] = useState<"show" | "confirm">("show");
   const [attempt, setAttempt] = useState(0);
   const positions = useMemo(() => pickPositions(words.length), [pickPositions, words.length, attempt]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -129,16 +133,16 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   wrap: { gap: 12 },
   sub: { opacity: 0.75 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   word: { width: "30%", fontVariant: ["tabular-nums"] },
   shares: { gap: 6 },
   share: { fontFamily: "monospace", fontSize: 12 },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
-  error: { color: "#dc2626" },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
+  error: { color: colors.error },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
   secondary: { padding: 12, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

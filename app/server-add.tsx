@@ -4,11 +4,12 @@
  * user compares with the one the server's admin published before trusting it. The server is then
  * contacted once — with the pin enforced — to learn its id and name before it is saved.
  */
+import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Alert, ScrollView, Switch, View } from "react-native";
 
-import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, ui } from "@/components/servers/server-ui";
+import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, useServerUi } from "@/components/servers/server-ui";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { NativeProbeResult } from "gdot-tls-pinning";
@@ -20,6 +21,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Unknown error");
 
 export default function ServerAddScreen() {
+  const colors = useColors();
+  const ui = useServerUi();
   const router = useRouter();
   const services = useAppServices();
   const [url, setUrl] = useState("");
@@ -118,7 +121,7 @@ export default function ServerAddScreen() {
             key={c.pin + i}
             testID={"server-probe-cert-" + i}
             accessibilityRole="button"
-            style={[ui.card, i === probe.pick ? { borderColor: "#2563EB", borderWidth: 2 } : null]}
+            style={[ui.card, i === probe.pick ? { borderColor: colors.tint, borderWidth: 2 } : null]}
             onPress={() => setProbe({ ...probe, pick: i })}
           >
             <ThemedText type="defaultSemiBold">{i === 0 ? "Server certificate" : c.isCa ? "Certificate authority" : "Certificate"}</ThemedText>

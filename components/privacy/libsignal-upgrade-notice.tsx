@@ -1,4 +1,6 @@
-import React, { useSyncExternalStore } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useSyncExternalStore , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -11,6 +13,8 @@ export function LibSignalUpgradeNoticeCard({
 }: {
   cutover: Pick<LibSignalCutoverService, "subscribe" | "getSnapshot" | "dismissNotice">;
 }) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const state = useSyncExternalStore(cutover.subscribe, cutover.getSnapshot, cutover.getSnapshot);
   if (!state.showNotice) return null;
   return (
@@ -37,10 +41,10 @@ export function LibSignalUpgradeNotice() {
   return <LibSignalUpgradeNoticeCard cutover={libSignalCutover} />;
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   banner: {
-    backgroundColor: "rgba(37,99,235,0.12)",
-    borderColor: "#3B82F6",
+    backgroundColor: colors.infoSurface,
+    borderColor: colors.tint,
     borderWidth: 1,
     borderRadius: 12,
     padding: 12,
@@ -54,7 +58,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 8,
-    backgroundColor: "rgba(59,130,246,0.18)",
+    backgroundColor: colors.infoSurface,
   },
   dismissText: { fontSize: 13, fontWeight: "600" },
 });

@@ -85,15 +85,15 @@ export function FederationStatusCard({
           style={[
             styles.badge,
             {
-              backgroundColor: enabled ? "rgba(16,185,129,0.14)" : colors.backgroundSecondary,
-              borderColor: enabled ? "#10B981" : colors.surfaceBorder,
+              backgroundColor: enabled ? colors.successSurface : colors.backgroundSecondary,
+              borderColor: enabled ? colors.success : colors.surfaceBorder,
             },
           ]}
         >
           <ThemedText
             style={styles.badgeText}
-            lightColor={enabled ? "#047857" : colors.textMuted}
-            darkColor={enabled ? "#34D399" : colors.textMuted}
+            lightColor={enabled ? colors.success : colors.textMuted}
+            darkColor={enabled ? colors.success : colors.textMuted}
           >
             {!loaded ? "Checking..." : enabled ? "Enabled" : "Disabled"}
           </ThemedText>

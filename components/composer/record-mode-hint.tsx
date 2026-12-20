@@ -1,4 +1,5 @@
-import React from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import React, { useMemo } from "react";
 import { Pressable, StyleSheet } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -8,6 +9,7 @@ import { useColors } from "@/stores/theme-store";
 /** GC-15: one-time hint above the record button; tap (or any use of the button) dismisses it. */
 export function RecordModeHint({ onDismiss, testID = "composer-record-hint" }: { onDismiss: () => void; testID?: string }) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <Pressable
       testID={testID}
@@ -21,7 +23,7 @@ export function RecordModeHint({ onDismiss, testID = "composer-record-hint" }: {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   pill: {
     position: "absolute",
     right: 0,
@@ -30,7 +32,7 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.12,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },

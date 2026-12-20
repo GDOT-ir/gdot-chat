@@ -5,13 +5,14 @@
 import React, { useState } from "react";
 import { View } from "react-native";
 
-import { SecondaryButton, ui } from "@/components/servers/server-ui";
+import { SecondaryButton, useServerUi } from "@/components/servers/server-ui";
 import { ThemedText } from "@/components/themed-text";
 import { activeProfileId, profileRegistry } from "@/lib/servers/active-profile";
 import type { ServerProfile } from "@/lib/servers/profile-types";
 import { restartApp } from "@/lib/servers/runtime";
 
 export function ProfileEscape() {
+  const ui = useServerUi();
   const [others] = useState<ServerProfile[]>(() => {
     try {
       const r = profileRegistry();

@@ -7,8 +7,10 @@
  *    phone replaces every old device of the account (step 10).
  *  - "Create account".
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -22,6 +24,8 @@ import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function LoginScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { refresh } = useAuth();
   const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
@@ -74,7 +78,7 @@ export default function LoginScreen() {
         <ScalePressable style={styles.button} disabled={loading} onPress={() => void onSignInHere()}>
           {loading ? (
             <View style={styles.busyRow} accessibilityLabel="Signing in…">
-              <ActivityIndicator color="#fff" />
+              <ActivityIndicator color={colors.onTint} />
               <ThemedText style={styles.buttonText}>Signing in…</ThemedText>
             </View>
           ) : (
@@ -105,27 +109,27 @@ export default function LoginScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
   title: { marginBottom: 8 },
   sub: { opacity: 0.75, marginBottom: 8 },
   button: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.tint,
     padding: 14,
     borderRadius: 10,
     alignItems: "center",
     marginTop: 8,
   },
   busyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
   secondary: {
     borderWidth: 1,
-    borderColor: "#3B82F6",
+    borderColor: colors.tint,
     padding: 14,
     borderRadius: 10,
     alignItems: "center",
   },
-  secondaryText: { color: "#3B82F6", fontWeight: "600" },
+  secondaryText: { color: colors.tint, fontWeight: "600" },
   link: { marginTop: 16, alignItems: "center" },
   serverRow: { marginTop: 24, alignItems: "center", gap: 4 },
   serverText: { opacity: 0.7, fontSize: 14 },

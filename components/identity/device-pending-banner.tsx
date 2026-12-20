@@ -2,8 +2,10 @@
  * Chats banner (Phase 1 step 8): this phone is still PENDING (no messages until a time), or another
  * of your devices is pending / waiting for your co-approval → tap to open Devices (cancel or approve).
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
-import React from "react";
+import React, { useMemo } from "react";
 import { StyleSheet } from "react-native";
 import { useStore } from "zustand";
 
@@ -27,6 +29,8 @@ export function devicePendingBannerText(s: DeviceLinkState): string | null {
 }
 
 export function DevicePendingBanner() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { deviceLinkService } = useAppServices();
   const state = useStore(deviceLinkService.store);
@@ -39,7 +43,7 @@ export function DevicePendingBanner() {
   );
 }
 
-const styles = StyleSheet.create({
-  banner: { backgroundColor: "rgba(245,158,11,0.15)", borderColor: "#F59E0B", borderWidth: 1, borderRadius: 12, padding: 12, marginVertical: 6 },
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
+  banner: { backgroundColor: colors.warningSurface, borderColor: colors.warning, borderWidth: 1, borderRadius: 12, padding: 12, marginVertical: 6 },
   text: { fontSize: 14, lineHeight: 20 },
 });

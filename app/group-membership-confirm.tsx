@@ -97,13 +97,13 @@ export default function GroupMembershipConfirmScreen() {
                 onPress={() =>
                   setRows((cur) => cur.map((r) => (r.userId === row.userId ? { ...r, checked: !r.checked } : r)))
                 }
-                style={[styles.row, { borderColor: warn ? colors.error : colors.surfaceBorder, backgroundColor: warn ? "rgba(185,28,28,0.08)" : colors.surfaceElevated }]}
+                style={[styles.row, { borderColor: warn ? colors.error : colors.surfaceBorder, backgroundColor: warn ? colors.errorSurface : colors.surfaceElevated }]}
               >
                 <ThemedText>
                   {row.checked ? "✓ " : "○ "}
                   {row.username}
                 </ThemedText>
-                <ThemedText testID={`confirm-state-${row.username}`} style={{ color: warn ? colors.error : "#059669", fontWeight: "700" }}>
+                <ThemedText testID={`confirm-state-${row.username}`} style={{ color: warn ? colors.error : colors.success, fontWeight: "700" }}>
                   {row.state}
                 </ThemedText>
               </ScalePressable>
@@ -111,7 +111,7 @@ export default function GroupMembershipConfirmScreen() {
           })}
           {error ? <ThemedText style={{ color: colors.error }}>{error}</ThemedText> : null}
           <ScalePressable testID="confirm-membership" disabled={busy} onPress={() => void confirm()} style={[styles.go, { backgroundColor: colors.primary }]}>
-            <ThemedText style={{ color: "#fff", fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
+            <ThemedText style={{ color: colors.onTint, fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
           </ScalePressable>
         </ScrollView>
       </SafeAreaView>

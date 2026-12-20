@@ -1,3 +1,5 @@
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Alert, StyleSheet, View } from 'react-native';
 
@@ -10,16 +12,17 @@ type ProfileActionCardProps = {
   action: ProfileAction;
 };
 
-const toneColors = {
-  primary: '#3B82F6',
-  success: '#22C55E',
-  warning: '#F97316',
-};
+const getToneColors = (colors: AppColorScheme) => ({
+  primary: colors.tint,
+  success: colors.success,
+  warning: colors.warning,
+});
 
 export function ProfileActionCard({ action }: ProfileActionCardProps) {
+  const colors = useColors();
   const colorScheme = useColorScheme() ?? 'light';
   const isDark = colorScheme === 'dark';
-  const toneColor = toneColors[action.tone];
+  const toneColor = getToneColors(colors)[action.tone];
 
   return (
     <ScalePressable
@@ -29,8 +32,8 @@ export function ProfileActionCard({ action }: ProfileActionCardProps) {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? '#1F2937' : '#FFFFFF',
-          borderColor: isDark ? '#2F3A4A' : '#E8EEF8',
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
         },
       ]}>
       <View style={[styles.iconWrap, { backgroundColor: `${toneColor}20` }]}>
@@ -39,7 +42,7 @@ export function ProfileActionCard({ action }: ProfileActionCardProps) {
       <ThemedText type="defaultSemiBold" style={styles.value}>
         {action.value}
       </ThemedText>
-      <ThemedText style={styles.title} lightColor="#64748B" darkColor="#AAB4C3">
+      <ThemedText style={[styles.title, { color: colors.textMuted }]}>
         {action.title}
       </ThemedText>
     </ScalePressable>

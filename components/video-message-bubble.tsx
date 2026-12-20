@@ -1,3 +1,4 @@
+import type { AppColorScheme } from "@/constants/theme";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
 import React, {
@@ -5,8 +6,7 @@ import React, {
   useEffect,
   useRef,
   useState,
-  type ComponentProps,
-} from "react";
+  type ComponentProps, useMemo } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   Easing,
@@ -95,6 +95,7 @@ function EncryptedVideoBubble({
   onDeactivate: () => void;
 }) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -322,6 +323,7 @@ function PlainVideoBubble({
   onDeactivate: () => void;
 }) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const scale = useSharedValue(1);
@@ -448,7 +450,7 @@ function PlainVideoBubble({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   pressable: {
     overflow: "visible",
   },
@@ -464,7 +466,7 @@ const styles = StyleSheet.create({
     height: VIDEO_BUBBLE_SIZE,
     borderRadius: VIDEO_BUBBLE_SIZE / 2,
     overflow: "hidden",
-    backgroundColor: "#000",
+    backgroundColor: colors.mediaBackdrop,
     borderWidth: 2,
   },
   video: {
@@ -475,10 +477,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.6)",
+    backgroundColor: colors.mediaOverlay,
   },
   errorText: {
-    color: "#fff",
+    color: colors.mediaText,
     fontSize: 13,
     fontWeight: "600",
     textAlign: "center",

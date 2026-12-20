@@ -9,6 +9,8 @@
  * Both start from the Devices screen and need both phones to be ACTIVE devices of the account.
  * Everything travels end-to-end encrypted through the server; only the two phones can read it.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -46,6 +48,8 @@ export function progressText(s: Pick<HistoryUiState, "messages" | "bytes" | "est
 }
 
 export default function HistoryTransferScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const params = useLocalSearchParams<{ mode?: string; device?: string }>();
   const services = useAppServices();
@@ -271,7 +275,7 @@ export default function HistoryTransferScreen() {
               <TextInput testID="history-leave-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={leavePin} onChangeText={setLeavePin} />
               {leaveError ? <ThemedText style={styles.error} testID="history-leave-error">{leaveError}</ThemedText> : null}
               <ScalePressable testID="history-leave-confirm" style={styles.button} disabled={leaveBusy || leavePin.length < 4} onPress={() => void confirmLeave()}>
-                {leaveBusy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Leave</ThemedText>}
+                {leaveBusy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Leave</ThemedText>}
               </ScalePressable>
               <ScalePressable
                 testID="history-leave-stay"
@@ -367,7 +371,7 @@ export default function HistoryTransferScreen() {
         <ThemedText style={styles.sub}>Or paste the code text:</ThemedText>
         <TextInput testID="history-manual-input" style={styles.input} placeholder="gdot-hist:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
         <ScalePressable testID="history-manual-continue" style={styles.button} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
-          {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
+          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
         </ScalePressable>
       </ScrollView>
     );
@@ -396,7 +400,7 @@ export default function HistoryTransferScreen() {
       <ThemedText type="defaultSemiBold">Your app PIN</ThemedText>
       <TextInput testID="history-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={pin} onChangeText={setPin} />
       <ScalePressable testID="history-send" style={styles.button} disabled={busy || pin.length < 4} onPress={() => void onSend()}>
-        {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Copy chats</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Copy chats</ThemedText>}
       </ScalePressable>
       <ScalePressable
         testID="history-rescan"
@@ -415,20 +419,20 @@ export default function HistoryTransferScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 12 },
   sub: { opacity: 0.75 },
-  error: { color: "#DC2626" },
-  danger: { color: "#DC2626", fontWeight: "600" },
+  error: { color: colors.error },
+  danger: { color: colors.error, fontWeight: "600" },
   camera: { height: 280, borderRadius: 12, overflow: "hidden" },
-  qr: { alignItems: "center", padding: 16, backgroundColor: "#fff", borderRadius: 12 },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  qr: { alignItems: "center", padding: 16, backgroundColor: colors.qrBackground, borderRadius: 12 },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
   secondary: { padding: 12, alignItems: "center" },
-  notice: { borderWidth: 1, borderColor: "#F59E0B", borderRadius: 10, padding: 12, gap: 8 },
-  option: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, gap: 4 },
-  optionSelected: { borderColor: "#3B82F6", borderWidth: 2 },
-  modalBg: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", padding: 24 },
-  modalCard: { backgroundColor: "#fff", borderRadius: 12, padding: 20, gap: 12 },
+  notice: { borderWidth: 1, borderColor: colors.warning, borderRadius: 10, padding: 12, gap: 8 },
+  option: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 10, padding: 12, gap: 4 },
+  optionSelected: { borderColor: colors.tint, borderWidth: 2 },
+  modalBg: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 24 },
+  modalCard: { backgroundColor: colors.surfaceElevated, borderRadius: 12, padding: 20, gap: 12 },
 });

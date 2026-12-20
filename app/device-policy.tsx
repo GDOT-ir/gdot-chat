@@ -6,6 +6,8 @@
  * Making the rules STRICTER works from this phone (one device signs). Making them LOOSER needs the
  * 24 recovery words. Contacts are told about every change; servers and contacts enforce the same rules.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { useRouter } from "expo-router";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
@@ -23,6 +25,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 const POLICY_WINDOW_CHOICES = [24, 48, 72, 120, 168] as const;
 
 export default function DevicePolicyScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const services = useAppServices();
   const current = useStore(services.deviceLinkService.store, (s) => s.policy);
@@ -116,24 +120,24 @@ export default function DevicePolicyScreen() {
       ) : null}
 
       <ScalePressable testID="policy-save" style={[styles.button, (!change.changed || busy || (!thisActive && !needsRecovery)) && styles.disabled]} disabled={!change.changed || busy || (!thisActive && !needsRecovery)} onPress={() => void onSave()}>
-        {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Save rules</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Save rules</ThemedText>}
       </ScalePressable>
     </ScrollView>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 12 },
   sub: { opacity: 0.75 },
-  warn: { color: "#B45309" },
+  warn: { color: colors.warning },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 },
-  chipSelected: { borderColor: "#3B82F6", borderWidth: 2 },
+  chip: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 20, paddingVertical: 8, paddingHorizontal: 14 },
+  chipSelected: { borderColor: colors.tint, borderWidth: 2 },
   switchRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   switchText: { flex: 1, gap: 2 },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
   words: { minHeight: 90, textAlignVertical: "top" },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center" },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center" },
   disabled: { opacity: 0.5 },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

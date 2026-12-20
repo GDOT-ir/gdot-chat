@@ -1,5 +1,7 @@
 import { type Href, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useEffect, useState , useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -40,6 +42,8 @@ function yieldToUi(): Promise<void> {
 }
 
 export default function SetAppPinScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { refresh } = useAuth();
   const { unlock, beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
@@ -212,7 +216,7 @@ export default function SetAppPinScreen() {
       >
         {loading ? (
           <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.onTint} />
             <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
           </View>
         ) : (
@@ -225,19 +229,19 @@ export default function SetAppPinScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
   title: { marginBottom: 8 },
   sub: { opacity: 0.75, marginBottom: 8 },
   input: {
     borderWidth: 1,
-    borderColor: "#94a3b8",
+    borderColor: colors.inputBorder,
     borderRadius: 10,
     padding: 12,
     fontSize: 16,
   },
   button: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.tint,
     padding: 14,
     borderRadius: 10,
     alignItems: "center",
@@ -250,5 +254,5 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 10,
   },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

@@ -53,12 +53,12 @@ export function FederatedDomainBadge({
       {unwitnessedWarning ? (
         <View
           testID="federated-unwitnessed-warning"
-          style={[styles.warnPill, { borderColor: "#D97706", backgroundColor: "rgba(217,119,6,0.12)" }]}
+          style={[styles.warnPill, { borderColor: colors.warning, backgroundColor: colors.warningSurface }]}
         >
           <ThemedText
             style={styles.warnText}
-            lightColor="#B45309"
-            darkColor="#FBBF24"
+            lightColor={colors.warning}
+            darkColor={colors.warning}
             numberOfLines={1}
           >
             No KT witnesses (M=0)

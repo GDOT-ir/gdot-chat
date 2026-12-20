@@ -3,7 +3,9 @@
  * fell back to software storage on a phone with secure hardware. Updates live when the startup
  * audit reports the fallback after the screen opened.
  */
-import React, { useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useEffect, useState , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -50,6 +52,8 @@ export function useComposerBlock(
  * software-key fallback is shown.
  */
 export function SendBlockedBanner({ source, block }: { source: Partial<Source> | null | undefined; block?: ComposerBlock }) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const blocked = useSendBlocked(source);
   const message = block ? block.message : blocked ? SEND_BLOCKED_MESSAGE : null;
   if (!message) return null;
@@ -60,7 +64,7 @@ export function SendBlockedBanner({ source, block }: { source: Partial<Source> |
   );
 }
 
-const styles = StyleSheet.create({
-  banner: { backgroundColor: "#7f1d1d", paddingHorizontal: 12, paddingVertical: 8 },
-  text: { color: "#fff", fontSize: 13 },
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
+  banner: { backgroundColor: colors.error, paddingHorizontal: 12, paddingVertical: 8 },
+  text: { color: colors.onError, fontSize: 13 },
 });

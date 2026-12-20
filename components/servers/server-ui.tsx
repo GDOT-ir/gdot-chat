@@ -2,8 +2,9 @@
  * Round 4 — small shared pieces of the server screens: fingerprint text, buttons, the app-PIN
  * confirmation for sensitive changes and the QR scanner.
  */
+import type { AppColorScheme } from "@/constants/theme";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import React, { useState } from "react";
+import React, { useState , useMemo } from "react";
 import { ActivityIndicator, Modal, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -14,6 +15,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
 export function Fingerprint({ pin, testID }: { pin: string; testID?: string }) {
+  const ui = useServerUi();
   let text: string;
   try {
     text = pinFingerprint(pin);
@@ -28,6 +30,8 @@ export function Fingerprint({ pin, testID }: { pin: string; testID?: string }) {
 }
 
 export function PrimaryButton(p: { label: string; onPress: () => void; testID?: string; disabled?: boolean; busy?: boolean; danger?: boolean }) {
+  const colors = useColors();
+  const ui = useServerUi();
   return (
     <ScalePressable
       testID={p.testID}
@@ -36,12 +40,13 @@ export function PrimaryButton(p: { label: string; onPress: () => void; testID?: 
       style={[ui.button, p.danger ? ui.danger : null, p.disabled || p.busy ? ui.disabled : null]}
       onPress={p.onPress}
     >
-      {p.busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={ui.buttonText}>{p.label}</ThemedText>}
+      {p.busy ? <ActivityIndicator color={p.danger ? colors.onError : colors.onTint} /> : <ThemedText style={[ui.buttonText, p.danger ? { color: colors.onError } : null]}>{p.label}</ThemedText>}
     </ScalePressable>
   );
 }
 
 export function SecondaryButton(p: { label: string; onPress: () => void; testID?: string; disabled?: boolean }) {
+  const ui = useServerUi();
   return (
     <ScalePressable testID={p.testID} accessibilityRole="button" disabled={p.disabled} style={[ui.secondary, p.disabled ? ui.disabled : null]} onPress={p.onPress}>
       <ThemedText style={ui.secondaryText}>{p.label}</ThemedText>
@@ -60,6 +65,7 @@ export function Field(p: {
   keyboardType?: "default" | "number-pad" | "url";
 }) {
   const colors = useColors();
+  const ui = useServerUi();
   return (
     <View style={ui.field}>
       <ThemedText type="defaultSemiBold">{p.label}</ThemedText>
@@ -68,7 +74,7 @@ export function Field(p: {
         value={p.value}
         onChangeText={p.onChangeText}
         placeholder={p.placeholder}
-        placeholderTextColor="#94A3B8"
+        placeholderTextColor={colors.textMuted}
         multiline={p.multiline}
         secureTextEntry={p.secure}
         keyboardType={p.keyboardType}
@@ -87,6 +93,7 @@ export function Field(p: {
 export function AppPinPrompt(p: { visible: boolean; title: string; onCancel: () => void; onConfirmed: () => void }) {
   const services = useAppServices();
   const colors = useColors();
+  const ui = useServerUi();
   const [pin, setPin] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,6 +164,7 @@ export function usePinGuard(): { guard: (title: string, run: () => void) => void
 }
 
 export function QrScanModal(p: { visible: boolean; title: string; onCode: (text: string) => void; onClose: () => void }) {
+  const ui = useServerUi();
   const [permission, requestPermission] = useCameraPermissions();
   const [done, setDone] = useState(false);
   return (
@@ -187,25 +195,30 @@ export function QrScanModal(p: { visible: boolean; title: string; onCode: (text:
   );
 }
 
-export const ui = StyleSheet.create({
+const createServerUi = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 14, paddingBottom: 48 },
   mono: { fontFamily: "monospace", fontSize: 13, lineHeight: 19 },
   muted: { opacity: 0.75 },
-  warn: { color: "#B45309" },
-  error: { color: "#DC2626" },
-  card: { borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 16, padding: 14, gap: 6 },
+  warn: { color: colors.warning },
+  error: { color: colors.error },
+  card: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 16, padding: 14, gap: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
-  button: { backgroundColor: "#2563EB", padding: 14, borderRadius: 12, alignItems: "center" },
-  danger: { backgroundColor: "#DC2626" },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 12, alignItems: "center" },
+  danger: { backgroundColor: colors.error },
   disabled: { opacity: 0.5 },
-  buttonText: { color: "#fff", fontWeight: "600" },
-  secondary: { borderWidth: 1, borderColor: "#2563EB", padding: 14, borderRadius: 12, alignItems: "center" },
-  secondaryText: { color: "#2563EB", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
+  secondary: { borderWidth: 1, borderColor: colors.tint, padding: 14, borderRadius: 12, alignItems: "center" },
+  secondaryText: { color: colors.tint, fontWeight: "600" },
   field: { gap: 6 },
-  input: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 12, padding: 12, fontSize: 15 },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 12, padding: 12, fontSize: 15 },
   multiline: { minHeight: 70, textAlignVertical: "top" },
-  backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "center", padding: 24 },
+  backdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 24 },
   sheet: { borderRadius: 18, padding: 20, gap: 12 },
   scanRoot: { flex: 1, padding: 24, gap: 16, justifyContent: "center" },
   camera: { height: 320, borderRadius: 16, overflow: "hidden" },
 });
+
+export function useServerUi() {
+  const colors = useColors();
+  return useMemo(() => createServerUi(colors), [colors]);
+}

@@ -2,6 +2,7 @@
  * Phase 3 round 3 — Settings entry for encrypted chat backups. Shows when the last backup was
  * made and opens the backup screen.
  */
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { type Href, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
@@ -15,6 +16,7 @@ import { formatBackupDate } from "@/lib/backup/backup-ui-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export function BackupCard() {
+  const colors = useColors();
   const router = useRouter();
   const services = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
@@ -39,17 +41,17 @@ export function BackupCard() {
       testID="settings-backup-card"
       accessibilityRole="button"
       onPress={() => router.push("/backup" as Href)}
-      style={[styles.card, { backgroundColor: isDark ? "#122033" : "#EFF6FF", borderColor: isDark ? "#23344E" : "#DBEAFE" }]}
+      style={[styles.card, { backgroundColor: colors.infoSurface, borderColor: colors.infoBorder }]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="backup" size={24} color="#2563EB" />
+        <MaterialIcons name="backup" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">Chat backup</ThemedText>
-          <ThemedText testID="settings-backup-last" lightColor="#64748B" darkColor="#AAB4C3" style={styles.subtitle}>
+          <ThemedText testID="settings-backup-last" style={[styles.subtitle, { color: colors.textMuted }]}>
             {last ? "Last backup: " + formatBackupDate(last) : "No backup yet. Make an encrypted backup file of your chats."}
           </ThemedText>
         </View>
-        <MaterialIcons name="chevron-right" size={22} color="#94A3B8" />
+        <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
       </View>
     </ScalePressable>
   );

@@ -4,13 +4,14 @@
  * restarts the app on the other server (unlock again with the same PIN). Only the active server
  * receives messages (decision 4).
  */
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { type Href, useRouter } from "expo-router";
 import { useFocusEffect } from "@react-navigation/native";
 import React, { useCallback, useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 
-import { PrimaryButton, SecondaryButton, ui } from "@/components/servers/server-ui";
+import { PrimaryButton, SecondaryButton, useServerUi } from "@/components/servers/server-ui";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { trustLabel } from "@/lib/servers/server-ui-text";
@@ -18,6 +19,8 @@ import type { ServerProfile } from "@/lib/servers/profile-types";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function ServersScreen() {
+  const colors = useColors();
+  const ui = useServerUi();
   const router = useRouter();
   const services = useAppServices();
   const [profiles, setProfiles] = useState<ServerProfile[] | null>(null);
@@ -69,11 +72,11 @@ export default function ServersScreen() {
             key={p.id}
             testID={"server-row-" + p.id}
             accessibilityRole="button"
-            style={[ui.card, active ? { borderColor: "#2563EB", borderWidth: 2 } : null]}
+            style={[ui.card, active ? { borderColor: colors.tint, borderWidth: 2 } : null]}
             onPress={() => router.push(("/server-detail?id=" + encodeURIComponent(p.id)) as Href)}
           >
             <View style={ui.row}>
-              <MaterialIcons name={active ? "radio-button-checked" : "dns"} size={22} color={active ? "#2563EB" : "#64748B"} />
+              <MaterialIcons name={active ? "radio-button-checked" : "dns"} size={22} color={active ? colors.tint : colors.textMuted} />
               <View style={{ flex: 1 }}>
                 <ThemedText type="defaultSemiBold">{p.displayName}</ThemedText>
                 <ThemedText style={ui.muted}>{p.baseUrl}</ThemedText>
@@ -83,7 +86,7 @@ export default function ServersScreen() {
                   {!p.accountCreated ? " · no account yet" : ""}
                 </ThemedText>
               </View>
-              <MaterialIcons name="chevron-right" size={22} color="#94A3B8" />
+              <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
             </View>
             {!active ? <SecondaryButton label="Switch to this server" testID={"server-switch-" + p.id} onPress={() => switchTo(p)} /> : null}
           </ScalePressable>

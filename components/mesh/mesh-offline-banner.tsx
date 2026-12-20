@@ -1,6 +1,7 @@
 /**
  * Round 8 — Subtle offline-mesh status banner shared by ChatRoom (1:1) and GroupRoom (groups).
  */
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,6 +12,7 @@ import type { MeshServiceSnapshot } from "@/lib/mesh/mesh-relay-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export function MeshOfflineBanner() {
+  const colors = useColors();
   const { meshRelayService } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
@@ -39,18 +41,18 @@ export function MeshOfflineBanner() {
       style={[
         styles.banner,
         {
-          backgroundColor: isDark ? "#13293D" : "#EFF6FF",
-          borderColor: isDark ? "#1E3A5F" : "#BFDBFE",
+          backgroundColor: colors.infoSurface,
+          borderColor: colors.infoBorder,
         },
       ]}
     >
       <MaterialIcons
         name="hub"
         size={16}
-        color={isDark ? "#60A5FA" : "#2563EB"}
+        color={colors.tint}
       />
       <ThemedText
-        style={[styles.text, { color: isDark ? "#DBEAFE" : "#1E3A8A" }]}
+        style={[styles.text, { color: colors.text }]}
       >
         {label}
       </ThemedText>

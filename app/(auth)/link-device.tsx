@@ -6,8 +6,10 @@
  *   3. done — ACTIVE now (instant approval) or PENDING until a time shown here (the account's waiting time, 48 h by default; any of your
  *      other devices can cancel it meanwhile).
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState , useMemo } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -29,6 +31,8 @@ const LINK_POLL_MS = 2000;
 type Step = "pin" | "qr" | "expired" | "done";
 
 export default function LinkDeviceScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const services = useAppServices();
   const { refresh } = useAuth();
@@ -157,7 +161,7 @@ export default function LinkDeviceScreen() {
             </View>
           ) : null}
           <ScalePressable style={styles.button} disabled={busy} onPress={onStart}>
-            {busy ? <ActivityIndicator color="#fff" accessibilityLabel="Preparing…" /> : <ThemedText style={styles.buttonText}>Show link code</ThemedText>}
+            {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Preparing…" /> : <ThemedText style={styles.buttonText}>Show link code</ThemedText>}
           </ScalePressable>
         </ScrollView>
       </SafeAreaView>
@@ -218,17 +222,17 @@ export default function LinkDeviceScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 24 },
   scroll: { gap: 12, paddingBottom: 32 },
   sub: { opacity: 0.75 },
   hint: { opacity: 0.6, fontSize: 13 },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
   busyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   switchLabel: { flex: 1 },
-  qrBox: { alignSelf: "center", padding: 16, backgroundColor: "#fff", borderRadius: 12 },
+  qrBox: { alignSelf: "center", padding: 16, backgroundColor: colors.qrBackground, borderRadius: 12 },
   code: { textAlign: "center", letterSpacing: 4 },
 });

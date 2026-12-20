@@ -3,8 +3,10 @@
  * discovered peers (including Hotspot host & Classic BT pairing status),
  * relay queue stats, and running two-phone ping/range benchmarks.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState , useMemo } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -34,6 +36,8 @@ function formatBytes(n: number): string {
 }
 
 export default function MeshDiagnosticsScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { meshRelayService } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
 
@@ -94,8 +98,8 @@ export default function MeshDiagnosticsScreen() {
   const cardStyle = [
     styles.card,
     {
-      backgroundColor: isDark ? "#122033" : "#F8FAFC",
-      borderColor: isDark ? "#23344E" : "#E2E8F0",
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.surfaceBorder,
     },
   ];
 
@@ -104,7 +108,7 @@ export default function MeshDiagnosticsScreen() {
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={cardStyle} testID="mesh-diag-capabilities">
           <ThemedText type="defaultSemiBold">Native Capabilities</ThemedText>
-          <ThemedText lightColor="#64748B" darkColor="#94A3B8" style={styles.sub}>
+          <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
             Platform: {caps?.platform ?? "loading..."} · Radios:{" "}
             {snap?.active ? "Running" : "Stopped"}
           </ThemedText>
@@ -117,7 +121,7 @@ export default function MeshDiagnosticsScreen() {
                   <MaterialIcons
                     name={supported ? "check-circle" : "cancel"}
                     size={18}
-                    color={supported ? "#16A34A" : "#94A3B8"}
+                    color={supported ? colors.success : colors.textMuted}
                   />
                   <View style={styles.capText}>
                     <ThemedText style={styles.itemTitle}>
@@ -125,8 +129,8 @@ export default function MeshDiagnosticsScreen() {
                     </ThemedText>
                     {reason ? (
                       <ThemedText
-                        lightColor="#64748B"
-                        darkColor="#94A3B8"
+                        lightColor={colors.textMuted}
+                        darkColor={colors.textMuted}
                         style={styles.small}
                       >
                         {reason}
@@ -158,7 +162,7 @@ export default function MeshDiagnosticsScreen() {
               onPress={() => void handleDiscoverable()}
               style={[
                 styles.secondaryBtn,
-                { borderColor: isDark ? "#334155" : "#CBD5E1" },
+                { borderColor: colors.surfaceBorder },
               ]}
             >
               <ThemedText style={styles.secondaryBtnText}>
@@ -184,7 +188,7 @@ export default function MeshDiagnosticsScreen() {
             Discovered Peers ({snap?.peers.length ?? 0})
           </ThemedText>
           {!snap || snap.peers.length === 0 ? (
-            <ThemedText lightColor="#64748B" darkColor="#94A3B8" style={styles.sub}>
+            <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
               No nearby GDOT-chat peers discovered yet. Connect two phones to the same
               Wi-Fi/hotspot or enable Bluetooth and Mesh on both phones.
             </ThemedText>
@@ -194,7 +198,7 @@ export default function MeshDiagnosticsScreen() {
                 key={peer.peerId}
                 style={[
                   styles.peerRow,
-                  { borderColor: isDark ? "#23344E" : "#E2E8F0" },
+                  { borderColor: colors.surfaceBorder },
                 ]}
               >
                 <View style={styles.peerInfo}>
@@ -202,8 +206,8 @@ export default function MeshDiagnosticsScreen() {
                     {peer.displayHint ?? peer.peerId}
                   </ThemedText>
                   <ThemedText
-                    lightColor="#64748B"
-                    darkColor="#94A3B8"
+                    lightColor={colors.textMuted}
+                    darkColor={colors.textMuted}
                     style={styles.small}
                   >
                     Links: {peer.transports.join(", ")}
@@ -245,7 +249,7 @@ export default function MeshDiagnosticsScreen() {
               </ThemedText>
             </View>
           ) : (
-            <ThemedText lightColor="#64748B" darkColor="#94A3B8" style={styles.sub}>
+            <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
               Loading stats...
             </ThemedText>
           )}
@@ -255,7 +259,7 @@ export default function MeshDiagnosticsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1 },
   scroll: { padding: 16, gap: 14 },
   card: {
@@ -271,13 +275,13 @@ const styles = StyleSheet.create({
   capText: { flex: 1, gap: 2 },
   buttonRow: { gap: 8 },
   primaryBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 14,
     alignItems: "center",
   },
-  primaryBtnText: { color: "#FFFFFF", fontSize: 13.5, fontWeight: "600" },
+  primaryBtnText: { color: colors.onTint, fontSize: 13.5, fontWeight: "600" },
   secondaryBtn: {
     borderWidth: 1,
     borderRadius: 10,
@@ -286,7 +290,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   secondaryBtnText: { fontSize: 13.5, fontWeight: "500" },
-  notice: { fontSize: 12.5, color: "#2563EB" },
+  notice: { fontSize: 12.5, color: colors.tint },
   peerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -296,12 +300,12 @@ const styles = StyleSheet.create({
   },
   peerInfo: { flex: 1, gap: 2 },
   pingBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 7,
   },
-  pingBtnText: { color: "#FFFFFF", fontSize: 12.5, fontWeight: "600" },
+  pingBtnText: { color: colors.onTint, fontSize: 12.5, fontWeight: "600" },
   statGrid: { gap: 4 },
 });
 

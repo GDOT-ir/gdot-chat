@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 
@@ -5,6 +8,8 @@ import { ThemedText } from '@/components/themed-text';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 
 export function SecuritySummaryCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const colorScheme = useColorScheme() ?? 'light';
   const isDark = colorScheme === 'dark';
 
@@ -19,28 +24,28 @@ export function SecuritySummaryCard() {
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: isDark ? '#10251E' : '#ECFDF5',
-          borderColor: isDark ? '#1F4D3B' : '#BBF7D0',
+          backgroundColor: colors.successSurface,
+          borderColor: colors.successBorder,
           opacity: pressed ? 0.78 : 1,
         },
       ]}>
       <View style={styles.iconWrap}>
-        <MaterialIcons name="lock" size={24} color="#16A34A" />
+        <MaterialIcons name="lock" size={24} color={colors.success} />
       </View>
       <View style={styles.copy}>
         <ThemedText type="defaultSemiBold" style={styles.title}>
           Safety checkup
         </ThemedText>
-        <ThemedText style={styles.subtitle} lightColor="#4B7360" darkColor="#A7F3D0">
+        <ThemedText style={[styles.subtitle, { color: colors.textSecondary }]}>
           Two-step verification, device sessions, and privacy controls are ready to review.
         </ThemedText>
       </View>
-      <MaterialIcons name="chevron-right" size={24} color={isDark ? '#A7F3D0' : '#16A34A'} />
+      <MaterialIcons name="chevron-right" size={24} color={colors.success} />
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -55,7 +60,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surfaceElevated,
   },
   copy: {
     flex: 1,

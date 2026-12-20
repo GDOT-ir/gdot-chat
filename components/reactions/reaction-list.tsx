@@ -52,7 +52,7 @@ function ReactionChip({
           styles.chip,
           {
             backgroundColor: mine
-              ? "rgba(59,130,246,0.14)"
+              ? colors.infoSurface
               : colors.surfaceElevated,
             borderColor: mine ? colors.primary : colors.surfaceBorder,
           },

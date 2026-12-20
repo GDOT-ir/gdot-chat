@@ -8,7 +8,8 @@
  * changed ("KEY_INVALIDATED"), and (3) keys found in software storage on a phone that has secure
  * hardware ("SOFTWARE_FALLBACK"): both mean this phone must be set up again.
  */
-import React, { useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import React, { useEffect, useState , useMemo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -58,6 +59,7 @@ export function hardwareFailureMessage(f: HardwareFailure): { title: string; bod
 
 export function HardwareKeyWarning({ source }: { source: HardwareFailureSource }) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [failure, setFailure] = useState<HardwareFailure | null>(() => {
     const recent = source.recentFailures();
     return recent.length ? recent[recent.length - 1]! : null;
@@ -92,7 +94,7 @@ export function HardwareKeyWarning({ source }: { source: HardwareFailureSource }
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   banner: {
     position: "absolute",
     top: 48,
@@ -106,7 +108,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   text: { flex: 1, gap: 4 },
-  title: { color: "#FFFFFF", fontWeight: "700", fontSize: 16 },
-  body: { color: "#FFFFFF", fontSize: 13, lineHeight: 18 },
-  dismiss: { color: "#FFFFFF", fontWeight: "700", fontSize: 14 },
+  title: { color: colors.onError, fontWeight: "700", fontSize: 16 },
+  body: { color: colors.onError, fontSize: 13, lineHeight: 18 },
+  dismiss: { color: colors.onError, fontWeight: "700", fontSize: 14 },
 });

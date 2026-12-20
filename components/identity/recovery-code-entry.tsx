@@ -2,7 +2,9 @@
  * Enter a recovery code to restore: either the 24 words or ≥ threshold Shamir shares,
  * plus the optional passphrase. Word-list autocomplete for the word being typed.
  */
-import React, { useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useState , useMemo } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
@@ -52,6 +54,8 @@ function messageFor(e: unknown): string {
 }
 
 export function RecoveryCodeEntry({ onRestore }: Props) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [mode, setMode] = useState<"words" | "shares">("words");
   const [phrase, setPhrase] = useState("");
   const [shares, setShares] = useState<string[]>(["", ""]);
@@ -153,24 +157,24 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
         </ThemedText>
       ) : null}
       <ScalePressable style={styles.button} disabled={busy} onPress={() => void submit()}>
-        {busy ? <ActivityIndicator color="#fff" accessibilityLabel="Restoring…" /> : <ThemedText style={styles.buttonText}>Restore</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Restoring…" /> : <ThemedText style={styles.buttonText}>Restore</ThemedText>}
       </ScalePressable>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   wrap: { gap: 12 },
   sub: { opacity: 0.75 },
   tabs: { flexDirection: "row", gap: 8 },
-  tab: { flex: 1, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: "#94a3b8", alignItems: "center" },
-  tabOn: { borderColor: "#3B82F6", backgroundColor: "#3B82F622" },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
+  tab: { flex: 1, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: colors.surfaceBorder, alignItems: "center" },
+  tabOn: { borderColor: colors.tint, backgroundColor: colors.infoSurface },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
   multi: { minHeight: 96, textAlignVertical: "top" },
   suggestRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  chip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: "#94a3b8" },
-  error: { color: "#dc2626" },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
+  chip: { paddingVertical: 6, paddingHorizontal: 12, borderRadius: 16, borderWidth: 1, borderColor: colors.surfaceBorder },
+  error: { color: colors.error },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
   secondary: { padding: 12, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

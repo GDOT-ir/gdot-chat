@@ -4,8 +4,10 @@
  * (M-of-N quorum), running in explicit M = 0 intranet mode, or failing quorum (blocking new
  * trust decisions while existing chats continue with a warning).
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -32,6 +34,8 @@ export function KtWitnessCard({
   onConfirmChange,
   onDismissChange,
 }: KtWitnessCardProps) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { ktVerifier } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const [status, setStatus] = useState<KtWitnessStatus>(() =>
@@ -83,10 +87,10 @@ export function KtWitnessCard({
         : "shield";
   const iconColor =
     status.state === "verified"
-      ? "#16A34A"
+      ? colors.success
       : isWarning
-        ? "#D97706"
-        : "#64748B";
+        ? colors.warning
+        : colors.textMuted;
 
   let summary: string;
   if (status.state === "verified") {
@@ -108,17 +112,12 @@ export function KtWitnessCard({
         styles.card,
         {
           backgroundColor: isWarning
-            ? isDark
-              ? "#2E2110"
-              : "#FFFBEB"
-            : isDark
-              ? "#122033"
-              : "#F8FAFC",
+            ? colors.warningSurface : colors.surfaceElevated,
           borderColor: isWarning
-            ? "#D97706"
+            ? colors.warning
             : isDark
-              ? "#23344E"
-              : "#E2E8F0",
+              ? colors.surfaceBorder
+              : colors.surfaceBorder,
         },
       ]}
     >
@@ -128,8 +127,8 @@ export function KtWitnessCard({
           <ThemedText type="defaultSemiBold">Key Transparency Witnesses</ThemedText>
           <ThemedText
             testID="settings-kt-witness-status"
-            lightColor={isWarning ? "#92400E" : "#64748B"}
-            darkColor={isWarning ? "#FDE68A" : "#AAB4C3"}
+            lightColor={isWarning ? colors.warning : colors.textMuted}
+            darkColor={isWarning ? colors.warning : colors.textMuted}
             style={styles.subtitle}
           >
             {summary}
@@ -141,8 +140,8 @@ export function KtWitnessCard({
         <ThemedText
           testID="settings-kt-witness-warning"
           style={styles.warningText}
-          lightColor="#92400E"
-          darkColor="#FDE68A"
+          lightColor={colors.warning}
+          darkColor={colors.warning}
         >
           Existing chats keep working, but adding new contacts or verifying new devices is paused until witnesses confirm the key log.
         </ThemedText>
@@ -154,15 +153,15 @@ export function KtWitnessCard({
           style={[
             styles.changeBox,
             {
-              backgroundColor: isDark ? "#1B2B44" : "#FFFFFF",
-              borderColor: isDark ? "#2D3F5E" : "#CBD5E1",
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.surfaceBorder,
             },
           ]}
         >
           <ThemedText type="defaultSemiBold" style={styles.changeTitle}>
             Server witness list changed
           </ThemedText>
-          <ThemedText style={styles.changeDetail} lightColor="#475569" darkColor="#CBD5E1">
+          <ThemedText style={styles.changeDetail} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>
             The server advertised {pendingChange.witnesses.length} witness(es) with quorum M = {pendingChange.quorum}. Confirm only if your server admin announced this change.
           </ThemedText>
           <View style={styles.changeActions}>
@@ -181,7 +180,7 @@ export function KtWitnessCard({
                 accessibilityRole="button"
                 disabled={busy}
                 onPress={onDismissChange}
-                style={[styles.btnSecondary, { borderColor: isDark ? "#2D3F5E" : "#CBD5E1" }]}
+                style={[styles.btnSecondary, { borderColor: colors.surfaceBorder }]}
               >
                 <ThemedText style={styles.btnSecondaryText}>Keep current</ThemedText>
               </ScalePressable>
@@ -199,7 +198,7 @@ export function KtWitnessCard({
           style={[
             styles.refreshBtn,
             {
-              borderColor: isDark ? "#2D3F5E" : "#CBD5E1",
+              borderColor: colors.surfaceBorder,
               opacity: busy ? 0.5 : 1,
             },
           ]}
@@ -213,7 +212,7 @@ export function KtWitnessCard({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
   header: { flexDirection: "row", alignItems: "center", gap: 10 },
   copy: { flex: 1, gap: 2 },
@@ -226,11 +225,11 @@ const styles = StyleSheet.create({
   btnPrimary: {
     flex: 1,
     borderRadius: 10,
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     paddingVertical: 8,
     alignItems: "center",
   },
-  btnPrimaryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
+  btnPrimaryText: { color: colors.onTint, fontSize: 13, fontWeight: "600" },
   btnSecondary: {
     flex: 1,
     borderRadius: 10,

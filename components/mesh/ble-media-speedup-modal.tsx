@@ -3,8 +3,10 @@
  * peer link is an unpaired Bluetooth Low Energy (BLE) connection.
  * Offers to pair for faster Classic Bluetooth RFCOMM transfer, or continue over BLE.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React from "react";
+import React, { useMemo } from "react";
 import { Modal, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -26,6 +28,8 @@ export function BleMediaSpeedupModal({
   onPairAndUpgrade,
   onContinueBle,
 }: BleMediaSpeedupModalProps) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const isDark = (useColorScheme() ?? "light") === "dark";
 
   if (!visible) return null;
@@ -42,21 +46,21 @@ export function BleMediaSpeedupModal({
           style={[
             styles.dialog,
             {
-              backgroundColor: isDark ? "#122033" : "#FFFFFF",
-              borderColor: isDark ? "#23344E" : "#E2E8F0",
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.surfaceBorder,
             },
           ]}
         >
           <View style={styles.header}>
-            <MaterialIcons name="bluetooth-searching" size={24} color="#2563EB" />
+            <MaterialIcons name="bluetooth-searching" size={24} color={colors.tint} />
             <ThemedText type="defaultSemiBold" style={styles.title}>
               Faster media transfer available
             </ThemedText>
           </View>
 
           <ThemedText
-            lightColor="#475569"
-            darkColor="#CBD5E1"
+            lightColor={colors.textSecondary}
+            darkColor={colors.textSecondary}
             style={styles.body}
           >
             {peerLabel
@@ -85,8 +89,8 @@ export function BleMediaSpeedupModal({
               style={[
                 styles.secondaryBtn,
                 {
-                  borderColor: isDark ? "#334155" : "#CBD5E1",
-                  backgroundColor: isDark ? "#1B2B44" : "#F8FAFC",
+                  borderColor: colors.surfaceBorder,
+                  backgroundColor: colors.backgroundSecondary,
                 },
               ]}
             >
@@ -101,10 +105,10 @@ export function BleMediaSpeedupModal({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0, 0, 0, 0.55)",
+    backgroundColor: colors.overlay,
     justifyContent: "center",
     alignItems: "center",
     padding: 20,
@@ -135,7 +139,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   primaryBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     borderRadius: 10,
     paddingVertical: 11,
     paddingHorizontal: 14,
@@ -145,7 +149,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   primaryBtnText: {
-    color: "#FFFFFF",
+    color: colors.onTint,
     fontSize: 14,
     fontWeight: "600",
   },

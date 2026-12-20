@@ -3,8 +3,10 @@
  * Modes: Auto (default), Direct / Intranet (zero Google), Off.
  * Also displays live transport status and Android/Samsung One UI battery-exemption guidance.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -20,6 +22,8 @@ const MODES: { id: PushMode; label: string; hint: string }[] = [
 ];
 
 export function BackgroundDeliveryCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { pushController } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const fallbackState: PushTransportState = {
@@ -51,19 +55,19 @@ export function BackgroundDeliveryCard() {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? "#122033" : "#F8FAFC",
-          borderColor: isDark ? "#23344E" : "#E2E8F0",
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
         },
       ]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="notifications-active" size={24} color="#2563EB" />
+        <MaterialIcons name="notifications-active" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">Background delivery</ThemedText>
           <ThemedText
             testID="settings-bg-transport-status"
-            lightColor="#64748B"
-            darkColor="#AAB4C3"
+            lightColor={colors.textMuted}
+            darkColor={colors.textMuted}
             style={styles.subtitle}
           >
             {activeLabel}
@@ -87,17 +91,14 @@ export function BackgroundDeliveryCard() {
                 styles.modePill,
                 {
                   backgroundColor: selected
-                    ? "#2563EB"
-                    : isDark
-                      ? "#1E293B"
-                      : "#E2E8F0",
+                    ? colors.tint : colors.backgroundSecondary,
                 },
               ]}
             >
               <ThemedText
                 style={[
                   styles.modePillText,
-                  { color: selected ? "#FFFFFF" : isDark ? "#E2E8F0" : "#1E293B" },
+                  { color: selected ? colors.onTint : colors.text },
                 ]}
               >
                 {m.label}
@@ -107,7 +108,7 @@ export function BackgroundDeliveryCard() {
         })}
       </View>
 
-      <ThemedText lightColor="#64748B" darkColor="#AAB4C3" style={styles.hint}>
+      <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.hint}>
         {MODES.find((m) => m.id === state.mode)?.hint}
       </ThemedText>
 
@@ -117,8 +118,8 @@ export function BackgroundDeliveryCard() {
           style={[
             styles.batteryBox,
             {
-              backgroundColor: isDark ? "#0F172A" : "#EFF6FF",
-              borderColor: isDark ? "#1E293B" : "#BFDBFE",
+              backgroundColor: colors.infoSurface,
+              borderColor: colors.infoBorder,
             },
           ]}
         >
@@ -128,7 +129,7 @@ export function BackgroundDeliveryCard() {
                 ? "Battery optimization: Unrestricted"
                 : "Keep messages arriving reliably (Samsung One UI / Android)"}
             </ThemedText>
-            <ThemedText lightColor="#64748B" darkColor="#AAB4C3" style={styles.hint}>
+            <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.hint}>
               {state.batteryExempt
                 ? "GDOT-chat is exempted from Android battery sleep."
                 : "Set Battery to Unrestricted (Settings → Apps → GDOT-chat → Battery → Unrestricted) so Android does not pause direct delivery."}
@@ -150,7 +151,7 @@ export function BackgroundDeliveryCard() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 26, padding: 18, gap: 12 },
   header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   copy: { flex: 1, gap: 4 },
@@ -163,10 +164,10 @@ const styles = StyleSheet.create({
   batteryTitle: { fontSize: 13 },
   batteryBtn: {
     alignSelf: "flex-start",
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     borderRadius: 12,
     paddingVertical: 8,
     paddingHorizontal: 12,
   },
-  batteryBtnText: { color: "#FFFFFF", fontSize: 13, fontWeight: "600" },
+  batteryBtnText: { color: colors.onTint, fontSize: 13, fontWeight: "600" },
 });

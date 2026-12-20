@@ -3,8 +3,10 @@
  * Verifies Ed25519 manifest signature against the build-time public key, enforces anti-rollback,
  * verifies SHA-256 while streaming, and hands off to Android's package installer.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -14,6 +16,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
 export function UpdateCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { updateService } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const fallbackState: UpdateState = {
@@ -90,19 +94,19 @@ export function UpdateCard() {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? "#122033" : "#F8FAFC",
-          borderColor: isDark ? "#23344E" : "#E2E8F0",
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
         },
       ]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="system-update" size={24} color="#2563EB" />
+        <MaterialIcons name="system-update" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">App Updates</ThemedText>
           <ThemedText
             testID="settings-update-status"
-            lightColor={state.status === "error" ? "#B91C1C" : "#64748B"}
-            darkColor={state.status === "error" ? "#FCA5A5" : "#AAB4C3"}
+            lightColor={state.status === "error" ? colors.error : colors.textMuted}
+            darkColor={state.status === "error" ? colors.error : colors.textMuted}
             style={styles.subtitle}
           >
             {statusText}
@@ -117,17 +121,17 @@ export function UpdateCard() {
         onPress={handlePrimaryAction}
         style={[
           styles.button,
-          { backgroundColor: busy ? "#94A3B8" : "#2563EB" },
+          { backgroundColor: busy ? colors.textMuted : colors.tint },
         ]}
       >
-        {busy ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
+        {busy ? <ActivityIndicator size="small" color={colors.onTint} /> : null}
         <ThemedText style={styles.buttonText}>{buttonLabel}</ThemedText>
       </ScalePressable>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 26, padding: 18, gap: 12 },
   header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
   copy: { flex: 1, gap: 4 },
@@ -141,5 +145,5 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 16,
   },
-  buttonText: { color: "#FFFFFF", fontWeight: "600", fontSize: 14 },
+  buttonText: { color: colors.onTint, fontWeight: "600", fontSize: 14 },
 });

@@ -1,6 +1,7 @@
+import type { AppColorScheme } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState , useMemo } from "react";
 import {
   Modal,
   Pressable,
@@ -43,6 +44,7 @@ export function ReactionPicker({
   onClose,
 }: ReactionPickerProps) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { width: screenW } = useWindowDimensions();
   const [showAll, setShowAll] = useState(false);
   const opacity = useSharedValue(0);
@@ -157,10 +159,10 @@ export function ReactionPicker({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.25)",
+    backgroundColor: colors.overlay,
   },
   quickPanel: {
     position: "absolute",
@@ -172,7 +174,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-evenly",
     paddingHorizontal: 4,
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.18,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },

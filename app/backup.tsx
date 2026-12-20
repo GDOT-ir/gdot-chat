@@ -5,9 +5,11 @@
  * only you know. It goes where you choose (share sheet, or kept in this app); the server never sees
  * it. Restoring needs this account (after recovery on a new phone, or here on this phone).
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { useFocusEffect } from "@react-navigation/native";
 import { type Href, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useState , useMemo } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -19,6 +21,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useSettingsStore } from "@/stores/settings-store";
 
 export default function BackupScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const services = useAppServices();
   const svc = services.backupService;
@@ -111,16 +115,16 @@ export default function BackupScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   content: { padding: 20, gap: 14 },
   muted: { opacity: 0.7, fontSize: 14 },
   section: { gap: 10, marginTop: 10 },
-  button: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 14, paddingVertical: 14, alignItems: "center" },
-  primary: { backgroundColor: "#2563EB", borderColor: "#2563EB" },
-  primaryText: { color: "#FFFFFF", fontWeight: "600" },
+  button: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 14, paddingVertical: 14, alignItems: "center" },
+  primary: { backgroundColor: colors.tint, borderColor: colors.tint },
+  primaryText: { color: colors.onTint, fontWeight: "600" },
   buttonText: { fontWeight: "600" },
-  danger: { color: "#DC2626", fontWeight: "600" },
+  danger: { color: colors.error, fontWeight: "600" },
   savedRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   savedText: { flex: 1 },
-  small: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: "#94A3B8" },
+  small: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.surfaceBorder },
 });

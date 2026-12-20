@@ -2,7 +2,8 @@
  * Phase 2 round 6: the disappearing-messages chip shown at the top of a 1:1 chat and of a group,
  * and its settings sheet. Same component for both (parity); in a group only admins can change it.
  */
-import React, { useCallback, useEffect, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import React, { useCallback, useEffect, useState , useMemo } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -21,6 +22,7 @@ export function DisappearingTimerBar({
 }) {
   const { disappearing } = useAppServices();
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const [state, setState] = useState<TimerState | null>(null);
   const [canChange, setCanChange] = useState(!isGroup);
   const [open, setOpen] = useState(false);
@@ -133,12 +135,12 @@ export function DisappearingTimerBar({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   chip: { alignSelf: "center", borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 3, marginVertical: 4 },
   chipText: { fontSize: 12 },
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.35)" },
+  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: colors.overlay },
   sheet: { maxHeight: "80%", padding: 20, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
   help: { fontSize: 13, marginTop: 8 },
   option: { paddingVertical: 12, paddingHorizontal: 4, borderRadius: 8 },
-  error: { color: "#d33", marginTop: 8 },
+  error: { color: colors.error, marginTop: 8 },
 });

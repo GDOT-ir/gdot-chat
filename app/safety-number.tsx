@@ -4,8 +4,10 @@
  * mark the contact verified (signed with their account key and synced to their other devices),
  * turn strict mode on for this contact, acknowledge device changes, and accept a changed identity.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useState , useMemo } from "react";
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -16,6 +18,8 @@ import { formatSafetyNumber } from "@/lib/identity/contact-verification";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function SafetyNumberScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
   const { contactTrust, syncService } = useAppServices();
@@ -140,24 +144,24 @@ export default function SafetyNumberScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1 },
   content: { padding: 20, gap: 16 },
-  warn: { color: "#B91C1C" },
-  ok: { color: "#059669", fontWeight: "600" },
+  warn: { color: colors.error },
+  ok: { color: colors.success, fontWeight: "600" },
   muted: { opacity: 0.75, lineHeight: 20 },
-  codeBox: { padding: 16, borderRadius: 12, backgroundColor: "rgba(59,130,246,0.12)" },
+  codeBox: { padding: 16, borderRadius: 12, backgroundColor: colors.infoSurface },
   code: { fontSize: 18, fontFamily: "monospace", lineHeight: 28 },
-  alerts: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: "rgba(245,158,11,0.12)" },
+  alerts: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.warningSurface },
   alertText: { lineHeight: 20 },
-  button: { backgroundColor: "#10B981", padding: 14, borderRadius: 10, alignItems: "center" },
-  accept: { backgroundColor: "#D97706" },
-  neutral: { backgroundColor: "#6B7280" },
-  buttonText: { color: "#fff", fontWeight: "600" },
-  secondary: { alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: "rgba(127,127,127,0.18)" },
+  button: { backgroundColor: colors.success, padding: 14, borderRadius: 10, alignItems: "center" },
+  accept: { backgroundColor: colors.warning },
+  neutral: { backgroundColor: colors.textMuted },
+  buttonText: { color: colors.onSuccess, fontWeight: "600" },
+  secondary: { alignSelf: "flex-start", paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.overlaySubtle },
   secondaryText: { fontWeight: "600" },
   strictRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   strictText: { flex: 1, gap: 4 },
   strictTitle: { fontWeight: "600" },
-  error: { color: "#B91C1C" },
+  error: { color: colors.error },
 });

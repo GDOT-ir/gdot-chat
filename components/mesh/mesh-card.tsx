@@ -2,9 +2,11 @@
  * Round 8 — Settings card for Phone-to-Phone Mesh Fallback.
  * OFF by default behind an explicit radio-visibility warning.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -58,6 +60,8 @@ const TRANSPORTS: {
 ];
 
 export function MeshCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { meshRelayService } = useAppServices();
   const router = useRouter();
   const isDark = (useColorScheme() ?? "light") === "dark";
@@ -115,19 +119,19 @@ export function MeshCard() {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? "#122033" : "#F8FAFC",
-          borderColor: isDark ? "#23344E" : "#E2E8F0",
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
         },
       ]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="hub" size={24} color="#2563EB" />
+        <MaterialIcons name="hub" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">Phone-to-Phone Mesh</ThemedText>
           <ThemedText
             testID="settings-mesh-status"
-            lightColor="#64748B"
-            darkColor="#AAB4C3"
+            lightColor={colors.textMuted}
+            darkColor={colors.textMuted}
             style={styles.subtitle}
           >
             {!settings.enabled
@@ -146,10 +150,10 @@ export function MeshCard() {
             styles.togglePill,
             {
               backgroundColor: settings.enabled
-                ? "#2563EB"
+                ? colors.tint
                 : isDark
-                  ? "#1B2B44"
-                  : "#E2E8F0",
+                  ? colors.backgroundSecondary
+                  : colors.backgroundSecondary,
             },
           ]}
         >
@@ -158,10 +162,10 @@ export function MeshCard() {
               styles.togglePillText,
               {
                 color: settings.enabled
-                  ? "#FFFFFF"
+                  ? colors.onTint
                   : isDark
-                    ? "#CBD5E1"
-                    : "#334155",
+                    ? colors.textSecondary
+                    : colors.textSecondary,
               },
             ]}
           >
@@ -176,8 +180,8 @@ export function MeshCard() {
           style={[
             styles.warningBox,
             {
-              backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB",
-              borderColor: isDark ? "#78350F" : "#FDE68A",
+              backgroundColor: colors.warningSurface,
+              borderColor: colors.warningBorder,
             },
           ]}
         >
@@ -185,8 +189,8 @@ export function MeshCard() {
             Radio visibility notice
           </ThemedText>
           <ThemedText
-            lightColor="#78350F"
-            darkColor="#FDE68A"
+            lightColor={colors.warning}
+            darkColor={colors.warning}
             style={styles.warningText}
           >
             Enabling Mesh lets nearby Bluetooth and Wi-Fi scanners detect that a GDOT-chat
@@ -208,7 +212,7 @@ export function MeshCard() {
               onPress={() => setShowWarning(false)}
               style={[
                 styles.cancelBtn,
-                { borderColor: isDark ? "#475569" : "#CBD5E1" },
+                { borderColor: colors.surfaceBorder },
               ]}
             >
               <ThemedText style={styles.cancelBtnText}>Cancel</ThemedText>
@@ -235,10 +239,10 @@ export function MeshCard() {
                       styles.chip,
                       {
                         backgroundColor: selected
-                          ? "#2563EB"
+                          ? colors.tint
                           : isDark
-                            ? "#1B2B44"
-                            : "#E2E8F0",
+                            ? colors.backgroundSecondary
+                            : colors.backgroundSecondary,
                       },
                     ]}
                   >
@@ -247,10 +251,10 @@ export function MeshCard() {
                         styles.chipText,
                         {
                           color: selected
-                            ? "#FFFFFF"
+                            ? colors.onTint
                             : isDark
-                              ? "#E2E8F0"
-                              : "#1E293B",
+                              ? colors.text
+                              : colors.text,
                         },
                       ]}
                     >
@@ -277,8 +281,8 @@ export function MeshCard() {
                     style={[
                       styles.transportRow,
                       {
-                        backgroundColor: isDark ? "#1B2B44" : "#FFFFFF",
-                        borderColor: isDark ? "#23344E" : "#E2E8F0",
+                        backgroundColor: colors.surfaceElevated,
+                        borderColor: colors.surfaceBorder,
                       },
                     ]}
                   >
@@ -286,7 +290,7 @@ export function MeshCard() {
                     <ThemedText
                       style={[
                         styles.transportState,
-                        { color: checked ? "#2563EB" : "#94A3B8" },
+                        { color: checked ? colors.tint : colors.textMuted },
                       ]}
                     >
                       {checked ? "Enabled" : "Off"}
@@ -315,10 +319,10 @@ export function MeshCard() {
                       styles.chip,
                       {
                         backgroundColor: selected
-                          ? "#2563EB"
+                          ? colors.tint
                           : isDark
-                            ? "#1B2B44"
-                            : "#E2E8F0",
+                            ? colors.backgroundSecondary
+                            : colors.backgroundSecondary,
                       },
                     ]}
                   >
@@ -327,10 +331,10 @@ export function MeshCard() {
                         styles.chipText,
                         {
                           color: selected
-                            ? "#FFFFFF"
+                            ? colors.onTint
                             : isDark
-                              ? "#E2E8F0"
-                              : "#1E293B",
+                              ? colors.text
+                              : colors.text,
                         },
                       ]}
                     >
@@ -341,8 +345,8 @@ export function MeshCard() {
               })}
             </View>
             <ThemedText
-              lightColor="#64748B"
-              darkColor="#94A3B8"
+              lightColor={colors.textMuted}
+              darkColor={colors.textMuted}
               style={styles.hint}
             >
               Applies only to other users&apos; forwarded files. Your own direct media sends
@@ -358,17 +362,17 @@ export function MeshCard() {
         onPress={() => router.push("/mesh-diagnostics" as never)}
         style={[
           styles.diagBtn,
-          { borderColor: isDark ? "#334155" : "#CBD5E1" },
+          { borderColor: colors.surfaceBorder },
         ]}
       >
-        <MaterialIcons name="speed" size={18} color="#2563EB" />
+        <MaterialIcons name="speed" size={18} color={colors.tint} />
         <ThemedText style={styles.diagBtnText}>Mesh Diagnostics</ThemedText>
       </ScalePressable>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
     borderRadius: 16,
     borderWidth: 1,
@@ -416,13 +420,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   confirmBtn: {
-    backgroundColor: "#2563EB",
+    backgroundColor: colors.tint,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 8,
   },
   confirmBtnText: {
-    color: "#FFFFFF",
+    color: colors.onTint,
     fontSize: 13,
     fontWeight: "600",
   },
@@ -493,7 +497,7 @@ const styles = StyleSheet.create({
   diagBtnText: {
     fontSize: 13.5,
     fontWeight: "600",
-    color: "#2563EB",
+    color: colors.tint,
   },
 });
 

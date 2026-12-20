@@ -4,6 +4,7 @@
  * and "Anyone" (allows sealed message requests from strangers without a key),
  * and rotate their delivery access key.
  */
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -28,6 +29,7 @@ const POLICIES: { id: SealedDeliveryPolicy; label: string; hint: string }[] = [
 ];
 
 export function SealedSenderCard() {
+  const colors = useColors();
   const { sealedSenderService } = useAppServices();
   const isDark = (useColorScheme() ?? "light") === "dark";
   const configured = sealedSenderService?.isConfigured() ?? false;
@@ -74,19 +76,19 @@ export function SealedSenderCard() {
       style={[
         styles.card,
         {
-          backgroundColor: isDark ? "#122033" : "#F8FAFC",
-          borderColor: isDark ? "#23344E" : "#E2E8F0",
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
         },
       ]}
     >
       <View style={styles.header}>
-        <MaterialIcons name="verified-user" size={24} color="#2563EB" />
+        <MaterialIcons name="verified-user" size={24} color={colors.tint} />
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold">Sealed Sender</ThemedText>
           <ThemedText
             testID="settings-sealed-sender-status"
-            lightColor="#64748B"
-            darkColor="#AAB4C3"
+            lightColor={colors.textMuted}
+            darkColor={colors.textMuted}
             style={styles.subtitle}
           >
             {configured
@@ -111,21 +113,21 @@ export function SealedSenderCard() {
                 styles.modeBtn,
                 {
                   backgroundColor: selected
-                    ? "#2563EB"
+                    ? colors.tint
                     : isDark
-                      ? "#1B2B44"
-                      : "#FFFFFF",
-                  borderColor: selected ? "#2563EB" : isDark ? "#2D3F5E" : "#CBD5E1",
+                      ? colors.surfaceElevated
+                      : colors.surfaceElevated,
+                  borderColor: selected ? colors.tint : colors.surfaceBorder,
                 },
               ]}
             >
               <ThemedText
-                style={[styles.modeLabel, { color: selected ? "#FFFFFF" : isDark ? "#E2E8F0" : "#0F172A" }]}
+                style={[styles.modeLabel, { color: selected ? colors.onTint : colors.text }]}
               >
                 {p.label}
               </ThemedText>
               <ThemedText
-                style={[styles.modeHint, { color: selected ? "#DBEAFE" : isDark ? "#94A3B8" : "#64748B" }]}
+                style={[styles.modeHint, { color: selected ? colors.onTint : colors.textMuted }]}
               >
                 {p.hint}
               </ThemedText>
@@ -142,7 +144,7 @@ export function SealedSenderCard() {
         style={[
           styles.rotateBtn,
           {
-            borderColor: isDark ? "#2D3F5E" : "#CBD5E1",
+            borderColor: colors.surfaceBorder,
             opacity: busy || !configured ? 0.5 : 1,
           },
         ]}
@@ -153,7 +155,7 @@ export function SealedSenderCard() {
       </ScalePressable>
 
       {notice ? (
-        <ThemedText testID="settings-sealed-notice" style={styles.notice} lightColor="#334155" darkColor="#CBD5E1">
+        <ThemedText testID="settings-sealed-notice" style={styles.notice} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>
           {notice}
         </ThemedText>
       ) : null}

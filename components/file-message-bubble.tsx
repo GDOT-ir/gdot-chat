@@ -114,13 +114,13 @@ export function FileMessageBubble({
       testID={`file-bubble-${messageId}`}
       style={styles.row}
     >
-      <View style={[styles.icon, { backgroundColor: isMine ? "rgba(255,255,255,0.2)" : colors.primary }]}>
+      <View style={[styles.icon, { backgroundColor: isMine ? colors.overlaySubtle : colors.primary }]}>
         {transferring ? (
           <CircularProgressRing size={44} progress={progress} />
         ) : opening ? (
-          <ActivityIndicator color="#fff" />
+          <ActivityIndicator color={colors.onPrimary} />
         ) : (
-          <Ionicons name={needsDownload ? "arrow-down" : "document-outline"} size={22} color="#fff" />
+          <Ionicons name={needsDownload ? "arrow-down" : "document-outline"} size={22} color={colors.onPrimary} />
         )}
       </View>
       <View style={styles.text}>

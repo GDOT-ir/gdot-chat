@@ -1,5 +1,7 @@
 import { type Href, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useCallback, useEffect, useRef, useState , useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -39,6 +41,8 @@ function yieldToUi(): Promise<void> {
  * PIN is cleared from React state as soon as it is submitted and when the screen unmounts.
  */
 export default function LockScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { kekManager } = useAppServices();
   const { unlock, isUnlocked, dbReady, lockEpoch } = useAppLock();
@@ -203,7 +207,7 @@ export default function LockScreen() {
       >
         {busy ? (
           <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.onTint} />
             <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
           </View>
         ) : (
@@ -244,7 +248,7 @@ function showUnlockAlert(code: AppAuthErrorCode, biometricCapitalized: string = 
   Alert.alert(title, messageForAppAuthCode(code));
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: "center",
@@ -253,17 +257,17 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   sub: { opacity: 0.7, textAlign: "center" },
-  warning: { color: "#DC2626", textAlign: "center", fontWeight: "600" },
+  warning: { color: colors.error, textAlign: "center", fontWeight: "600" },
   input: {
     alignSelf: "stretch",
     borderWidth: 1,
-    borderColor: "#94a3b8",
+    borderColor: colors.inputBorder,
     borderRadius: 10,
     padding: 12,
     fontSize: 16,
   },
   button: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.tint,
     paddingHorizontal: 32,
     paddingVertical: 14,
     borderRadius: 10,
@@ -271,11 +275,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   secondaryButton: { paddingHorizontal: 24, paddingVertical: 10 },
-  secondaryText: { color: "#3B82F6", fontWeight: "600" },
+  secondaryText: { color: colors.tint, fontWeight: "600" },
   busyRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
   },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
 });

@@ -1,3 +1,4 @@
+import { useColors } from "@/stores/theme-store";
 import { StyleSheet, View } from 'react-native';
 
 import { SettingsRow } from '@/components/settings-row';
@@ -11,20 +12,21 @@ type SettingsSectionProps = {
 };
 
 export function SettingsSection({ section, onToggle }: SettingsSectionProps) {
+  const colors = useColors();
   const colorScheme = useColorScheme() ?? 'light';
   const isDark = colorScheme === 'dark';
 
   return (
     <View style={styles.wrapper}>
-      <ThemedText type="defaultSemiBold" style={styles.heading} lightColor="#475569" darkColor="#D8DEE9">
+      <ThemedText type="defaultSemiBold" style={[styles.heading, { color: colors.textSecondary }]}>
         {section.title}
       </ThemedText>
       <View
         style={[
           styles.card,
           {
-            backgroundColor: isDark ? '#1F2937' : '#FFFFFF',
-            borderColor: isDark ? '#2F3A4A' : '#E8EEF8',
+            backgroundColor: colors.surfaceElevated,
+            borderColor: colors.surfaceBorder,
           },
         ]}>
         {section.items.map((item, index) => (

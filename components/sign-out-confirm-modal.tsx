@@ -1,5 +1,6 @@
+import type { AppColorScheme } from "@/constants/theme";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React from "react";
+import React, { useMemo } from "react";
 import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -22,6 +23,7 @@ type Props = {
 /** SEC-04: themed, explicit warning before the destructive logout. */
 export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm }: Props) {
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const isDark = (useColorScheme() ?? "light") === "dark";
 
   return (
@@ -47,10 +49,10 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
           <View
             style={[
               styles.iconWrap,
-              { backgroundColor: isDark ? "rgba(239,68,68,0.16)" : "rgba(239,68,68,0.10)" },
+              { backgroundColor: colors.errorSurface },
             ]}
           >
-            <MaterialIcons name="delete-forever" size={28} color="#EF4444" />
+            <MaterialIcons name="delete-forever" size={28} color={colors.error} />
           </View>
           <ThemedText type="subtitle" style={[styles.title, { color: colors.text }]}>
             {SIGN_OUT_WARNING_TITLE}
@@ -80,15 +82,15 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
               style={[
                 styles.button,
                 {
-                  backgroundColor: isDark ? "rgba(239,68,68,0.18)" : "rgba(239,68,68,0.10)",
-                  borderColor: isDark ? "rgba(248,113,113,0.45)" : "rgba(239,68,68,0.35)",
+                  backgroundColor: colors.errorSurface,
+                  borderColor: colors.errorBorder,
                 },
               ]}
             >
               {busy ? (
-                <ActivityIndicator color="#EF4444" />
+                <ActivityIndicator color={colors.error} />
               ) : (
-                <ThemedText style={styles.dangerText} lightColor="#DC2626" darkColor="#F87171">
+                <ThemedText style={[styles.dangerText, { color: colors.error }]}>
                   Delete and log out
                 </ThemedText>
               )}
@@ -100,10 +102,10 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: "rgba(0,0,0,0.55)",
+    backgroundColor: colors.overlay,
     alignItems: "center",
     justifyContent: "center",
     padding: 24,

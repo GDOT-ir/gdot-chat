@@ -1,3 +1,4 @@
+import { useColors } from "@/stores/theme-store";
 import React from "react";
 import { StyleSheet, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
@@ -14,9 +15,12 @@ export function CircularProgressRing({
   size,
   stroke = 4,
   progress,
-  trackColor = "rgba(144, 10, 144, 0.35)",
-  fillColor = "#5cf9e8",
+  trackColor: trackColorProp,
+  fillColor: fillColorProp,
 }: CircularProgressRingProps) {
+  const colors = useColors();
+  const trackColor = trackColorProp ?? colors.surfaceBorder;
+  const fillColor = fillColorProp ?? colors.accentGlow;
   const clamped = Math.min(1, Math.max(0, progress));
   const radius = (size - stroke) / 2;
   const center = size / 2;

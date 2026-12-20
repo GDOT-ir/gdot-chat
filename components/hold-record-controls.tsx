@@ -1,6 +1,7 @@
+import type { AppColorScheme } from "@/constants/theme";
 import { DualIconCrossfade } from "@/components/dual-icon-crossfade";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import React, { forwardRef, useEffect, useImperativeHandle } from "react";
+import React, { forwardRef, useEffect, useImperativeHandle , useMemo } from "react";
 import {
   Pressable,
   StyleSheet,
@@ -71,13 +72,16 @@ export const HoldRecordControls = forwardRef<
     panHandlers,
     onSendLocked,
     slideFabX,
-    accentColor = "#C4F542",
-    iconColor = "#ffffff",
+    accentColor: accentColorProp,
+    iconColor: iconColorProp,
     onSwitchMode,
   },
   ref,
 ) {
   const colors = useColors();
+  const accentColor = accentColorProp ?? colors.accentGlow;
+  const iconColor = iconColorProp ?? colors.onPrimary;
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const dragUp = Math.max(0, -dragY);
   const lockProgress = Math.min(1, dragUp / LOCK_DRAG_PX);
   const lockVisible = recording && !locked && lockProgress > 0.05;
@@ -279,7 +283,7 @@ export const HoldRecordControls = forwardRef<
   );
 });
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   root: {
     width: 260,
     height: FAB + LOCK_LIFT + 12,
@@ -298,7 +302,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     maxWidth: 200,
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.12,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
@@ -336,7 +340,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 2,
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.15,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
@@ -369,7 +373,7 @@ const styles = StyleSheet.create({
     borderRadius: FAB / 2,
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#000",
+    shadowColor: colors.shadow,
     shadowOpacity: 0.18,
     shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },

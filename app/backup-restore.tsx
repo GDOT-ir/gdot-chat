@@ -7,6 +7,8 @@
  * anything fails, nothing is changed and an interrupted restore is rolled back automatically.
  * After a wrong passphrase a growing wait is shown.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { useFocusEffect, usePreventRemove } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { type Href, useLocalSearchParams, useRouter } from "expo-router";
@@ -41,6 +43,8 @@ const ERROR_TEXT: Record<string, string> = {
 };
 
 export default function BackupRestoreScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const params = useLocalSearchParams<{ fresh?: string }>();
   const fresh = params.fresh === "1";
@@ -253,17 +257,17 @@ export default function BackupRestoreScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   content: { padding: 20, gap: 12 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
   muted: { opacity: 0.7, fontSize: 14 },
-  error: { color: "#DC2626" },
-  input: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 12, padding: 12, fontSize: 16 },
-  option: { borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 12, padding: 12, gap: 2 },
-  optionOn: { borderColor: "#2563EB", backgroundColor: "rgba(37,99,235,0.08)" },
-  button: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 14, paddingVertical: 14, alignItems: "center" },
-  primary: { backgroundColor: "#2563EB", borderColor: "#2563EB" },
-  primaryText: { color: "#FFFFFF", fontWeight: "600" },
+  error: { color: colors.error },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 12, padding: 12, fontSize: 16 },
+  option: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 12, padding: 12, gap: 2 },
+  optionOn: { borderColor: colors.tint, backgroundColor: colors.infoSurface },
+  button: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 14, paddingVertical: 14, alignItems: "center" },
+  primary: { backgroundColor: colors.tint, borderColor: colors.tint },
+  primaryText: { color: colors.onTint, fontWeight: "600" },
   buttonText: { fontWeight: "600" },
   disabled: { opacity: 0.5 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },

@@ -98,7 +98,7 @@ export default function DuressPinScreen() {
         <ThemedText style={styles.muted}>• If the phone is online, it removes itself from your devices first; your contacts see a “device removed” notice.</ThemedText>
         <ThemedText style={styles.muted}>• For safety the app never shows whether a duress PIN is set. Saving again replaces it.</ThemedText>
         {fingerprintOn ? (
-          <ThemedText style={styles.warning} testID="duress-fingerprint-warning">
+          <ThemedText style={[styles.warning, { color: colors.warning }]} testID="duress-fingerprint-warning">
             {`• ${biometric.capitalized} unlock skips the duress PIN. Consider turning the ${biometric.label} shortcut off in Settings.`}
           </ThemedText>
         ) : null}
@@ -107,7 +107,7 @@ export default function DuressPinScreen() {
       <TextInput testID="duress-new-pin" style={input} placeholder={`Duress PIN (at least ${APP_PIN_MIN_LENGTH} characters)`} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
       <TextInput testID="duress-confirm-pin" style={input} placeholder="Duress PIN again" placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
       <ScalePressable testID="duress-save" disabled={busy || !appPin || !duress} style={[styles.button, { backgroundColor: colors.tint }]} onPress={onSave}>
-        {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Save duress PIN</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>Save duress PIN</ThemedText>}
       </ScalePressable>
       <ScalePressable testID="duress-remove" disabled={busy || !appPin} style={[styles.button, styles.secondary, { borderColor: colors.surfaceBorder }]} onPress={onRemove}>
         <ThemedText>Remove duress PIN</ThemedText>
@@ -120,9 +120,9 @@ const styles = StyleSheet.create({
   container: { flexGrow: 1, padding: 20, gap: 12 },
   warnings: { gap: 4 },
   muted: { opacity: 0.75 },
-  warning: { color: "#D97706" },
+  warning: {},
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
   button: { borderRadius: 10, paddingVertical: 12, alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { fontWeight: "600" },
   secondary: { borderWidth: 1, backgroundColor: "transparent" },
 });

@@ -4,8 +4,10 @@
  * the required app PIN, optional fingerprint). Round 5: a rate-limited "is this username free?"
  * check runs BEFORE the 24 words are shown, so nobody writes down a code for a taken name.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { type Href, Link, useRouter } from "expo-router";
-import React, { useState } from "react";
+import React, { useState , useMemo } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -26,6 +28,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
 
 export default function RegisterScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const biometric = useBiometricLabel();
   const router = useRouter();
   const existing = peekPendingRegistration();
@@ -96,7 +100,7 @@ export default function RegisterScreen() {
       <ScalePressable testID="register-continue-button" style={styles.button} disabled={checking} onPress={() => void onContinue()}>
         {checking ? (
           <View accessibilityLabel="Checking username…">
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.onTint} />
           </View>
         ) : (
           <ThemedText style={styles.buttonText}>Continue</ThemedText>
@@ -111,24 +115,24 @@ export default function RegisterScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, padding: 24, gap: 12 },
   title: { marginBottom: 8 },
   sub: { opacity: 0.75, marginBottom: 8 },
   input: {
     borderWidth: 1,
-    borderColor: "#94a3b8",
+    borderColor: colors.inputBorder,
     borderRadius: 10,
     padding: 12,
     fontSize: 16,
   },
   button: {
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.tint,
     padding: 14,
     borderRadius: 10,
     alignItems: "center",
     marginTop: 8,
   },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
   link: { marginTop: 16, alignItems: "center" },
 });

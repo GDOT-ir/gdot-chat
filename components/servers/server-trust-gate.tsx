@@ -13,7 +13,7 @@ import React, { useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useStore } from "zustand";
 
-import { Field, Fingerprint, PrimaryButton, SecondaryButton, ui } from "@/components/servers/server-ui";
+import { Field, Fingerprint, PrimaryButton, SecondaryButton, useServerUi } from "@/components/servers/server-ui";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { NativeProbeResult } from "gdot-tls-pinning";
@@ -32,6 +32,8 @@ export function isServerRoute(path: string): boolean {
 
 function ConfirmServer({ onDone }: { onDone: () => void }) {
   const services = useAppServices();
+  const colors = useColors();
+  const ui = useServerUi();
   const p = activeProfile();
   const [chain, setChain] = useState<NativeProbeResult["chain"] | null>(null);
   const [pick, setPick] = useState(0);
@@ -72,7 +74,7 @@ function ConfirmServer({ onDone }: { onDone: () => void }) {
       ) : (
         <>
           {chain.map((c, i) => (
-            <ScalePressable key={c.pin + i} testID={"trust-gate-cert-" + i} accessibilityRole="button" onPress={() => setPick(i)} style={[ui.card, i === pick ? { borderColor: "#2563EB", borderWidth: 2 } : null]}>
+            <ScalePressable key={c.pin + i} testID={"trust-gate-cert-" + i} accessibilityRole="button" onPress={() => setPick(i)} style={[ui.card, i === pick ? { borderColor: colors.tint, borderWidth: 2 } : null]}>
               <ThemedText type="defaultSemiBold">{i === 0 ? "Server certificate" : "Certificate authority"}</ThemedText>
               <ThemedText style={ui.muted}>{c.subject}</ThemedText>
               <Fingerprint pin={c.pin} />
@@ -113,6 +115,7 @@ function ConfirmServer({ onDone }: { onDone: () => void }) {
 }
 
 function BlockBody({ block }: { block: TrustBlock }) {
+  const ui = useServerUi();
   switch (block.code) {
     case "PIN_MISMATCH":
       return (
@@ -157,6 +160,7 @@ export function ServerTrustGate() {
   const router = useRouter();
   const path = usePathname();
   const colors = useColors();
+  const ui = useServerUi();
   const block = useStore(pinStatus, (s) => s.block);
   const [confirmed, setConfirmed] = useState(false);
   const unconfirmed = !confirmed && activeProfile().trustMode === "unconfirmed";

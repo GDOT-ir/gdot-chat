@@ -3,7 +3,9 @@
  * be verified, or their identity (MIK) changed. "Review" opens the safety-number screen; "OK"
  * acknowledges (which, in strict mode, also lets the new device receive messages).
  */
-import React from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -57,6 +59,8 @@ export function IdentityAlertBanner(props: {
   onDismiss?: () => void;
   testID?: string;
 }) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { text } = props;
   return (
     <View testID={props.testID ?? "identity-alert-banner"} style={[styles.banner, text.blocking ? styles.blocking : styles.info]}>
@@ -76,15 +80,15 @@ export function IdentityAlertBanner(props: {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   banner: { marginHorizontal: 12, marginBottom: 8, padding: 12, borderRadius: 12, gap: 8, borderWidth: 1 },
-  info: { backgroundColor: "rgba(245,158,11,0.12)", borderColor: "#F59E0B" },
-  blocking: { backgroundColor: "rgba(220,38,38,0.12)", borderColor: "#DC2626" },
+  info: { backgroundColor: colors.warningSurface, borderColor: colors.warning },
+  blocking: { backgroundColor: colors.errorSurface, borderColor: colors.error },
   title: { fontWeight: "600" },
   body: { opacity: 0.9, lineHeight: 20 },
   row: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
-  button: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: "rgba(127,127,127,0.18)" },
+  button: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.overlaySubtle },
   buttonText: { fontWeight: "600" },
-  primary: { backgroundColor: "#2563EB" },
-  primaryText: { color: "#fff", fontWeight: "600" },
+  primary: { backgroundColor: colors.tint },
+  primaryText: { color: colors.onTint, fontWeight: "600" },
 });

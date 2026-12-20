@@ -1,3 +1,4 @@
+import type { AppColorScheme } from "@/constants/theme";
 import {
   Camera,
   CameraView,
@@ -11,8 +12,7 @@ import React, {
   useEffect,
   useImperativeHandle,
   useRef,
-  useState,
-} from "react";
+  useState, useMemo } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 
 import { CircularProgressRing } from "@/components/circular-progress-ring";
@@ -56,6 +56,7 @@ function formatDuration(ms: number) {
 export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
   function VideoMessage({ active, elapsedMs = 0 }, ref) {
     const colors = useColors();
+    const styles = useMemo(() => createStyles(colors), [colors]);
     const cameraRef = useRef<CameraViewRef>(null);
     const [cameraPermission, requestCameraPermission] = useCameraPermissions();
     const [micPermission, requestMicPermission] = useMicrophonePermissions();
@@ -241,7 +242,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
                   />
                   <LinearGradient
                     pointerEvents="none"
-                    colors={["transparent", "rgba(0,0,0,0.78)"]}
+                    colors={["transparent", colors.mediaOverlay]}
                     locations={[0.35, 1]}
                     style={styles.bottomScrim}
                   />
@@ -263,7 +264,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
   },
 );
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   overlayContent: {
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
@@ -340,12 +341,12 @@ const styles = StyleSheet.create({
     fontVariant: ["tabular-nums"],
     fontWeight: "800",
     letterSpacing: 0.4,
-    color: "#FFFFFF",
+    color: colors.mediaText,
   },
   timerSub: {
     fontSize: 11,
     fontVariant: ["tabular-nums"],
     fontWeight: "600",
-    color: "rgba(255,255,255,0.78)",
+    color: colors.mediaTextMuted,
   },
 });

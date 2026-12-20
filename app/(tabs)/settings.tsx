@@ -176,20 +176,14 @@ export default function SettingsScreen() {
           style={[
             styles.logoutRow,
             {
-              backgroundColor: isDark
-                ? "rgba(239,68,68,0.12)"
-                : "rgba(239,68,68,0.08)",
-              borderColor: isDark
-                ? "rgba(248,113,113,0.35)"
-                : "rgba(239,68,68,0.22)",
+              backgroundColor: colors.errorSurface,
+              borderColor: colors.errorBorder,
             },
           ]}
         >
-          <MaterialIcons name="logout" size={20} color="#EF4444" />
+          <MaterialIcons name="logout" size={20} color={colors.error} />
           <ThemedText
-            style={styles.logoutText}
-            lightColor="#DC2626"
-            darkColor="#F87171"
+            style={[styles.logoutText, { color: colors.error }]}
           >
             Log out
           </ThemedText>

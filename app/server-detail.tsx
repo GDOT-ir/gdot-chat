@@ -3,6 +3,7 @@
  * decision 7); replace a pin after a mismatch (typed or scanned only, decision 8); share its code;
  * switch to it; remove it (erases everything this phone stored for it).
  */
+import { useColors } from "@/stores/theme-store";
 import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import { useFocusEffect } from "@react-navigation/native";
 import React, { useCallback, useState } from "react";
@@ -10,7 +11,7 @@ import { Alert, ScrollView, Switch, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { useStore } from "zustand";
 
-import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, ui, usePinGuard } from "@/components/servers/server-ui";
+import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, useServerUi, usePinGuard } from "@/components/servers/server-ui";
 import { FederationStatusCard } from "@/components/federation/federation-status-card";
 import { ThemedText } from "@/components/themed-text";
 import { pinStatus } from "@/lib/servers/pin-status";
@@ -22,6 +23,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 const errText = (e: unknown) => (e instanceof Error ? e.message : "Unknown error");
 
 export default function ServerDetailScreen() {
+  const colors = useColors();
+  const ui = useServerUi();
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const services = useAppServices();
@@ -231,7 +234,7 @@ export default function ServerDetailScreen() {
           <SecondaryButton label={showCode ? "Hide server code" : "Show server code"} testID="server-detail-code-toggle" onPress={() => setShowCode(!showCode)} />
           {showCode ? (
             <View style={[ui.card, { alignItems: "center" }]} testID="server-detail-code">
-              <View style={{ backgroundColor: "#fff", padding: 12 }}>
+              <View style={{ backgroundColor: colors.qrBackground, padding: 12 }}>
                 <QRCode value={serverCode} size={220} />
               </View>
               <ThemedText style={ui.mono} selectable>

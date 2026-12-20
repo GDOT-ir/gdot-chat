@@ -1,5 +1,7 @@
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { Ionicons } from "@expo/vector-icons";
-import React from "react";
+import React, { useMemo } from "react";
 import { Image, Modal, Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -14,6 +16,8 @@ export type ImageViewerModalProps = {
 
 /** Fullscreen photo viewer opened from an image bubble. */
 export function ImageViewerModal({ uri, title, onClose, testID = "image-viewer" }: ImageViewerModalProps) {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   return (
     <Modal visible={!!uri} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <View style={styles.backdrop} testID={testID}>
@@ -42,7 +46,7 @@ export function ImageViewerModal({ uri, title, onClose, testID = "image-viewer" 
             testID={`${testID}-close`}
             style={styles.close}
           >
-            <Ionicons name="close" size={28} color="#fff" />
+            <Ionicons name="close" size={28} color={colors.mediaText} />
           </Pressable>
         </View>
       </View>
@@ -50,8 +54,8 @@ export function ImageViewerModal({ uri, title, onClose, testID = "image-viewer" 
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: "#000", justifyContent: "center" },
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
+  backdrop: { flex: 1, backgroundColor: colors.mediaBackdrop, justifyContent: "center" },
   image: { width: "100%", height: "100%" },
   topBar: {
     position: "absolute",
@@ -61,6 +65,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
   },
-  title: { flex: 1, color: "#fff", fontSize: 15, marginRight: 12 },
+  title: { flex: 1, color: colors.mediaText, fontSize: 15, marginRight: 12 },
   close: { padding: 4 },
 });

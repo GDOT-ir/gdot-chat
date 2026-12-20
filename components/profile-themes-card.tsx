@@ -1,3 +1,6 @@
+import { useMemo } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { ThemedText } from "@/components/themed-text";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -5,6 +8,8 @@ import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
 
 export function ThemesCard() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const colorScheme = useColorScheme() ?? "light";
   const isDark = colorScheme === "dark";
   const router = useRouter();
@@ -15,14 +20,14 @@ export function ThemesCard() {
       style={({ pressed }) => [
         styles.card,
         {
-          backgroundColor: isDark ? "#10251E" : "#ECFDF5",
-          borderColor: isDark ? "#1F4D3B" : "#BBF7D0",
+          backgroundColor: colors.successSurface,
+          borderColor: colors.successBorder,
           opacity: pressed ? 0.78 : 1,
         },
       ]}
     >
       <View style={styles.iconWrap}>
-        <MaterialIcons name="style" size={24} color="#BBF7D0" />
+        <MaterialIcons name="style" size={24} color={colors.success} />
       </View>
       <View style={styles.copy}>
         <ThemedText type="defaultSemiBold" style={styles.title}>
@@ -32,13 +37,13 @@ export function ThemesCard() {
       <MaterialIcons
         name="chevron-right"
         size={44}
-        color={isDark ? "#A7F3D0" : "#16A34A"}
+        color={colors.success}
       />
     </Pressable>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
     flexDirection: "row",
     alignItems: "center",
@@ -53,7 +58,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 18,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surfaceElevated,
   },
   copy: {
     flex: 1,

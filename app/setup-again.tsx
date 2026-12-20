@@ -4,7 +4,9 @@
  * destructive sign-out (same flow and confirmation as Settings → Log out) and setting the phone up
  * again with the recovery code or by linking it from another device.
  */
-import React, { useState } from "react";
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
+import React, { useState , useMemo } from "react";
 import { ActivityIndicator, Alert, StyleSheet } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -19,6 +21,8 @@ export const SET_UP_AGAIN_BODY =
   "Erase Gdot Chat on this phone, then sign in again with your recovery code or link it from another device.";
 
 export default function SetUpAgainScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const { signOut } = useAuth();
   const [confirmVisible, setConfirmVisible] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -58,7 +62,7 @@ export default function SetUpAgainScreen() {
         accessibilityLabel="Erase and set up again"
         onPress={() => setConfirmVisible(true)}
       >
-        {busy ? <ActivityIndicator color="#fff" /> : <ThemedText style={styles.buttonText}>Erase and set up again</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onError} /> : <ThemedText style={styles.buttonText}>Erase and set up again</ThemedText>}
       </ScalePressable>
       <SignOutConfirmModal
         visible={confirmVisible}
@@ -70,17 +74,17 @@ export default function SetUpAgainScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24, gap: 16 },
   center: { textAlign: "center" },
   sub: { opacity: 0.7 },
   button: {
-    backgroundColor: "#DC2626",
+    backgroundColor: colors.error,
     paddingHorizontal: 32,
     paddingVertical: 14,
     borderRadius: 10,
     minWidth: 160,
     alignItems: "center",
   },
-  buttonText: { color: "#fff", fontWeight: "600" },
+  buttonText: { color: colors.onError, fontWeight: "600" },
 });

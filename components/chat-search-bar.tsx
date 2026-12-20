@@ -1,3 +1,4 @@
+import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React, { useEffect, useMemo, useState } from "react";
 import {
@@ -45,10 +46,13 @@ export function ChatSearchBar({
   onChangeText,
   visible,
   isDark,
-  accentHex = "#3B82F6",
-  glowHex = "#5cf9e8",
+  accentHex: accentHexProp,
+  glowHex: glowHexProp,
   style,
 }: ChatSearchBarProps) {
+  const colors = useColors();
+  const accentHex = accentHexProp ?? colors.tint;
+  const glowHex = glowHexProp ?? colors.accentGlow;
   const rgb = useMemo(() => hexToRgb(accentHex), [accentHex]);
   const [mounted, setMounted] = useState(visible);
   const reveal = useSharedValue(visible ? 1 : 0);
@@ -128,9 +132,7 @@ export function ChatSearchBar({
           styles.shell,
           borderAnim,
           {
-            backgroundColor: isDark
-              ? "rgba(15,23,42,0.42)"
-              : "rgba(255,255,255,0.45)",
+            backgroundColor: colors.inputFill,
             shadowColor: accentHex,
           },
         ]}
@@ -143,15 +145,15 @@ export function ChatSearchBar({
         <MaterialIcons
           name="search"
           size={20}
-          color={isDark ? "#94a3b8" : "#64748b"}
+          color={colors.textMuted}
           style={styles.searchIcon}
         />
         <TextInput
           value={value}
           onChangeText={onChangeText}
           placeholder="Search chats"
-          placeholderTextColor={isDark ? "#64748b" : "#94a3b8"}
-          style={[styles.input, { color: isDark ? "#f8fafc" : "#0f172a" }]}
+          placeholderTextColor={colors.textMuted}
+          style={[styles.input, { color: colors.text }]}
           onFocus={onFocus}
           onBlur={onBlur}
           returnKeyType="search"

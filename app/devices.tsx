@@ -6,8 +6,9 @@
  * the other approves here). "Device approval rules" opens the policy screen (round 9). This phone's Signal identity key can be rotated with the recovery code (step 10):
  * contacts see "device key rotated by owner" and resume after accepting the new safety number.
  */
+import type { AppColorScheme } from "@/constants/theme";
 import { type Href, useRouter } from "expo-router";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState , useMemo } from "react";
 import { ActivityIndicator, Alert, Modal, RefreshControl, ScrollView, StyleSheet, View } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
@@ -33,6 +34,7 @@ export default function DevicesScreen() {
   const services = useAppServices();
   const svc = services.deviceLinkService;
   const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const state = useStore(svc.store);
   const removalSvc = services.removalCosignService;
   const removalRequests = useStore(removalSvc.store, (s) => s.incoming);
@@ -320,20 +322,20 @@ export default function DevicesScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 12 },
   sub: { opacity: 0.75 },
-  error: { color: "#DC2626" },
-  notice: { borderWidth: 1, borderColor: "#F59E0B", borderRadius: 12, padding: 12, gap: 6 },
-  row: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: "#94a3b8", borderRadius: 12, padding: 12 },
+  error: { color: colors.error },
+  notice: { borderWidth: 1, borderColor: colors.warning, borderRadius: 12, padding: 12, gap: 6 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 12, padding: 12 },
   rowText: { flex: 1, gap: 2 },
-  button: { backgroundColor: "#3B82F6", padding: 14, borderRadius: 10, alignItems: "center" },
-  smallButton: { backgroundColor: "#3B82F6", paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, alignSelf: "flex-start" },
-  dangerButton: { backgroundColor: "#DC2626", paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignItems: "center" },
-  secondaryButton: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: "#94a3b8", alignItems: "center" },
-  buttonText: { color: "#fff", fontWeight: "600" },
-  input: { borderWidth: 1, borderColor: "#94a3b8", borderRadius: 10, padding: 12, fontSize: 16 },
+  button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center" },
+  smallButton: { backgroundColor: colors.tint, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, alignSelf: "flex-start" },
+  dangerButton: { backgroundColor: colors.error, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignItems: "center" },
+  secondaryButton: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.surfaceBorder, alignItems: "center" },
+  buttonText: { color: colors.onTint, fontWeight: "600" },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
   words: { minHeight: 90, textAlignVertical: "top" },
-  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 20 },
+  modalBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },
   modalCard: { borderRadius: 16, padding: 18, gap: 10 },
 });

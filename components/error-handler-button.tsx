@@ -41,7 +41,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
     >
       <View style={StyleSheet.absoluteFill}>
         <Pressable
-          style={[styles.backdrop, { backgroundColor: "rgba(0,0,0,0.45)" }]}
+          style={[styles.backdrop, { backgroundColor: colors.overlay }]}
           onPress={onDismiss}
           accessibilityRole="button"
           accessibilityLabel="Dismiss error"

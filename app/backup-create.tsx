@@ -7,6 +7,8 @@
  * share sheet or is kept in this app (as the destination policy allows). The temporary copy is
  * deleted when this screen closes.
  */
+import type { AppColorScheme } from "@/constants/theme";
+import { useColors } from "@/stores/theme-store";
 import { useFocusEffect, usePreventRemove } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useRouter } from "expo-router";
@@ -35,9 +37,11 @@ const MEDIA: { mode: MediaMode; title: string }[] = [
 ];
 
 const STRENGTH_LABEL = { weak: "Weak", fair: "Fair", strong: "Strong" } as const;
-const STRENGTH_COLOR = { weak: "#DC2626", fair: "#D97706", strong: "#16A34A" } as const;
+const strengthColor = (colors: AppColorScheme) => ({ weak: colors.error, fair: colors.warning, strong: colors.success }) as const;
 
 export default function BackupCreateScreen() {
+  const colors = useColors();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const services = useAppServices();
   const svc = services.backupService;
@@ -188,7 +192,7 @@ export default function BackupCreateScreen() {
       <TextInput testID="backup-pass" value={pass} onChangeText={(t) => (setPass(t), setGenerated(null))} secureTextEntry={!generated} placeholder="Passphrase" style={styles.input} autoCapitalize="none" autoCorrect={false} />
       <TextInput testID="backup-pass-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry={!generated} placeholder="Type it again" style={styles.input} autoCapitalize="none" autoCorrect={false} />
       {check ? (
-        <ThemedText testID="backup-strength" style={{ color: STRENGTH_COLOR[check.strength] }}>
+        <ThemedText testID="backup-strength" style={{ color: strengthColor(colors)[check.strength] }}>
           {STRENGTH_LABEL[check.strength]}
           {check.reason ? " — " + check.reason : ""}
         </ThemedText>
@@ -228,20 +232,20 @@ export default function BackupCreateScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   content: { padding: 20, gap: 12 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 14, padding: 24 },
   muted: { opacity: 0.7, fontSize: 14 },
-  error: { color: "#DC2626" },
-  input: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 12, padding: 12, fontSize: 16 },
-  option: { borderWidth: 1, borderColor: "#CBD5E1", borderRadius: 12, padding: 12 },
-  optionOn: { borderColor: "#2563EB", backgroundColor: "rgba(37,99,235,0.08)" },
-  button: { borderWidth: 1, borderColor: "#94A3B8", borderRadius: 14, paddingVertical: 14, alignItems: "center" },
-  primary: { backgroundColor: "#2563EB", borderColor: "#2563EB" },
-  primaryText: { color: "#FFFFFF", fontWeight: "600" },
+  error: { color: colors.error },
+  input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 12, padding: 12, fontSize: 16 },
+  option: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 12, padding: 12 },
+  optionOn: { borderColor: colors.tint, backgroundColor: colors.infoSurface },
+  button: { borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 14, paddingVertical: 14, alignItems: "center" },
+  primary: { backgroundColor: colors.tint, borderColor: colors.tint },
+  primaryText: { color: colors.onTint, fontWeight: "600" },
   buttonText: { fontWeight: "600" },
   disabled: { opacity: 0.5 },
   row: { flexDirection: "row", alignItems: "center", gap: 10 },
   rowText: { flex: 1 },
-  generated: { borderWidth: 1, borderColor: "#16A34A", borderRadius: 12, padding: 12, gap: 6 },
+  generated: { borderWidth: 1, borderColor: colors.success, borderRadius: 12, padding: 12, gap: 6 },
 });

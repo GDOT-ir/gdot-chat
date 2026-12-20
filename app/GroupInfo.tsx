@@ -94,7 +94,7 @@ export default function GroupInfoScreen() {
                 ) : (
                   <ThemedText
                     testID={`member-verify-${item.username}`}
-                    style={{ color: verificationLabel(trust[item.userId]) === "Verified" ? "#059669" : colors.error, fontWeight: "700" }}
+                    style={{ color: verificationLabel(trust[item.userId]) === "Verified" ? colors.success : colors.error, fontWeight: "700" }}
                   >
                     {verificationLabel(trust[item.userId])}
                   </ThemedText>
