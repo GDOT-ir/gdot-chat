@@ -130,6 +130,23 @@ export class HardwareWrappedSessionStore implements ISessionStore {
   deleteAll(): Promise<void> {
     return this.inner.deleteAll ? this.inner.deleteAll() : Promise.resolve();
   }
+
+  async listAll(): Promise<SessionRecord[]> {
+    if (!this.inner.listAll) return [];
+    const rows = await this.inner.listAll();
+    const out: SessionRecord[] = [];
+    for (const rec of rows) {
+      if (!RecordCipher.isSealed(rec.serialized)) {
+        out.push(rec);
+      } else {
+        out.push({
+          ...rec,
+          serialized: await this.cipher.open(RECORD_PURPOSE_SESSION, sessionAad(rec.peerDeviceId), rec.serialized),
+        });
+      }
+    }
+    return out;
+  }
 }
 
 /** ISenderKeyStore decorator: chain keys and our own signing keys sealed at rest (public keys stay plain). */
@@ -217,6 +234,19 @@ export class HardwareWrappedLibSignalSenderKeyStore implements ILibSignalSenderK
 
   deleteAll(): Promise<void> {
     return this.inner.deleteAll();
+  }
+
+  async listSenderKeys(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]> {
+    if (!this.inner.listSenderKeys) return [];
+    const rows = await this.inner.listSenderKeys();
+    const out: { sender: SignalAddress; distributionId: string; record: Uint8Array }[] = [];
+    for (const row of rows) {
+      const record = RecordCipher.isSealed(row.record)
+        ? await this.cipher.open(RECORD_PURPOSE_SENDER_KEY, libSignalSenderKeyAad(row.sender, row.distributionId), row.record)
+        : row.record;
+      out.push({ ...row, record });
+    }
+    return out;
   }
 }
 

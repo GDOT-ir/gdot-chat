@@ -97,6 +97,7 @@ export default function SettingsScreen() {
     >
       <ScreenTopAccent />
       <ScrollView
+        testID="settings-screen"
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
@@ -169,6 +170,7 @@ export default function SettingsScreen() {
 
         <ScalePressable
           accessibilityRole="button"
+          testID="settings-logout-button"
           accessibilityLabel="Log out"
           onPress={handleLogoutPress}
           style={[

@@ -1,0 +1,283 @@
+const { execFileSync } = require("node:child_process");
+const os = require("node:os");
+const path = require("node:path");
+
+const METRO_PORT = Number(process.env.GDOT_E2E_METRO_PORT || 8081);
+const API_PORT = Number(process.env.GDOT_E2E_API_PORT || 5066);
+const BRIDGE_URL = process.env.GDOT_E2E_BRIDGE_URL || "http://127.0.0.1:5099";
+const ANDROID_SDK = process.env.ANDROID_HOME || path.join(os.homedir(), "Library/Android/sdk");
+const ADB = path.join(ANDROID_SDK, "platform-tools/adb");
+const DEV_CLIENT_URL = `exp+gdot-chat://expo-development-client/?url=${encodeURIComponent(`http://127.0.0.1:${METRO_PORT}`)}`;
+
+const DEFAULT_PIN = "12345678";
+const DEFAULT_DURESS_PIN = "87654321";
+
+function uniqueUser(prefix = "e2e") {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function adb(args) {
+  const serial = device.id;
+  const fullArgs = serial ? ["-s", serial, ...args] : args;
+  return execFileSync(ADB, fullArgs, { encoding: "utf8" });
+}
+
+function reversePorts() {
+  try {
+    adb(["reverse", `tcp:${METRO_PORT}`, `tcp:${METRO_PORT}`]);
+    adb(["reverse", `tcp:${API_PORT}`, `tcp:${API_PORT}`]);
+  } catch {}
+}
+
+function setNetworkOnline(online) {
+  const mode = online ? "enable" : "disable";
+  adb(["shell", "svc", "wifi", mode]);
+  adb(["shell", "svc", "data", mode]);
+  try {
+    if (online) {
+      adb(["reverse", "tcp:" + API_PORT, "tcp:" + API_PORT]);
+    } else {
+      adb(["reverse", "--remove", "tcp:" + API_PORT]);
+    }
+  } catch {}
+}
+
+async function bridgePost(endpoint, body = {}) {
+  const res = await fetch(`${BRIDGE_URL}${endpoint}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!res.ok) {
+    throw new Error(`peer-bridge ${endpoint} failed (${res.status}): ${json.error || JSON.stringify(json)}`);
+  }
+  return json;
+}
+
+const peerApi = {
+  createPeer: (label) => bridgePost("/peers", { label }),
+  addContact: (peerId, username) =>
+    bridgePost("/peers/" + encodeURIComponent(peerId) + "/add-contact", { username }),
+  sendDirect: (peerId, toUsername, text) =>
+    bridgePost(`/peers/${encodeURIComponent(peerId)}/send-direct`, { toUsername, text }),
+  sendDirectBurst: (peerId, toUsername, texts) =>
+    bridgePost(`/peers/${encodeURIComponent(peerId)}/send-direct-burst`, { toUsername, texts }),
+  sync: (peerId) => bridgePost(`/peers/${encodeURIComponent(peerId)}/sync`),
+  createGroup: (peerId, name, memberUsernames) =>
+    bridgePost(`/peers/${encodeURIComponent(peerId)}/create-group`, { name, memberUsernames }),
+  sendGroup: (peerId, groupId, text) =>
+    bridgePost(`/peers/${encodeURIComponent(peerId)}/send-group`, { groupId, text }),
+};
+
+async function launchFreshApp({ deleteData = true } = {}) {
+  reversePorts();
+  await device.launchApp({
+    newInstance: true,
+    delete: deleteData,
+    url: DEV_CLIENT_URL,
+    launchArgs: { detoxEnableSynchronization: 0 },
+  });
+  await device.disableSynchronization();
+  await dismissDevMenuIfPresent(25000);
+}
+
+async function relaunchAppKeepingData() {
+  reversePorts();
+  await device.launchApp({
+    newInstance: true,
+    delete: false,
+    url: DEV_CLIENT_URL,
+    launchArgs: { detoxEnableSynchronization: 0 },
+  });
+  await device.disableSynchronization();
+  await dismissDevMenuIfPresent(25000);
+}
+
+async function waitAndTap(testId, timeout = 30000) {
+  await waitFor(element(by.id(testId))).toBeVisible().withTimeout(timeout);
+  await element(by.id(testId)).tap();
+}
+
+async function waitAndType(testId, text, timeout = 30000) {
+  await waitFor(element(by.id(testId))).toBeVisible().withTimeout(timeout);
+  await element(by.id(testId)).replaceText(text);
+  await sleep(200);
+}
+
+async function dismissDevMenuIfPresent(timeoutMs = 35000) {
+  const until = Date.now() + timeoutMs;
+  let pressedBack = 0;
+  while (Date.now() < until) {
+    for (const id of ["login-register-link", "register-username-input", "lock-pin-input", "chats-screen"]) {
+      try {
+        await expect(element(by.id(id))).toBeVisible();
+        return;
+      } catch {}
+    }
+    try {
+      await expect(element(by.text("Continue"))).toBeVisible();
+      await element(by.text("Continue")).tap();
+      await sleep(800);
+    } catch {}
+    try {
+      await expect(element(by.text("Close"))).toBeVisible();
+      await element(by.text("Close")).tap();
+      await sleep(500);
+    } catch {}
+    // Expo SDK 54 dev-menu onboarding sheet lives in a Compose overlay inside MainActivity:
+    // send at most ONE Back (KEYCODE_BACK = 4) after 7s so we dismiss the overlay without ever exiting MainActivity.
+    if (Date.now() > until - timeoutMs + 7000 && pressedBack < 1) {
+      try {
+        adb(["shell", "input", "keyevent", "4"]);
+        pressedBack++;
+        await sleep(1200);
+      } catch {}
+    }
+    await sleep(1000);
+  }
+}
+
+async function completeRecoveryCodeSetup() {
+  await waitFor(element(by.id("recovery-word-1"))).toBeVisible().withTimeout(30000);
+  const words = {};
+  for (let i = 1; i <= 24; i++) {
+    const attrs = await element(by.id(`recovery-word-${i}`)).getAttributes();
+    const raw = String(attrs.text || attrs.label || "");
+    words[i] = raw.replace(/^\d+\.\s*/, "").trim();
+  }
+  try {
+    await waitFor(element(by.id("recovery-wrote-down-button"))).toBeVisible().withTimeout(5000);
+  } catch {
+    await element(by.id("recovery-word-12")).swipe("up", "fast", 0.7);
+    await waitFor(element(by.id("recovery-wrote-down-button"))).toBeVisible().withTimeout(10000);
+  }
+  await element(by.id("recovery-wrote-down-button")).tap();
+
+  for (let i = 0; i < 3; i++) {
+    const id = `recovery-confirm-input-${i}`;
+    await waitFor(element(by.id(id))).toBeVisible().withTimeout(15000);
+    const attrs = await element(by.id(id)).getAttributes();
+    const hint = String(attrs.placeholder || attrs.hint || attrs.label || "");
+    const m = hint.match(/Word #(\d+)/i);
+    if (!m) throw new Error(`Could not parse word position from ${id}: ${JSON.stringify(attrs)}`);
+    const pos = Number(m[1]);
+    await element(by.id(id)).replaceText(words[pos]);
+    await sleep(150);
+  }
+  await sleep(250);
+  await waitAndTap("recovery-confirm-button", 15000);
+  // Retry tap once if soft-keyboard dismissal absorbed the first tap
+  await sleep(1000);
+  try {
+    await expect(element(by.id("recovery-confirm-button"))).toBeVisible();
+    await element(by.id("recovery-confirm-button")).tap();
+  } catch {}
+  return words;
+}
+
+async function registerWithPin({ username, pin = DEFAULT_PIN }) {
+  await dismissDevMenuIfPresent();
+  try {
+    await waitFor(element(by.id("login-register-link"))).toBeVisible().withTimeout(25000);
+    await element(by.id("login-register-link")).tap();
+  } catch {}
+  await waitAndType("register-username-input", username, 30000);
+  await waitAndTap("register-continue-button", 15000);
+  // Retry tap once if soft-keyboard dismissal absorbed the first tap
+  await sleep(1200);
+  try {
+    await expect(element(by.id("register-continue-button"))).toBeVisible();
+    await element(by.id("register-continue-button")).tap();
+  } catch {}
+
+  await completeRecoveryCodeSetup();
+
+  await waitAndType("set-pin-input", pin, 30000);
+  await waitAndType("set-pin-confirm-input", pin, 15000);
+  await waitAndTap("set-pin-submit-button", 15000);
+
+  await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(90000);
+}
+
+async function unlockWithPin(pin = DEFAULT_PIN) {
+  await waitFor(element(by.id("lock-pin-input"))).toBeVisible().withTimeout(45000);
+  await element(by.id("lock-pin-input")).replaceText(pin);
+  await sleep(250);
+  await element(by.id("pin-unlock-button")).tap();
+  await sleep(1500);
+  try {
+    await expect(element(by.id("pin-unlock-button"))).toBeVisible();
+    await element(by.id("pin-unlock-button")).tap();
+  } catch {}
+  await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(60000);
+}
+
+async function openTab(tabName) {
+  await waitAndTap(`tab-${tabName}`, 20000);
+}
+
+async function scrollSettingsTo(testId) {
+  try {
+    await waitFor(element(by.id(testId))).toBeVisible().whileElement(by.id("settings-screen")).scroll(350, "down");
+  } catch {
+    await waitFor(element(by.id(testId))).toBeVisible().whileElement(by.id("settings-screen")).scroll(350, "up");
+  }
+}
+
+
+async function goBackTo(testId, maxPresses = 4) {
+  for (let i = 0; i < maxPresses; i++) {
+    try {
+      await waitFor(element(by.id(testId))).toBeVisible().withTimeout(4000);
+      return;
+    } catch {
+      await device.pressBack();
+      await sleep(1500);
+    }
+  }
+  await waitFor(element(by.id(testId))).toBeVisible().withTimeout(15000);
+}
+
+async function sendChatMessage(text, inputId = "chat-composer-input", sendId = "chat-composer-send") {
+  await waitAndType(inputId, text, 20000);
+  await waitAndTap(sendId, 20000);
+  // Confirm the send button actually fired (composer cleared -> send button hides).
+  // If soft-keyboard dismissal absorbed the first tap, retry once.
+  await sleep(800);
+  try {
+    await expect(element(by.id(sendId))).toBeVisible();
+    await element(by.id(sendId)).tap();
+    await sleep(500);
+  } catch {}
+  await waitFor(element(by.id(sendId))).not.toBeVisible().withTimeout(15000);
+  await waitFor(element(by.text(text))).toBeVisible().withTimeout(30000);
+}
+
+module.exports = {
+  sendChatMessage,
+  goBackTo,
+  DEFAULT_PIN,
+  DEFAULT_DURESS_PIN,
+  uniqueUser,
+  sleep,
+  adb,
+  reversePorts,
+  setNetworkOnline,
+  peerApi,
+  launchFreshApp,
+  relaunchAppKeepingData,
+  waitAndTap,
+  waitAndType,
+  dismissDevMenuIfPresent,
+  completeRecoveryCodeSetup,
+  registerWithPin,
+  unlockWithPin,
+  openTab,
+  scrollSettingsTo,
+};

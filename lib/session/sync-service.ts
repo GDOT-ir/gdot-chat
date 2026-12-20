@@ -322,6 +322,7 @@ export class SyncService {
               );
               const envelopeId = result.envelopeIds[0] ?? clientMessageId;
               await this.messageStore.updateServerEnvelopeId(localMessageId, envelopeId);
+              await this.groupStore?.touchPreview(conversation.id, plaintext.slice(0, 120), this.clock());
               await this.outboxStore.upsertPending({
                 clientMessageId,
                 localMessageId,
@@ -341,6 +342,11 @@ export class SyncService {
               await this.stampForMessage(localMessageId, this.textPlaintext(plaintext, clientMessageId)),
             );
             await this.messageStore.updateServerEnvelopeId(localMessageId, result.envelopeId);
+            await this.conversationStore.upsert({
+              ...conversation,
+              lastMessagePreview: plaintext.slice(0, 120),
+              lastMessageAt: this.clock(),
+            });
             await this.outboxStore.upsertPending({
               clientMessageId,
               localMessageId,
@@ -1308,6 +1314,16 @@ export class SyncService {
       createdAt,
     };
     await this.messageStore.insert(optimistic);
+    if (this.sendRetry) {
+      await this.sendRetry.stageOutgoing({
+        clientMessageId: clientId,
+        localMessageId: id,
+        conversationId,
+        plaintext: text,
+        createdAt,
+        nextAttemptAt: createdAt,
+      });
+    }
     const ttlSec = (await this.disappearing?.ttlFor(conversationId)) ?? 0;
     await this.disappearing?.trackOutgoing({ id, conversationId, isGroup: false }, ttlSec, createdAt);
     return { conversationId, text, id, clientId, createdAt, ttlSec };
@@ -1326,6 +1342,7 @@ export class SyncService {
       );
       await this.messageStore.updateServerEnvelopeId(id, result.envelopeId);
       await this.messageStore.updateStatus(id, "sent");
+      await this.sendRetry?.markDelivered(clientId);
       await this.conversationStore.upsert({
         ...conversation,
         lastMessagePreview: text.slice(0, 120),
@@ -1347,6 +1364,7 @@ export class SyncService {
         OUTBOX_MAX_PER_CONVERSATION,
       );
     } catch (e) {
+      this.sendRetry?.releaseInFlight(clientId);
       if (isQuietDbCancel(e)) {
         // Keep optimistic row pending; queue for unlock flush — never mark failed.
         if (this.sendRetry) {
@@ -1446,6 +1464,16 @@ export class SyncService {
       createdAt,
     };
     await this.messageStore.insert(optimistic);
+    if (this.sendRetry) {
+      await this.sendRetry.stageOutgoing({
+        clientMessageId: clientId,
+        localMessageId: id,
+        conversationId: groupId,
+        plaintext: text,
+        createdAt,
+        nextAttemptAt: createdAt,
+      });
+    }
     const ttlSec = (await this.disappearing?.ttlFor(groupId)) ?? 0;
     await this.disappearing?.trackOutgoing({ id, conversationId: groupId, isGroup: true }, ttlSec, createdAt);
     return { conversationId: groupId, text, id, clientId, createdAt, ttlSec };
@@ -1464,6 +1492,7 @@ export class SyncService {
       const envelopeId = result.envelopeIds[0] ?? clientId;
       await this.messageStore.updateServerEnvelopeId(id, envelopeId);
       await this.messageStore.updateStatus(id, "sent");
+      await this.sendRetry?.markDelivered(clientId);
       await this.groupStore?.touchPreview(groupId, text.slice(0, 120), createdAt);
       await this.outboxStore.upsertPending({
         clientMessageId: clientId,
@@ -1479,6 +1508,7 @@ export class SyncService {
       });
       await this.outboxStore.trimConversation(groupId, OUTBOX_MAX_PER_CONVERSATION);
     } catch (e) {
+      this.sendRetry?.releaseInFlight(clientId);
       if (isQuietDbCancel(e)) {
         if (this.sendRetry) {
           try {

@@ -67,3 +67,6 @@ modules/*/android/build/
 
 # Generated iOS libsignal XCFramework (rebuild via tools/build/build-libsignal-ios.sh)
 modules/gdot-libsignal/ios/Frameworks/GdotLibSignal.xcframework/
+
+# Detox E2E artifacts
+artifacts/

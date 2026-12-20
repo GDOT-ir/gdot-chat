@@ -165,7 +165,7 @@ export default function LockScreen() {
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} testID="lock-screen">
       <ThemedText type="title">Locked</ThemedText>
       <ThemedText style={styles.sub}>
         {lockMode === "pin_biometric"
@@ -186,6 +186,7 @@ export default function LockScreen() {
       ) : null}
       <TextInput
         style={styles.input}
+        testID="lock-pin-input"
         placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
         secureTextEntry
         autoCapitalize="none"

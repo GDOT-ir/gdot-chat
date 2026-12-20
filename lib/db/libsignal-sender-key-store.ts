@@ -8,6 +8,7 @@ export interface ILibSignalSenderKeyStore {
   setGroupDistributionId(groupId: string, distributionId: string): Promise<void>;
   deleteGroupDistributionId(groupId: string): Promise<void>;
   deleteAll(): Promise<void>;
+  listSenderKeys?(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]>;
 }
 
 export class LibSignalSenderKeyStore implements ILibSignalSenderKeyStore {
@@ -60,6 +61,22 @@ export class LibSignalSenderKeyStore implements ILibSignalSenderKeyStore {
       await this.db.run(`DELETE FROM libsignal_group_distributions`);
     });
   }
+
+  async listSenderKeys(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]> {
+    const rows = await this.db.getAll<{
+      sender_name: string;
+      sender_device_id: number;
+      distribution_id: string;
+      record: Uint8Array;
+    }>(
+      "SELECT sender_name, sender_device_id, distribution_id, record FROM libsignal_sender_keys",
+    );
+    return rows.map((r) => ({
+      sender: { name: r.sender_name, deviceId: r.sender_device_id },
+      distributionId: r.distribution_id,
+      record: r.record,
+    }));
+  }
 }
 
 export class InMemoryLibSignalSenderKeyStore implements ILibSignalSenderKeyStore {
@@ -77,6 +94,22 @@ export class InMemoryLibSignalSenderKeyStore implements ILibSignalSenderKeyStore
 
   async saveSenderKey(sender: SignalAddress, distributionId: string, record: Uint8Array): Promise<void> {
     this.records.set(this.key(sender, distributionId), new Uint8Array(record));
+  }
+
+  async listSenderKeys(): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]> {
+    const out: { sender: SignalAddress; distributionId: string; record: Uint8Array }[] = [];
+    for (const [k, rec] of this.records.entries()) {
+      const pipe = k.lastIndexOf('|');
+      const distributionId = k.slice(pipe + 1);
+      const addrPart = k.slice(0, pipe);
+      const colon = addrPart.lastIndexOf(':');
+      out.push({
+        sender: { name: addrPart.slice(0, colon), deviceId: Number(addrPart.slice(colon + 1)) },
+        distributionId,
+        record: new Uint8Array(rec),
+      });
+    }
+    return out;
   }
 
   async getGroupDistributionId(groupId: string): Promise<string | null> {

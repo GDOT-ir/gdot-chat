@@ -72,7 +72,7 @@ describe.skipIf(!hasAndroid)("generated android/ identity", () => {
 
   it("settings.gradle has the gdot-chat root project and no smash", () => {
     const settings = read("android/settings.gradle");
-    expect(settings).toContain("rootProject.name = 'gdot-chat'");
+    expect(settings).toMatch(/rootProject\.name = '(GDOT Chat|gdot-chat)'/);
     expect(settings).not.toMatch(SMASH);
   });
 

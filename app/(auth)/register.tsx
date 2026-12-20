@@ -85,6 +85,7 @@ export default function RegisterScreen() {
       </ThemedText>
       <TextInput
         style={styles.input}
+        testID="register-username-input"
         placeholder="Username"
         autoCapitalize="none"
         autoCorrect={false}
@@ -92,7 +93,7 @@ export default function RegisterScreen() {
         value={username}
         onChangeText={setUsername}
       />
-      <ScalePressable style={styles.button} disabled={checking} onPress={() => void onContinue()}>
+      <ScalePressable testID="register-continue-button" style={styles.button} disabled={checking} onPress={() => void onContinue()}>
         {checking ? (
           <View accessibilityLabel="Checking username…">
             <ActivityIndicator color="#fff" />

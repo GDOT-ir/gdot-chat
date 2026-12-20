@@ -79,6 +79,7 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView
+      testID="profile-screen"
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
       <ScrollView

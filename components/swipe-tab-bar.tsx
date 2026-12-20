@@ -114,6 +114,7 @@ export function SwipeTabBar({ state, descriptors, navigation }: MaterialTopTabBa
               return (
                 <Pressable
                   key={route.key}
+                  testID={`tab-${route.name}`}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: focused }}
                   style={styles.tab}

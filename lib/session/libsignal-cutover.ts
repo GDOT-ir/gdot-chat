@@ -14,6 +14,7 @@ export interface LibSignalCutoverPersistence {
   saveState(row: { cutoverVersion: string; sessionsClearedAt: number; noticeDismissedAt: number | null }): Promise<void>;
   dismissNotice(dismissedAt: number): Promise<void>;
   hasLegacySessionsOrSenderKeys(): Promise<boolean>;
+  hasKyberPreKeys?(): Promise<boolean>;
   clearLegacySenderKeys(): Promise<void>;
 }
 
@@ -60,6 +61,11 @@ export class SqlLibSignalCutoverPersistence implements LibSignalCutoverPersisten
     return (k?.c ?? 0) > 0;
   }
 
+  async hasKyberPreKeys(): Promise<boolean> {
+    const k = await this.db.getFirst<{ c: number }>(`SELECT COUNT(*) AS c FROM crypto_kyber_prekeys`);
+    return (k?.c ?? 0) > 0;
+  }
+
   async clearLegacySenderKeys(): Promise<void> {
     await this.db.run(`DELETE FROM sender_keys`);
   }
@@ -68,6 +74,7 @@ export class SqlLibSignalCutoverPersistence implements LibSignalCutoverPersisten
 export class InMemoryLibSignalCutoverPersistence implements LibSignalCutoverPersistence {
   row: { cutoverVersion: string; sessionsClearedAt: number; noticeDismissedAt: number | null } | null = null;
   legacyPresent = false;
+  kyberPreKeysPresent = false;
   clearedLegacySenderKeys = false;
 
   async getState() {
@@ -81,6 +88,9 @@ export class InMemoryLibSignalCutoverPersistence implements LibSignalCutoverPers
   }
   async hasLegacySessionsOrSenderKeys() {
     return this.legacyPresent;
+  }
+  async hasKyberPreKeys() {
+    return this.kyberPreKeysPresent;
   }
   async clearLegacySenderKeys() {
     this.clearedLegacySenderKeys = true;
@@ -149,6 +159,18 @@ export class LibSignalCutoverService {
     if (!(await this.deps.hasLocalIdentity())) {
       return { ran: false, hadLegacy: false };
     }
+    // A device that already has Kyber-1024 prekeys was provisioned on >= 0.4.0;
+    // any sessions present are already libsignal v0.4.0 sessions and must NOT be wiped.
+    if (this.deps.persistence.hasKyberPreKeys && (await this.deps.persistence.hasKyberPreKeys())) {
+      const now = this.clock();
+      await this.deps.persistence.saveState({
+        cutoverVersion: LIBSIGNAL_CUTOVER_VERSION,
+        sessionsClearedAt: now,
+        noticeDismissedAt: now,
+      });
+      this.setState({ completed: true, showNotice: false });
+      return { ran: false, hadLegacy: false };
+    }
     const hadLegacy = await this.deps.persistence.hasLegacySessionsOrSenderKeys();
     if (this.deps.sessionStore.deleteAll) {
       await this.deps.sessionStore.deleteAll();
@@ -158,7 +180,9 @@ export class LibSignalCutoverService {
       await this.deps.libSignalSenderKeyStore.deleteAll();
     }
     this.deps.clearCryptoCache?.();
-    await this.deps.replenishPreKeys();
+    // Persist cutover completion immediately after wiping legacy state so a
+    // transient replenishPreKeys failure or force-kill cannot re-wipe v0.4.0
+    // sessions on the next unlock.
     const now = this.clock();
     await this.deps.persistence.saveState({
       cutoverVersion: LIBSIGNAL_CUTOVER_VERSION,
@@ -166,6 +190,7 @@ export class LibSignalCutoverService {
       noticeDismissedAt: hadLegacy ? null : now,
     });
     this.setState({ completed: true, showNotice: hadLegacy });
+    await this.deps.replenishPreKeys();
     return { ran: true, hadLegacy };
   }
 

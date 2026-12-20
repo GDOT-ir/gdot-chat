@@ -68,7 +68,7 @@ export default function ChatsScreen() {
   return (
     <View style={styles.root}>
       <ScreenTopAccent />
-      <SafeAreaView style={styles.safe} edges={["top"]}>
+      <SafeAreaView testID="chats-screen" style={styles.safe} edges={["top"]}>
         <View style={styles.header}>
           <View style={styles.headerCopy}>
             <ThemedText
@@ -97,6 +97,7 @@ export default function ChatsScreen() {
                 borderColor: colors.surfaceBorder,
               },
             ]}
+            testID="chats-add-contact-button"
             onPress={() => router.push("/add-contact")}
           >
             <IconSymbol
@@ -161,8 +162,9 @@ export default function ChatsScreen() {
                 </View>
               ) : null
             }
-            renderItem={({ item }) => (
+            renderItem={({ item, index }) => (
               <ScalePressable
+                testID={`chat-row-${index}`}
                 style={[
                   styles.chatRow,
                   {

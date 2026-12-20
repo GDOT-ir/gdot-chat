@@ -165,6 +165,15 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
       }
       return direction !== "sending";
     },
+
+    listRemoteIdentities: async (): Promise<{ address: SignalAddress; identityKey: Uint8Array }[]> => {
+      if (!this.identityStore.listRemoteIdentities) return [];
+      const rows = await this.identityStore.listRemoteIdentities();
+      return rows.map((r) => ({
+        address: toSignalAddress(r.peerDeviceId),
+        identityKey: new Uint8Array(r.identityKeyPublic),
+      }));
+    },
   };
 
   readonly session: SignalSessionStoreCallbacks = {
@@ -185,6 +194,18 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
       const k = sessionDbKey(address);
       await this.sessionStore.delete(k);
       this.sessionCache.set(k, null);
+    },
+
+    listSessions: async (): Promise<{ address: SignalAddress; record: Uint8Array }[]> => {
+      if (!this.sessionStore.listAll) return [];
+      const rows = await this.sessionStore.listAll();
+      return rows.map((r) => {
+        const dot = r.peerDeviceId.lastIndexOf('.');
+        const address: SignalAddress = dot >= 0
+          ? { name: r.peerDeviceId.slice(0, dot), deviceId: Number(r.peerDeviceId.slice(dot + 1)) }
+          : toSignalAddress(r.peerDeviceId);
+        return { address, record: new Uint8Array(r.serialized) };
+      });
     },
   };
 
@@ -210,6 +231,17 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
       this.preKeyRecordCache.delete(keyId);
       await this.cryptoKeyStore.removeOneTimePreKey(keyId);
     },
+
+    listPreKeys: async (): Promise<{ keyId: number; record: Uint8Array }[]> => {
+      if (!this.cryptoKeyStore.listOneTimePreKeys) return [];
+      const keys = await this.cryptoKeyStore.listOneTimePreKeys();
+      const out: { keyId: number; record: Uint8Array }[] = [];
+      for (const k of keys) {
+        const rec = await this.preKey.loadPreKey(k.keyId);
+        if (rec) out.push({ keyId: k.keyId, record: rec });
+      }
+      return out;
+    },
   };
 
   readonly signedPreKey: SignalSignedPreKeyStoreCallbacks = {
@@ -230,6 +262,17 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
 
     saveSignedPreKey: async (keyId: number, record: Uint8Array): Promise<void> => {
       this.signedPreKeyRecordCache.set(keyId, new Uint8Array(record));
+    },
+
+    listSignedPreKeys: async (): Promise<{ keyId: number; record: Uint8Array }[]> => {
+      if (!this.cryptoKeyStore.listSignedPreKeys) return [];
+      const keys = await this.cryptoKeyStore.listSignedPreKeys();
+      const out: { keyId: number; record: Uint8Array }[] = [];
+      for (const k of keys) {
+        const rec = await this.signedPreKey.loadSignedPreKey(k.keyId);
+        if (rec) out.push({ keyId: k.keyId, record: rec });
+      }
+      return out;
     },
   };
 
@@ -269,6 +312,12 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
         await this.cryptoKeyStore.markKyberPreKeyUsed(kyberPreKeyId);
       }
     },
+
+    listKyberPreKeys: async (): Promise<{ keyId: number; record: Uint8Array }[]> => {
+      if (!this.cryptoKeyStore.listKyberPreKeys) return [];
+      const keys = await this.cryptoKeyStore.listKyberPreKeys();
+      return keys.map((k) => ({ keyId: k.keyId, record: new Uint8Array(k.record) }));
+    },
   };
 
   readonly senderKey: SignalSenderKeyStoreCallbacks = {
@@ -286,6 +335,11 @@ export class SqlSignalCryptoStores implements SignalCryptoStores {
       const copy = new Uint8Array(record);
       await this.senderKeyBackend.saveSenderKey(sender, distributionId, copy);
       this.senderKeyCache.set(k, copy);
+    },
+
+    listSenderKeys: async (): Promise<{ sender: SignalAddress; distributionId: string; record: Uint8Array }[]> => {
+      if (!this.senderKeyBackend.listSenderKeys) return [];
+      return this.senderKeyBackend.listSenderKeys();
     },
   };
 }

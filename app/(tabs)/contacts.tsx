@@ -55,6 +55,7 @@ export default function ContactsTabScreen() {
         </View>
         <ScalePressable
           accessibilityRole="button"
+          testID="contacts-add-button"
           accessibilityLabel="Add contact"
           style={[
             styles.iconButton,

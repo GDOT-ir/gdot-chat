@@ -90,7 +90,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
             ))}
           </View>
         ) : null}
-        <ScalePressable style={styles.button} onPress={startConfirm}>
+        <ScalePressable testID="recovery-wrote-down-button" style={styles.button} onPress={startConfirm}>
           <ThemedText style={styles.buttonText}>I wrote it down</ThemedText>
         </ScalePressable>
       </View>
@@ -105,6 +105,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
         <TextInput
           key={`${attempt}-${pos}`}
           style={styles.input}
+          testID={`recovery-confirm-input-${i}`}
           placeholder={`Word #${pos + 1}`}
           autoCapitalize="none"
           autoCorrect={false}
@@ -118,7 +119,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
           {error}
         </ThemedText>
       ) : null}
-      <ScalePressable style={styles.button} onPress={onConfirm}>
+      <ScalePressable testID="recovery-confirm-button" style={styles.button} onPress={onConfirm}>
         <ThemedText style={styles.buttonText}>Confirm</ThemedText>
       </ScalePressable>
       <ScalePressable style={styles.secondary} onPress={showAgain}>

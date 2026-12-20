@@ -91,7 +91,8 @@
       "./plugins/with-gdot-intranet",
       "./plugins/with-gdot-mesh",
       "./plugins/with-gdot-ios-permissions",
-      "./plugins/with-gdot-release-hardening"
+      "./plugins/with-gdot-release-hardening",
+      "./plugins/with-gdot-detox"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -414,7 +414,7 @@ class GdotLibSignalModule : Module() {
       @Suppress("UNCHECKED_CAST")
       val localAddr = parseAddress(params["localAddress"] as Map<String, Any?>)
       val plaintext = b64Decode(params["plaintextBase64"] as String)
-      val cipher = SessionCipher(store, remoteAddr, localAddr)
+      val cipher = SessionCipher(store, localAddr, remoteAddr)
       val ct = cipher.encrypt(plaintext)
       mapOf(
         "type" to ct.type,
@@ -430,7 +430,7 @@ class GdotLibSignalModule : Module() {
       @Suppress("UNCHECKED_CAST")
       val localAddr = parseAddress(params["localAddress"] as Map<String, Any?>)
       val body = b64Decode(params["bodyBase64"] as String)
-      val cipher = SessionCipher(store, remoteAddr, localAddr)
+      val cipher = SessionCipher(store, localAddr, remoteAddr)
       val pt = cipher.decrypt(SignalMessage(body))
       mapOf(
         "plaintextBase64" to b64Encode(pt),
@@ -445,7 +445,7 @@ class GdotLibSignalModule : Module() {
       @Suppress("UNCHECKED_CAST")
       val localAddr = parseAddress(params["localAddress"] as Map<String, Any?>)
       val body = b64Decode(params["bodyBase64"] as String)
-      val cipher = SessionCipher(store, remoteAddr, localAddr)
+      val cipher = SessionCipher(store, localAddr, remoteAddr)
       val pt = cipher.decrypt(PreKeySignalMessage(body))
       mapOf(
         "plaintextBase64" to b64Encode(pt),

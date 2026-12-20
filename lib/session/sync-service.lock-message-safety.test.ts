@@ -211,4 +211,94 @@ describe("SyncService lock message safety", () => {
 
     await ctx.sync.stop();
   });
+
+  it("force-kill between prepareOutgoingText and deliverOutgoingText: staged retry delivers once on restart without duplicate sends while in-flight", async () => {
+    appLockStore.unlock();
+
+    let releaseBlockedSend!: () => void;
+    const blockedSend = new Promise<{ envelopeId: string }>((resolve) => {
+      releaseBlockedSend = () => resolve({ envelopeId: crypto.randomUUID() });
+    });
+
+    const ctx1 = makeSync({
+      sendImpl: () => blockedSend,
+    });
+
+    const text = "crash_" + crypto.randomUUID().slice(0, 8);
+    const queued = await ctx1.sync.enqueueOutgoing(ctx1.conversationId, text);
+
+    // Durable retry entry must already be persisted before deliverOutgoingText settles.
+    const staged = await ctx1.pendingOutgoing.listDue(Number.MAX_SAFE_INTEGER, 10);
+    expect(staged).toHaveLength(1);
+    expect(staged[0]!.clientMessageId).toBe(queued.clientMessageId);
+    expect(staged[0]!.plaintext).toBe(text);
+
+    // While initial delivery is still in flight in ctx1, flushDue() must skip it (no double-send).
+    const flushedWhileInFlight = await (ctx1.sync as unknown as {
+      sendRetry: { flushDue: () => Promise<number> };
+    }).sendRetry.flushDue();
+    expect(flushedWhileInFlight).toBe(0);
+
+    // Simulate force-kill by constructing a brand-new SyncService over the same
+    // persisted messageStore + pendingOutgoingSendStore (in-memory inFlight is gone).
+    let restartedSends = 0;
+    const restartedSync = new SyncService(
+      {
+        abortBackground: async () => undefined,
+        send: async () => {
+          restartedSends += 1;
+          return { envelopeId: crypto.randomUUID() };
+        },
+        getPending: async () => [],
+        ack: async () => undefined,
+      } as never,
+      {
+        runWithTransportPaused: async <T>(fn: () => Promise<T>) => fn(),
+        setPreKeysLowHandler: () => undefined,
+        setSessionResetHandler: () => undefined,
+        setGroupMembershipChangedHandler: () => undefined,
+        setEnvelopeHandler: () => undefined,
+        setConnectionHandler: () => undefined,
+        disconnect: async () => undefined,
+        isConnected: () => false,
+        connect: async () => undefined,
+      } as never,
+      {
+        replenishLocalPreKeysIfNeeded: async () => undefined,
+        encryptOutgoing: async (u: string, d: string, plaintext: string) => ({
+          recipientUserId: u,
+          recipientDeviceId: d,
+          messageType: 2,
+          ciphertextBase64: Buffer.from(plaintext).toString("base64"),
+        }),
+      } as never,
+      ctx1.messageStore,
+      (ctx1.sync as unknown as { conversationStore: never }).conversationStore,
+      (ctx1.sync as unknown as { identityStore: never }).identityStore,
+      (ctx1.sync as unknown as { authStore: never }).authStore,
+      new MemoryReactionStore(),
+      { resumeInterrupted: async () => undefined } as never,
+      {
+        quarantineStore: new MemoryEnvelopeQuarantineStore(),
+        attemptStore: new MemoryEnvelopeAttemptStore(),
+        sessionResetApi: { request: async () => undefined } as never,
+        sessionStore: new MemorySessionStore(),
+        outboxStore: ctx1.outboxStore,
+        pendingOutgoingSendStore: ctx1.pendingOutgoing,
+        pendingReceiptStore: new MemoryPendingReceiptStore(),
+      },
+    );
+
+    await restartedSync.start();
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(restartedSends).toBe(1);
+    expect(await ctx1.pendingOutgoing.listDue(Number.MAX_SAFE_INTEGER, 10)).toEqual([]);
+    const msg = ctx1.messageStore.messages.get(queued.localMessageId);
+    expect(msg?.status).toBe("sent");
+
+    await restartedSync.stop();
+    releaseBlockedSend();
+    await queued.delivered.catch(() => undefined);
+  });
 });

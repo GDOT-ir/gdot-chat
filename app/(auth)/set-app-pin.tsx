@@ -170,6 +170,7 @@ export default function SetAppPinScreen() {
       </ThemedText>
       <TextInput
         style={styles.input}
+        testID="set-pin-input"
         placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
         secureTextEntry
         autoCapitalize="none"
@@ -181,6 +182,7 @@ export default function SetAppPinScreen() {
       {isCreate ? (
         <TextInput
           style={styles.input}
+          testID="set-pin-confirm-input"
           placeholder="Confirm app PIN"
           secureTextEntry
           autoCapitalize="none"
@@ -205,6 +207,7 @@ export default function SetAppPinScreen() {
       <ScalePressable
         style={styles.button}
         disabled={loading}
+        testID="set-pin-submit-button"
         onPress={() => void onSubmit()}
       >
         {loading ? (

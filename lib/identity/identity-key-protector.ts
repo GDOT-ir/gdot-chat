@@ -142,4 +142,14 @@ export class HardwareWrappedCryptoKeyStore implements ICryptoKeyStore {
   setNextKyberPreKeyId(nextId: number): Promise<void> {
     return this.inner.setNextKyberPreKeyId ? this.inner.setNextKyberPreKeyId(nextId) : Promise.resolve();
   }
+
+  listOneTimePreKeys(): Promise<PreKey[]> {
+    return this.inner.listOneTimePreKeys ? this.inner.listOneTimePreKeys() : Promise.resolve([]);
+  }
+  listSignedPreKeys(): Promise<SignedPreKey[]> {
+    return this.inner.listSignedPreKeys ? this.inner.listSignedPreKeys() : Promise.resolve([]);
+  }
+  listKyberPreKeys(): Promise<StoredKyberPreKey[]> {
+    return this.inner.listKyberPreKeys ? this.inner.listKyberPreKeys() : Promise.resolve([]);
+  }
 }

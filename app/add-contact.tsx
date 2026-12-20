@@ -225,6 +225,7 @@ export default function AddContactScreen() {
               borderColor: colors.surfaceBorder,
             },
           ]}
+          testID="add-contact-search-input"
           placeholder="Username or user@server-domain"
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
@@ -318,6 +319,7 @@ export default function AddContactScreen() {
                     opacity: startingId && !busy ? 0.5 : 1,
                   },
                 ]}
+                testID={`add-contact-result-${item.username}`}
                 disabled={startingId !== null}
                 onPress={() => void onSelectUser(item)}
               >

@@ -32,6 +32,9 @@ export interface ICryptoKeyStore {
   hasLastResortKyberPreKey?(): Promise<boolean>;
   getNextKyberPreKeyId?(): Promise<number>;
   setNextKyberPreKeyId?(nextId: number): Promise<void>;
+  listOneTimePreKeys?(): Promise<PreKey[]>;
+  listSignedPreKeys?(): Promise<SignedPreKey[]>;
+  listKyberPreKeys?(): Promise<StoredKyberPreKey[]>;
 }
 
 /** saveIdentityPrivateKey stored nothing (no local_identity row yet). */
@@ -233,5 +236,51 @@ export class CryptoKeyStore implements ICryptoKeyStore {
       `INSERT OR REPLACE INTO kyber_upload_state (id, next_key_id) VALUES (1, ?)`,
       [nextId],
     );
+  }
+
+  async listOneTimePreKeys(): Promise<PreKey[]> {
+    const rows = await this.db.getAll<PreKeyRow>(
+      "SELECT * FROM crypto_prekeys WHERE key_type = 'onetime' AND consumed = 0",
+    );
+    return rows.map((row) => ({
+      keyId: row.key_id,
+      publicKey: row.public_key,
+      privateKey: row.private_key,
+    }));
+  }
+
+  async listSignedPreKeys(): Promise<SignedPreKey[]> {
+    const rows = await this.db.getAll<PreKeyRow>(
+      "SELECT * FROM crypto_prekeys WHERE key_type = 'signed'",
+    );
+    return rows.map((row) => ({
+      keyId: row.key_id,
+      publicKey: row.public_key,
+      privateKey: row.private_key,
+      signature: row.signature ?? new Uint8Array(0),
+    }));
+  }
+
+  async listKyberPreKeys(): Promise<StoredKyberPreKey[]> {
+    const rows = await this.db.getAll<{
+      key_id: number;
+      is_last_resort: number;
+      record: Uint8Array;
+      public_key: Uint8Array;
+      signature: Uint8Array;
+      used: number;
+    }>(
+      "SELECT key_id, is_last_resort, record, public_key, signature, used FROM crypto_kyber_prekeys WHERE is_last_resort = 1 OR used = 0",
+    );
+    return rows
+      .filter((row) => row.record.length > 0)
+      .map((row) => ({
+        keyId: row.key_id,
+        isLastResort: row.is_last_resort === 1,
+        record: row.record,
+        publicKey: row.public_key,
+        signature: row.signature,
+        used: row.used === 1,
+      }));
   }
 }

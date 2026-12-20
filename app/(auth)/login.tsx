@@ -89,7 +89,7 @@ export default function LoginScreen() {
         onPress={() => router.push("/(auth)/enter-recovery-code?mode=recover" as Href)}>
         <ThemedText style={styles.secondaryText}>Recover with recovery code</ThemedText>
       </ScalePressable>
-      <ScalePressable style={styles.link} onPress={() => router.push("/(auth)/register" as Href)}>
+      <ScalePressable testID="login-register-link" style={styles.link} onPress={() => router.push("/(auth)/register" as Href)}>
         <ThemedText type="link">Create account</ThemedText>
       </ScalePressable>
       {/* Round 4 decision 3: the default server is pre-filled; another one can be chosen. */}

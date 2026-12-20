@@ -126,6 +126,7 @@ export class SendRetryService {
   private readonly maxAttempts: number;
   private readonly queueMax: number;
   private flushInFlight: Promise<number> | null = null;
+  private readonly inFlight = new Set<string>();
 
   constructor(private readonly deps: SendRetryDeps) {
     this.clock = deps.clock ?? systemClock;
@@ -137,6 +138,34 @@ export class SendRetryService {
   async enqueueFailed(entry: PendingOutgoingEnqueue): Promise<void> {
     await this.deps.store.enqueue(entry);
     await this.deps.store.trimOldest(this.queueMax);
+  }
+
+  /**
+   * Write-ahead durability for an optimistic outgoing send: persists the retry
+   * entry before initial delivery runs while guarding against concurrent
+   * flushDue() double-delivery in the same process. If the process is killed
+   * before delivery completes, the in-memory guard is gone on restart and
+   * flushDue() delivers the message once.
+   */
+  async stageOutgoing(entry: PendingOutgoingEnqueue): Promise<void> {
+    this.inFlight.add(entry.clientMessageId);
+    try {
+      await this.enqueueFailed(entry);
+    } catch (e) {
+      this.inFlight.delete(entry.clientMessageId);
+      throw e;
+    }
+  }
+
+  /** Removes a staged entry after initial delivery succeeds. */
+  async markDelivered(clientMessageId: string): Promise<void> {
+    this.inFlight.delete(clientMessageId);
+    await this.deps.store.remove([clientMessageId]);
+  }
+
+  /** Releases the in-flight guard so flushDue() may retry the entry. */
+  releaseInFlight(clientMessageId: string): void {
+    this.inFlight.delete(clientMessageId);
   }
 
   async flushDue(): Promise<number> {
@@ -152,6 +181,9 @@ export class SendRetryService {
     const due = await this.deps.store.listDue(now, 50);
     let sent = 0;
     for (const row of due) {
+      if (this.inFlight.has(row.clientMessageId)) {
+        continue;
+      }
       if (row.attemptCount >= this.maxAttempts) {
         await this.deps.store.remove([row.clientMessageId]);
         await this.deps.onGiveUp?.(row.localMessageId);

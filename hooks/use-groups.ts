@@ -1,3 +1,4 @@
+import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -34,7 +35,7 @@ export function useGroups() {
   groupsRef.current = groups;
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    if (groupsRef.current.length === 0) setLoading(true);
     setError(null);
     try {
       const page = await groupsApi.listMine({
@@ -81,6 +82,12 @@ export function useGroups() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh();
+    }, [refresh]),
+  );
 
   return {
     groups,

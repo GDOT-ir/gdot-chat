@@ -7,6 +7,7 @@ export interface ISessionStore {
   save(peerDeviceId: string, record: SessionRecord): Promise<void>;
   delete(peerDeviceId: string): Promise<void>;
   deleteAll?(): Promise<void>;
+  listAll?(): Promise<SessionRecord[]>;
 }
 
 type SessionRow = {
@@ -47,5 +48,15 @@ export class SessionStore implements ISessionStore {
 
   async deleteAll(): Promise<void> {
     await this.db.run(`DELETE FROM signal_sessions`);
+  }
+
+  async listAll(): Promise<SessionRecord[]> {
+    const rows = await this.db.getAll<SessionRow>(
+      "SELECT session_blob, peer_device_id FROM signal_sessions",
+    );
+    return rows.map((row) => ({
+      peerDeviceId: row.peer_device_id,
+      serialized: row.session_blob,
+    }));
   }
 }

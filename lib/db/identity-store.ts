@@ -8,6 +8,7 @@ export interface IIdentityStore {
   saveRemoteIdentity(identity: RemoteIdentity): Promise<void>;
   setVerified(peerAddressId: string, verified: boolean): Promise<void>;
   setKeyChanged(peerAddressId: string, keyChanged: boolean): Promise<void>;
+  listRemoteIdentities?(): Promise<RemoteIdentity[]>;
 }
 
 type LocalIdentityRow = {
@@ -121,5 +122,20 @@ export class IdentityStore implements IIdentityStore {
       `UPDATE remote_identities SET key_changed = ? WHERE peer_device_id = ?`,
       [keyChanged ? 1 : 0, peerAddressId],
     );
+  }
+
+  async listRemoteIdentities(): Promise<RemoteIdentity[]> {
+    const rows = await this.db.getAll<RemoteIdentityRow>(
+      "SELECT * FROM remote_identities",
+    );
+    return rows.map((row) => ({
+      peerUserId: row.peer_user_id,
+      peerDeviceId: row.peer_device_id,
+      identityKeyPublic: row.identity_key_public,
+      safetyNumber: row.safety_number,
+      verified: row.verified === 1,
+      keyChanged: (row.key_changed ?? 0) === 1,
+      lastSeenKeyFingerprint: row.last_key_fingerprint,
+    }));
   }
 }
