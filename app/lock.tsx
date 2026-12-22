@@ -120,14 +120,14 @@ export default function LockScreen() {
         if (result.code === "BIOMETRIC_RESET" || result.code === "PIN_UPGRADE_REQUIRED") {
           setLockMode(await kekManager.getLockMode());
         }
-        showUnlockAlert(result.code);
+        showUnlockAlert(result.code, biometric.capitalized);
       } finally {
         if (appPin instanceof Uint8Array) appPin.fill(0);
         unlockInFlightRef.current = false;
         setBusy(false);
       }
     },
-    [unlock, router, kekManager, refreshAttempts],
+    [unlock, router, kekManager, refreshAttempts, biometric.capitalized],
   );
 
   useEffect(() => {
