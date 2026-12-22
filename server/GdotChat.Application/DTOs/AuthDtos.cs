@@ -7,7 +7,12 @@ public record AuthResultDto(
     string RefreshToken,
     Guid UserId,
     Guid DeviceId,
-    DateTimeOffset AccessTokenExpiresAt);
+    DateTimeOffset AccessTokenExpiresAt,
+    string? NotifyToken = null,
+    DateTimeOffset? NotifyTokenExpiresAt = null);
+
+/// <summary>Narrow-scope background wake token (scope: notify only).</summary>
+public record NotifyTokenDto(string NotifyToken, DateTimeOffset ExpiresAt);
 
 /// <summary>Phase 1 step 6: ask for a login challenge for one device.</summary>
 public record CreateChallengeRequest(Guid DeviceId);

@@ -296,6 +296,8 @@ public class AuthService : IAuthService
         CancellationToken ct)
     {
         var accessToken = _jwtTokenService.CreateAccessToken(user, device);
+        var notifyToken = _jwtTokenService.CreateNotifyToken(user, device);
+        var notifyExpiresAt = _jwtTokenService.GetNotifyTokenExpiry();
         var refreshPlain = _jwtTokenService.CreateRefreshTokenPlaintext();
         var refreshHash = _jwtTokenService.HashRefreshToken(refreshPlain);
         var refreshDays = Math.Max(1, _jwtOptions.RefreshTokenDays);
@@ -315,7 +317,24 @@ public class AuthService : IAuthService
             refreshPlain,
             user.Id,
             device.Id,
-            _jwtTokenService.GetAccessTokenExpiry());
+            _jwtTokenService.GetAccessTokenExpiry(),
+            notifyToken,
+            notifyExpiresAt);
         return (result, id);
+    }
+
+    public async Task<NotifyTokenDto> IssueNotifyTokenAsync(Guid userId, Guid deviceId, CancellationToken ct = default)
+    {
+        var device = await _db.Set<Device>()
+            .AsNoTracking()
+            .Include(d => d.User)
+            .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct);
+
+        if (device is null || !DeviceDelivery.IsLive(device))
+            throw new InvalidCredentialsException();
+
+        var token = _jwtTokenService.CreateNotifyToken(device.User, device);
+        var expiresAt = _jwtTokenService.GetNotifyTokenExpiry();
+        return new NotifyTokenDto(token, expiresAt);
     }
 }

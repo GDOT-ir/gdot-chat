@@ -10,7 +10,7 @@ import { ApiClient } from "@/lib/api/api-client";
 import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
-import { API_BASE_URL, CLIENT_VERSION, CLIENT_VERSION_CODE, ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN, SIGNALR_HUB_URL, UPDATE_SIGNING_PUBLIC_KEY_BASE64 } from "@/lib/config";
+import { API_BASE_URL, CLIENT_VERSION, CLIENT_VERSION_CODE, ENABLE_SIGNALR, KT_PUBLIC_KEY_BASE64, LOGIN_ORIGIN, SIGNALR_NOTIFY_HUB_URL, UPDATE_SIGNING_PUBLIC_KEY_BASE64 } from "@/lib/config";
 import { KtApi } from "@/lib/api/kt-api";
 import { base64ToBytes } from "@/lib/crypto/encoding";
 import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
@@ -813,10 +813,27 @@ const updateService = new UpdateService({
 });
 const pushController = new PushFallbackController({
   api: pushApi,
-  getHubUrl: () => SIGNALR_HUB_URL,
+  getHubUrl: () => SIGNALR_NOTIFY_HUB_URL,
   getAccessToken: () => authStore.getAccessToken(),
+  getNotifyToken: () => authStore.getNotifyToken(),
   clientVersion: CLIENT_VERSION,
   onSwitchoverSync: () => syncService.pullPending(),
+});
+// N4-09 Option 3: always zeroize KEK-unwrapped full session tokens on lock; notify token remains
+// readable in SecureStore for background wake alerts while locked.
+appLockStore.onLock(() => authStore.lock());
+const authApiInstance = new AuthApi(apiClient);
+// After unlock, if an upgraded account has no notify token yet, mint one automatically.
+appLockStore.onUnlock(() => {
+  void (async () => {
+    if (!authStore.isUnlocked()) return;
+    const access = await authStore.getAccessToken();
+    if (!access) return;
+    const existing = await authStore.getNotifyToken();
+    if (existing) return;
+    const minted = await authApiInstance.issueNotifyToken();
+    await authStore.setNotifyToken(minted.notifyToken, minted.expiresAt);
+  })().catch(() => undefined);
 });
 
 const federatedTrustStore = new FederatedServerTrustStore(sqlCipherDatabase);
@@ -852,7 +869,7 @@ export const appServices = {
   hardwareKeys: appHardwareKeys,
   db: sqlCipherDatabase,
   apiClient,
-  authApi: new AuthApi(apiClient),
+  authApi: authApiInstance,
   accountsApi,
   linkSessionsApi,
   ownDeviceControl,

@@ -51,7 +51,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, kekManager, db, syncService, mediaVault, ownIdentityStore } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -138,6 +138,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
           const pending = (async () => {
             const passphrase = await kekManager.getPassphraseForDb({ pin });
             await db.open(passphrase);
+            await authStore.unlock(passphrase);
           })().finally(() => {
             if (openInFlightRef.current === pending) openInFlightRef.current = null;
           });
@@ -152,7 +153,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         .catch(() => undefined);
       setDbReady(true);
     },
-    [db, kekManager, ownIdentityStore],
+    [authStore, db, kekManager, ownIdentityStore],
   );
 
   const lock = useCallback(() => {
@@ -183,6 +184,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         await openDatabase(pin);
         if (generation !== lockGenerationRef.current) {
           // Locked while this unlock was running: the result is thrown away.
+          authStore.lock();
           kekManager.clearCachedPassphrase();
           await db.close().catch(() => undefined);
           setDbReady(false);
@@ -208,7 +210,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         if (suppress) appLockStore.endSuppressBackgroundLock();
       }
     },
-    [openDatabase, appLockStore, controller, kekManager, db],
+    [openDatabase, appLockStore, authStore, controller, kekManager, db],
   );
 
   useEffect(() => {
@@ -216,7 +218,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       lockGenerationRef.current += 1;
       controller.onLocked();
       // Clear cache first (sync) so /lock warm-path cannot auto-unlock
-      // against the async DB close.
+      // against the async DB close, and immediately zeroize full auth tokens.
+      authStore.lock();
       kekManager.clearCachedPassphrase();
       // Clear native streaming media keys and wipe any leftover gdot-media-tmp (Documents stay ciphertext-only).
       void mediaVault.clearOnLock();

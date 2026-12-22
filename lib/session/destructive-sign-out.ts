@@ -23,7 +23,7 @@ export type DestructiveSignOutDeps = {
   authApi: { logout(): Promise<void> };
   /** Step 11: DSK-signed removal of this device from its own list (best effort, bounded). */
   signSelfRemoval?: () => Promise<unknown>;
-  authStore: { getRefreshToken(): Promise<string | null>; clear(): Promise<void> };
+  authStore: { getRefreshToken(): Promise<string | null>; isLoggedIn?: () => Promise<boolean>; clear(): Promise<void> };
   pendingRevokes: IPendingRevokeStore;
   stopSync: () => Promise<void>;
   db: { deleteDatabase(): Promise<void> };
@@ -88,8 +88,18 @@ export async function destructiveSignOut(deps: DestructiveSignOutDeps): Promise<
 
   let selfRemoval: string | undefined;
   const online = !!refreshToken && !isOfflineToken(refreshToken);
+  let hasSession = online;
+  if (!hasSession && deps.authStore.isLoggedIn) {
+    try {
+      hasSession = await deps.authStore.isLoggedIn();
+    } catch {
+      hasSession = false;
+    }
+  }
+  // DSK-signed self-removal works while locked (wrong-PIN / duress wipe) even though the full
+  // refresh token is KEK-encrypted and unreadable after KEK destruction.
   if (deps.signSelfRemoval) {
-    if (!online) selfRemoval = "skipped";
+    if (!hasSession) selfRemoval = "skipped";
     else {
       try {
         selfRemoval = String(await withTimeout(deps.signSelfRemoval(), deps.logoutTimeoutMs ?? 10_000));

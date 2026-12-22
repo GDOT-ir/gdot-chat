@@ -60,12 +60,16 @@ export class AccountFlowError extends Error {
   }
 }
 
-/** Unlock the local DB with the existing KEK (biometric or app PIN) or a new one. */
-async function openLocalDb(p: { kekManager: IKekManager; db: IDatabase; appPin?: string }, hadKek: boolean) {
+/** Unlock the local DB (and KEK-sealed AuthStore) with the existing KEK or a new one. */
+async function openLocalDb(
+  p: { kekManager: IKekManager; db: IDatabase; authStore?: Partial<Pick<AuthStore, "unlock">>; appPin?: string },
+  hadKek: boolean,
+) {
   const passphrase = await p.kekManager.getPassphraseForDb({ pin: p.appPin });
   // A new KEK cannot open an orphan SQLCipher file from a previous install.
   if (!hadKek) await p.db.deleteDatabase();
   if (!p.db.isOpen()) await p.db.open(passphrase);
+  await p.authStore?.unlock?.(passphrase);
   await clearLegacyAsyncStorage();
 }
 
@@ -80,7 +84,7 @@ export type RegisterUserParams = {
   accountsApi: Pick<AccountsApi, "createAccount">;
   crypto: SignalKeyGenerator;
   hardwareKeys: HardwareKeys;
-  authStore: Pick<AuthStore, "setTokens">;
+  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock">>;
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;
@@ -196,6 +200,7 @@ export async function prepareLinkOnThisPhone(params: {
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;
+  authStore?: Partial<Pick<AuthStore, "unlock">>;
   appPin?: string;
   enableBiometric?: boolean;
 }): Promise<void> {
@@ -228,7 +233,7 @@ export async function localChallengeSigner(p: {
 export type SignInOnThisPhoneParams = {
   authApi: Pick<AuthApi, "createChallenge" | "verifyChallenge">;
   hardwareKeys: HardwareKeys;
-  authStore: Pick<AuthStore, "setTokens">;
+  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock">>;
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;

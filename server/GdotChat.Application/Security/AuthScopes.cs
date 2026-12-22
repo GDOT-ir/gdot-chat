@@ -16,6 +16,15 @@ public static class AuthScopes
     public const string Users = "users";
     public const string Groups = "groups";
 
+    /// <summary>
+    /// Narrow background-wake-only scope (N4-09 Option 3).
+    /// Permitted ONLY on /hubs/notify for content-free wake alerts; rejected everywhere else.
+    /// Intentionally excluded from <see cref="AllUserScopes"/>.
+    /// </summary>
+    public const string Notify = "notify";
+
+    public static readonly string[] NotifyOnlyScopes = [Notify];
+
     public static readonly string[] AllUserScopes =
     [
         Messages,

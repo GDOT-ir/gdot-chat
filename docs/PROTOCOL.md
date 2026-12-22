@@ -8,7 +8,7 @@ See [e2ee_sqlcipher_spec plan](../.cursor/plans/e2ee_sqlcipher_spec_e374ce9a.pla
 |---------|-----|
 | REST base | `https://localhost:5067/v1` |
 | REST (HTTP) | `http://localhost:5066/v1` |
-| SignalR hub | `https://localhost:5067/hubs/messages` |
+| SignalR hub | `https://localhost:5067/hubs/messages` (`scope:messages`, foreground full session) and `https://localhost:5067/hubs/notify` (`scope:notify`, locked background wake-only, content-free `EnvelopeAvailable` pings) |
 
 Hub JWT: WebSockets use query param `access_token` (redacted server-side on `/hubs/*` only; see `lib/api/signalr-client.ts`). Prefer `accessTokenFactory` so non-WS transports can use the Authorization header.
 

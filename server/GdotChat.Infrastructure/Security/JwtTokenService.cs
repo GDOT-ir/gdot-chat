@@ -78,4 +78,26 @@ public class JwtTokenService : IJwtTokenService
 
     public DateTimeOffset GetAccessTokenExpiry() =>
         DateTimeOffset.UtcNow.AddMinutes(_options.AccessTokenMinutes);
+
+    public string CreateNotifyToken(User user, Device device)
+    {
+        var claims = new[]
+        {
+            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim("device_id", device.Id.ToString()),
+            new Claim(AuthScopes.ClaimType, AuthScopes.Notify),
+        };
+
+        var token = new JwtSecurityToken(
+            issuer: _options.Issuer,
+            audience: _options.Audience,
+            claims: claims,
+            expires: GetNotifyTokenExpiry().UtcDateTime,
+            signingCredentials: _credentials);
+
+        return new JwtSecurityTokenHandler().WriteToken(token);
+    }
+
+    public DateTimeOffset GetNotifyTokenExpiry() =>
+        DateTimeOffset.UtcNow.AddDays(Math.Max(1, _options.NotifyTokenDays));
 }

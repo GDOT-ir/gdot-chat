@@ -167,6 +167,10 @@ export function hubUrlOf(p: Pick<ServerProfile, "baseUrl">): string {
   return p.baseUrl + "/hubs/messages";
 }
 
+export function notifyHubUrlOf(p: Pick<ServerProfile, "baseUrl">): string {
+  return p.baseUrl + "/hubs/notify";
+}
+
 /** host and port (443 / 80 when not given) — the key of the native pin table. */
 export function hostPortOf(baseUrl: string): { host: string; port: number } {
   const u = parseHttpUrl(baseUrl);

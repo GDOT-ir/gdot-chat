@@ -1,5 +1,5 @@
 import type { ApiClient } from "./api-client";
-import type { AuthResult } from "./api-types";
+import type { AuthResult, NotifyTokenResult } from "./api-types";
 
 /** Phase 1 step 6 (SEC-08): single-use login challenge for one device. */
 export type LoginChallenge = {
@@ -45,5 +45,10 @@ export class AuthApi {
 
   refresh(refreshToken: string): Promise<AuthResult> {
     return this.client.post<AuthResult>("/auth/refresh", { refreshToken });
+  }
+
+  /** N4-09 Option 3: mint a fresh narrow-scope (notify-only) token using a full-session JWT. */
+  issueNotifyToken(): Promise<NotifyTokenResult> {
+    return this.client.post<NotifyTokenResult>("/auth/notify-token");
   }
 }

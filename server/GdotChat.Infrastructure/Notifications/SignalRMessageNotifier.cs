@@ -8,17 +8,20 @@ namespace GdotChat.Infrastructure.Notifications;
 public class SignalRMessageNotifier : IMessageNotifier
 {
     private readonly IHubContext<MessageRelayHub> _hubContext;
+    private readonly IHubContext<NotifyHub>? _notifyHubContext;
     private readonly IPushDispatcher _pushDispatcher;
     private readonly IPushTokenStore _pushTokenStore;
 
     public SignalRMessageNotifier(
         IHubContext<MessageRelayHub> hubContext,
         IPushDispatcher pushDispatcher,
-        IPushTokenStore pushTokenStore)
+        IPushTokenStore pushTokenStore,
+        IHubContext<NotifyHub>? notifyHubContext = null)
     {
         _hubContext = hubContext;
         _pushDispatcher = pushDispatcher;
         _pushTokenStore = pushTokenStore;
+        _notifyHubContext = notifyHubContext;
     }
 
     public async Task NotifyEnvelopeAvailableAsync(
@@ -26,9 +29,22 @@ public class SignalRMessageNotifier : IMessageNotifier
         Guid envelopeId,
         CancellationToken ct = default)
     {
-        await _hubContext.Clients
-            .Group(DeviceGroup(recipientDeviceId))
+        var group = DeviceGroup(recipientDeviceId);
+        var relayTask = _hubContext.Clients
+            .Group(group)
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeId), ct);
+        if (_notifyHubContext is not null)
+        {
+            await Task.WhenAll(
+                relayTask,
+                _notifyHubContext.Clients
+                    .Group(group)
+                    .SendAsync("EnvelopeAvailable", new NotifyWakePayload(true), ct));
+        }
+        else
+        {
+            await relayTask;
+        }
 
         if (!_pushDispatcher.IsConfigured)
             return;
@@ -60,9 +76,21 @@ public class SignalRMessageNotifier : IMessageNotifier
         for (var i = 0; i < recipientDeviceIds.Count; i++)
             groups[i] = DeviceGroup(recipientDeviceIds[i]);
 
-        await _hubContext.Clients
+        var relayTask = _hubContext.Clients
             .Groups(groups)
             .SendAsync("EnvelopeAvailable", new EnvelopeAvailablePayload(envelopeIdForPayload), ct);
+        if (_notifyHubContext is not null)
+        {
+            await Task.WhenAll(
+                relayTask,
+                _notifyHubContext.Clients
+                    .Groups(groups)
+                    .SendAsync("EnvelopeAvailable", new NotifyWakePayload(true), ct));
+        }
+        else
+        {
+            await relayTask;
+        }
 
         if (!_pushDispatcher.IsConfigured)
             return;

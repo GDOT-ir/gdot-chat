@@ -36,6 +36,9 @@ export const LEGACY_NAMES = {
 
 /** Per-account SecureStore keys (deleted when one profile is wiped). */
 export const ACCOUNT_SECURE_KEYS = [
+  "gdot.auth.sealed",
+  "gdot.auth.notify",
+  "gdot.auth.notifyExpires",
   "gdot.auth.access",
   "gdot.auth.refresh",
   "gdot.auth.accessExpires",

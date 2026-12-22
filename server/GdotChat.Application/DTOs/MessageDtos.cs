@@ -25,4 +25,10 @@ public record SendMessageResponse(Guid EnvelopeId);
 
 public record EnvelopeAvailablePayload(Guid EnvelopeId);
 
+/// <summary>
+/// Content-free wake payload sent over /hubs/notify (scope: notify).
+/// Intentionally carries no envelope id, sender, group, or message metadata.
+/// </summary>
+public record NotifyWakePayload(bool Wake = true);
+
 public record PreKeysLowPayload(int RemainingCount);

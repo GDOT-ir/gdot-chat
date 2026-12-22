@@ -1,26 +1,39 @@
+import { gcm } from "@noble/ciphers/aes.js";
+import { hkdf } from "@noble/hashes/hkdf.js";
+import { sha256 } from "@noble/hashes/sha2.js";
 import * as SecureStore from "expo-secure-store";
 
 import type { AuthResult } from "@/lib/api/api-types";
-
+import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
 import { activeNames } from "@/lib/servers/active-profile";
 
 // Round 4: per server profile (the default profile keeps the old key names).
-const ACCESS_TOKEN_KEY = activeNames().secureKey("gdot.auth.access");
-const REFRESH_TOKEN_KEY = activeNames().secureKey("gdot.auth.refresh");
-const ACCESS_TOKEN_EXPIRES_KEY = activeNames().secureKey("gdot.auth.accessExpires");
+const SEALED_TOKENS_KEY = activeNames().secureKey("gdot.auth.sealed");
+const NOTIFY_TOKEN_KEY = activeNames().secureKey("gdot.auth.notify");
+const NOTIFY_TOKEN_EXPIRES_KEY = activeNames().secureKey("gdot.auth.notifyExpires");
+// Legacy plaintext keys — never written by split-scope AuthStore; migrated & deleted on unlock.
+const LEGACY_ACCESS_TOKEN_KEY = activeNames().secureKey("gdot.auth.access");
+const LEGACY_REFRESH_TOKEN_KEY = activeNames().secureKey("gdot.auth.refresh");
+const LEGACY_ACCESS_TOKEN_EXPIRES_KEY = activeNames().secureKey("gdot.auth.accessExpires");
 const USER_ID_KEY = activeNames().secureKey("gdot.auth.userId");
 const DEVICE_ID_KEY = activeNames().secureKey("gdot.auth.deviceId");
 
+const SEALED_VERSION = 1;
+const SEALED_INFO = textToBytes("gdot/auth-tokens/v1");
+const SEALED_AAD = textToBytes("gdot/auth-tokens/v1");
+const SALT_BYTES = 16;
+const NONCE_BYTES = 12;
+
 /**
- * Refresh token SecureStore options.
- *
- * Tradeoff (documented): use `WHEN_UNLOCKED_THIS_DEVICE_ONLY` so the refresh
- * token is device-bound and unavailable while the phone is locked (iOS
- * keychain). We intentionally do **not** set `requireAuthentication` and do
- * **not** wrap the refresh token with the app KEK — those would block
- * background / headless token refresh and inbox sync until the user unlocks
- * the app with biometrics/PIN. Access token uses the same accessibility so
- * short-lived credentials match; identity ids stay at default accessibility.
+ * N4-09 Option 3 (Split-Scope Auth Tokens):
+ * - Full session tokens (accessToken, refreshToken, accessTokenExpiresAt) are encrypted with
+ *   AES-256-GCM under a key derived via HKDF-SHA256 from the app unlocked KEK/DB key (K), and
+ *   stored only as ciphertext under gdot.auth.sealed. Plaintext full tokens are NEVER written to
+ *   SecureStore and are cleared from memory immediately on lock().
+ * - The narrow-scope background wake token (notifyToken, scope: notify only) is stored in
+ *   SecureStore with WHEN_UNLOCKED_THIS_DEVICE_ONLY so the native background WebSocket service
+ *   can receive content-free "New encrypted message" alerts while the app is locked, without any
+ *   ability to read, send, ack, or modify account data.
  */
 export const REFRESH_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -30,11 +43,101 @@ export const ACCESS_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions =
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+export const NOTIFY_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+type SealedFullTokens = {
+  accessToken: string;
+  refreshToken: string;
+  accessTokenExpiresAt: string;
+};
+
+type SealedTokenEnvelope = {
+  v: typeof SEALED_VERSION;
+  saltB64: string;
+  nonceB64: string;
+  ciphertextB64: string;
+};
+
 type AuthStoreListener = () => void;
+
+function randomBytes(length: number): Uint8Array {
+  const out = new Uint8Array(length);
+  globalThis.crypto.getRandomValues(out);
+  return out;
+}
+
+function sealFullTokens(kekBytes: Uint8Array, tokens: SealedFullTokens): string {
+  const salt = randomBytes(SALT_BYTES);
+  const nonce = randomBytes(NONCE_BYTES);
+  const key = hkdf(sha256, kekBytes, salt, SEALED_INFO, 32);
+  const plaintext = textToBytes(JSON.stringify(tokens));
+  try {
+    const ciphertext = gcm(key, nonce, SEALED_AAD).encrypt(plaintext);
+    const envelope: SealedTokenEnvelope = {
+      v: SEALED_VERSION,
+      saltB64: bytesToBase64(salt),
+      nonceB64: bytesToBase64(nonce),
+      ciphertextB64: bytesToBase64(ciphertext),
+    };
+    return JSON.stringify(envelope);
+  } finally {
+    key.fill(0);
+    plaintext.fill(0);
+  }
+}
+
+function unsealFullTokens(kekBytes: Uint8Array, raw: string): SealedFullTokens | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const env = parsed as Partial<SealedTokenEnvelope>;
+  if (
+    env.v !== SEALED_VERSION ||
+    typeof env.saltB64 !== "string" ||
+    typeof env.nonceB64 !== "string" ||
+    typeof env.ciphertextB64 !== "string"
+  ) {
+    return null;
+  }
+  const salt = base64ToBytes(env.saltB64);
+  const nonce = base64ToBytes(env.nonceB64);
+  const ciphertext = base64ToBytes(env.ciphertextB64);
+  const key = hkdf(sha256, kekBytes, salt, SEALED_INFO, 32);
+  let plaintext: Uint8Array | null = null;
+  try {
+    plaintext = gcm(key, nonce, SEALED_AAD).decrypt(ciphertext);
+    const obj = JSON.parse(bytesToText(plaintext)) as Partial<SealedFullTokens>;
+    if (typeof obj.accessToken !== "string" || typeof obj.refreshToken !== "string") {
+      return null;
+    }
+    return {
+      accessToken: obj.accessToken,
+      refreshToken: obj.refreshToken,
+      accessTokenExpiresAt:
+        typeof obj.accessTokenExpiresAt === "string"
+          ? obj.accessTokenExpiresAt
+          : (jwtExpiresAtIso(obj.accessToken) ?? ""),
+    };
+  } catch {
+    return null;
+  } finally {
+    key.fill(0);
+    plaintext?.fill(0);
+  }
+}
 
 export class AuthStore {
   private readonly sessionExpiredHandlers = new Set<AuthStoreListener>();
   private readonly tokensUpdatedHandlers = new Set<AuthStoreListener>();
+  private kekBytes: Uint8Array | null = null;
+  private memFull: SealedFullTokens | null = null;
+  private unlocked = false;
 
   onSessionExpired(handler: AuthStoreListener): () => void {
     this.sessionExpiredHandlers.add(handler);
@@ -54,21 +157,131 @@ export class AuthStore {
     for (const handler of this.tokensUpdatedHandlers) handler();
   }
 
+  isUnlocked(): boolean {
+    return this.unlocked;
+  }
+
+  /**
+   * Unlock full-session token storage with the unwrapped app KEK/DB key (passphrase).
+   * - If full tokens were set in memory during pre-PIN onboarding, seals them into SecureStore.
+   * - Otherwise unseals gdot.auth.sealed into memory.
+   * - If legacy plaintext full tokens exist in SecureStore, migrates them into gdot.auth.sealed
+   *   and deletes the legacy plaintext keys immediately.
+   */
+  async unlock(passphrase: string): Promise<void> {
+    if (!passphrase) return;
+    if (this.kekBytes) {
+      this.kekBytes.fill(0);
+    }
+    this.kekBytes = textToBytes(passphrase);
+    this.unlocked = true;
+
+    if (this.memFull) {
+      await this.persistSealedFullTokens(this.memFull);
+      await this.deleteLegacyPlaintextKeys();
+      return;
+    }
+
+    const sealed = await SecureStore.getItemAsync(SEALED_TOKENS_KEY);
+    if (sealed) {
+      const unsealed = unsealFullTokens(this.kekBytes, sealed);
+      if (unsealed) {
+        this.memFull = unsealed;
+      }
+      await this.deleteLegacyPlaintextKeys();
+      return;
+    }
+
+    // One-time migration from legacy plaintext SecureStore keys.
+    const legacyAccess = await SecureStore.getItemAsync(LEGACY_ACCESS_TOKEN_KEY);
+    const legacyRefresh = await SecureStore.getItemAsync(LEGACY_REFRESH_TOKEN_KEY);
+    if (legacyAccess && legacyRefresh) {
+      const legacyExpires =
+        (await SecureStore.getItemAsync(LEGACY_ACCESS_TOKEN_EXPIRES_KEY)) ??
+        jwtExpiresAtIso(legacyAccess) ??
+        "";
+      this.memFull = {
+        accessToken: legacyAccess,
+        refreshToken: legacyRefresh,
+        accessTokenExpiresAt: legacyExpires,
+      };
+      await this.persistSealedFullTokens(this.memFull);
+      await this.deleteLegacyPlaintextKeys();
+    }
+  }
+
+  /**
+   * Lock full-session tokens: zeroizes the in-memory KEK material and drops plaintext full tokens.
+   * The narrow-scope notify token in SecureStore remains readable for locked background alerts.
+   */
+  lock(): void {
+    if (this.kekBytes) {
+      this.kekBytes.fill(0);
+      this.kekBytes = null;
+    }
+    this.unlocked = false;
+    this.memFull = null;
+  }
+
+  private async persistSealedFullTokens(tokens: SealedFullTokens): Promise<void> {
+    if (!this.kekBytes) return;
+    const sealed = sealFullTokens(this.kekBytes, tokens);
+    await SecureStore.setItemAsync(
+      SEALED_TOKENS_KEY,
+      sealed,
+      REFRESH_TOKEN_SECURE_STORE_OPTIONS,
+    );
+  }
+
+  private async deleteLegacyPlaintextKeys(): Promise<void> {
+    await SecureStore.deleteItemAsync(LEGACY_ACCESS_TOKEN_KEY);
+    await SecureStore.deleteItemAsync(LEGACY_REFRESH_TOKEN_KEY);
+    await SecureStore.deleteItemAsync(LEGACY_ACCESS_TOKEN_EXPIRES_KEY);
+  }
+
   async getAccessToken(): Promise<string | null> {
-    return SecureStore.getItemAsync(ACCESS_TOKEN_KEY);
+    return this.memFull?.accessToken ?? null;
   }
 
   async getRefreshToken(): Promise<string | null> {
-    return SecureStore.getItemAsync(REFRESH_TOKEN_KEY);
+    return this.memFull?.refreshToken ?? null;
   }
 
   async getAccessTokenExpiresAt(): Promise<string | null> {
-    const stored = await SecureStore.getItemAsync(ACCESS_TOKEN_EXPIRES_KEY);
-    if (stored) return stored;
+    if (!this.memFull) return null;
+    if (this.memFull.accessTokenExpiresAt) return this.memFull.accessTokenExpiresAt;
+    if (isOfflineToken(this.memFull.accessToken)) return null;
+    return jwtExpiresAtIso(this.memFull.accessToken);
+  }
 
-    const accessToken = await this.getAccessToken();
-    if (!accessToken || accessToken.startsWith("offline.")) return null;
-    return jwtExpiresAtIso(accessToken);
+  /** Readable while locked so the native background wake service can connect to /hubs/notify. */
+  async getNotifyToken(): Promise<string | null> {
+    return SecureStore.getItemAsync(NOTIFY_TOKEN_KEY);
+  }
+
+  async getNotifyTokenExpiresAt(): Promise<string | null> {
+    const stored = await SecureStore.getItemAsync(NOTIFY_TOKEN_EXPIRES_KEY);
+    if (stored) return stored;
+    const token = await this.getNotifyToken();
+    if (!token || isOfflineToken(token)) return null;
+    return jwtExpiresAtIso(token);
+  }
+
+  async setNotifyToken(notifyToken: string, expiresAt?: string | null): Promise<void> {
+    await SecureStore.setItemAsync(
+      NOTIFY_TOKEN_KEY,
+      notifyToken,
+      NOTIFY_TOKEN_SECURE_STORE_OPTIONS,
+    );
+    const exp = expiresAt ?? jwtExpiresAtIso(notifyToken);
+    if (exp) {
+      await SecureStore.setItemAsync(
+        NOTIFY_TOKEN_EXPIRES_KEY,
+        exp,
+        NOTIFY_TOKEN_SECURE_STORE_OPTIONS,
+      );
+    }
+    this.emitTokensUpdated();
   }
 
   async getDeviceId(): Promise<string | null> {
@@ -80,30 +293,46 @@ export class AuthStore {
   }
 
   async setTokens(auth: AuthResult): Promise<void> {
-    await SecureStore.setItemAsync(
-      ACCESS_TOKEN_KEY,
-      auth.accessToken,
-      ACCESS_TOKEN_SECURE_STORE_OPTIONS,
-    );
-    await SecureStore.setItemAsync(
-      REFRESH_TOKEN_KEY,
-      auth.refreshToken,
-      REFRESH_TOKEN_SECURE_STORE_OPTIONS,
-    );
-    await SecureStore.setItemAsync(
-      ACCESS_TOKEN_EXPIRES_KEY,
-      auth.accessTokenExpiresAt,
-      ACCESS_TOKEN_SECURE_STORE_OPTIONS,
-    );
+    this.memFull = {
+      accessToken: auth.accessToken,
+      refreshToken: auth.refreshToken,
+      accessTokenExpiresAt: auth.accessTokenExpiresAt,
+    };
+
+    if (this.unlocked && this.kekBytes) {
+      await this.persistSealedFullTokens(this.memFull);
+      await this.deleteLegacyPlaintextKeys();
+    }
+    // If called before unlock (pre-PIN onboarding), full tokens stay in memory only until unlock()
+    // seals them; plaintext full tokens are never written to SecureStore.
+
+    if (auth.notifyToken) {
+      await SecureStore.setItemAsync(
+        NOTIFY_TOKEN_KEY,
+        auth.notifyToken,
+        NOTIFY_TOKEN_SECURE_STORE_OPTIONS,
+      );
+      const notifyExp = auth.notifyTokenExpiresAt ?? jwtExpiresAtIso(auth.notifyToken);
+      if (notifyExp) {
+        await SecureStore.setItemAsync(
+          NOTIFY_TOKEN_EXPIRES_KEY,
+          notifyExp,
+          NOTIFY_TOKEN_SECURE_STORE_OPTIONS,
+        );
+      }
+    }
+
     await SecureStore.setItemAsync(USER_ID_KEY, auth.userId);
     await SecureStore.setItemAsync(DEVICE_ID_KEY, auth.deviceId);
     this.emitTokensUpdated();
   }
 
   async clear(): Promise<void> {
-    await SecureStore.deleteItemAsync(ACCESS_TOKEN_KEY);
-    await SecureStore.deleteItemAsync(REFRESH_TOKEN_KEY);
-    await SecureStore.deleteItemAsync(ACCESS_TOKEN_EXPIRES_KEY);
+    this.lock();
+    await SecureStore.deleteItemAsync(SEALED_TOKENS_KEY);
+    await SecureStore.deleteItemAsync(NOTIFY_TOKEN_KEY);
+    await SecureStore.deleteItemAsync(NOTIFY_TOKEN_EXPIRES_KEY);
+    await this.deleteLegacyPlaintextKeys();
     await SecureStore.deleteItemAsync(USER_ID_KEY);
     await SecureStore.deleteItemAsync(DEVICE_ID_KEY);
   }
@@ -114,13 +343,17 @@ export class AuthStore {
   }
 
   async isLoggedIn(): Promise<boolean> {
-    const token = await this.getAccessToken();
-    return token !== null && !isOfflineToken(token);
+    if (this.memFull) return !isOfflineToken(this.memFull.accessToken);
+    const sealed = await SecureStore.getItemAsync(SEALED_TOKENS_KEY);
+    if (sealed !== null) return true;
+    const legacy = await SecureStore.getItemAsync(LEGACY_ACCESS_TOKEN_KEY);
+    return legacy !== null && !isOfflineToken(legacy);
   }
 
   async hasOfflineTokens(): Promise<boolean> {
-    const token = await this.getAccessToken();
-    return isOfflineToken(token);
+    if (this.memFull) return isOfflineToken(this.memFull.accessToken);
+    const legacy = await SecureStore.getItemAsync(LEGACY_ACCESS_TOKEN_KEY);
+    return isOfflineToken(legacy);
   }
 }
 

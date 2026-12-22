@@ -1,5 +1,5 @@
 import type { AuthResult } from "@/lib/api/api-types";
-import { AuthStore } from "@/lib/session/auth-store";
+import { AuthStore, isOfflineToken } from "@/lib/session/auth-store";
 
 /**
  * AuthStore that keeps tokens in memory only (never SecureStore). Used to replay a queued
@@ -7,7 +7,18 @@ import { AuthStore } from "@/lib/session/auth-store";
  */
 export class MemoryAuthStore extends AuthStore {
   private auth: AuthResult | null = null;
+  private notifyToken: string | null = null;
+  private notifyTokenExpiresAt: string | null = null;
 
+  override async unlock(_passphrase: string) {
+    // No-op in memory-only store.
+  }
+  override lock() {
+    // No-op in memory-only store.
+  }
+  override isUnlocked() {
+    return true;
+  }
   override async getAccessToken() {
     return this.auth?.accessToken ?? null;
   }
@@ -17,6 +28,16 @@ export class MemoryAuthStore extends AuthStore {
   override async getAccessTokenExpiresAt() {
     return this.auth?.accessTokenExpiresAt ?? null;
   }
+  override async getNotifyToken() {
+    return this.notifyToken ?? this.auth?.notifyToken ?? null;
+  }
+  override async getNotifyTokenExpiresAt() {
+    return this.notifyTokenExpiresAt ?? this.auth?.notifyTokenExpiresAt ?? null;
+  }
+  override async setNotifyToken(token: string, expiresAt?: string | null) {
+    this.notifyToken = token;
+    this.notifyTokenExpiresAt = expiresAt ?? null;
+  }
   override async getDeviceId() {
     return this.auth?.deviceId ?? null;
   }
@@ -25,8 +46,21 @@ export class MemoryAuthStore extends AuthStore {
   }
   override async setTokens(auth: AuthResult) {
     this.auth = { ...auth };
+    if (auth.notifyToken) {
+      this.notifyToken = auth.notifyToken;
+      this.notifyTokenExpiresAt = auth.notifyTokenExpiresAt ?? null;
+    }
   }
   override async clear() {
     this.auth = null;
+    this.notifyToken = null;
+    this.notifyTokenExpiresAt = null;
+  }
+  override async isLoggedIn() {
+    const token = this.auth?.accessToken ?? null;
+    return token !== null && !isOfflineToken(token);
+  }
+  override async hasOfflineTokens() {
+    return isOfflineToken(this.auth?.accessToken);
   }
 }

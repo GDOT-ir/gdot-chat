@@ -31,6 +31,7 @@ export async function startLinkWithServices(
     kekManager: services.kekManager,
     db: services.db,
     identityStore: services.identityStore,
+    authStore: services.authStore,
     appPin: p.appPin,
     enableBiometric: p.enableBiometric,
   });

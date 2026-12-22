@@ -125,6 +125,11 @@ export type PushFallbackControllerDeps = {
   api: PushApiClient;
   getHubUrl: () => string;
   getAccessToken: () => Promise<string | null>;
+  /**
+   * N4-09 Option 3: narrow-scope (scope: notify) token for locked background WebSocket sync.
+   * Falls back to getAccessToken only if omitted (legacy tests).
+   */
+  getNotifyToken?: () => Promise<string | null>;
   clientVersion: string;
   onSwitchoverSync?: () => Promise<void> | void;
   nativeModule?: GdotBackgroundSyncNative | null;
@@ -160,7 +165,7 @@ export class PushFallbackController {
     this.directTransport = new DirectWebSocketTransport(
       this.native,
       deps.getHubUrl,
-      deps.getAccessToken,
+      deps.getNotifyToken ?? deps.getAccessToken,
       deps.clientVersion,
     );
     this.fcmTransport = new OptionalFcmTransport(fcmAdapter, (token) =>

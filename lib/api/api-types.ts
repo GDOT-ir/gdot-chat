@@ -4,6 +4,14 @@ export interface AuthResult {
   userId: string;
   deviceId: string;
   accessTokenExpiresAt: string;
+  /** Narrow-scope background wake JWT (scope: notify only). */
+  notifyToken?: string | null;
+  notifyTokenExpiresAt?: string | null;
+}
+
+export interface NotifyTokenResult {
+  notifyToken: string;
+  expiresAt: string;
 }
 
 export interface UserSummaryDto {

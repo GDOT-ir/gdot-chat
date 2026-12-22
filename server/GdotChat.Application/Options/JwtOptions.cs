@@ -22,4 +22,11 @@ public class JwtOptions
     /// <summary>Short-lived access tokens (Phase 1 step 6): 10 minutes; the refresh token rotates.</summary>
     public int AccessTokenMinutes { get; set; } = 10;
     public int RefreshTokenDays { get; set; } = 30;
+    /// <summary>
+    /// Lifetime of the narrow-scope background notify JWT (N4-09 Option 3).
+    /// Kept longer than AccessTokenMinutes because the full refresh token stays locked behind KEK
+    /// while the app is locked; immediately invalidated on device logout/removal via OnTokenValidated
+    /// and DeviceConnectionRegistry.DisconnectDevice.
+    /// </summary>
+    public int NotifyTokenDays { get; set; } = 30;
 }

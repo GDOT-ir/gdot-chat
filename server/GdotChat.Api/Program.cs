@@ -664,6 +664,8 @@ app.UseAuthorization();
 app.MapControllers();
 // SEC-04: close the hub connection when its access token expires (no silent long-lived sockets).
 app.MapHub<MessageRelayHub>("/hubs/messages", o => o.CloseOnAuthenticationExpiration = true);
+// N4-09 Option 3: narrow-scope (notify-only) wake hub for locked-app background notifications.
+app.MapHub<NotifyHub>("/hubs/notify", o => o.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 

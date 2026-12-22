@@ -75,13 +75,17 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
     },
     authStore: {
       getRefreshToken: () => services.authStore.getRefreshToken(),
+      isLoggedIn: () => services.authStore.isLoggedIn(),
       clear: async () => {
         await services.authStore.clear();
         await forgetRemovalIdentity();
       },
     },
     pendingRevokes: services.pendingRevokes,
-    stopSync: () => services.syncService.stop(),
+    stopSync: async () => {
+      await services.pushController.stopAndClear().catch(() => undefined);
+      await services.syncService.stop();
+    },
     db: services.db,
     // The app-lock key is shared by every profile: only a full wipe destroys it.
     kekManager: profileOnly ? { wipeKek: async () => undefined } : services.kekManager,

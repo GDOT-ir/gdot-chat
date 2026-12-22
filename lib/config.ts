@@ -26,6 +26,10 @@ export const CLIENT_VERSION_HEADER = "X-Gdot-Client";
 export const SIGNALR_HUB_URL =
   API_BASE_URL.replace(/\/v1\/?$/, "") + "/hubs/messages";
 
+/** N4-09 Option 3: narrow-scope (notify-only) SignalR wake hub for locked background sync. */
+export const SIGNALR_NOTIFY_HUB_URL =
+  API_BASE_URL.replace(/\/v1\/?$/, "") + "/hubs/notify";
+
 /** @deprecated Immediate lock on background; kept as 0 for any leftover imports. */
 export const APP_LOCK_BACKGROUND_MS = 0;
 

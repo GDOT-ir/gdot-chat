@@ -17,6 +17,8 @@ public interface IAuthService
     Task<LoginChallengeDto> CreateChallengeAsync(Guid deviceId, CancellationToken ct = default);
     /// <summary>Phase 1 step 6: tokens for an XEdDSA (identity key) + P-256 (DSK) signed challenge.</summary>
     Task<AuthResultDto> VerifyChallengeAsync(VerifyChallengeRequest request, CancellationToken ct = default);
+    /// <summary>N4-09 Option 3: issue a fresh narrow-scope (notify-only) token for an active device.</summary>
+    Task<NotifyTokenDto> IssueNotifyTokenAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
 }
 
 public interface IUserService
@@ -60,6 +62,8 @@ public interface IJwtTokenService
     string HashRefreshToken(string plaintext);
     ClaimsPrincipal ValidateAccessToken(string token);
     DateTimeOffset GetAccessTokenExpiry();
+    string CreateNotifyToken(User user, Device device);
+    DateTimeOffset GetNotifyTokenExpiry();
 }
 
 public interface IAttachmentService

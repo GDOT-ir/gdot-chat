@@ -1,6 +1,7 @@
 using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
+using GdotChat.Api.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -52,4 +53,13 @@ public class AuthController : ControllerBase
         await _authService.LogoutDeviceAsync(User.GetUserId(), User.GetDeviceId(), ct);
         return NoContent();
     }
+
+    /// <summary>
+    /// N4-09 Option 3: mint a fresh narrow-scope (notify-only) token for background wake delivery.
+    /// Requires a full-session token (scope:session); notify-only tokens are rejected with 403.
+    /// </summary>
+    [Authorize(Policy = ScopePolicies.Session)]
+    [HttpPost("notify-token")]
+    public async Task<ActionResult<NotifyTokenDto>> IssueNotifyTokenAsync(CancellationToken ct) =>
+        Ok(await _authService.IssueNotifyTokenAsync(User.GetUserId(), User.GetDeviceId(), ct));
 }

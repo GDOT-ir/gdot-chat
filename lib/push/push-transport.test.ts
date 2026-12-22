@@ -161,4 +161,30 @@ describe("PushFallbackController", () => {
     await ctrl.stopAndClear();
     expect(native.cancelAllNotifications).toHaveBeenCalled();
   });
+
+  it("uses notify-only token for direct_ws while full access token is locked (null)", async () => {
+    const native = makeNativeBg();
+    const api: PushApiClient = {
+      setPushToken: vi.fn(async () => undefined),
+      probePush: vi.fn(async () => ({ fcmConfigured: false, fcmReachable: false, reason: "fcm_not_configured", probeId: null })),
+    };
+
+    const ctrl = new PushFallbackController({
+      api,
+      getHubUrl: () => "https://chat.example.org/hubs/notify",
+      getAccessToken: async () => null,
+      getNotifyToken: async () => "notify-only-jwt",
+      clientVersion: "0.4.0",
+      nativeModule: native,
+      storage: makeMemoryStorage(),
+    });
+
+    const state = await ctrl.reconcile();
+    expect(state.activeTransport).toBe("direct_ws");
+    expect(native.startService).toHaveBeenCalledWith(
+      "https://chat.example.org/hubs/notify",
+      "notify-only-jwt",
+      "0.4.0",
+    );
+  });
 });
