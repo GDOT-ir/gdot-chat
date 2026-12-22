@@ -251,6 +251,7 @@ export type SignInOnThisPhoneParams = {
   identityStore: IIdentityStore;
   cryptoKeyStore: ICryptoKeyStore;
   ownIdentityStore?: IOwnIdentityStore;
+  deviceListStore?: Pick<IDeviceListStore, "clear">;
   loginOrigin: string;
   appPin?: string;
 };
@@ -272,7 +273,14 @@ export async function signInOnThisPhone(params: SignInOnThisPhoneParams): Promis
     auth = await challengeLogin(params.authApi, signer);
   } catch (e) {
     const status = (e as { status?: unknown })?.status;
-    if (status === 401 || status === 403 || status === 404) throw new AccountFlowError("DEVICE_NOT_ACCEPTED");
+    if (status === 401 || status === 403 || status === 404) {
+      // P2-10: best-effort local device-list cache clear when the server no longer accepts this device.
+      const own = await params.ownIdentityStore?.get().catch(() => null);
+      if (own && params.deviceListStore) {
+        await params.deviceListStore.clear(own.userId).catch(() => undefined);
+      }
+      throw new AccountFlowError("DEVICE_NOT_ACCEPTED");
+    }
     throw e;
   }
   await params.authStore.setTokens(auth);

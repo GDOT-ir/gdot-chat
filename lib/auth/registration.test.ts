@@ -407,14 +407,23 @@ describe("signInOnThisPhone (existing app lock → challenge login)", () => {
     expect(await p.kekManager.hasKek()).toBe(false);
   });
 
-  it("a device the account removed gets DEVICE_NOT_ACCEPTED", async () => {
+  it("a device the account removed gets DEVICE_NOT_ACCEPTED and clears cached own device_lists (P2-10)", async () => {
     noBiometrics();
     const pin = pinFor();
     const { server, p, auth } = await registeredPhone(pin);
+    // Seed another user's cached device list to verify only own.userId is cleared.
+    const ownLatest = (await p.phone.stores.deviceListStore.latest(auth.userId))!;
+    const otherUserId = crypto.randomUUID();
+    await p.phone.stores.deviceListStore.save(otherUserId, ownLatest.signed, Date.now());
+    expect((await p.phone.stores.deviceListStore.chain(auth.userId)).length).toBeGreaterThan(0);
+
     server.forgetDevice(auth.deviceId);
     const err = await signInOnThisPhone({ ...p.deps, appPin: pin }).catch((e) => e);
     expect(err).toBeInstanceOf(AccountFlowError);
     expect((err as AccountFlowError).code).toBe("DEVICE_NOT_ACCEPTED");
+    expect(await p.phone.stores.deviceListStore.chain(auth.userId)).toEqual([]);
+    expect(await p.phone.stores.deviceListStore.latest(auth.userId)).toBeNull();
+    expect((await p.phone.stores.deviceListStore.chain(otherUserId)).length).toBe(1);
   });
 
   it("a stolen identity key without this phone's hardware DSK cannot sign in", async () => {

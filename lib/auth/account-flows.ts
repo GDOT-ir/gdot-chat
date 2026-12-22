@@ -76,6 +76,7 @@ export function signInWithServices(services: AppServices, appPin?: string) {
     identityStore: services.identityStore,
     cryptoKeyStore: services.cryptoKeyStore,
     ownIdentityStore: services.ownIdentityStore,
+    deviceListStore: services.deviceListStore,
     loginOrigin: LOGIN_ORIGIN,
     appPin,
   });

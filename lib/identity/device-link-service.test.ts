@@ -5,9 +5,10 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/api-client";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { DeviceLinkService, USK_REQUEST_INTERVAL_MS } from "@/lib/identity/device-link-service";
-import { approveLinkPending, approveLinkWithMik, inspectLink, startCosign } from "@/lib/identity/device-linking";
+import { approveLinkPending, approveLinkWithMik, inspectLink, revokeDeviceWithMik, startCosign } from "@/lib/identity/device-linking";
 import type { IDeviceListStore } from "@/lib/identity/device-list-store";
 import type { HardwareKeys } from "@/lib/identity/hardware-keys";
 import type { IOwnIdentityStore } from "@/lib/identity/own-identity-store";
@@ -215,5 +216,110 @@ describe("DeviceLinkService", () => {
     });
     await broken.svc.refresh();
     expect(broken.svc.store.getState()).toMatchObject({ loaded: true, error: expect.stringMatching(/does not verify/) });
+  });
+
+  it("P2-10: clears own device_lists cache and in-memory device names when verified chain omits this device", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const otherAccount = await registered(server);
+    const b = await newLink(server, "Artin's Tablet");
+    await approveLinkWithMik(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr), { entropy: a.id.recoveryEntropy });
+    await finish(server, b);
+
+    // Seed another user's cached device list on phone b to verify only own.userId is cleared.
+    const otherLatest = (await otherAccount.stores.deviceListStore.latest(otherAccount.id.own.userId))!;
+    await b.stores.deviceListStore.save(otherAccount.id.own.userId, otherLatest.signed, Date.now());
+
+    const { svc } = serviceFor(server, b, { t: Date.now() });
+    await svc.refresh();
+    expect(svc.store.getState().devices.map((d) => d.name)).toContain("Artin's Tablet");
+    expect((await b.stores.deviceListStore.chain(a.id.own.userId)).length).toBeGreaterThan(0);
+
+    // Phone a removes phone b with the recovery code.
+    await revokeDeviceWithMik(
+      {
+        accountsApi: server.accountsApi,
+        own: a.id.own,
+        hardwareKeys: a.hardwareKeys,
+        ownIdentityStore: a.stores.ownIdentityStore,
+        deviceListStore: a.stores.deviceListStore,
+        submit: server.accountsApi,
+      },
+      b.started.device.deviceId,
+      { entropy: a.id.recoveryEntropy.slice() },
+    );
+
+    // Phone b reconnects and observes its removal in the verified chain.
+    await svc.refresh();
+    expect(await b.stores.deviceListStore.chain(a.id.own.userId)).toEqual([]);
+    expect(await b.stores.deviceListStore.latest(a.id.own.userId)).toBeNull();
+    expect(svc.store.getState()).toMatchObject({
+      loaded: true,
+      thisDevice: null,
+      devices: [],
+      pendingOthers: [],
+      cosignRequests: [],
+      hasUsk: false,
+      uskStale: false,
+      error: null,
+    });
+    // Other users' cached device lists are untouched.
+    expect((await b.stores.deviceListStore.latest(otherAccount.id.own.userId))?.signed.list.accountId).toBe(otherAccount.id.own.accountId);
+  });
+
+  it("P2-10: clears own device_lists cache on 401/403 revoked response, but preserves cache on transient errors", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const otherAccount = await registered(server);
+    const b = await newLink(server, "Artin's Tablet");
+    await approveLinkWithMik(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr), { entropy: a.id.recoveryEntropy });
+    await finish(server, b);
+
+    const otherLatest = (await otherAccount.stores.deviceListStore.latest(otherAccount.id.own.userId))!;
+    await a.stores.deviceListStore.save(otherAccount.id.own.userId, otherLatest.signed, Date.now());
+
+    let rejectWith: Error | null = null;
+    const accountsApi = {
+      getDeviceLists: async (userId: string, fromVersion?: number) => {
+        if (rejectWith) throw rejectWith;
+        return server.accountsApi.getDeviceLists(userId, fromVersion);
+      },
+    };
+    const { svc } = serviceFor(server, a, { t: Date.now() }, { accountsApi });
+    await svc.refresh();
+    expect(svc.store.getState().devices.map((d) => d.name)).toContain("Artin's Tablet");
+    const cachedCount = (await a.stores.deviceListStore.chain(a.id.own.userId)).length;
+    expect(cachedCount).toBeGreaterThan(0);
+
+    // Transient 500 error preserves cached device_lists and in-memory devices.
+    rejectWith = new ApiError("Server error", 500);
+    await svc.refresh();
+    expect((await a.stores.deviceListStore.chain(a.id.own.userId)).length).toBe(cachedCount);
+    expect(svc.store.getState().devices.length).toBe(2);
+
+    // 401 Unauthorized clears own device_lists cache and drops in-memory devices.
+    rejectWith = new ApiError("Unauthorized", 401);
+    await svc.refresh();
+    expect(await a.stores.deviceListStore.chain(a.id.own.userId)).toEqual([]);
+    expect(svc.store.getState()).toMatchObject({
+      loaded: true,
+      thisDevice: null,
+      devices: [],
+      pendingOthers: [],
+      cosignRequests: [],
+      hasUsk: false,
+      uskStale: false,
+    });
+    expect((await a.stores.deviceListStore.latest(otherAccount.id.own.userId))?.signed.list.accountId).toBe(otherAccount.id.own.accountId);
+
+    // Re-seed and verify 403 Forbidden also clears own device_lists cache.
+    rejectWith = null;
+    await svc.refresh();
+    expect((await a.stores.deviceListStore.chain(a.id.own.userId)).length).toBe(cachedCount);
+    rejectWith = new ApiError("Forbidden", 403);
+    await svc.refresh();
+    expect(await a.stores.deviceListStore.chain(a.id.own.userId)).toEqual([]);
+    expect(svc.store.getState().devices).toEqual([]);
+    expect((await a.stores.deviceListStore.latest(otherAccount.id.own.userId))?.signed.list.accountId).toBe(otherAccount.id.own.accountId);
   });
 });

@@ -235,8 +235,11 @@ security toggle stays on. A backup of another account is refused.
   name re-sealed under the new seed), and your 24-word recovery code itself never changes.
 - **Limits:** rotation or removal from a device that is itself stale clears existing device names
   (Devices warns before continuing, and any device can be renamed afterward from **Devices → Rename**
-  once the phone holds the current USK — DSK-signed, no recovery code needed); a removed device
-  keeps the names it already knew. (P2-09: before submitting a MIK-signed USK rotation, the
+  once the phone holds the current USK — DSK-signed, no recovery code needed); an honest removed
+  device clears its locally cached own `device_lists` rows and drops cached device names from the
+  Devices screen as soon as it reconnects and observes its removal (P2-10), though as a physical
+  limit an offline or copied device still retains whatever it previously decrypted. (P2-09: before
+  submitting a MIK-signed USK rotation, the
   hardware-wrapped new USK is staged in a write-ahead `pending_usk` slot without overwriting the
   active USK, so a crash or dropped response between server accept and local save automatically
   promotes the staged key and re-syncs contacts/devices on the next verified sync.)

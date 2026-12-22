@@ -169,10 +169,51 @@ export class DeviceLinkService {
     try {
       result = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now }, { requireActive: false });
     } catch (e) {
+      const status = (e as { status?: unknown })?.status;
+      if (status === 401 || status === 403) {
+        // P2-10: best-effort local device-list cache clear when the server rejects this device
+        // (e.g. revoked from another phone), so old cached device names are dropped immediately.
+        await this.d.deviceListStore.clear(own.userId).catch(() => undefined);
+        this.cancelTimer();
+        this.wasPending = false;
+        this.store.setState({
+          loaded: true,
+          thisDevice: null,
+          devices: [],
+          pendingOthers: [],
+          cosignRequests: [],
+          hasUsk: false,
+          uskStale: false,
+          policy: DEFAULT_POLICY,
+          error: e instanceof Error ? e.message : String(e),
+        });
+        return;
+      }
       this.store.setState({ loaded: true, error: e instanceof Error ? e.message : String(e) });
       return;
     }
     const { chain, state } = result;
+    const ownDeviceId = own.deviceId;
+    if (!state.devices.some((x) => x.deviceId === ownDeviceId)) {
+      // P2-10: this device is no longer in the verified MIK-pinned own device list (revoked/removed).
+      // Do not save the chain locally; clear cached device_lists rows for own.userId and drop
+      // in-memory device names so the Devices screen does not show stale names.
+      await this.d.deviceListStore.clear(own.userId).catch(() => undefined);
+      this.cancelTimer();
+      this.wasPending = false;
+      this.store.setState({
+        loaded: true,
+        thisDevice: null,
+        devices: [],
+        pendingOthers: [],
+        cosignRequests: [],
+        hasUsk: false,
+        uskStale: false,
+        policy: DEFAULT_POLICY,
+        error: null,
+      });
+      return;
+    }
     const latest = await this.d.deviceListStore.latest(own.userId);
     for (const s of chain) {
       if (!latest || s.list.version > latest.signed.list.version) await this.d.deviceListStore.save(own.userId, s, this.now());
