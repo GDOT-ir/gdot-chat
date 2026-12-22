@@ -34,7 +34,9 @@ import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
 import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
+import gdotBackgroundSync from "gdot-background-sync";
 import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
+import { RemovalCosignStore } from "@/lib/identity/removal-cosign-store";
 import { createChallengeReauthenticator } from "@/lib/auth/registration";
 import { DeviceListStore } from "@/lib/identity/device-list-store";
 import { OwnIdentityStore } from "@/lib/identity/own-identity-store";
@@ -427,14 +429,21 @@ const ownDeviceControl: OwnDeviceControl = new OwnDeviceControl({
   // Round 9: another own device asks us to co-sign removing a third.
   onRemovalCosign: (request, senderDeviceId) => removalCosignService.receive(request, senderDeviceId),
 });
+const removalCosignStore = new RemovalCosignStore(sqlCipherDatabase);
 const removalCosignService: RemovalCosignService = new RemovalCosignService({
   accountsApi,
   ownIdentityStore,
   hardwareKeys: appHardwareKeys,
   deviceListStore,
+  store: removalCosignStore,
   distribute: sendSignal,
   onRemoved: () => deviceLinkService.refresh(),
+  onIncomingRequest: () =>
+    gdotBackgroundSync
+      ?.showLocalNotification?.("Device removal approval requested", "Open Devices to review.")
+      .catch(() => undefined),
 });
+appLockStore.onUnlock(() => void removalCosignService.hydrate().catch(() => undefined));
 const groupSyncService = new GroupSyncService({
   groupsApi,
   groupStore,
@@ -923,6 +932,7 @@ export const appServices = {
   meshRelayStore,
   meshRelayService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
+  removalCosignStore,
   removalCosignService,
   deviceLinkService,
   identityAlerts,

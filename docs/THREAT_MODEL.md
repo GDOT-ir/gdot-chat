@@ -270,8 +270,7 @@ security toggle stays on. A backup of another account is refused.
   must not be the endorser of a still-listed device — `ENDORSED_OTHERS`). P2-12: the client checks
   both rules upfront with the same pure helper (`removalByDevicesEligibility`) that
   `startRemovalCosign` uses; when blocked, the remove dialog hides "Remove with another device
-  instead", explains why, and points to the 24-word recovery code (which also replaces the USK); removal requests live in
-  memory for 5 minutes and are never sent through the server; apps older than 0.4.0 are refused
+  instead", explains why, and points to the 24-word recovery code (which also replaces the USK); P2-13: incoming two-device removal requests are persisted in SQLCipher across locks/restarts (pruned automatically after the 5-minute freshness window matching the server's `MaxIssuedAtSkewSeconds`), trigger a privacy-safe local notification (generic text, no device names on lock screen) and an in-app banner on Chats, and are still never sent through the server in plaintext; apps older than 0.4.0 are refused
   (P2-07: the server refuses to start with `Client:MinVersion` below 0.4.0; unknown `gdot.*` control
   envelopes from newer apps are dropped silently instead of shown as chat text; each device's last
   reported app version is visible only on its owner's Devices screen, which flags outdated devices).

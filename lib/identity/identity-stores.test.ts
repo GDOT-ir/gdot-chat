@@ -16,6 +16,7 @@ import { genesisDeviceList, mikAddDevice, mikRevokeDevice, sealDeviceName, type 
 import { listHash } from "@/lib/identity/hash";
 import { deriveMik } from "@/lib/identity/mik";
 import { MemoryOwnIdentityStore, OwnIdentityStore, type IOwnIdentityStore, type OwnIdentity } from "@/lib/identity/own-identity-store";
+import { MemoryRemovalCosignStore, RemovalCosignStore, type IRemovalCosignStore } from "@/lib/identity/removal-cosign-store";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { p256PublicFromPrivate } from "@/lib/identity/signatures";
 import { certifyUsk, generateUsk } from "@/lib/identity/usk";
@@ -128,18 +129,62 @@ describe.skipIf(!hasSqlite)("migration 015 on real SQLite", () => {
     expect(await store.getPendingUsk()).toEqual(pending);
     expect(await store.get()).toEqual(existing);
   });
+
+  it("upgrades cleanly from migration 31 to 32 (removal_cosign_requests) without touching own_identity", async () => {
+    expect(LATEST_MIGRATION_VERSION).toBeGreaterThanOrEqual(32);
+    const db = await migratedDb();
+    const ownStore = new OwnIdentityStore(db);
+    const existing = identity();
+    await ownStore.save(existing);
+
+    // Simulate a version-31 database before migration 032 existed.
+    await db.run("DROP TABLE removal_cosign_requests");
+    await db.run("DELETE FROM " + MIGRATIONS_TABLE + " WHERE version >= 32");
+
+    await new MigrationRunner().runMigrations(db);
+    expect(await ownStore.get()).toEqual(existing);
+
+    const cosignStore = new RemovalCosignStore(db);
+    expect(await cosignStore.list()).toEqual([]);
+    const row = {
+      requestId: "req-1",
+      targetDeviceId: randomUUID(),
+      firstDeviceId: randomUUID(),
+      request: {
+        requestId: "req-1",
+        targetDeviceId: randomUUID(),
+        firstDeviceId: randomUUID(),
+        draftBodyBase64: "ZHVtbXk=",
+        firstSignatureBase64: "c2ln",
+      },
+      receivedAt: 1_700_000_000_000,
+    };
+    await cosignStore.save(row);
+    expect(await cosignStore.list()).toEqual([row]);
+  });
 });
 
-type Stores = { own: IOwnIdentityStore; lists: IDeviceListStore };
+type Stores = { own: IOwnIdentityStore; lists: IDeviceListStore; removalCosign: IRemovalCosignStore };
 const backends: [string, () => Promise<Stores>][] = [
-  ["memory", async () => ({ own: new MemoryOwnIdentityStore(), lists: new MemoryDeviceListStore() })],
+  [
+    "memory",
+    async () => ({
+      own: new MemoryOwnIdentityStore(),
+      lists: new MemoryDeviceListStore(),
+      removalCosign: new MemoryRemovalCosignStore(),
+    }),
+  ],
 ];
 if (hasSqlite) {
   backends.push([
     "sqlite",
     async () => {
       const db = await migratedDb();
-      return { own: new OwnIdentityStore(db), lists: new DeviceListStore(db) };
+      return {
+        own: new OwnIdentityStore(db),
+        lists: new DeviceListStore(db),
+        removalCosign: new RemovalCosignStore(db),
+      };
     },
   ]);
 }
@@ -216,5 +261,41 @@ describe.each(backends)("identity stores (%s)", (_name, make) => {
     expect(await lists.chain(user)).toEqual([]);
     expect(await lists.latest(user)).toBeNull();
     expect((await lists.latest(otherUser))!.signed.list.accountId).toBe(other.accountId);
+  });
+
+  it("removal co-sign requests (P2-13): save / list order / delete / pruneBefore / clear", async () => {
+    const { removalCosign } = await make();
+    expect(await removalCosign.list()).toEqual([]);
+
+    const mk = (id: string, receivedAt: number) => ({
+      requestId: id,
+      targetDeviceId: randomUUID(),
+      firstDeviceId: randomUUID(),
+      request: {
+        requestId: id,
+        targetDeviceId: randomUUID(),
+        firstDeviceId: randomUUID(),
+        draftBodyBase64: "Ym9keQ==",
+        firstSignatureBase64: "c2ln",
+      },
+      receivedAt,
+    });
+
+    const r1 = mk("r1", 1000);
+    const r2 = mk("r2", 2000);
+    const r3 = mk("r3", 3000);
+    await removalCosign.save(r3);
+    await removalCosign.save(r1);
+    await removalCosign.save(r2);
+    expect((await removalCosign.list()).map((r) => r.requestId)).toEqual(["r1", "r2", "r3"]);
+
+    await removalCosign.pruneBefore(1500);
+    expect((await removalCosign.list()).map((r) => r.requestId)).toEqual(["r2", "r3"]);
+
+    await removalCosign.delete("r2");
+    expect((await removalCosign.list()).map((r) => r.requestId)).toEqual(["r3"]);
+
+    await removalCosign.clear();
+    expect(await removalCosign.list()).toEqual([]);
   });
 });

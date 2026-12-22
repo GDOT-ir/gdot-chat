@@ -1,12 +1,16 @@
 package expo.modules.gdotbackgroundsync
 
+import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
@@ -121,6 +125,47 @@ class GdotBackgroundSyncModule : Module() {
           "clearedNotifications" to result.clearedNotifications,
         ),
       )
+    }
+
+    AsyncFunction("showLocalNotification") { title: String, body: String, promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (nm == null) {
+          promise.resolve(false)
+          return@AsyncFunction
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val channel = NotificationChannel(
+            NotificationPolicy.MESSAGES_CHANNEL_ID,
+            NotificationPolicy.MESSAGES_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT,
+          ).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+          }
+          nm.createNotificationChannel(channel)
+        }
+        val builder = NotificationCompat.Builder(ctx, NotificationPolicy.MESSAGES_CHANNEL_ID)
+          .setContentTitle(title)
+          .setContentText(body)
+          .setSmallIcon(android.R.drawable.stat_notify_chat)
+          .setAutoCancel(true)
+          .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        if (launch != null) {
+          launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          builder.setContentIntent(PendingIntent.getActivity(ctx, 0, launch, flags))
+        }
+        nm.notify(NotificationPolicy.SECURITY_ALERT_NOTIFICATION_ID, builder.build())
+        promise.resolve(true)
+      } catch (_: Throwable) {
+        promise.resolve(false)
+      }
     }
   }
 }

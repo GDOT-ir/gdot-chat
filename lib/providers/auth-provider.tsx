@@ -106,6 +106,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
       services.groupSenderKeyService.resetLocalState();
       services.cryptoKeyStore.forgetCachedIdentityKey();
       services.kekManager.clearCachedPassphrase();
+      services.removalCosignService?.reset();
       clearPendingAppPinAuth();
     },
     lockApp: () => services.appLockStore.lock(),

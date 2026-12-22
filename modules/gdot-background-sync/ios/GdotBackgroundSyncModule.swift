@@ -111,6 +111,20 @@ public final class GdotBackgroundSyncModule: Module {
     AsyncFunction("runExpiryReaperNow") { () -> [String: Any] in
       return Self.reapConfiguredManifest()
     }
+
+    AsyncFunction("showLocalNotification") { (title: String, body: String) -> Bool in
+      let content = UNMutableNotificationContent()
+      content.title = title
+      content.body = body
+      content.sound = .default
+      let request = UNNotificationRequest(
+        identifier: "gdot.security.alert.\(UUID().uuidString)",
+        content: content,
+        trigger: nil
+      )
+      UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+      return true
+    }
   }
 
   @available(iOS 13.0, *)

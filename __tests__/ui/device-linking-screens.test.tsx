@@ -5,6 +5,7 @@
  * routing, inputs, choices and hand-offs are real.
  */
 import React from "react";
+import { createStore } from "zustand/vanilla";
 import { Alert } from "react-native";
 import { act, fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
 
@@ -13,6 +14,7 @@ import DevicesScreen from "@/app/devices";
 import LinkApproveScreen from "@/app/link-approve";
 import { AppLockCard } from "@/components/identity/app-lock-card";
 import { DevicePendingBanner, devicePendingBannerText } from "@/components/identity/device-pending-banner";
+import { RemovalCosignBanner, removalCosignBannerText } from "@/components/identity/removal-cosign-banner";
 import { CLIENT_VERSION } from "@/lib/config";
 import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { EMPTY_DEVICE_LINK_STATE, mockAppServices, mockDeviceLinkService, mockRemovalCosignService, randomId, renderWithServices } from "./helpers";
@@ -809,6 +811,51 @@ describe("Chats banner", () => {
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
     act(() => svc.store.setState({ pendingOthers: [] }));
     expect(screen.queryByTestId("device-pending-banner")).toBeNull();
+  });
+});
+
+describe("RemovalCosignBanner (P2-13)", () => {
+  it("formats text for 0, 1, and multiple pending removal requests", () => {
+    expect(removalCosignBannerText([])).toBeNull();
+    const one = [{ requestId: "r1", targetDeviceId: "d3", firstDeviceId: "d1", receivedAt: 1000 }];
+    expect(removalCosignBannerText(one)).toMatch(/Another device requested approval/);
+    const two = [
+      ...one,
+      { requestId: "r2", targetDeviceId: "d4", firstDeviceId: "d1", receivedAt: 2000 },
+    ];
+    expect(removalCosignBannerText(two)).toMatch(/^2 device removal requests/);
+  });
+
+  it("hidden when empty or service omitted; shown when incoming has a request and taps to /devices", async () => {
+    const removalStore = createStore<{ incoming: { requestId: string; targetDeviceId: string; firstDeviceId: string; receivedAt: number }[] }>(() => ({
+      incoming: [],
+    }));
+    const user = userEvent.setup();
+
+    // Gracefully hidden when removalCosignService is undefined in a partial mock.
+    const { unmount } = renderWithServices(
+      <RemovalCosignBanner />,
+      mockAppServices({ removalCosignService: undefined } as never),
+    );
+    expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
+    unmount();
+
+    renderWithServices(
+      <RemovalCosignBanner />,
+      mockAppServices({ removalCosignService: { store: removalStore } } as never),
+    );
+    expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
+
+    act(() =>
+      removalStore.setState({
+        incoming: [{ requestId: "r1", targetDeviceId: "d3", firstDeviceId: "d1", receivedAt: Date.now() }],
+      }),
+    );
+    await user.press(screen.getByTestId("removal-cosign-banner"));
+    expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
+
+    act(() => removalStore.setState({ incoming: [] }));
+    expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
   });
 });
 

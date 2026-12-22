@@ -76,6 +76,7 @@ import {
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
 import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
+import { MemoryRemovalCosignStore } from "@/lib/identity/removal-cosign-store";
 import { changePolicyWithMik, strengthenPolicyWithDsk } from "@/lib/identity/device-linking";
 import type { DevicePolicy } from "@/lib/identity/types";
 import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
@@ -502,6 +503,7 @@ export async function createClientStack(
     ownIdentityStore: stores.ownIdentityStore,
     hardwareKeys: signingKeys!,
     deviceListStore: stores.deviceListStore,
+    store: new MemoryRemovalCosignStore(),
     distribute: sendSignal,
     now: e2eClock.now,
     onRemoved: () => deviceLinkService.refresh(),

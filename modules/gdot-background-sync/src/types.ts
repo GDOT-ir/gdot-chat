@@ -29,4 +29,6 @@ export interface GdotBackgroundSyncNative {
   configureExpiryReaper?(manifestPath: string): Promise<boolean>;
   /** P2-02: Run the native expiry reaper immediately on demand. */
   runExpiryReaperNow?(): Promise<ExpiryReapResult>;
+  /** P2-13: Post a privacy-safe local OS notification (generic text only, never device/sender names). */
+  showLocalNotification?(title: string, body: string): Promise<boolean>;
 }
