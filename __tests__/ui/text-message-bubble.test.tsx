@@ -27,25 +27,36 @@ function renderBubble(status: string | undefined, isMine = true) {
 }
 
 describe("TextMessageBubble delivery ticks", () => {
-  it("shows single tick while sending/pending/sent", () => {
-    for (const status of ["sending", "pending", "sent"] as const) {
+  it("shows clock indicator while sending/pending/uploading", () => {
+    for (const status of ["sending", "pending", "uploading"] as const) {
       const text = renderBubble(status);
       expect(screen.getByText(text)).toBeTruthy();
-      expect(screen.getByText(/12:00 ✓$/)).toBeTruthy();
+      expect(screen.getByText(/12:00 ◷$/)).toBeTruthy();
       screen.unmount();
     }
   });
 
-  it("shows double tick when delivered", () => {
-    const text = renderBubble("delivered");
+  it("shows single tick when sent", () => {
+    const text = renderBubble("sent");
     expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByText(/12:00 ✓$/)).toBeTruthy();
+  });
+
+  it("shows double tick when delivered or read", () => {
+    const deliveredText = renderBubble("delivered");
+    expect(screen.getByText(deliveredText)).toBeTruthy();
     expect(screen.getByText(/12:00 ✓✓$/)).toBeTruthy();
+    screen.unmount();
+
+    const readText = renderBubble("read");
+    expect(screen.getByText(readText)).toBeTruthy();
+    expect(screen.getByTestId("delivery-tick-read")).toBeTruthy();
   });
 
   it("shows failure mark when failed", () => {
     const text = renderBubble("failed");
     expect(screen.getByText(text)).toBeTruthy();
-    expect(screen.getByText(/12:00 !$/)).toBeTruthy();
+    expect(screen.getByTestId("delivery-tick-failed")).toBeTruthy();
   });
 
   it("hides ticks for inbound messages", () => {

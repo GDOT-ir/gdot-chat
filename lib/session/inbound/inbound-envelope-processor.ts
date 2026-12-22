@@ -1269,25 +1269,30 @@ export class InboundEnvelopeProcessor {
       }
       const local = await this.deps.messageStore.getByClientId(clientMessageId);
       if (!local && !groupId && this.deps.ownSyncStore && (kind === "delivered" || kind === "read")) {
-        // Phase 3 round 1: a contact's receipt for a message another of our devices sent can
-        // arrive before that device's transcript; keep it until the transcript lands.
+        // Phase 3 round 1 / N4-14: a contact's receipt for a message another of our devices sent
+        // can arrive before that device's transcript; park delivered and read under distinct keys
+        // so a late delivered receipt can never overwrite a parked read receipt.
         await this.deps.ownSyncStore.park({
-          key: "rcpt:" + clientMessageId,
+          key: (kind === "read" ? "rcpt_read:" : "rcpt:") + clientMessageId,
           kind: "receipt",
           data: { from: senderUserId, kind },
           expiresAt: now + OWN_SYNC_PARK_TTL_MS,
         });
       }
-      if (
-        local &&
-        local.direction === "outgoing" &&
-        (kind === "delivered" || kind === "read") &&
-        local.status !== "delivered"
-      ) {
-        await this.deps.messageStore.updateStatus(local.id, "delivered");
-        this.deps.onMessageDelivered?.(conversation.id, local.id);
+      if (local && local.direction === "outgoing") {
+        if (kind === "read" && local.status !== "read") {
+          await this.deps.messageStore.updateStatus(local.id, "read");
+          this.deps.onMessageDelivered?.(conversation.id, local.id);
+        } else if (
+          kind === "delivered" &&
+          local.status !== "delivered" &&
+          local.status !== "read"
+        ) {
+          await this.deps.messageStore.updateStatus(local.id, "delivered");
+          this.deps.onMessageDelivered?.(conversation.id, local.id);
+        }
       }
-      if (outbox && kind === "delivered") {
+      if (outbox && (kind === "delivered" || kind === "read")) {
         await outbox.markReceipted(clientMessageId, now);
       }
     }
@@ -1444,8 +1449,18 @@ export class InboundEnvelopeProcessor {
   private async applyParkedReceipts(msg: LocalMessage): Promise<void> {
     const store = this.deps.ownSyncStore;
     if (!store || msg.direction !== "outgoing") return;
-    const rows = await store.takeParked(["rcpt:" + msg.clientId], this.clock());
-    if (rows.length > 0 && msg.status !== "delivered") {
+    const rows = await store.takeParked(
+      ["rcpt:" + msg.clientId, "rcpt_read:" + msg.clientId],
+      this.clock(),
+    );
+    if (rows.length === 0) return;
+    const hasRead = rows.some(
+      (r) => (r.data as { kind?: string } | null)?.kind === "read",
+    );
+    if (hasRead && msg.status !== "read") {
+      await this.deps.messageStore.updateStatus(msg.id, "read");
+      this.deps.onMessageDelivered?.(msg.conversationId, msg.id);
+    } else if (!hasRead && msg.status !== "delivered" && msg.status !== "read") {
       await this.deps.messageStore.updateStatus(msg.id, "delivered");
       this.deps.onMessageDelivered?.(msg.conversationId, msg.id);
     }

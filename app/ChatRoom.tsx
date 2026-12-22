@@ -84,6 +84,7 @@ import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useInputStore, type RecordMode } from "@/stores/input-store";
 import { useRecordingStore } from "@/stores/recording-store";
+import { READ_RECEIPTS_TOGGLE_ID, useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 const HOLD_MS = 320;
 const TAP_MAX_MS = 260;
@@ -195,6 +196,13 @@ export default function ChatRoomScreen() {
 
   const router = useRouter();
   const colors = useColors();
+  const readReceiptsEnabled = useSettingsStore(
+    (state) => state.toggles[READ_RECEIPTS_TOGGLE_ID] ?? true,
+  );
+  const markedDirectReadRef = useRef<{ chatId: string; ids: Set<string> }>({
+    chatId: "",
+    ids: new Set(),
+  });
   const insets = useSafeAreaInsets();
   // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
@@ -227,6 +235,33 @@ export default function ChatRoomScreen() {
   const [pickerAnchor, setPickerAnchor] = useState({ x: 0, y: 0 });
   const [pickerMessageId, setPickerMessageId] = useState<string | null>(null);
   const [highlightEmoji, setHighlightEmoji] = useState<string | null>(null);
+
+  // N4-14: send E2EE 1:1 read receipts when viewing unread incoming messages in a normal chat.
+  // Never sent in request mode or when the user disabled Read receipts in Settings.
+  useEffect(() => {
+    if (isRequestMode || !readReceiptsEnabled || !chatId || !syncService?.sendDirectReadReceipts) {
+      return;
+    }
+    if (markedDirectReadRef.current.chatId !== chatId) {
+      markedDirectReadRef.current = { chatId, ids: new Set() };
+    }
+    const marked = markedDirectReadRef.current.ids;
+    const unreadIds = localMessages
+      .filter(
+        (m) =>
+          m.direction === "incoming" &&
+          m.kind !== "system" &&
+          m.senderDeviceId !== "system" &&
+          !!m.clientId &&
+          !marked.has(m.clientId),
+      )
+      .map((m) => m.clientId);
+    if (unreadIds.length === 0) return;
+    for (const id of unreadIds) marked.add(id);
+    void Promise.resolve(syncService.sendDirectReadReceipts(chatId, unreadIds)).catch(() => {
+      for (const id of unreadIds) marked.delete(id);
+    });
+  }, [chatId, isRequestMode, localMessages, readReceiptsEnabled, syncService]);
 
   useEffect(() => {
     if (isRequestMode) return;
@@ -1166,6 +1201,7 @@ export default function ChatRoomScreen() {
                     onDeactivatePlayback={onDeactivatePlayback}
                     onDownloadMedia={onDownloadMedia}
                     onMediaError={onMediaError}
+                    showReadReceipts={readReceiptsEnabled}
                   />
                 )}
               />

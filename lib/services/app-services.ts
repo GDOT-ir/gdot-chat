@@ -45,7 +45,7 @@ import { SignalRClient } from "@/lib/api/signalr-client";
 import { UsersApi } from "@/lib/api/users-api";
 import { randomUUID } from "@/lib/crypto/random-id";
 import { GroupsApi } from "@/lib/api/groups-api";
-import { useSettingsStore } from "@/stores/settings-store";
+import { READ_RECEIPTS_TOGGLE_ID, useSettingsStore } from "@/stores/settings-store";
 import { installMembershipSigning } from "@/lib/session/group-membership-sign";
 import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
 import { GroupMikGuard } from "@/lib/session/group-mik-guard";
@@ -516,6 +516,7 @@ const syncService = new SyncService(
     groupReceiptStore,
     // Step 11: a real software fallback (keys in software on a phone with secure hardware) blocks sending.
     sendGuard: softwareFallbackGuard(appHardwareKeys),
+    readReceiptsEnabled: () => useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID),
     ingestOwnDeviceControl: async (plaintext, ctx) =>
       (await ownDeviceControl.handle(plaintext, ctx)) ||
       (await historyTransfer.handleControl(plaintext, ctx)) ||

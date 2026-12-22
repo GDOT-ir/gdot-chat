@@ -4,6 +4,7 @@ export type MessageStatus =
   | "sending"
   | "sent"
   | "delivered"
+  | "read"
   | "failed"
   | "downloading"
   | "available"

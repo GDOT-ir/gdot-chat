@@ -28,7 +28,7 @@ export type Message = {
   thumbnail?: Uint8Array;
   width?: number;
   height?: number;
-  /** Outgoing delivery: pending/sent/delivered/failed (text). */
+  /** Outgoing delivery: pending/uploading/sending/sent/delivered/read/failed (text & media). */
   deliveryStatus?: string;
   /** Round 8: transport used for delivery ("server" | "mesh"). */
   deliveryTransport?: "server" | "mesh";

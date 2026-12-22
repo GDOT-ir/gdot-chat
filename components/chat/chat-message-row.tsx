@@ -9,6 +9,8 @@ import {
 
 import { FileMessageBubble } from "@/components/file-message-bubble";
 import { ImageMessageBubble } from "@/components/image-message-bubble";
+import { BubbleMetaRow } from "@/components/reactions/bubble-meta-row";
+import { effectiveDeliveryStatus } from "@/components/reactions/delivery-status";
 import { TextMessageBubble } from "@/components/reactions/text-message-bubble";
 import { ThemedText } from "@/components/themed-text";
 import {
@@ -18,7 +20,7 @@ import {
 } from "@/components/video-message-bubble";
 import { VoiceMessageBubble } from "@/components/voice-message-bubble";
 import { formatMediaDuration } from "@/lib/chat/format-duration";
-import { bubbleMetaColorsFor } from "@/lib/ui/bubble-meta-colors";
+import { bubbleMetaColorsFor, bubbleTickColorsFor } from "@/lib/ui/bubble-meta-colors";
 import type { Message } from "@/lib/chat/types";
 import { useColors } from "@/stores/theme-store";
 
@@ -44,6 +46,8 @@ export type ChatMessageRowProps = {
   footer?: React.ReactNode;
   /** Optional label above bubble (e.g. group sender name). */
   header?: React.ReactNode;
+  /** Whether to display outgoing "read" receipts as seen (default true; false when mutual read receipts are off). */
+  showReadReceipts?: boolean;
 };
 
 function ChatMessageRowImpl({
@@ -59,9 +63,11 @@ function ChatMessageRowImpl({
   onMediaError,
   footer,
   header,
+  showReadReceipts = true,
 }: ChatMessageRowProps) {
   const colors = useColors();
   const metaColors = useMemo(() => bubbleMetaColorsFor(colors), [colors]);
+  const tickColors = useMemo(() => bubbleTickColorsFor(colors), [colors]);
 
   if (item.system) {
     return (
@@ -88,6 +94,11 @@ function ChatMessageRowImpl({
     : item.sender === "me"
       ? metaColors.sent
       : metaColors.received;
+  const isMine = item.isMine ?? item.sender === "me";
+  const displayDeliveryStatus = effectiveDeliveryStatus(
+    item.deliveryStatus,
+    showReadReceipts,
+  );
   const bubbleAlign: ViewStyle[] = [
     styles.messageBubble,
     item.sender === "me" ? styles.myMessage : styles.theirMessage,
@@ -101,9 +112,11 @@ function ChatMessageRowImpl({
           messageId={item.id}
           text={item.text ?? ""}
           time={item.time}
-          isMine={item.isMine ?? item.sender === "me"}
-          deliveryStatus={item.deliveryStatus}
+          isMine={isMine}
+          deliveryStatus={displayDeliveryStatus}
           deliveryTransport={item.deliveryTransport}
+          readTickColor={tickColors.sentRead}
+          failedTickColor={tickColors.sentFailed}
           primaryColor={primaryColor}
           timeColor={timeColor}
           bubbleStyle={[
@@ -250,9 +263,16 @@ function ChatMessageRowImpl({
             ) : null}
           </Pressable>
         ) : null}
-        <ThemedText style={[styles.timeText, { color: timeColor }]}>
-          {item.time}
-        </ThemedText>
+        <BubbleMetaRow
+          messageId={item.id}
+          time={item.time}
+          isMine={isMine}
+          timeColor={timeColor}
+          deliveryStatus={displayDeliveryStatus}
+          deliveryTransport={item.deliveryTransport}
+          readTickColor={isMediaBubble ? tickColors.mediaRead : tickColors.sentRead}
+          failedTickColor={isMediaBubble ? tickColors.mediaFailed : tickColors.sentFailed}
+        />
       </View>
       {footer}
     </View>

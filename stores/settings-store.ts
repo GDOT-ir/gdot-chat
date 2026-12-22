@@ -4,8 +4,13 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { settingsSections } from "@/constants/profile-data";
 
+/** Privacy toggle: send and display 1:1 read receipts (Signal-style mutual opt-out, default on). */
+export const READ_RECEIPTS_TOGGLE_ID = "read-receipts";
+
 function defaultTogglesFromProfile(): Record<string, boolean> {
-  const out: Record<string, boolean> = {};
+  const out: Record<string, boolean> = {
+    [READ_RECEIPTS_TOGGLE_ID]: true,
+  };
   for (const section of settingsSections) {
     for (const item of section.items) {
       if (item.hasToggle && typeof item.enabled === "boolean") {

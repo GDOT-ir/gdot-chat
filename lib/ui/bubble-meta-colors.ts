@@ -32,6 +32,17 @@ export type BubbleMetaColors = {
   media: string;
 };
 
+export type BubbleTickColors = {
+  /** High-contrast "read" (seen) tick color on outgoing text/file bubbles (colors.primary). */
+  sentRead: string;
+  /** High-contrast "read" (seen) tick color on outgoing media bubbles (colors.background). */
+  mediaRead: string;
+  /** High-contrast "failed" tick color on outgoing text/file bubbles (colors.primary). */
+  sentFailed: string;
+  /** High-contrast "failed" tick color on outgoing media bubbles (colors.background). */
+  mediaFailed: string;
+};
+
 /** Opacity of the "soft" timestamp look on sent bubbles (legacy hard-coded white was 70%). */
 export const SENT_META_PREFERRED_ALPHA = 0.7;
 
@@ -55,6 +66,40 @@ export function computeBubbleMetaColors(colors: AppColorScheme): BubbleMetaColor
   };
 }
 
+export function computeBubbleTickColors(colors: AppColorScheme): BubbleTickColors {
+  const sentFallback = highestContrastCandidate(colors.primary, [
+    colors.onPrimary,
+    "#FFFFFF",
+    "#000000",
+  ]);
+  return {
+    sentRead: readableMetaColor(
+      colors.accentGlow,
+      sentFallback,
+      colors.primary,
+      META_MIN_CONTRAST_RATIO,
+    ),
+    mediaRead: readableMetaColor(
+      colors.tint,
+      colors.text,
+      colors.background,
+      META_MIN_CONTRAST_RATIO,
+    ),
+    sentFailed: readableMetaColor(
+      colors.error,
+      sentFallback,
+      colors.primary,
+      META_MIN_CONTRAST_RATIO,
+    ),
+    mediaFailed: readableMetaColor(
+      colors.error,
+      colors.text,
+      colors.background,
+      META_MIN_CONTRAST_RATIO,
+    ),
+  };
+}
+
 const cache = new WeakMap<AppColorScheme, BubbleMetaColors>();
 
 /** Cached per colors object (the theme store hands out stable palette objects). */
@@ -63,6 +108,18 @@ export function bubbleMetaColorsFor(colors: AppColorScheme): BubbleMetaColors {
   if (!v) {
     v = computeBubbleMetaColors(colors);
     cache.set(colors, v);
+  }
+  return v;
+}
+
+const tickCache = new WeakMap<AppColorScheme, BubbleTickColors>();
+
+/** Cached per colors object for read/failed delivery tick accent colors. */
+export function bubbleTickColorsFor(colors: AppColorScheme): BubbleTickColors {
+  let v = tickCache.get(colors);
+  if (!v) {
+    v = computeBubbleTickColors(colors);
+    tickCache.set(colors, v);
   }
   return v;
 }

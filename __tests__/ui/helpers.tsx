@@ -234,6 +234,7 @@ export function mockAppServices(
       sendReaction: jest.fn(async () => undefined),
       getGroupReceiptAggregate: jest.fn(async () => null),
       markGroupMessagesRead: jest.fn(async () => undefined),
+      sendDirectReadReceipts: jest.fn(async () => true),
       setReactionAppliedHandler: jest.fn(),
       listMessageRequests: jest.fn(async () => []),
       acceptMessageRequest: jest.fn(async () => undefined),

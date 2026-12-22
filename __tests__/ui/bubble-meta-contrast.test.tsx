@@ -6,7 +6,9 @@ import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { APP_THEMES, resolveThemeColors, type ThemeId } from "@/constants/theme";
 import {
   bubbleMetaColorsFor,
+  bubbleTickColorsFor,
   computeBubbleMetaColors,
+  computeBubbleTickColors,
   type BubbleMetaColors,
 } from "@/lib/ui/bubble-meta-colors";
 import {
@@ -213,9 +215,19 @@ describe("bubble meta colors across all themes", () => {
     expect(meta).toEqual(EXPECTED_META_COLORS[name]);
   });
 
+  it.each(THEME_CASES)("%s: read and failed delivery tick colors are ≥ 4.5:1", (_n, themeId, mode) => {
+    const c = resolveThemeColors(themeId, mode);
+    const ticks = computeBubbleTickColors(c);
+    expect(contrastRatio(ticks.sentRead, c.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(ticks.sentFailed, c.primary)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(ticks.mediaRead, c.background)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(ticks.mediaFailed, c.background)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("memoizes per colors object", () => {
     const c = resolveThemeColors("smashPulse", "dark");
     expect(bubbleMetaColorsFor(c)).toBe(bubbleMetaColorsFor(c));
+    expect(bubbleTickColorsFor(c)).toBe(bubbleTickColorsFor(c));
   });
 
   it("optional per-theme overrides win over the computed color", () => {

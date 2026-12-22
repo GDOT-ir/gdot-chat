@@ -184,6 +184,8 @@ export type SyncServiceInboundDeps = {
    * through emits on it.
    */
   messageChanges?: MessageChangeBus;
+  /** N4-14: whether 1:1 read receipts are enabled (default true). */
+  readReceiptsEnabled?: () => boolean;
 };
 
 export class SyncService {
@@ -240,6 +242,8 @@ export class SyncService {
   private readonly sendGuard: () => void;
   private readonly ownSyncStore: IOwnSyncStore;
   private readonly readSync: ReadSyncService;
+  private readonly readReceiptsEnabled: () => boolean;
+  private readonly sentDirectReadReceipts = new Set<string>();
 
   constructor(
     private readonly messagesApi: MessagesApi,
@@ -272,6 +276,7 @@ export class SyncService {
     this.groupReceiptStore = inboundDeps.groupReceiptStore ?? null;
     this.ktGossip = inboundDeps.ktGossip ?? null;
     this.sendGuard = inboundDeps.sendGuard ?? (() => undefined);
+    this.readReceiptsEnabled = inboundDeps.readReceiptsEnabled ?? (() => true);
     this.clock = inboundDeps.clock ?? systemClock;
     {
       const mem = messageStore as unknown as { messages?: Map<string, LocalMessage> };
@@ -1958,6 +1963,37 @@ export class SyncService {
         serializeReceiptPayload(bucket.ids, { kind: "read", groupId }),
         { background: true },
       );
+    }
+  }
+
+  /**
+   * N4-14: send E2EE 1:1 read receipts for viewed incoming messages.
+   * Respects the readReceiptsEnabled privacy toggle and deduplicates by clientMessageId.
+   */
+  async sendDirectReadReceipts(
+    conversationId: string,
+    clientMessageIds: readonly string[],
+  ): Promise<boolean> {
+    if (!this.readReceiptsEnabled() || clientMessageIds.length === 0) return false;
+    const conversation = await this.conversationStore.getById(conversationId);
+    if (!conversation) return false;
+    const freshIds: string[] = [];
+    for (const rawId of clientMessageIds) {
+      if (!rawId || this.sentDirectReadReceipts.has(rawId)) continue;
+      this.sentDirectReadReceipts.add(rawId);
+      freshIds.push(rawId);
+    }
+    if (freshIds.length === 0) return false;
+    try {
+      await this.encryptAndPost(
+        conversation,
+        serializeReceiptPayload(freshIds, { kind: "read" }),
+        { background: true },
+      );
+      return true;
+    } catch (e) {
+      for (const id of freshIds) this.sentDirectReadReceipts.delete(id);
+      throw e;
     }
   }
 

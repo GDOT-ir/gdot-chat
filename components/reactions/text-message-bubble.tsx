@@ -2,11 +2,8 @@ import * as Haptics from "expo-haptics";
 import { useRef } from "react";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
+import { BubbleMetaRow } from "@/components/reactions/bubble-meta-row";
 import { ReactionList } from "@/components/reactions/reaction-list";
-import {
-  deliveryTicksForStatus,
-  deliveryTransportBadgeLabel,
-} from "@/components/reactions/delivery-status";
 import type { Reaction } from "@/components/reactions/types";
 import { ThemedText } from "@/components/themed-text";
 
@@ -17,10 +14,14 @@ export type TextMessageBubbleProps = {
   isMine: boolean;
   primaryColor: string;
   timeColor: string;
-  /** Cheap outgoing delivery hint: sent / delivered. */
+  /** Outgoing delivery status: pending / uploading / sending / sent / delivered / read / failed. */
   deliveryStatus?: string;
   /** Round 8: transport used for delivery ("server" | "mesh"). */
   deliveryTransport?: "server" | "mesh";
+  /** Theme-derived high-contrast color for seen/read double-ticks. */
+  readTickColor?: string;
+  /** Theme-derived high-contrast color for failed send marker. */
+  failedTickColor?: string;
   bubbleStyle: ViewStyle[];
   reactions: Reaction[];
   myId: string;
@@ -38,6 +39,8 @@ export function TextMessageBubble({
   timeColor,
   deliveryStatus,
   deliveryTransport,
+  readTickColor,
+  failedTickColor,
   bubbleStyle,
   reactions,
   myId,
@@ -63,20 +66,16 @@ export function TextMessageBubble({
         style={bubbleStyle}
       >
         <ThemedText style={{ color: primaryColor }}>{text}</ThemedText>
-        <View style={styles.metaRow}>
-          {deliveryTransportBadgeLabel(deliveryTransport) ? (
-            <ThemedText
-              testID={"mesh-delivery-badge-" + messageId}
-              style={[styles.meshBadge, { color: timeColor }]}
-            >
-              {deliveryTransportBadgeLabel(deliveryTransport)}
-            </ThemedText>
-          ) : null}
-          <ThemedText style={[styles.timeText, { color: timeColor }]}>
-            {time}
-            {deliveryTicksForStatus(isMine, deliveryStatus)}
-          </ThemedText>
-        </View>
+        <BubbleMetaRow
+          messageId={messageId}
+          time={time}
+          isMine={isMine}
+          timeColor={timeColor}
+          deliveryStatus={deliveryStatus}
+          deliveryTransport={deliveryTransport}
+          readTickColor={readTickColor}
+          failedTickColor={failedTickColor}
+        />
       </Pressable>
       <ReactionList
         reactions={reactions}
@@ -99,21 +98,5 @@ const styles = StyleSheet.create({
   wrapTheirs: {
     alignSelf: "flex-start",
     alignItems: "flex-start",
-  },
-  metaRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-end",
-    gap: 6,
-    marginTop: 4,
-  },
-  meshBadge: {
-    fontSize: 10,
-    fontWeight: "600",
-    opacity: 0.85,
-  },
-  timeText: {
-    fontSize: 11,
-    alignSelf: "flex-end",
   },
 });
