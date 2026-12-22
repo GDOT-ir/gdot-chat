@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { SecurePinKeypad } from "@/components/lock/secure-pin-keypad";
 import { TextInput } from "@/components/ui/activity-text-input";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -17,7 +18,8 @@ import {
   type AppAuthErrorCode,
   messageForAppAuthCode,
 } from "@/lib/auth/app-auth-error";
-import { APP_PIN_MIN_LENGTH } from "@/lib/crypto/pin-kek";
+import { textToBytes } from "@/lib/crypto/encoding";
+import { APP_PIN_MIN_LENGTH, type PinInput } from "@/lib/crypto/pin-kek";
 import { formatWait } from "@/lib/crypto/pin-lockout";
 import type { LockMode, PinAttemptStatus } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
@@ -49,6 +51,7 @@ export default function LockScreen() {
   const biometric = useBiometricLabel();
   const [busy, setBusy] = useState(false);
   const [lockMode, setLockMode] = useState<LockMode | null>(null);
+  const [inputMode, setInputMode] = useState<"keypad" | "passphrase">("keypad");
   const [pin, setPin] = useState("");
   const unlockInFlightRef = useRef(false);
   /** Round 3: wrong-PIN count, attempts left before the wipe, and the current delay. */
@@ -86,8 +89,11 @@ export default function LockScreen() {
   useEffect(() => () => setPin(""), []);
 
   const tryUnlock = useCallback(
-    async (appPin?: string) => {
-      if (unlockInFlightRef.current) return;
+    async (appPin?: PinInput) => {
+      if (unlockInFlightRef.current) {
+        if (appPin instanceof Uint8Array) appPin.fill(0);
+        return;
+      }
       unlockInFlightRef.current = true;
       setBusy(true);
       try {
@@ -116,6 +122,7 @@ export default function LockScreen() {
         }
         showUnlockAlert(result.code);
       } finally {
+        if (appPin instanceof Uint8Array) appPin.fill(0);
         unlockInFlightRef.current = false;
         setBusy(false);
       }
@@ -146,18 +153,27 @@ export default function LockScreen() {
     };
   }, [kekManager, lockEpoch, tryUnlock]);
 
-  const onPinUnlock = () => {
+  const onTooShortPin = useCallback((minLen: number) => {
+    Alert.alert(
+      "Invalid PIN",
+      `App PIN must be at least ${minLen} characters`,
+    );
+  }, []);
+
+  const onPassphraseUnlock = () => {
     if (pin.length < APP_PIN_MIN_LENGTH) {
-      Alert.alert(
-        "Invalid PIN",
-        `App PIN must be at least ${APP_PIN_MIN_LENGTH} characters`,
-      );
+      onTooShortPin(APP_PIN_MIN_LENGTH);
       return;
     }
-    const submitted = pin;
-    // SEC-09: the PIN leaves React state as soon as it is handed to the unlock.
+    const submittedBytes = textToBytes(pin);
+    // SEC-09: the passphrase leaves React state as soon as it is converted to a wipeable buffer.
     setPin("");
-    void tryUnlock(submitted);
+    void tryUnlock(submittedBytes);
+  };
+
+  const toggleInputMode = () => {
+    setPin("");
+    setInputMode((prev) => (prev === "keypad" ? "passphrase" : "keypad"));
   };
 
   if (lockMode === null) {
@@ -188,42 +204,67 @@ export default function LockScreen() {
             : `${attempts.attemptsLeft} attempts left before all Gdot Chat data on this phone is erased.`}
         </ThemedText>
       ) : null}
-      <TextInput
-        style={styles.input}
-        testID="lock-pin-input"
-        placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
-        secureTextEntry
-        autoCapitalize="none"
-        autoCorrect={false}
-        editable={!busy}
-        value={pin}
-        onChangeText={setPin}
-      />
+      {inputMode === "keypad" ? (
+        <SecurePinKeypad
+          minLength={APP_PIN_MIN_LENGTH}
+          disabled={waitLeftMs > 0}
+          busy={busy}
+          submitTestID="pin-unlock-button"
+          onSubmit={(pinBytes) => void tryUnlock(pinBytes)}
+          onTooShort={onTooShortPin}
+          biometricLabel={lockMode === "pin_biometric" ? biometric.label : undefined}
+          onBiometricPress={lockMode === "pin_biometric" ? () => void tryUnlock() : undefined}
+        />
+      ) : (
+        <>
+          <TextInput
+            style={styles.input}
+            testID="lock-pin-input"
+            placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
+            secureTextEntry
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!busy}
+            value={pin}
+            onChangeText={setPin}
+          />
+          <ScalePressable
+            style={styles.button}
+            disabled={busy || waitLeftMs > 0}
+            testID="pin-unlock-button"
+            onPress={onPassphraseUnlock}
+          >
+            {busy ? (
+              <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
+                <ActivityIndicator color={colors.onTint} />
+                <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
+              </View>
+            ) : (
+              <ThemedText style={styles.buttonText}>Unlock</ThemedText>
+            )}
+          </ScalePressable>
+          {lockMode === "pin_biometric" ? (
+            <ScalePressable
+              style={styles.secondaryButton}
+              disabled={busy}
+              testID="biometric-unlock-button"
+              onPress={() => void tryUnlock()}
+            >
+              <ThemedText style={styles.secondaryText}>{`Unlock with ${biometric.label}`}</ThemedText>
+            </ScalePressable>
+          ) : null}
+        </>
+      )}
       <ScalePressable
-        style={styles.button}
-        disabled={busy || waitLeftMs > 0}
-        testID="pin-unlock-button"
-        onPress={onPinUnlock}
+        style={styles.modeToggle}
+        disabled={busy}
+        testID="lock-toggle-input-mode"
+        onPress={toggleInputMode}
       >
-        {busy ? (
-          <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
-            <ActivityIndicator color={colors.onTint} />
-            <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
-          </View>
-        ) : (
-          <ThemedText style={styles.buttonText}>Unlock</ThemedText>
-        )}
+        <ThemedText style={styles.modeToggleText}>
+          {inputMode === "keypad" ? "Use passphrase" : "Use numeric keypad"}
+        </ThemedText>
       </ScalePressable>
-      {lockMode === "pin_biometric" ? (
-        <ScalePressable
-          style={styles.secondaryButton}
-          disabled={busy}
-          testID="biometric-unlock-button"
-          onPress={() => void tryUnlock()}
-        >
-          <ThemedText style={styles.secondaryText}>{`Unlock with ${biometric.label}`}</ThemedText>
-        </ScalePressable>
-      ) : null}
     </SafeAreaView>
   );
 }
@@ -282,4 +323,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     gap: 10,
   },
   buttonText: { color: colors.onTint, fontWeight: "600" },
+  modeToggle: { paddingHorizontal: 16, paddingVertical: 6 },
+  modeToggleText: { color: colors.textSecondary, fontSize: 14 },
 });

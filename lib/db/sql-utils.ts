@@ -3,6 +3,26 @@ export function escapeSqlString(value: string): string {
   return value.replace(/'/g, "''");
 }
 
+const LOWER_HEX_ASCII = new Uint8Array([
+  0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+  0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,
+]);
+
+/**
+ * SEC-09 Phase 2: encode raw bytes as lowercase ASCII hex directly into a mutable, zeroizable
+ * Uint8Array. Byte-for-byte identical to `new TextEncoder().encode(bytesToHex(bytes))` without
+ * allocating an immutable JS string on the Hermes heap.
+ */
+export function bytesToAsciiHexBytes(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length * 2);
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    out[i * 2] = LOWER_HEX_ASCII[b >> 4]!;
+    out[i * 2 + 1] = LOWER_HEX_ASCII[b & 0x0f]!;
+  }
+  return out;
+}
+
 export function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, "0"))

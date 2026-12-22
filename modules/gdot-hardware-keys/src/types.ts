@@ -21,4 +21,13 @@ export type GdotHardwareKeysNative = {
    * Optional: absent on builds made before round 3.
    */
   monotonicClock?(): { elapsedMs: number; bootId: string };
+  /**
+   * SEC-09 Phase 2: store/read raw secret bytes behind a Strong biometric prompt without
+   * encoding them as a JS hex string (Android Keystore + BiometricPrompt, iOS Keychain
+   * biometryCurrentSet). Native buffers are zeroed immediately after use.
+   */
+  saveBiometricSecret?(alias: string, secret: Uint8Array, promptTitle: string): Promise<void>;
+  readBiometricSecret?(alias: string, promptTitle: string): Promise<Uint8Array | null>;
+  hasBiometricSecret?(alias: string): Promise<boolean>;
+  deleteBiometricSecret?(alias: string): Promise<void>;
 };

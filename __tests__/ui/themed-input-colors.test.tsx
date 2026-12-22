@@ -245,7 +245,9 @@ const SCREENS: ScreenCase[] = [
           canUseBiometric: jest.fn(async () => false),
         } as never,
       });
+      const user = userEvent.setup();
       renderWithServices(<LockScreen />, services);
+      await user.press(await screen.findByTestId("lock-toggle-input-mode"));
       await screen.findByPlaceholderText(/App PIN/i);
       return 1;
     },

@@ -23,15 +23,28 @@ const expoRouter = jest.requireMock("expo-router") as {
   useRouter: () => { replace: jest.Mock };
 };
 
+async function enterDigits(user: ReturnType<typeof userEvent.setup>, digits: string) {
+  for (const ch of digits) {
+    await user.press(screen.getByTestId(`pin-key-${ch}`));
+  }
+}
+
 describe("LockScreen PIN unlock", () => {
   beforeEach(() => {
     mockUnlock.mockReset();
     mockLockEpoch = 0;
   });
 
-  it("unlocks with a valid app PIN and navigates to chats", async () => {
-    const pin = `pin_${randomId("k")}`;
-    mockUnlock.mockResolvedValue({ ok: true });
+  it("unlocks with numeric keypad (Uint8Array, no TextInput) and zeroes submitted buffer", async () => {
+    let seenBytes: Uint8Array | null = null;
+    let rawRef: Uint8Array | null = null;
+    mockUnlock.mockImplementation(async (arg?: unknown) => {
+      if (arg instanceof Uint8Array) {
+        rawRef = arg;
+        seenBytes = Uint8Array.from(arg);
+      }
+      return { ok: true };
+    });
     const services = mockAppServices({
       kekManager: {
         hasKek: jest.fn(async () => true),
@@ -51,27 +64,31 @@ describe("LockScreen PIN unlock", () => {
     renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
+      expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
     });
+    expect(screen.queryByTestId("lock-pin-input")).toBeNull();
 
-    await user.type(screen.getByPlaceholderText(/App PIN/i), pin);
-    await user.press(screen.getByText("Unlock"));
+    await enterDigits(user, "12345678");
+    await user.press(screen.getByTestId("pin-unlock-button"));
 
     await waitFor(() => {
-      expect(mockUnlock).toHaveBeenCalledWith(pin);
+      expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(expoRouter.useRouter().replace).toHaveBeenCalledWith(
         "/(tabs)/chats",
       );
     });
+    expect(new TextDecoder().decode(seenBytes!)).toBe("12345678");
+    expect(Array.from(rawRef!).every((b) => b === 0)).toBe(true);
   });
 
   it("shows Securing your PIN while PIN unlock is in flight", async () => {
-    const pin = `pin_${randomId("k")}`;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    mockUnlock.mockImplementation(async () => {
+    let seenBytes: Uint8Array | null = null;
+    mockUnlock.mockImplementation(async (arg?: unknown) => {
+      if (arg instanceof Uint8Array) seenBytes = Uint8Array.from(arg);
       await gate;
       return { ok: true };
     });
@@ -94,11 +111,11 @@ describe("LockScreen PIN unlock", () => {
     renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
+      expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
     });
 
-    await user.type(screen.getByPlaceholderText(/App PIN/i), pin);
-    await user.press(screen.getByText("Unlock"));
+    await enterDigits(user, "87654321");
+    await user.press(screen.getByTestId("pin-unlock-button"));
 
     await waitFor(() => {
       expect(screen.getByLabelText(/Securing your PIN/i)).toBeTruthy();
@@ -107,7 +124,7 @@ describe("LockScreen PIN unlock", () => {
     release();
 
     await waitFor(() => {
-      expect(mockUnlock).toHaveBeenCalledWith(pin);
+      expect(new TextDecoder().decode(seenBytes!)).toBe("87654321");
       expect(expoRouter.useRouter().replace).toHaveBeenCalledWith(
         "/(tabs)/chats",
       );
@@ -185,21 +202,25 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
     });
   });
 
-  it("shows BOTH the PIN field and the fingerprint button; the PIN unlocks even with fingerprint on", async () => {
+  it("shows BOTH the PIN keypad and the fingerprint button; the PIN unlocks even with fingerprint on", async () => {
     mockUnlock.mockResolvedValueOnce({ ok: false, code: "USER_CANCEL" }); // the user dismissed the auto prompt
-    const pin = `pin_${randomId("k")}`;
+    let seenBytes: Uint8Array | null = null;
+    mockUnlock.mockImplementationOnce(async (arg?: unknown) => {
+      if (arg instanceof Uint8Array) seenBytes = Uint8Array.from(arg);
+      return { ok: true };
+    });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
     renderWithServices(<LockScreen />, services);
     await waitFor(() => {
-      expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
+      expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
       expect(screen.getByTestId("biometric-unlock-button")).toBeTruthy();
     });
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(undefined));
-    await user.type(screen.getByPlaceholderText(/App PIN/i), pin);
-    await user.press(screen.getByText("Unlock"));
+    await enterDigits(user, "24681357");
+    await user.press(screen.getByTestId("pin-unlock-button"));
     await waitFor(() => {
-      expect(mockUnlock).toHaveBeenLastCalledWith(pin);
+      expect(new TextDecoder().decode(seenBytes!)).toBe("24681357");
       expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats");
     });
   });
@@ -207,13 +228,13 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
   it("PIN-only lock has no fingerprint button and never auto-prompts", async () => {
     const services = mockAppServices({ kekManager: kekMock("pin") as never });
     renderWithServices(<LockScreen />, services);
-    await waitFor(() => expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy());
     expect(screen.queryByTestId("biometric-unlock-button")).toBeNull();
     expect(mockUnlock).not.toHaveBeenCalled();
   });
 });
 
-describe("LockScreen SEC-09 hardening (PIN-required & PIN state cleared)", () => {
+describe("LockScreen SEC-09 hardening (PIN-required & passphrase toggle)", () => {
   beforeEach(() => {
     mockUnlock.mockReset();
     mockLockEpoch = 2_000_000 + Math.floor(Math.random() * 1e6);
@@ -227,15 +248,21 @@ describe("LockScreen SEC-09 hardening (PIN-required & PIN state cleared)", () =>
     expect(screen.queryByText("Set your app PIN")).toBeNull();
   });
 
-  it("clears the typed PIN from input state immediately upon submission", async () => {
-    mockUnlock.mockResolvedValueOnce({ ok: false, code: "PIN_INVALID" });
+  it("passphrase toggle clears typed PIN from input state immediately upon submission and passes Uint8Array", async () => {
+    let seenBytes: Uint8Array | null = null;
+    mockUnlock.mockImplementationOnce(async (arg?: unknown) => {
+      if (arg instanceof Uint8Array) seenBytes = Uint8Array.from(arg);
+      return { ok: false, code: "PIN_INVALID" };
+    });
     const pin = `pin_${randomId("clr")}`;
     const user = userEvent.setup();
     renderWithServices(<LockScreen />, mockAppServices({ kekManager: kekMock("pin") as never }));
+    await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await waitFor(() => expect(screen.getByTestId("lock-pin-input")).toBeTruthy());
     await user.type(screen.getByTestId("lock-pin-input"), pin);
     await user.press(screen.getByTestId("pin-unlock-button"));
-    await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(pin));
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+    expect(new TextDecoder().decode(seenBytes!)).toBe(pin);
     expect(screen.getByTestId("lock-pin-input").props.value).toBe("");
   });
 });

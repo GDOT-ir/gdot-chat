@@ -28,6 +28,7 @@ import {
   PIN_NONCE_BYTES,
   resolvePinScryptParams,
   validateAppPin,
+  type PinInput,
   type PinKdf,
   type PinScryptParams,
   type WrapKekOptions,
@@ -157,7 +158,7 @@ export type SealedLocalKey = {
 export async function sealLocalKey(
   keys: HardwareKeys,
   k: Uint8Array,
-  pin: string,
+  pin: PinInput,
   opts: WrapKekOptions = {},
 ): Promise<SealedLocalKey> {
   validateAppPin(pin);
@@ -177,7 +178,7 @@ export async function sealLocalKey(
 export async function openLocalKeyWithPin(
   keys: HardwareKeys,
   env: LocalKeyEnvelope,
-  pin: string,
+  pin: PinInput,
 ): Promise<{ key: Uint8Array; pinKey: Uint8Array }> {
   validateAppPin(pin);
   const kdf = kdfOf(env);
@@ -202,7 +203,7 @@ export type LocalKeyPinCheck = { kind: "real"; key: Uint8Array; pinKey: Uint8Arr
 export async function checkLocalKeyPin(
   keys: HardwareKeys,
   env: LocalKeyEnvelope,
-  pin: string,
+  pin: PinInput,
   duress: DuressRecord | null,
 ): Promise<LocalKeyPinCheck> {
   validateAppPin(pin);
@@ -230,7 +231,7 @@ export async function checkLocalKeyPin(
  * Duress record for `duressPin`, derived with this envelope's pin salt and KDF settings (so the
  * unlock needs one KDF pass). Refuses a PIN that opens the envelope (it is the real PIN).
  */
-export async function sealDuressRecord(keys: HardwareKeys, env: LocalKeyEnvelope, duressPin: string): Promise<DuressRecord> {
+export async function sealDuressRecord(keys: HardwareKeys, env: LocalKeyEnvelope, duressPin: PinInput): Promise<DuressRecord> {
   validateAppPin(duressPin);
   const h = await unwrapH(keys, env);
   try {
@@ -282,7 +283,7 @@ export async function rewrapLocalKey(
   keys: HardwareKeys,
   env: LocalKeyEnvelope,
   k: Uint8Array,
-  newPin: string,
+  newPin: PinInput,
   opts: WrapKekOptions & {
     /**
      * Round 4: keep the pin salt and KDF settings (PIN change). The duress verifier is derived

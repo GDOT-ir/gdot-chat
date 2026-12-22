@@ -1,0 +1,369 @@
+diff --git a/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.cpp b/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.cpp
+index fe13df8..1930e3a 100644
+--- a/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.cpp
++++ b/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.cpp
+@@ -3,6 +3,7 @@
+ #include "NativeDatabaseBinding.h"
+ 
+ #include "Exceptions.h"
++#include <vector>
+ 
+ namespace jni = facebook::jni;
+ 
+@@ -41,6 +42,10 @@ void NativeDatabaseBinding::registerNatives() {
+                        NativeDatabaseBinding::sqlite3_serialize),
+       makeNativeMethod("sqlite3_deserialize",
+                        NativeDatabaseBinding::sqlite3_deserialize),
++      makeNativeMethod("sqlite3_key_v2",
++                       NativeDatabaseBinding::sqlite3_key_v2),
++      makeNativeMethod("sqlite3_rekey_v2",
++                       NativeDatabaseBinding::sqlite3_rekey_v2),
+       makeNativeMethod("sqlite3_update_hook",
+                        NativeDatabaseBinding::sqlite3_update_hook),
+       makeNativeMethod("sqlite3_backup", NativeDatabaseBinding::sqlite3_backup),
+@@ -156,6 +161,63 @@ int NativeDatabaseBinding::sqlite3_deserialize(
+                                  size, size, flags);
+ }
+ 
++static void secureZeroKeyBuffer(void *ptr, size_t len) {
++  volatile unsigned char *p = reinterpret_cast<volatile unsigned char *>(ptr);
++  while (len--) {
++    *p++ = 0;
++  }
++}
++
++int NativeDatabaseBinding::sqlite3_key_v2(
++    const std::string &databaseName,
++    jni::alias_ref<jni::JArrayByte> keyBytes) {
++#ifdef SQLITE_HAS_CODEC
++  if (!keyBytes) {
++    return SQLITE_MISUSE;
++  }
++  const size_t size = keyBytes->size();
++  std::vector<unsigned char> buf(size);
++  if (size > 0) {
++    keyBytes->getRegion(0, size, reinterpret_cast<signed char *>(buf.data()));
++  }
++  int ret = ::exsqlite3_key_v2(db, databaseName.c_str(), buf.data(),
++                               static_cast<int>(size));
++  if (!buf.empty()) {
++    secureZeroKeyBuffer(buf.data(), buf.size());
++  }
++  return ret;
++#else
++  (void)databaseName;
++  (void)keyBytes;
++  return SQLITE_ERROR;
++#endif
++}
++
++int NativeDatabaseBinding::sqlite3_rekey_v2(
++    const std::string &databaseName,
++    jni::alias_ref<jni::JArrayByte> newKeyBytes) {
++#ifdef SQLITE_HAS_CODEC
++  if (!newKeyBytes) {
++    return SQLITE_MISUSE;
++  }
++  const size_t size = newKeyBytes->size();
++  std::vector<unsigned char> buf(size);
++  if (size > 0) {
++    newKeyBytes->getRegion(0, size, reinterpret_cast<signed char *>(buf.data()));
++  }
++  int ret = ::exsqlite3_rekey_v2(db, databaseName.c_str(), buf.data(),
++                                 static_cast<int>(size));
++  if (!buf.empty()) {
++    secureZeroKeyBuffer(buf.data(), buf.size());
++  }
++  return ret;
++#else
++  (void)databaseName;
++  (void)newKeyBytes;
++  return SQLITE_ERROR;
++#endif
++}
++
+ void NativeDatabaseBinding::sqlite3_update_hook(bool enabled) {
+   if (enabled) {
+     ::exsqlite3_update_hook(db, NativeDatabaseBinding::OnUpdateHook, this);
+diff --git a/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.h b/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.h
+index 34ece65..4eb4934 100644
+--- a/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.h
++++ b/node_modules/expo-sqlite/android/src/main/cpp/NativeDatabaseBinding.h
+@@ -38,6 +38,10 @@ public:
+   sqlite3_serialize(const std::string &databaseName);
+   int sqlite3_deserialize(const std::string &databaseName,
+                           jni::alias_ref<jni::JArrayByte> serializedData);
++  int sqlite3_key_v2(const std::string &databaseName,
++                     jni::alias_ref<jni::JArrayByte> keyBytes);
++  int sqlite3_rekey_v2(const std::string &databaseName,
++                       jni::alias_ref<jni::JArrayByte> newKeyBytes);
+   void sqlite3_update_hook(bool enabled);
+ 
+   static int sqlite3_backup(
+diff --git a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/NativeDatabaseBinding.kt b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/NativeDatabaseBinding.kt
+index 2e1c3c1..12b100b 100644
+--- a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/NativeDatabaseBinding.kt
++++ b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/NativeDatabaseBinding.kt
+@@ -56,6 +56,8 @@ internal class NativeDatabaseBinding : Closeable {
+   external fun sqlite3_prepare_v2(source: String, statement: NativeStatementBinding): Int
+   external fun sqlite3_serialize(databaseName: String): ByteArray
+   external fun sqlite3_deserialize(databaseName: String, serializedData: ByteArray): Int
++  external fun sqlite3_key_v2(databaseName: String, keyBytes: ByteArray): Int
++  external fun sqlite3_rekey_v2(databaseName: String, newKeyBytes: ByteArray): Int
+   private external fun sqlite3_update_hook(enabled: Boolean) // Keeps it private internally and uses `enableUpdateHook` publicly
+ 
+   external fun libsql_open_remote(url: String, authToken: String): Int
+diff --git a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
+index ac800ac..7f62dc6 100644
+--- a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
++++ b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
+@@ -171,6 +171,20 @@ class SQLiteModule : Module() {
+         exec(database, source)
+       }
+ 
++      AsyncFunction("applyKeyBytesAsync") { database: NativeDatabase, keyBytes: ByteArray, databaseName: String? ->
++        applyKeyBytes(database, keyBytes, databaseName ?: "main")
++      }.runOnQueue(moduleCoroutineScope)
++      Function("applyKeyBytesSync") { database: NativeDatabase, keyBytes: ByteArray, databaseName: String? ->
++        applyKeyBytes(database, keyBytes, databaseName ?: "main")
++      }
++
++      AsyncFunction("rekeyBytesAsync") { database: NativeDatabase, newKeyBytes: ByteArray, databaseName: String? ->
++        rekeyBytes(database, newKeyBytes, databaseName ?: "main")
++      }.runOnQueue(moduleCoroutineScope)
++      Function("rekeyBytesSync") { database: NativeDatabase, newKeyBytes: ByteArray, databaseName: String? ->
++        rekeyBytes(database, newKeyBytes, databaseName ?: "main")
++      }
++
+       AsyncFunction("serializeAsync") { database: NativeDatabase, databaseName: String ->
+         return@AsyncFunction serialize(database, databaseName)
+       }.runOnQueue(moduleCoroutineScope)
+@@ -366,6 +380,32 @@ class SQLiteModule : Module() {
+     database.ref.sqlite3_exec(source)
+   }
+ 
++  @Throws(AccessClosedResourceException::class, SQLiteErrorException::class)
++  private fun applyKeyBytes(database: NativeDatabase, keyBytes: ByteArray, databaseName: String) {
++    try {
++      maybeThrowForClosedDatabase(database)
++      val ret = database.ref.sqlite3_key_v2(databaseName, keyBytes)
++      if (ret != NativeDatabaseBinding.SQLITE_OK) {
++        throw SQLiteErrorException(database.ref.convertSqlLiteErrorToString())
++      }
++    } finally {
++      java.util.Arrays.fill(keyBytes, 0.toByte())
++    }
++  }
++
++  @Throws(AccessClosedResourceException::class, SQLiteErrorException::class)
++  private fun rekeyBytes(database: NativeDatabase, newKeyBytes: ByteArray, databaseName: String) {
++    try {
++      maybeThrowForClosedDatabase(database)
++      val ret = database.ref.sqlite3_rekey_v2(databaseName, newKeyBytes)
++      if (ret != NativeDatabaseBinding.SQLITE_OK) {
++        throw SQLiteErrorException(database.ref.convertSqlLiteErrorToString())
++      }
++    } finally {
++      java.util.Arrays.fill(newKeyBytes, 0.toByte())
++    }
++  }
++
+   @Throws(AccessClosedResourceException::class, SQLiteErrorException::class)
+   private fun serialize(database: NativeDatabase, databaseName: String): ByteArray {
+     maybeThrowForClosedDatabase(database)
+diff --git a/node_modules/expo-sqlite/build/NativeDatabase.d.ts b/node_modules/expo-sqlite/build/NativeDatabase.d.ts
+index f0537d1..26cd712 100644
+--- a/node_modules/expo-sqlite/build/NativeDatabase.d.ts
++++ b/node_modules/expo-sqlite/build/NativeDatabase.d.ts
+@@ -9,6 +9,8 @@ export declare class NativeDatabase {
+     isInTransactionAsync(): Promise<boolean>;
+     closeAsync(): Promise<void>;
+     execAsync(source: string): Promise<void>;
++    applyKeyBytesAsync(keyBytes: Uint8Array, databaseName?: string): Promise<void>;
++    rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
+     serializeAsync(databaseName: string): Promise<Uint8Array>;
+     prepareAsync(nativeStatement: NativeStatement, source: string): Promise<NativeStatement>;
+     createSessionAsync(nativeSession: NativeSession, dbName: string): Promise<NativeSession>;
+@@ -17,6 +19,8 @@ export declare class NativeDatabase {
+     isInTransactionSync(): boolean;
+     closeSync(): void;
+     execSync(source: string): void;
++    applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
++    rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
+     serializeSync(databaseName: string): Uint8Array;
+     prepareSync(nativeStatement: NativeStatement, source: string): NativeStatement;
+     createSessionSync(nativeSession: NativeSession, dbName: string): NativeSession;
+diff --git a/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts b/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
+index 2d0dfdb..2f11da6 100644
+--- a/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
++++ b/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
+@@ -31,6 +31,10 @@ export declare class SQLiteDatabase {
+      *
+      * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
+      */
++    applyKeyBytesAsync(keyBytes: Uint8Array, databaseName?: string): Promise<void>;
++    applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
++    rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
++    rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
+     serializeAsync(databaseName?: string): Promise<Uint8Array>;
+     /**
+      * Create a [prepared SQLite statement](https://www.sqlite.org/c3ref/prepare.html).
+diff --git a/node_modules/expo-sqlite/build/SQLiteDatabase.js b/node_modules/expo-sqlite/build/SQLiteDatabase.js
+index 8a9fe03..7ea3d53 100644
+--- a/node_modules/expo-sqlite/build/SQLiteDatabase.js
++++ b/node_modules/expo-sqlite/build/SQLiteDatabase.js
+@@ -42,6 +42,18 @@ export class SQLiteDatabase {
+      *
+      * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
+      */
++    applyKeyBytesAsync(keyBytes, databaseName = 'main') {
++        return this.nativeDatabase.applyKeyBytesAsync(keyBytes, databaseName);
++    }
++    applyKeyBytesSync(keyBytes, databaseName = 'main') {
++        return this.nativeDatabase.applyKeyBytesSync(keyBytes, databaseName);
++    }
++    rekeyBytesAsync(newKeyBytes, databaseName = 'main') {
++        return this.nativeDatabase.rekeyBytesAsync(newKeyBytes, databaseName);
++    }
++    rekeyBytesSync(newKeyBytes, databaseName = 'main') {
++        return this.nativeDatabase.rekeyBytesSync(newKeyBytes, databaseName);
++    }
+     serializeAsync(databaseName = 'main') {
+         return this.nativeDatabase.serializeAsync(databaseName);
+     }
+diff --git a/node_modules/expo-sqlite/ios/ExpoSQLite.podspec b/node_modules/expo-sqlite/ios/ExpoSQLite.podspec
+index 8591efd..6bf329c 100644
+--- a/node_modules/expo-sqlite/ios/ExpoSQLite.podspec
++++ b/node_modules/expo-sqlite/ios/ExpoSQLite.podspec
+@@ -57,6 +57,10 @@ Pod::Spec.new do |s|
+   # Consistent SQLite build flags for Swift module exposing from the umbrella header
+   swift_flags = sqlite_cflags.split(' ').map { |flag| "-Xcc #{flag}" }.join(' ')
+ 
++  if podfile_properties['expo.sqlite.useSQLCipher'] == 'true'
++    swift_flags += ' -DSQLITE_HAS_CODEC'
++  end
++
+   if podfile_properties['expo.sqlite.withSQLiteVecExtension'] == 'true'
+     swift_flags += ' -DWITH_SQLITE_VEC'
+   end
+diff --git a/node_modules/expo-sqlite/ios/SQLiteModule.swift b/node_modules/expo-sqlite/ios/SQLiteModule.swift
+index 15c784f..58c54bb 100644
+--- a/node_modules/expo-sqlite/ios/SQLiteModule.swift
++++ b/node_modules/expo-sqlite/ios/SQLiteModule.swift
+@@ -157,6 +157,20 @@ public final class SQLiteModule: Module {
+         try exec(database: database, source: source)
+       }
+ 
++      AsyncFunction("applyKeyBytesAsync") { (database: NativeDatabase, keyBytes: Data, databaseName: String?) in
++        try applyKeyBytes(database: database, keyBytes: keyBytes, databaseName: databaseName ?? "main")
++      }.runOnQueue(moduleQueue)
++      Function("applyKeyBytesSync") { (database: NativeDatabase, keyBytes: Data, databaseName: String?) in
++        try applyKeyBytes(database: database, keyBytes: keyBytes, databaseName: databaseName ?? "main")
++      }
++
++      AsyncFunction("rekeyBytesAsync") { (database: NativeDatabase, newKeyBytes: Data, databaseName: String?) in
++        try rekeyBytes(database: database, newKeyBytes: newKeyBytes, databaseName: databaseName ?? "main")
++      }.runOnQueue(moduleQueue)
++      Function("rekeyBytesSync") { (database: NativeDatabase, newKeyBytes: Data, databaseName: String?) in
++        try rekeyBytes(database: database, newKeyBytes: newKeyBytes, databaseName: databaseName ?? "main")
++      }
++
+       AsyncFunction("serializeAsync") { (database: NativeDatabase, databaseName: String) in
+         try serialize(database: database, databaseName: databaseName)
+       }.runOnQueue(moduleQueue)
+@@ -361,6 +375,46 @@ public final class SQLiteModule: Module {
+     }
+   }
+ 
++  private func applyKeyBytes(database: NativeDatabase, keyBytes: Data, databaseName: String) throws {
++    try maybeThrowForClosedDatabase(database)
++    var mutableKey = Data(keyBytes)
++    defer {
++      if !mutableKey.isEmpty {
++        mutableKey.resetBytes(in: 0..<mutableKey.count)
++      }
++    }
++    #if SQLITE_HAS_CODEC
++    let ret: Int32 = mutableKey.withUnsafeBytes { ptr in
++      return exsqlite3_key_v2(database.pointer, databaseName, ptr.baseAddress, Int32(ptr.count))
++    }
++    if ret != SQLITE_OK {
++      throw SQLiteErrorException(convertSqlLiteErrorToString(database))
++    }
++    #else
++    throw SQLiteErrorException("SQLCipher is not enabled in this build")
++    #endif
++  }
++
++  private func rekeyBytes(database: NativeDatabase, newKeyBytes: Data, databaseName: String) throws {
++    try maybeThrowForClosedDatabase(database)
++    var mutableKey = Data(newKeyBytes)
++    defer {
++      if !mutableKey.isEmpty {
++        mutableKey.resetBytes(in: 0..<mutableKey.count)
++      }
++    }
++    #if SQLITE_HAS_CODEC
++    let ret: Int32 = mutableKey.withUnsafeBytes { ptr in
++      return exsqlite3_rekey_v2(database.pointer, databaseName, ptr.baseAddress, Int32(ptr.count))
++    }
++    if ret != SQLITE_OK {
++      throw SQLiteErrorException(convertSqlLiteErrorToString(database))
++    }
++    #else
++    throw SQLiteErrorException("SQLCipher is not enabled in this build")
++    #endif
++  }
++
+   private func serialize(database: NativeDatabase, databaseName: String) throws -> Data {
+     try maybeThrowForClosedDatabase(database)
+ 
+diff --git a/node_modules/expo-sqlite/src/NativeDatabase.ts b/node_modules/expo-sqlite/src/NativeDatabase.ts
+index 8f7e041..54f65d8 100644
+--- a/node_modules/expo-sqlite/src/NativeDatabase.ts
++++ b/node_modules/expo-sqlite/src/NativeDatabase.ts
+@@ -13,6 +13,8 @@ export declare class NativeDatabase {
+   public isInTransactionAsync(): Promise<boolean>;
+   public closeAsync(): Promise<void>;
+   public execAsync(source: string): Promise<void>;
++  public applyKeyBytesAsync(keyBytes: Uint8Array, databaseName?: string): Promise<void>;
++  public rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
+   public serializeAsync(databaseName: string): Promise<Uint8Array>;
+   public prepareAsync(nativeStatement: NativeStatement, source: string): Promise<NativeStatement>;
+   public createSessionAsync(nativeSession: NativeSession, dbName: string): Promise<NativeSession>;
+@@ -26,6 +28,8 @@ export declare class NativeDatabase {
+   public isInTransactionSync(): boolean;
+   public closeSync(): void;
+   public execSync(source: string): void;
++  public applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
++  public rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
+   public serializeSync(databaseName: string): Uint8Array;
+   public prepareSync(nativeStatement: NativeStatement, source: string): NativeStatement;
+   public createSessionSync(nativeSession: NativeSession, dbName: string): NativeSession;
+diff --git a/node_modules/expo-sqlite/src/SQLiteDatabase.ts b/node_modules/expo-sqlite/src/SQLiteDatabase.ts
+index f993243..c2d88b1 100644
+--- a/node_modules/expo-sqlite/src/SQLiteDatabase.ts
++++ b/node_modules/expo-sqlite/src/SQLiteDatabase.ts
+@@ -55,6 +55,22 @@ export class SQLiteDatabase {
+    *
+    * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
+    */
++  public applyKeyBytesAsync(keyBytes: Uint8Array, databaseName: string = 'main'): Promise<void> {
++    return this.nativeDatabase.applyKeyBytesAsync(keyBytes, databaseName);
++  }
++
++  public applyKeyBytesSync(keyBytes: Uint8Array, databaseName: string = 'main'): void {
++    return this.nativeDatabase.applyKeyBytesSync(keyBytes, databaseName);
++  }
++
++  public rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName: string = 'main'): Promise<void> {
++    return this.nativeDatabase.rekeyBytesAsync(newKeyBytes, databaseName);
++  }
++
++  public rekeyBytesSync(newKeyBytes: Uint8Array, databaseName: string = 'main'): void {
++    return this.nativeDatabase.rekeyBytesSync(newKeyBytes, databaseName);
++  }
++
+   public serializeAsync(databaseName: string = 'main'): Promise<Uint8Array> {
+     return this.nativeDatabase.serializeAsync(databaseName);
+   }

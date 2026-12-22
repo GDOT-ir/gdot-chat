@@ -11,6 +11,7 @@
 import { hkdf } from "@noble/hashes/hkdf";
 import { sha256 } from "@noble/hashes/sha256";
 
+import { bytesToAsciiHexBytes } from "@/lib/db/sql-utils";
 import { DEFAULT_PROFILE_ID, isValidProfileId } from "./profile-types";
 
 export type ProfileNames = {
@@ -81,4 +82,32 @@ export function profileDbKey(passphrase: string, profileId: string): string {
   for (const b of out) hex += b.toString(16).padStart(2, "0");
   out.fill(0);
   return hex;
+}
+
+/**
+ * SEC-09 Phase 2: byte-only equivalent of {@link profileDbKey} for `sqlite3_key_v2`.
+ *
+ * When `key` is the 32-byte raw DB key `Uint8Array`, encodes it to 64 lowercase ASCII hex bytes
+ * directly (no JS string) — 100% byte-for-byte identical to `PRAGMA key = '<hex>'` on existing
+ * databases (both default and non-default profiles). Caller must `.fill(0)` the returned buffer.
+ */
+export function profileDbKeyBytes(key: Uint8Array | string, profileId: string): Uint8Array {
+  if (profileId !== DEFAULT_PROFILE_ID && !isValidProfileId(profileId)) {
+    throw new Error("bad profile id");
+  }
+  const baseBytes =
+    typeof key === "string" ? new TextEncoder().encode(key) : bytesToAsciiHexBytes(key);
+  if (profileId === DEFAULT_PROFILE_ID) {
+    return baseBytes;
+  }
+  try {
+    const derived = hkdf(sha256, baseBytes, DB_KEY_SALT, new TextEncoder().encode(profileId), 32);
+    try {
+      return bytesToAsciiHexBytes(derived);
+    } finally {
+      derived.fill(0);
+    }
+  } finally {
+    baseBytes.fill(0);
+  }
 }

@@ -5,6 +5,7 @@ import * as SecureStore from "expo-secure-store";
 
 import type { AuthResult } from "@/lib/api/api-types";
 import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
+import { bytesToAsciiHexBytes } from "@/lib/db/sql-utils";
 import { activeNames } from "@/lib/servers/active-profile";
 
 // Round 4: per server profile (the default profile keeps the old key names).
@@ -168,12 +169,15 @@ export class AuthStore {
    * - If legacy plaintext full tokens exist in SecureStore, migrates them into gdot.auth.sealed
    *   and deletes the legacy plaintext keys immediately.
    */
-  async unlock(passphrase: string): Promise<void> {
-    if (!passphrase) return;
+  async unlock(passphrase: string | Uint8Array): Promise<void> {
+    if (!passphrase || passphrase.length === 0) return;
     if (this.kekBytes) {
       this.kekBytes.fill(0);
     }
-    this.kekBytes = textToBytes(passphrase);
+    this.kekBytes =
+      typeof passphrase === "string"
+        ? textToBytes(passphrase)
+        : bytesToAsciiHexBytes(passphrase);
     this.unlocked = true;
 
     if (this.memFull) {

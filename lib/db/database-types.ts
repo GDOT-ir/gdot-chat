@@ -6,7 +6,7 @@ export interface RunResult {
 }
 
 export interface IDatabase {
-  open(passphrase: string): Promise<void>;
+  open(passphrase: string | Uint8Array): Promise<void>;
   close(): Promise<void>;
   isOpen(): boolean;
   /** Remove the on-disk DB file (no-op if missing). Caller must close first or this closes. */

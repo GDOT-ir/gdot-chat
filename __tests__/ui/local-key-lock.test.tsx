@@ -50,7 +50,7 @@ describe("lock screen: hardware-bound DB key states", () => {
     renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/^(Face ID|Touch ID|Fingerprint|Biometrics) shortcut reset$/), expect.stringContaining("app PIN")));
     await waitFor(() => expect(screen.queryByTestId("biometric-unlock-button")).toBeNull());
-    expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
+    expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
   });
 
   it("old fingerprint copy: asks for the PIN once to finish the upgrade", async () => {
@@ -58,7 +58,7 @@ describe("lock screen: hardware-bound DB key states", () => {
     const { services } = servicesWithMode("pin_biometric");
     renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Enter your app PIN", expect.stringContaining("security upgrade")));
-    expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
+    expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
   });
 
   it("this phone's secure key is gone: a clear message, no crash", async () => {

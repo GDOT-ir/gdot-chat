@@ -82,5 +82,21 @@ public class GdotHardwareKeysModule: Module {
 
     // iOS cannot block screenshots; the recovery-code screen shows a warning instead.
     AsyncFunction("setScreenCaptureBlocked") { (_: Bool) in }
+
+    AsyncFunction("saveBiometricSecret") { (alias: String, secret: Data, _: String) in
+      try self.run { try self.store.saveBiometricSecret(alias, secret: secret) }
+    }
+
+    AsyncFunction("readBiometricSecret") { (alias: String, promptTitle: String) -> Data? in
+      try self.run { try self.store.readBiometricSecret(alias, promptTitle: promptTitle) }
+    }
+
+    AsyncFunction("hasBiometricSecret") { (alias: String) -> Bool in
+      self.store.hasBiometricSecret(alias)
+    }
+
+    AsyncFunction("deleteBiometricSecret") { (alias: String) in
+      self.store.deleteBiometricSecret(alias)
+    }
   }
 }

@@ -10,7 +10,7 @@ export class MemoryAuthStore extends AuthStore {
   private notifyToken: string | null = null;
   private notifyTokenExpiresAt: string | null = null;
 
-  override async unlock(_passphrase: string) {
+  override async unlock(_passphrase: string | Uint8Array) {
     // No-op in memory-only store.
   }
   override lock() {

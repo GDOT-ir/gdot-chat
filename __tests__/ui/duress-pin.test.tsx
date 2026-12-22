@@ -56,6 +56,7 @@ describe("lock screen: duress PIN", () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "SILENT_WIPE" });
     const user = userEvent.setup();
     renderWithServices(<LockScreen />, s);
+    await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await user.type(await screen.findByPlaceholderText(/App PIN/i), pinOf("duress"));
     await user.press(screen.getByTestId("pin-unlock-button"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login"));

@@ -58,13 +58,20 @@ describe("lock screen: wrong-PIN limit", () => {
     renderWithServices(<LockScreen />, services);
     expect((await screen.findByTestId("pin-lockout-countdown")).props.children).toMatch(/Try again in 2s/);
     expect(screen.getByTestId("pin-attempts-left").props.children).toMatch(/5 attempts left/);
+    await user.press(screen.getByTestId("lock-toggle-input-mode"));
     const pin = `pin_${randomId("w")}`;
+    let seenBytes: Uint8Array | null = null;
+    mockUnlock.mockImplementation(async (arg?: unknown) => {
+      if (arg instanceof Uint8Array) seenBytes = Uint8Array.from(arg);
+      return { ok: true };
+    });
     await user.type(screen.getByPlaceholderText(/App PIN/i), pin);
     await user.press(screen.getByTestId("pin-unlock-button"));
     expect(mockUnlock).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByTestId("pin-lockout-countdown")).toBeNull(), { timeout: 5_000 });
     await user.press(screen.getByTestId("pin-unlock-button"));
-    await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(pin));
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
+    expect(new TextDecoder().decode(seenBytes!)).toBe(pin);
   }, 15_000);
 
   it("a wrong PIN refreshes the warning; on the last attempt it says the next one erases everything", async () => {
@@ -75,6 +82,7 @@ describe("lock screen: wrong-PIN limit", () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "AUTH_FAILED" });
     const user = userEvent.setup();
     renderWithServices(<LockScreen />, services);
+    await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await screen.findByPlaceholderText(/App PIN/i);
     expect(screen.queryByTestId("pin-attempts-left")).toBeNull();
     await user.type(screen.getByPlaceholderText(/App PIN/i), `pin_${randomId("x")}`);
@@ -87,6 +95,7 @@ describe("lock screen: wrong-PIN limit", () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "ATTEMPTS_EXHAUSTED" });
     const user = userEvent.setup();
     renderWithServices(<LockScreen />, services);
+    await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await user.type(await screen.findByPlaceholderText(/App PIN/i), `pin_${randomId("y")}`);
     await user.press(screen.getByTestId("pin-unlock-button"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login"));

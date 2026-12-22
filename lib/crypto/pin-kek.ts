@@ -90,6 +90,13 @@ export type PinKdf =
   | { kind: "argon2id"; params: PinArgon2Params }
   | { kind: "scrypt"; params: PinScryptParams };
 
+/** SEC-09 Phase 2: PIN input may be a wipeable Uint8Array (numeric keypad) or string (passphrase/tests). */
+export type PinInput = string | Uint8Array;
+
+function copyPinBytes(pin: PinInput): Uint8Array {
+  return typeof pin === "string" ? textToBytes(pin) : Uint8Array.from(pin);
+}
+
 export type PinWrappedKek = {
   saltB64: string;
   nonceB64: string;
@@ -100,7 +107,7 @@ export type PinWrappedKek = {
   v?: number;
 };
 
-export function validateAppPin(pin: string): void {
+export function validateAppPin(pin: PinInput): void {
   if (pin.length < APP_PIN_MIN_LENGTH) {
     throw new AppAuthError(
       "PIN_INVALID",
@@ -201,7 +208,7 @@ export type WrapKekOptions = {
  * (> PIN_ARGON2_SLOW_MS), or native scrypt (PIN_SCRYPT) when native Argon2 is missing.
  */
 export async function derivePinKeyCalibrated(
-  pin: string,
+  pin: PinInput,
   salt: Uint8Array,
   params: PinArgon2Params = PIN_ARGON2,
   opts: WrapKekOptions = {},
@@ -210,91 +217,119 @@ export async function derivePinKeyCalibrated(
   const now = opts.now ?? calibrationClock;
   let used: PinArgon2Params = argon;
   let key: Uint8Array;
+  const pinBytes = copyPinBytes(pin);
   try {
-    const t0 = now();
-    key = await derivePinArgon2Key(textToBytes(pin), salt, argon);
-    if (now() - t0 > PIN_ARGON2_SLOW_MS && argon.m > PIN_ARGON2_FLOOR.m) {
-      used = { ...PIN_ARGON2_FLOOR };
-      key = await derivePinArgon2Key(textToBytes(pin), salt, used);
+    try {
+      const t0 = now();
+      key = await derivePinArgon2Key(pinBytes, salt, argon);
+      if (now() - t0 > PIN_ARGON2_SLOW_MS && argon.m > PIN_ARGON2_FLOOR.m) {
+        key.fill(0);
+        used = { ...PIN_ARGON2_FLOOR };
+        key = await derivePinArgon2Key(pinBytes, salt, used);
+      }
+    } catch (e) {
+      if (e instanceof AppAuthError && e.code === "NATIVE_ARGON2_UNAVAILABLE") {
+        argon2KnownUnavailable = true;
+        const scrypt = { ...PIN_SCRYPT };
+        return { key: await derivePinScryptKey(pinBytes, salt, scrypt), kdf: { kind: "scrypt", params: scrypt } };
+      }
+      throw e;
     }
-  } catch (e) {
-    if (e instanceof AppAuthError && e.code === "NATIVE_ARGON2_UNAVAILABLE") {
-      argon2KnownUnavailable = true;
-      const scrypt = { ...PIN_SCRYPT };
-      return { key: await derivePinScryptKey(textToBytes(pin), salt, scrypt), kdf: { kind: "scrypt", params: scrypt } };
-    }
-    throw e;
+    argon2KnownUnavailable = false;
+    return { key, kdf: { kind: "argon2id", params: { ...used } } };
+  } finally {
+    pinBytes.fill(0);
   }
-  argon2KnownUnavailable = false;
-  return { key, kdf: { kind: "argon2id", params: { ...used } } };
 }
 
 /** PIN → key with stored settings (unlock of an existing wrap). */
-export async function derivePinKeyForKdf(pin: string, salt: Uint8Array, kdf: PinKdf): Promise<Uint8Array> {
-  return kdf.kind === "argon2id"
-    ? derivePinArgon2Key(textToBytes(pin), salt, kdf.params)
-    : derivePinScryptKey(textToBytes(pin), salt, kdf.params);
+export async function derivePinKeyForKdf(pin: PinInput, salt: Uint8Array, kdf: PinKdf): Promise<Uint8Array> {
+  const pinBytes = copyPinBytes(pin);
+  try {
+    return kdf.kind === "argon2id"
+      ? await derivePinArgon2Key(pinBytes, salt, kdf.params)
+      : await derivePinScryptKey(pinBytes, salt, kdf.params);
+  } finally {
+    pinBytes.fill(0);
+  }
 }
 
 export async function wrapKekWithPin(
-  kekHex: string,
-  pin: string,
+  kek: string | Uint8Array,
+  pin: PinInput,
   params: PinScryptParams | PinArgon2Params = PIN_ARGON2,
   opts: WrapKekOptions = {},
 ): Promise<PinWrappedKek> {
   validateAppPin(pin);
-  const plaintext = hexToBytes(kekHex);
-  if (plaintext.length !== 32) {
-    throw new AppAuthError("UNKNOWN", "KEK must be 32 bytes");
-  }
-  if (!("alg" in params)) return wrapWithScrypt(plaintext, pin, params);
+  const ownedPlaintext = typeof kek === "string";
+  const plaintext = ownedPlaintext ? hexToBytes(kek) : kek;
+  try {
+    if (plaintext.length !== 32) {
+      throw new AppAuthError("UNKNOWN", "KEK must be 32 bytes");
+    }
+    if (!("alg" in params)) return await wrapWithScrypt(plaintext, pin, params);
 
-  const salt = getSecureRandomBytes(PIN_SALT_BYTES);
-  const nonce = getSecureRandomBytes(PIN_NONCE_BYTES);
-  const derived = await derivePinKeyCalibrated(pin, salt, params, opts);
-  if (derived.kdf.kind === "scrypt") {
-    // Native Argon2 missing (old build): the scrypt key derived above is used as is.
-    return {
-      saltB64: bytesToBase64(salt),
-      nonceB64: bytesToBase64(nonce),
-      ciphertextB64: bytesToBase64(gcm(derived.key, nonce, PIN_AAD).encrypt(plaintext)),
-      kdf: { ...derived.kdf.params },
-      v: PIN_KEK_SCRYPT_BLOB_VERSION,
-    };
+    const salt = getSecureRandomBytes(PIN_SALT_BYTES);
+    const nonce = getSecureRandomBytes(PIN_NONCE_BYTES);
+    const derived = await derivePinKeyCalibrated(pin, salt, params, opts);
+    try {
+      if (derived.kdf.kind === "scrypt") {
+        // Native Argon2 missing (old build): the scrypt key derived above is used as is.
+        return {
+          saltB64: bytesToBase64(salt),
+          nonceB64: bytesToBase64(nonce),
+          ciphertextB64: bytesToBase64(gcm(derived.key, nonce, PIN_AAD).encrypt(plaintext)),
+          kdf: { ...derived.kdf.params },
+          v: PIN_KEK_SCRYPT_BLOB_VERSION,
+        };
+      }
+      const used = derived.kdf.params;
+      const ciphertext = gcm(derived.key, nonce, argon2Aad(used)).encrypt(plaintext);
+      return {
+        saltB64: bytesToBase64(salt),
+        nonceB64: bytesToBase64(nonce),
+        ciphertextB64: bytesToBase64(ciphertext),
+        kdf: { ...used },
+        v: PIN_KEK_BLOB_VERSION,
+      };
+    } finally {
+      derived.key.fill(0);
+    }
+  } finally {
+    if (ownedPlaintext) plaintext.fill(0);
   }
-  const used = derived.kdf.params;
-  const ciphertext = gcm(derived.key, nonce, argon2Aad(used)).encrypt(plaintext);
-  return {
-    saltB64: bytesToBase64(salt),
-    nonceB64: bytesToBase64(nonce),
-    ciphertextB64: bytesToBase64(ciphertext),
-    kdf: { ...used },
-    v: PIN_KEK_BLOB_VERSION,
-  };
 }
 
 async function wrapWithScrypt(
   plaintext: Uint8Array,
-  pin: string,
+  pin: PinInput,
   params: PinScryptParams,
 ): Promise<PinWrappedKek> {
   const salt = getSecureRandomBytes(PIN_SALT_BYTES);
   const nonce = getSecureRandomBytes(PIN_NONCE_BYTES);
-  const key = await derivePinScryptKey(textToBytes(pin), salt, params);
-  const ciphertext = gcm(key, nonce, PIN_AAD).encrypt(plaintext);
-  return {
-    saltB64: bytesToBase64(salt),
-    nonceB64: bytesToBase64(nonce),
-    ciphertextB64: bytesToBase64(ciphertext),
-    kdf: { ...params },
-    v: PIN_KEK_SCRYPT_BLOB_VERSION,
-  };
+  const pinBytes = copyPinBytes(pin);
+  let key: Uint8Array | null = null;
+  try {
+    key = await derivePinScryptKey(pinBytes, salt, params);
+    const ciphertext = gcm(key, nonce, PIN_AAD).encrypt(plaintext);
+    return {
+      saltB64: bytesToBase64(salt),
+      nonceB64: bytesToBase64(nonce),
+      ciphertextB64: bytesToBase64(ciphertext),
+      kdf: { ...params },
+      v: PIN_KEK_SCRYPT_BLOB_VERSION,
+    };
+  } finally {
+    pinBytes.fill(0);
+    key?.fill(0);
+  }
 }
 
-export async function unwrapKekWithPin(
+/** SEC-09 Phase 2: unwrap legacy PIN-wrapped KEK directly to raw 32-byte Uint8Array (no hex string). */
+export async function unwrapKekWithPinBytes(
   blob: PinWrappedKek,
-  pin: string,
-): Promise<string> {
+  pin: PinInput,
+): Promise<Uint8Array> {
   validateAppPin(pin);
   const salt = base64ToBytes(blob.saltB64);
   const nonce = base64ToBytes(blob.nonceB64);
@@ -303,16 +338,26 @@ export async function unwrapKekWithPin(
     throw new AppAuthError("UNKNOWN", "Corrupt PIN-wrapped KEK");
   }
   const kdf = resolvePinKdf(blob);
-  const key =
-    kdf.kind === "argon2id"
-      ? await derivePinArgon2Key(textToBytes(pin), salt, kdf.params)
-      : await derivePinScryptKey(textToBytes(pin), salt, kdf.params);
-  const cipher = gcm(key, nonce, kdf.kind === "argon2id" ? argon2Aad(kdf.params) : PIN_AAD);
+  const key = await derivePinKeyForKdf(pin, salt, kdf);
   try {
-    const plaintext = cipher.decrypt(ciphertext);
-    return bytesToHex(plaintext);
+    const cipher = gcm(key, nonce, kdf.kind === "argon2id" ? argon2Aad(kdf.params) : PIN_AAD);
+    return cipher.decrypt(ciphertext);
   } catch {
     throw new AppAuthError("AUTH_FAILED");
+  } finally {
+    key.fill(0);
+  }
+}
+
+export async function unwrapKekWithPin(
+  blob: PinWrappedKek,
+  pin: PinInput,
+): Promise<string> {
+  const plaintext = await unwrapKekWithPinBytes(blob, pin);
+  try {
+    return bytesToHex(plaintext);
+  } finally {
+    plaintext.fill(0);
   }
 }
 

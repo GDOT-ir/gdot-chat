@@ -196,4 +196,80 @@ class AndroidHardwareKeyStore(private val context: Context) {
     if (ks.containsAlias(alias)) ks.deleteEntry(alias)
     prefs.edit().remove("$alias.kind").remove("$alias.strongbox").apply()
   }
+
+  // SEC-09 Phase 2: biometric-bound raw-byte secret storage (AES-256-GCM in AndroidKeyStore).
+
+  private fun bioKeyAlias(alias: String): String = "bio.$alias"
+  private fun bioBlobPref(alias: String): String = "bio.$alias.blob"
+
+  fun prepareBiometricEncryptCipher(alias: String): Cipher {
+    val keyAlias = bioKeyAlias(alias)
+    if (ks.containsAlias(keyAlias)) {
+      ks.deleteEntry(keyAlias)
+    }
+    val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+    val builder = KeyGenParameterSpec.Builder(
+      keyAlias,
+      KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+    )
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+      .setKeySize(256)
+      .setRandomizedEncryptionRequired(true)
+      .setUserAuthenticationRequired(true)
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+    } else {
+      @Suppress("DEPRECATION")
+      builder.setUserAuthenticationValidityDurationSeconds(-1)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      builder.setInvalidatedByBiometricEnrollment(true)
+    }
+
+    kg.init(builder.build())
+    val key = kg.generateKey()
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.ENCRYPT_MODE, key)
+    return cipher
+  }
+
+  fun persistBiometricCiphertext(alias: String, iv: ByteArray, ciphertext: ByteArray) {
+    val combined = ByteArray(iv.size + ciphertext.size)
+    System.arraycopy(iv, 0, combined, 0, iv.size)
+    System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
+    val encoded = android.util.Base64.encodeToString(combined, android.util.Base64.NO_WRAP)
+    prefs.edit().putString(bioBlobPref(alias), encoded).apply()
+  }
+
+  fun prepareBiometricDecryptCipher(alias: String): Pair<Cipher, ByteArray>? {
+    val encoded = prefs.getString(bioBlobPref(alias), null) ?: return null
+    val keyAlias = bioKeyAlias(alias)
+    if (!ks.containsAlias(keyAlias)) {
+      throw HardwareKeyException("KeyInvalidated", "Biometric key $alias is missing")
+    }
+    val combined = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+    if (combined.size <= 12 + 16) {
+      throw HardwareKeyException("InvalidBlob", "Corrupt biometric blob for $alias")
+    }
+    val iv = combined.copyOfRange(0, 12)
+    val ciphertext = combined.copyOfRange(12, combined.size)
+    val key = ks.getKey(keyAlias, null) as? SecretKey
+      ?: throw HardwareKeyException("KeyInvalidated", "Biometric key $alias is unusable")
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+    return Pair(cipher, ciphertext)
+  }
+
+  fun hasBiometricSecret(alias: String): Boolean =
+    prefs.contains(bioBlobPref(alias)) && ks.containsAlias(bioKeyAlias(alias))
+
+  fun deleteBiometricSecret(alias: String) {
+    val keyAlias = bioKeyAlias(alias)
+    if (ks.containsAlias(keyAlias)) {
+      ks.deleteEntry(keyAlias)
+    }
+    prefs.edit().remove(bioBlobPref(alias)).apply()
+  }
 }

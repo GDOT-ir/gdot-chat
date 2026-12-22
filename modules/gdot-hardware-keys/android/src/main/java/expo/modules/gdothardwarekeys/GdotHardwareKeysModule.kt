@@ -6,9 +6,15 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Base64
 import java.security.UnrecoverableKeyException
 import android.view.WindowManager
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.Arrays
 
 /** Expo bridge for [AndroidHardwareKeyStore] (all bytes as base64, NO_WRAP). */
 class GdotHardwareKeysModule : Module() {
@@ -85,5 +91,119 @@ class GdotHardwareKeysModule : Module() {
       }
       null
     }
+
+    AsyncFunction("saveBiometricSecret") { alias: String, secret: ByteArray, promptTitle: String, promise: Promise ->
+      val activity = appContext.currentActivity as? FragmentActivity
+      if (activity == null) {
+        Arrays.fill(secret, 0.toByte())
+        promise.reject(CodedException("NO_ACTIVITY", "No active FragmentActivity for biometric prompt", null))
+        return@AsyncFunction
+      }
+      val cipher = try {
+        run { store.prepareBiometricEncryptCipher(alias) }
+      } catch (e: CodedException) {
+        Arrays.fill(secret, 0.toByte())
+        promise.reject(e)
+        return@AsyncFunction
+      } catch (e: Exception) {
+        Arrays.fill(secret, 0.toByte())
+        promise.reject(CodedException("KeyGenFailed", e.message ?: "Failed to prepare biometric cipher", e))
+        return@AsyncFunction
+      }
+
+      activity.runOnUiThread {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            try {
+              val authedCipher = result.cryptoObject?.cipher
+                ?: throw IllegalStateException("Missing authenticated cipher")
+              val ciphertext = authedCipher.doFinal(secret)
+              store.persistBiometricCiphertext(alias, authedCipher.iv, ciphertext)
+              promise.resolve(null)
+            } catch (e: Exception) {
+              promise.reject(CodedException("WrapFailed", e.message ?: "Failed to seal biometric secret", e))
+            } finally {
+              Arrays.fill(secret, 0.toByte())
+            }
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            Arrays.fill(secret, 0.toByte())
+            val code = if (
+              errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+              errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+              errorCode == BiometricPrompt.ERROR_CANCELED
+            ) "USER_CANCEL" else "AUTH_FAILED"
+            promise.reject(CodedException(code, "$code: $errString", null))
+          }
+        })
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+          .setTitle(promptTitle)
+          .setNegativeButtonText("Cancel")
+          .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+          .build()
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+      }
+    }
+
+    AsyncFunction("readBiometricSecret") { alias: String, promptTitle: String, promise: Promise ->
+      val activity = appContext.currentActivity as? FragmentActivity
+      if (activity == null) {
+        promise.reject(CodedException("NO_ACTIVITY", "No active FragmentActivity for biometric prompt", null))
+        return@AsyncFunction
+      }
+      val prepared = try {
+        run { store.prepareBiometricDecryptCipher(alias) }
+      } catch (e: CodedException) {
+        promise.reject(e)
+        return@AsyncFunction
+      } catch (e: Exception) {
+        promise.reject(CodedException("KeyInvalidated", "KeyInvalidated: ${e.message}", e))
+        return@AsyncFunction
+      }
+      if (prepared == null) {
+        promise.resolve(null)
+        return@AsyncFunction
+      }
+      val (cipher, ciphertext) = prepared
+
+      activity.runOnUiThread {
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+          override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            try {
+              val authedCipher = result.cryptoObject?.cipher
+                ?: throw IllegalStateException("Missing authenticated cipher")
+              val plaintext = authedCipher.doFinal(ciphertext)
+              promise.resolve(plaintext)
+            } catch (e: Exception) {
+              promise.reject(CodedException("UnwrapFailed", e.message ?: "Failed to decrypt biometric secret", e))
+            }
+          }
+
+          override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            val code = if (
+              errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+              errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+              errorCode == BiometricPrompt.ERROR_CANCELED
+            ) "USER_CANCEL" else "AUTH_FAILED"
+            promise.reject(CodedException(code, "$code: $errString", null))
+          }
+        })
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+          .setTitle(promptTitle)
+          .setNegativeButtonText("Cancel")
+          .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+          .build()
+        prompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))
+      }
+    }
+
+    AsyncFunction("hasBiometricSecret") { alias: String -> run { store.hasBiometricSecret(alias) } }
+
+    AsyncFunction("deleteBiometricSecret") { alias: String -> run { store.deleteBiometricSecret(alias) } }
   }
 }

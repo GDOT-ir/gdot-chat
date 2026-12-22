@@ -1,7 +1,7 @@
 import * as SQLite from "expo-sqlite";
 
 import { activeProfileId } from "@/lib/servers/active-profile";
-import { namesFor, profileDbKey } from "@/lib/servers/profile-namespace";
+import { namesFor, profileDbKey, profileDbKeyBytes } from "@/lib/servers/profile-namespace";
 import { DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
 
 import type { IDatabase, RunResult, SqlParams } from "./database-types";
@@ -18,7 +18,7 @@ import {
   SQLCIPHER_JOURNAL_MODE,
   sqlcipherPostKeyPragmas,
 } from "./sqlcipher-open-pragmas";
-import { escapeSqlString } from "./sql-utils";
+import { bytesToHex, escapeSqlString } from "./sql-utils";
 import { removeSqliteSidecarFiles } from "./sqlite-sidecar-files";
 import type { SqliteSidecarRemover } from "./sqlite-sidecar-paths";
 
@@ -70,7 +70,7 @@ export class SqlCipherDatabase implements IDatabase {
     }
   }
 
-  open(passphrase: string): Promise<void> {
+  open(passphrase: string | Uint8Array): Promise<void> {
     if (this.openPromise) return this.openPromise;
     const closing = this.closePromise;
     if (this.db && !closing) {
@@ -86,11 +86,27 @@ export class SqlCipherDatabase implements IDatabase {
     return pending;
   }
 
-  private async openOnce(passphrase: string, canRetry = true): Promise<void> {
+  private async openOnce(passphrase: string | Uint8Array, canRetry = true): Promise<void> {
     this.gate.markOpen();
     const handle = await SQLite.openDatabaseAsync(this.dbName);
     try {
-      await handle.execAsync(`PRAGMA key = '${escapeSqlString(profileDbKey(passphrase, this.profileId))}'`);
+      const keyable = handle as SQLite.SQLiteDatabase & {
+        applyKeyBytesAsync?: (keyBytes: Uint8Array, databaseName?: string) => Promise<void>;
+      };
+      if (typeof keyable.applyKeyBytesAsync === "function") {
+        // SEC-09 Phase 2: pass SQLCipher key bytes directly to sqlite3_key_v2 without creating
+        // a PRAGMA SQL string or JS hex string on the Hermes heap.
+        const keyBytes = profileDbKeyBytes(passphrase, this.profileId);
+        try {
+          await keyable.applyKeyBytesAsync(keyBytes);
+        } finally {
+          keyBytes.fill(0);
+        }
+      } else {
+        // Fallback for non-native / mocked SQLite environments without the patched native bridge.
+        const passphraseStr = typeof passphrase === "string" ? passphrase : bytesToHex(passphrase);
+        await handle.execAsync(`PRAGMA key = '${escapeSqlString(profileDbKey(passphraseStr, this.profileId))}'`);
+      }
       for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
         await handle.execAsync(pragma);
       }

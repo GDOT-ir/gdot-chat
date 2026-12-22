@@ -253,4 +253,82 @@ public final class HardwareKeyStore {
   public func hasKey(_ alias: String) throws -> Bool { try load(alias) != nil }
   public func securityLevel(_ alias: String) throws -> String? { try load(alias)?.level }
   public func deleteKey(_ alias: String) throws { try storage.delete(alias) }
+
+  // MARK: SEC-09 Phase 2 biometric-bound raw-byte secret storage
+
+  private static let bioService = "chat.gdot.bio.secret"
+  private static func bioPresentKey(_ alias: String) -> String { "gdot.bio.present.\(alias)" }
+
+  public func saveBiometricSecret(_ alias: String, secret: Data) throws {
+    var mutableSecret = Data(secret)
+    defer {
+      if !mutableSecret.isEmpty {
+        mutableSecret.resetBytes(in: 0..<mutableSecret.count)
+      }
+    }
+    deleteBiometricSecret(alias)
+
+    var err: Unmanaged<CFError>?
+    guard let access = SecAccessControlCreateWithFlags(
+      kCFAllocatorDefault,
+      kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+      .biometryCurrentSet,
+      &err
+    ) else {
+      throw HardwareKeyError(code: "KeyGenFailed", message: "SecAccessControlCreateWithFlags failed")
+    }
+
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.bioService,
+      kSecAttrAccount as String: alias,
+      kSecValueData as String: mutableSecret,
+      kSecAttrAccessControl as String: access,
+    ]
+    let status = SecItemAdd(query as CFDictionary, nil)
+    guard status == errSecSuccess else {
+      throw HardwareKeyError(code: "WrapFailed", message: "Keychain SecItemAdd failed: \(status)")
+    }
+    UserDefaults.standard.set(true, forKey: Self.bioPresentKey(alias))
+  }
+
+  public func readBiometricSecret(_ alias: String, promptTitle: String) throws -> Data? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.bioService,
+      kSecAttrAccount as String: alias,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+      kSecUseOperationPrompt as String: promptTitle,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    if status == errSecItemNotFound {
+      return nil
+    }
+    if status == errSecUserCanceled {
+      throw HardwareKeyError(code: "USER_CANCEL", message: "User canceled biometric prompt")
+    }
+    if status == errSecAuthFailed || status == errSecInteractionNotAllowed {
+      throw HardwareKeyError(code: "AUTH_FAILED", message: "Biometric authentication failed: \(status)")
+    }
+    guard status == errSecSuccess, let data = item as? Data else {
+      throw HardwareKeyError(code: "KeyInvalidated", message: "Biometric secret unreadable: \(status)")
+    }
+    return data
+  }
+
+  public func hasBiometricSecret(_ alias: String) -> Bool {
+    return UserDefaults.standard.bool(forKey: Self.bioPresentKey(alias))
+  }
+
+  public func deleteBiometricSecret(_ alias: String) {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: Self.bioService,
+      kSecAttrAccount as String: alias,
+    ]
+    SecItemDelete(query as CFDictionary)
+    UserDefaults.standard.removeObject(forKey: Self.bioPresentKey(alias))
+  }
 }

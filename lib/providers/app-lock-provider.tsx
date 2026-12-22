@@ -25,6 +25,7 @@ import {
 import { mapSecureStoreAuthError } from "@/lib/auth/biometric-capability";
 import { isPublicRoute } from "@/lib/auth/public-routes";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
+import type { PinInput } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { rememberRemovalIdentity } from "@/lib/session/attempt-wipe";
 import { runLockShutdown } from "@/lib/session/lock-shutdown";
@@ -37,7 +38,7 @@ type AppLockContextValue = {
   isUnlocked: boolean;
   dbReady: boolean;
   lockEpoch: number;
-  unlock: (pin?: string) => Promise<UnlockResult>;
+  unlock: (pin?: PinInput) => Promise<UnlockResult>;
   lock: () => void;
   /** Suppress immediate background lock (OS dialogs, biometric UI). */
   beginSuppressBackgroundLock: () => void;
@@ -132,13 +133,23 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   /** GC-16: the DB open in progress; overlapping unlocks share it instead of opening twice. */
   const openInFlightRef = useRef<Promise<void> | null>(null);
   const openDatabase = useCallback(
-    async (pin?: string) => {
+    async (pin?: PinInput) => {
       if (!db.isOpen()) {
         if (!openInFlightRef.current) {
           const pending = (async () => {
-            const passphrase = await kekManager.getPassphraseForDb({ pin });
-            await db.open(passphrase);
-            await authStore.unlock(passphrase);
+            if (typeof kekManager.getKeyBytesForDb === "function") {
+              const keyBytes = await kekManager.getKeyBytesForDb({ pin });
+              try {
+                await db.open(keyBytes);
+                await authStore.unlock(keyBytes);
+              } finally {
+                keyBytes.fill(0);
+              }
+            } else {
+              const passphrase = await kekManager.getPassphraseForDb({ pin });
+              await db.open(passphrase);
+              await authStore.unlock(passphrase);
+            }
           })().finally(() => {
             if (openInFlightRef.current === pending) openInFlightRef.current = null;
           });
@@ -169,7 +180,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   }, [appLockStore]);
 
   const unlock = useCallback(
-    async (pin?: string): Promise<UnlockResult> => {
+    async (pin?: PinInput): Promise<UnlockResult> => {
       unlockInProgressRef.current = true;
       const generation = lockGenerationRef.current;
       // Only the fingerprint prompt (an OS sheet that may background the app) is suppressed; a
@@ -206,6 +217,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
             : mapSecureStoreAuthError(error);
         return { ok: false, code: mapped.code };
       } finally {
+        if (pin instanceof Uint8Array) pin.fill(0);
         unlockInProgressRef.current = false;
         if (suppress) appLockStore.endSuppressBackgroundLock();
       }

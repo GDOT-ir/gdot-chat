@@ -6,6 +6,7 @@
  * (like SQLCipher with a new KEK).
  */
 import type { IDatabase, RunResult } from "@/lib/db/database-types";
+import { bytesToHex } from "@/lib/db/sql-utils";
 import { MemoryEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
 import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import { MemoryGroupReceiptStore } from "@/lib/db/group-receipt-store";
@@ -87,12 +88,13 @@ export class MemoryPhoneDatabase implements IDatabase {
 
   constructor(readonly stores: PhoneStores) {}
 
-  async open(passphrase: string): Promise<void> {
-    if (this.filePassphrase !== null && this.filePassphrase !== passphrase) {
+  async open(passphrase: string | Uint8Array): Promise<void> {
+    const key = typeof passphrase === "string" ? passphrase : bytesToHex(passphrase);
+    if (this.filePassphrase !== null && this.filePassphrase !== key) {
       throw new Error("file is not a database (wrong key)");
     }
-    this.filePassphrase = passphrase;
-    this.openPassphrase = passphrase;
+    this.filePassphrase = key;
+    this.openPassphrase = key;
   }
   async close(): Promise<void> {
     this.openPassphrase = null;

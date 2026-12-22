@@ -62,14 +62,26 @@ export class AccountFlowError extends Error {
 
 /** Unlock the local DB (and KEK-sealed AuthStore) with the existing KEK or a new one. */
 async function openLocalDb(
-  p: { kekManager: IKekManager; db: IDatabase; authStore?: Partial<Pick<AuthStore, "unlock">>; appPin?: string },
+  p: { kekManager: IKekManager; db: IDatabase; authStore?: Partial<Pick<AuthStore, "unlock">>; appPin?: string | Uint8Array },
   hadKek: boolean,
 ) {
-  const passphrase = await p.kekManager.getPassphraseForDb({ pin: p.appPin });
-  // A new KEK cannot open an orphan SQLCipher file from a previous install.
-  if (!hadKek) await p.db.deleteDatabase();
-  if (!p.db.isOpen()) await p.db.open(passphrase);
-  await p.authStore?.unlock?.(passphrase);
+  if (typeof p.kekManager.getKeyBytesForDb === "function") {
+    const keyBytes = await p.kekManager.getKeyBytesForDb({ pin: p.appPin });
+    try {
+      // A new KEK cannot open an orphan SQLCipher file from a previous install.
+      if (!hadKek) await p.db.deleteDatabase();
+      if (!p.db.isOpen()) await p.db.open(keyBytes);
+      await p.authStore?.unlock?.(keyBytes);
+    } finally {
+      keyBytes.fill(0);
+    }
+  } else {
+    const passphrase = await p.kekManager.getPassphraseForDb({ pin: p.appPin });
+    // A new KEK cannot open an orphan SQLCipher file from a previous install.
+    if (!hadKek) await p.db.deleteDatabase();
+    if (!p.db.isOpen()) await p.db.open(passphrase);
+    await p.authStore?.unlock?.(passphrase);
+  }
   await clearLegacyAsyncStorage();
 }
 
