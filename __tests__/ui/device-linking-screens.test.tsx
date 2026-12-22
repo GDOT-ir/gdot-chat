@@ -487,7 +487,8 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const other = dev({ name: "Tablet" });
     const removal = mockRemovalCosignService();
     const user = userEvent.setup();
-    const on = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: { ...STRICT, addMode: "pending" } }), removalCosignService: removal } as never);
+    const third = dev({ name: "Laptop" });
+    const on = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, third], policy: { ...STRICT, addMode: "pending" } }), removalCosignService: removal } as never);
     renderWithServices(<DevicesScreen />, on);
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     await user.press(screen.getByTestId("remove-with-devices"));
@@ -513,11 +514,66 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const removal = mockRemovalCosignService();
     removal.request.mockRejectedValueOnce(new Error("You need a third active device to remove this one without the recovery code."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: STRICT }), removalCosignService: removal } as never));
+    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, dev({ name: "Laptop" })], policy: STRICT }), removalCosignService: removal } as never));
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     await user.press(screen.getByTestId("remove-with-devices"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not ask", expect.stringMatching(/third active device/)));
     expect(screen.getByTestId("remove-confirm")).toBeTruthy();
+  });
+
+  describe("two-device removal pre-check (P2-12)", () => {
+    it("3 active devices and a non-endorser target: the button is shown and asks the other device", async () => {
+      const me = dev({ isThisDevice: true });
+      const target = dev({ name: "Old tablet" });
+      const third = dev({ name: "Laptop", endorserDeviceId: me.deviceId } as never);
+      const removal = mockRemovalCosignService();
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, third], policy: STRICT }), removalCosignService: removal } as never));
+      await user.press(screen.getByTestId(`remove-${target.deviceId}`));
+      expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
+      await user.press(screen.getByTestId("remove-with-devices"));
+      await waitFor(() => expect(removal.request).toHaveBeenCalledWith(target.deviceId));
+    });
+
+    it("only 2 active devices: no broken button, the recovery-code explanation is shown", async () => {
+      const me = dev({ isThisDevice: true });
+      const target = dev({ name: "Old tablet" });
+      const waiting = dev({ name: "New", state: "PENDING", activatesAt: Date.now() + H48 });
+      const removal = mockRemovalCosignService();
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, waiting], policy: STRICT }), removalCosignService: removal } as never));
+      await user.press(screen.getByTestId(`remove-${target.deviceId}`));
+      expect(screen.queryByTestId("remove-with-devices")).toBeNull();
+      expect(screen.getByTestId("remove-with-devices-blocked")).toBeTruthy();
+      expect(screen.getByText(/needs a third active device to co-sign/)).toBeTruthy();
+      expect(screen.getByText(/24 recovery words above/)).toBeTruthy();
+      expect(screen.getByTestId("remove-confirm")).toBeTruthy();
+      expect(removal.request).not.toHaveBeenCalled();
+    });
+
+    it("target approved another active device: no broken button, the endorser explanation is shown", async () => {
+      const me = dev({ isThisDevice: true });
+      const target = dev({ name: "Old tablet" });
+      const child = dev({ name: "Laptop", endorserDeviceId: target.deviceId } as never);
+      const removal = mockRemovalCosignService();
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, child], policy: STRICT }), removalCosignService: removal } as never));
+      await user.press(screen.getByTestId(`remove-${target.deviceId}`));
+      expect(screen.queryByTestId("remove-with-devices")).toBeNull();
+      expect(screen.getByText(/approved another device that is still in your list/)).toBeTruthy();
+      expect(screen.getByText(/Remove that device first, or use your 24 recovery words/)).toBeTruthy();
+      expect(removal.request).not.toHaveBeenCalled();
+    });
+
+    it("no note when the rules are off", async () => {
+      const me = dev({ isThisDevice: true });
+      const target = dev({ name: "Old tablet" });
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target] }) } as never));
+      await user.press(screen.getByTestId(`remove-${target.deviceId}`));
+      expect(screen.queryByTestId("remove-with-devices")).toBeNull();
+      expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
+    });
   });
 
   it("a removal request from another device is reviewed and approved or dismissed", async () => {

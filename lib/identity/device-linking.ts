@@ -47,6 +47,8 @@ import {
   mikRevokeDevice,
   mikSetPolicy,
   removalByDevicesBlocker,
+  removalByDevicesEligibility,
+  endorserOf,
   sealDeviceName,
   signListWithDsk,
   type DeviceKeys,
@@ -785,13 +787,25 @@ export async function startRemovalCosign(d: RemovalDeps, deviceId: string): Prom
   const id = deviceId.toLowerCase();
   if (prev.list.policy.removeByDevices !== "cosign") throw new DeviceLinkError("POLICY_REFUSES", "Removing a device with two other devices is turned off for this account.");
   if (id === d.own.deviceId) throw new DeviceLinkError("NOT_IN_LIST", "Use Log out to remove this phone.");
-  const target = state.devices.find((x) => x.deviceId === id);
-  if (!target) throw new DeviceLinkError("NOT_IN_LIST", "That device is not in your list.");
-  if (target.effectiveState !== "ACTIVE") throw new DeviceLinkError("NOT_ACTIVE", "A device that is still waiting can be cancelled by any one of your devices.");
-  if (removalByDevicesBlocker(prev.list, id) === "ENDORSED_OTHERS")
-    throw new DeviceLinkError("POLICY_REFUSES", "This device approved another device that is still in your list. Remove that one first, or use your recovery code.");
-  const candidates = state.active.map((x) => x.deviceId).filter((x) => x !== d.own.deviceId && x !== id);
-  if (candidates.length === 0) throw new DeviceLinkError("NOT_ACTIVE", "You need a third active device to remove this one without the recovery code.");
+  const check = removalByDevicesEligibility({
+    policy: prev.list.policy,
+    devices: state.devices.map((x) => ({ deviceId: x.deviceId, state: x.effectiveState, endorserDeviceId: endorserOf(x) })),
+    ownDeviceId: d.own.deviceId,
+    targetDeviceId: id,
+  });
+  if (!check.ok) {
+    switch (check.reason) {
+      case "NOT_ACTIVE":
+        throw new DeviceLinkError("NOT_ACTIVE", "A device that is still waiting can be cancelled by any one of your devices.");
+      case "ENDORSED_OTHERS":
+        throw new DeviceLinkError("POLICY_REFUSES", "This device approved another device that is still in your list. Remove that one first, or use your recovery code.");
+      case "NEED_THIRD_DEVICE":
+        throw new DeviceLinkError("NOT_ACTIVE", "You need a third active device to remove this one without the recovery code.");
+      default:
+        throw new DeviceLinkError("NOT_IN_LIST", "That device is not in your list.");
+    }
+  }
+  const candidates = check.cosigners;
   const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
   const draft = buildRemovalDraft(prev, id, issuedAt);
   const sig = await d.hardwareKeys.sign(d.own.dskAlias, listSigMessage(draft.body));

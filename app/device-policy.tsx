@@ -104,7 +104,7 @@ export default function DevicePolicyScreen() {
       <View style={styles.switchRow}>
         <View style={styles.switchText}>
           <ThemedText type="defaultSemiBold">Two devices can remove a device</ThemedText>
-          <ThemedText style={styles.sub}>Off: only your recovery code removes a device. On: two other devices can remove a third one together (the account key is not replaced then).</ThemedText>
+          <ThemedText style={styles.sub}>Off: only your recovery code removes a device. On: two other devices can remove a third one together (the account key is not replaced then). This needs 3 or more active devices, because the device being removed can never approve its own removal, and it cannot remove a device that approved another device still in your list. In those cases use your 24 recovery words.</ThemedText>
         </View>
         <Switch testID="policy-remove-cosign" value={draft.removeByDevices === "cosign"} onValueChange={(v) => setDraft({ ...draft, removeByDevices: v ? "cosign" : "off" })} />
       </View>

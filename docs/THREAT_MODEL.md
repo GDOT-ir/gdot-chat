@@ -240,7 +240,12 @@ security toggle stays on. A backup of another account is refused.
 - **Limits:** an attacker with the recovery code is not stopped by any policy; two compromised
   devices defeat "two devices" modes; removal by two devices does not replace the USK (only the
   recovery code does), so the removed device keeps the old USK; it cannot remove a device that
-  approved another still-listed device or take part in its own removal; removal requests live in
+  approved another still-listed device or take part in its own removal (so it needs at least 3
+  active devices: two co-signers other than the target — `REMOVAL_REMOVES_SIGNER` — and the target
+  must not be the endorser of a still-listed device — `ENDORSED_OTHERS`). P2-12: the client checks
+  both rules upfront with the same pure helper (`removalByDevicesEligibility`) that
+  `startRemovalCosign` uses; when blocked, the remove dialog hides "Remove with another device
+  instead", explains why, and points to the 24-word recovery code (which also replaces the USK); removal requests live in
   memory for 5 minutes and are never sent through the server; apps older than 0.4.0 are refused
   (P2-07: the server refuses to start with `Client:MinVersion` below 0.4.0; unknown `gdot.*` control
   envelopes from newer apps are dropped silently instead of shown as chat text; each device's last

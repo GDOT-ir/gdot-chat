@@ -226,6 +226,45 @@ export function removalByDevicesBlocker(list: DeviceList, deviceId: string): "NO
   return null;
 }
 
+/** P2-12: why two-device removal cannot be started from this device (null reason = it can). */
+export type RemovalByDevicesReason = "POLICY_OFF" | "SELF" | "NOT_IN_LIST" | "NOT_ACTIVE" | "ENDORSED_OTHERS" | "NEED_THIRD_DEVICE";
+
+/** Minimal device shape shared by the verified list state and the Devices screen view. */
+export type RemovalEligibilityDevice = { deviceId: string; state: "ACTIVE" | "PENDING"; endorserDeviceId?: string | null };
+
+export type RemovalByDevicesEligibility = { ok: true; cosigners: string[] } | { ok: false; reason: RemovalByDevicesReason };
+
+/**
+ * P2-12 (pure): can this device start a two-device removal of target? Mirrors the validator: the
+ * policy must be "cosign", the target must be another ACTIVE device, it must not have endorsed a
+ * device that is still listed (ENDORSED_OTHERS), and at least one more active device besides this
+ * one and the target must be able to co-sign (a device never co-signs its own removal).
+ * Used by startRemovalCosign and the Devices screen so the two never drift.
+ */
+export function removalByDevicesEligibility(opts: {
+  policy: Pick<DevicePolicy, "removeByDevices">;
+  devices: readonly RemovalEligibilityDevice[];
+  ownDeviceId: string;
+  targetDeviceId: string;
+}): RemovalByDevicesEligibility {
+  const own = opts.ownDeviceId.toLowerCase();
+  const id = opts.targetDeviceId.toLowerCase();
+  if (opts.policy.removeByDevices !== "cosign") return { ok: false, reason: "POLICY_OFF" };
+  if (id === own) return { ok: false, reason: "SELF" };
+  const target = opts.devices.find((d) => d.deviceId.toLowerCase() === id);
+  if (!target) return { ok: false, reason: "NOT_IN_LIST" };
+  if (target.state !== "ACTIVE") return { ok: false, reason: "NOT_ACTIVE" };
+  if (opts.devices.some((d) => d.deviceId.toLowerCase() !== id && (d.endorserDeviceId ?? "").toLowerCase() === id)) return { ok: false, reason: "ENDORSED_OTHERS" };
+  const cosigners = opts.devices.filter((d) => d.state === "ACTIVE" && d.deviceId.toLowerCase() !== own && d.deviceId.toLowerCase() !== id).map((d) => d.deviceId);
+  if (cosigners.length === 0) return { ok: false, reason: "NEED_THIRD_DEVICE" };
+  return { ok: true, cosigners };
+}
+
+/** Endorser of a list entry (null when MIK-certified). */
+export function endorserOf(d: DeviceEntry): string | null {
+  return d.dskCert.kind === "ENDORSED" ? d.dskCert.endorserDeviceId : null;
+}
+
 /** Unsigned next version that removes one device (REVOKE) and changes nothing else — the two-device removal draft. */
 export function buildRemovalDraft(prev: SignedDeviceList, deviceId: string, issuedAt: number) {
   const target = prev.list.devices.find((d) => d.deviceId === deviceId);

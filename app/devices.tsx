@@ -18,6 +18,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { approverDepsFromServices, revokeDeviceFromServices } from "@/lib/auth/link-flows";
 import { checkCosignRequest, cosignLink, vetoDevice } from "@/lib/identity/device-linking";
+import { removalByDevicesEligibility } from "@/lib/identity/device-list";
 import type { OwnDeviceView } from "@/lib/identity/device-link-service";
 import { rotateIdentityKeyWithServices } from "@/lib/identity/identity-rotation-flow";
 import { formatActivation, formatCountdown } from "@/lib/identity/device-name";
@@ -29,6 +30,12 @@ import { isOlderVersion } from "@/lib/version/semver";
 import type { HistoryPhase } from "@/lib/history/history-transfer-service";
 
 const TICK_MS = 30_000;
+
+/** P2-12: why "Remove with another device instead" is not offered, shown inside the remove dialog. */
+export const REMOVAL_BLOCKED_NOTE = {
+  NEED_THIRD_DEVICE: "Two-device removal needs a third active device to co-sign (a device can't approve its own removal). Use your 24 recovery words above to remove this device.",
+  ENDORSED_OTHERS: "This device approved another device that is still in your list, so two devices can't remove it. Remove that device first, or use your 24 recovery words above.",
+} as const;
 const HISTORY_RUNNING: HistoryPhase[] = ["waiting", "sending", "receiving", "finishing", "paused"];
 
 export default function DevicesScreen() {
@@ -47,6 +54,9 @@ export default function DevicesScreen() {
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const history = useStore(services.historyTransfer.ui);
+  const removalCheck = removeTarget && state.thisDevice
+    ? removalByDevicesEligibility({ policy: state.policy, devices: state.devices, ownDeviceId: state.thisDevice.deviceId, targetDeviceId: removeTarget.deviceId })
+    : null;
 
   useEffect(() => {
     void svc.refresh();
@@ -317,9 +327,15 @@ export default function DevicesScreen() {
                 : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
             </ThemedText>
             {!rotating && removeTarget?.state === "ACTIVE" && state.policy.removeByDevices === "cosign" && thisActive ? (
-              <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
-                <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
-              </ScalePressable>
+              removalCheck?.ok ? (
+                <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
+                  <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
+                </ScalePressable>
+              ) : removalCheck && (removalCheck.reason === "NEED_THIRD_DEVICE" || removalCheck.reason === "ENDORSED_OTHERS") ? (
+                <View testID="remove-with-devices-blocked" style={[styles.blockedNote, { borderColor: colors.surfaceBorder, backgroundColor: colors.surface }]}>
+                  <ThemedText style={styles.sub}>{REMOVAL_BLOCKED_NOTE[removalCheck.reason]}</ThemedText>
+                </View>
+              ) : null
             ) : null}
             <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
             <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
@@ -345,6 +361,7 @@ export default function DevicesScreen() {
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 12 },
   sub: { opacity: 0.75 },
+  blockedNote: { borderWidth: 1, borderRadius: 10, padding: 10 },
   error: { color: colors.error },
   notice: { borderWidth: 1, borderColor: colors.warning, borderRadius: 12, padding: 12, gap: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 12, padding: 12 },

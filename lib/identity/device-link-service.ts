@@ -12,7 +12,7 @@ import { createStore } from "zustand/vanilla";
 import type { AccountsApi } from "@/lib/api/accounts-api";
 import type { CosignRequestDto, LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import type { IdentityEvent } from "@/lib/api/signalr-client";
-import { openDeviceName } from "./device-list";
+import { endorserOf, openDeviceName } from "./device-list";
 import type { IDeviceListStore } from "./device-list-store";
 import { revealUskSeed } from "./account-setup";
 import { bytesEqual, zeroize } from "./bytes";
@@ -31,6 +31,8 @@ export type OwnDeviceView = {
   isThisDevice: boolean;
   /** P2-07: last app version the server saw from this device (null when unknown). */
   appVersion?: string | null;
+  /** P2-12: the device that endorsed (approved) this one, null when certified by the recovery code. */
+  endorserDeviceId?: string | null;
 };
 
 export type DeviceLinkState = {
@@ -197,6 +199,7 @@ export class DeviceLinkService {
       activatesAt: x.effectiveState === "PENDING" ? x.activatesAt : null,
       isThisDevice: x.deviceId === own.deviceId,
       appVersion: versions.get(x.deviceId) ?? null,
+      endorserDeviceId: endorserOf(x),
     }));
     if (seed) zeroize(seed);
     const thisDevice = devices.find((x) => x.isThisDevice) ?? null;
