@@ -1,0 +1,110 @@
+diff --git a/node_modules/expo-image-manipulator/android/src/main/java/expo/modules/imagemanipulator/ImageManipulatorModule.kt b/node_modules/expo-image-manipulator/android/src/main/java/expo/modules/imagemanipulator/ImageManipulatorModule.kt
+index 25c1fba..56a9eb8 100644
+--- a/node_modules/expo-image-manipulator/android/src/main/java/expo/modules/imagemanipulator/ImageManipulatorModule.kt
++++ b/node_modules/expo-image-manipulator/android/src/main/java/expo/modules/imagemanipulator/ImageManipulatorModule.kt
+@@ -4,6 +4,9 @@ package expo.modules.imagemanipulator
+ 
+ import android.content.Context
+ import android.graphics.Bitmap
++import android.graphics.Canvas
++import android.graphics.ColorSpace
++import android.os.Build
+ import android.graphics.drawable.BitmapDrawable
+ import android.graphics.drawable.Drawable
+ import android.net.Uri
+@@ -30,6 +33,21 @@ import java.io.FileOutputStream
+ import kotlin.coroutines.resume
+ import kotlin.coroutines.resumeWithException
+ 
++/**
++ * GDOT P2-04: keep sRGB and Display P3 as they are (P3 later gets the app's canonical profile);
++ * convert any other colour space (Adobe RGB, ProPhoto, BT.2020, custom) to sRGB pixels so the
++ * sanitizer can drop its profile without shifting colours. Returns the input when nothing changes.
++ */
++internal fun toSrgbIfNeeded(bitmap: Bitmap): Bitmap {
++  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return bitmap
++  val space = bitmap.colorSpace ?: return bitmap
++  val srgb = ColorSpace.get(ColorSpace.Named.SRGB)
++  if (space == srgb || space == ColorSpace.get(ColorSpace.Named.DISPLAY_P3)) return bitmap
++  val out = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888, bitmap.hasAlpha(), srgb)
++  Canvas(out).drawBitmap(bitmap, 0f, 0f, null)
++  return out
++}
++
+ class ImageManipulatorModule : Module() {
+   private val context: Context
+     get() = appContext.reactContext ?: throw Exceptions.ReactContextLost()
+@@ -120,7 +138,8 @@ class ImageManipulatorModule : Module() {
+         val options = options ?: ManipulateOptions()
+         val path = FileUtils.generateRandomOutputPath(context, options.format)
+         val compression = (options.compress * 100).toInt()
+-        val resultBitmap = image.ref
++        val sourceBitmap = image.ref
++        val resultBitmap = toSrgbIfNeeded(sourceBitmap)
+ 
+         var base64String: String? = null
+         appContext.backgroundCoroutineScope.async {
+@@ -135,6 +154,7 @@ class ImageManipulatorModule : Module() {
+             }
+           }
+         }.await()
++        if (resultBitmap !== sourceBitmap) resultBitmap.recycle()
+ 
+         mapOf(
+           "uri" to Uri.fromFile(File(path)).toString(),
+diff --git a/node_modules/expo-image-manipulator/ios/ImageManipulatorUtils.swift b/node_modules/expo-image-manipulator/ios/ImageManipulatorUtils.swift
+index a83009a..d0e5f53 100644
+--- a/node_modules/expo-image-manipulator/ios/ImageManipulatorUtils.swift
++++ b/node_modules/expo-image-manipulator/ios/ImageManipulatorUtils.swift
+@@ -102,6 +102,42 @@ internal func drawInNewContext(size: CGSize, drawing: (UIGraphicsImageRendererCo
+   }
+ }
+ 
++/**
++ GDOT P2-04: keep sRGB and Display P3 images unchanged (P3 later gets the app's canonical profile);
++ redraw any other colour space (Adobe RGB, ProPhoto, custom ICC) into sRGB so dropping the profile
++ does not shift colours.
++ */
++internal func convertToSrgbIfNeeded(_ image: UIImage) -> UIImage {
++  guard let cgImage = image.cgImage, let space = cgImage.colorSpace, let name = space.name else {
++    if let cgImage = image.cgImage, cgImage.colorSpace?.name == nil, cgImage.colorSpace?.model == .rgb {
++      return redrawInSrgb(cgImage, image) ?? image
++    }
++    return image
++  }
++  if name == CGColorSpace.sRGB || name == CGColorSpace.displayP3 {
++    return image
++  }
++  if space.model != .rgb {
++    return image
++  }
++  return redrawInSrgb(cgImage, image) ?? image
++}
++
++private func redrawInSrgb(_ cgImage: CGImage, _ image: UIImage) -> UIImage? {
++  guard let srgb = CGColorSpace(name: CGColorSpace.sRGB),
++        let ctx = CGContext(
++          data: nil, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8, bytesPerRow: 0,
++          space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
++        ) else {
++    return nil
++  }
++  ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
++  guard let converted = ctx.makeImage() else {
++    return nil
++  }
++  return UIImage(cgImage: converted, scale: image.scale, orientation: image.imageOrientation)
++}
++
+ /**
+  Saves the image as a file.
+  */
+@@ -116,7 +152,7 @@ internal func saveImage(_ image: UIImage, options: ManipulateOptions, appContext
+ 
+   FileSystemUtilities.ensureDirExists(at: directory)
+ 
+-  guard let data = imageData(from: image, format: options.format, compression: options.compress) else {
++  guard let data = imageData(from: convertToSrgbIfNeeded(image), format: options.format, compression: options.compress) else {
+     throw CorruptedImageDataException()
+   }
+   do {

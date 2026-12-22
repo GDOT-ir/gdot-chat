@@ -168,7 +168,7 @@ security toggle stays on. A backup of another account is refused.
     set creation/modification times in `mvhd`/`tkhd`/`mdhd` to 0; drop tracks other than audio
     and video and zero their sample bytes; drop bytes after the last box; fix chunk offsets.
   - JPEG / PNG / WebP (ready for when image sending exists; the app has none in Phase 2):
-    lossless removal of EXIF/GPS, XMP, IPTC, MakerNotes, ICC, comments, thumbnails, text chunks
+    lossless removal of EXIF/GPS, XMP, IPTC, MakerNotes, sender ICC, comments, thumbnails, text chunks
     and data after the end of the image (motion-photo videos).
   - Then an independent audit walks the result and refuses it if anything is left.
 - **Fail closed (D9):** if stripping or the audit fails, nothing is stored, uploaded or sent, the
@@ -181,7 +181,24 @@ security toggle stays on. A backup of another account is refused.
   audio/video streams themselves (codec headers such as encoder names inside `stsd` stay);
   `hdlr` handler names stay. A rotated JPEG (EXIF orientation ≠ 1) is refused rather than
   re-encoded. It must be checked on real phones (Android and iPhone recordings inspected with
-  exiftool/ffprobe after receiving). ICC profiles are dropped entirely (shown as sRGB).
+  exiftool/ffprobe after receiving).
+- **Colour profiles (P2-04, Option 3):** the sender's ICC bytes never survive. The incoming
+  profile (JPEG APP2 `ICC_PROFILE`, reassembled from all pieces and capped at 256 KB; PNG `iCCP`,
+  inflated with a 256 KB cap so zip bombs fail safely, or PNG `cICP`; WebP `ICCP`) is only
+  classified by its primaries (`lib/media/sanitize/icc.ts`, bounds-checked, never throws).
+  - Display P3 (within ±0.015 of the Bradford-adapted P3 primaries, or `cICP` 12/13/0/1): replaced
+    by ONE canonical 512-byte ICC v4.3 Display P3 profile of our own (`CANONICAL_DISPLAY_P3_ICC`:
+    zeroed date, platform, vendor, model, creator and profile ID; generic "Display P3" / "Public
+    Domain" text; sRGB `para` curve). JPEG: one APP2 after APP0; PNG: one deterministic `iCCP`
+    right after IHDR, with `sRGB`/`gAMA`/`cHRM`/`cICP` removed; WebP: `ICCP` after `VP8X` with flag
+    0x20 set. Checked with macOS ColorSync to render identically to the system Display P3.
+  - sRGB, other or malformed profiles: dropped (untagged = sRGB).
+  - Other wide-gamut photos (Adobe RGB, ProPhoto, BT.2020, custom): converted to sRGB pixels when
+    re-encoded (`patches/expo-image-manipulator+14.0.8.patch`: Android redraws non-sRGB/non-P3
+    bitmaps into an sRGB `ARGB_8888` bitmap on API 26+; iOS redraws non-sRGB/non-P3 RGB images in
+    an sRGB `CGContext`). Files sent as-is in such spaces still lose their profile and look duller.
+  - The audit accepts an ICC profile only if it equals the canonical one byte-for-byte (one copy;
+    PNG never together with `sRGB`/`cICP`; WebP flag 0x20 must match the chunk).
 
 ## USK replaced on removal (Phase 2 round 8)
 
