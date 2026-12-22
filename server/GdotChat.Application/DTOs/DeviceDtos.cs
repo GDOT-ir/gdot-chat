@@ -22,3 +22,6 @@ public record PreKeyBundleDto(
     KyberPreKeyDto? KyberPreKey = null);
 
 public record DeviceSummaryDto(Guid DeviceId, string Name, int RegistrationId);
+
+/// <summary>P2-07: an own device (GET /v1/devices/me only) with the app version it last reported.</summary>
+public record OwnDeviceSummaryDto(Guid DeviceId, string Name, int RegistrationId, string? AppVersion);

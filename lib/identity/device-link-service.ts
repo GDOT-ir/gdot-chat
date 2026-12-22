@@ -29,6 +29,8 @@ export type OwnDeviceView = {
   state: "ACTIVE" | "PENDING";
   activatesAt: number | null;
   isThisDevice: boolean;
+  /** P2-07: last app version the server saw from this device (null when unknown). */
+  appVersion?: string | null;
 };
 
 export type DeviceLinkState = {
@@ -65,6 +67,8 @@ const INITIAL: DeviceLinkState = {
 export type DeviceLinkServiceDeps = {
   accountsApi: Pick<AccountsApi, "getDeviceLists">;
   linkApi: Pick<LinkSessionsApi, "cosignRequests">;
+  /** P2-07: own devices from GET /v1/devices/me (app versions). Optional; failures are ignored. */
+  listMyDevices?: () => Promise<{ deviceId: string; appVersion?: string | null }[]>;
   ownIdentityStore: IOwnIdentityStore;
   deviceListStore: IDeviceListStore;
   hardwareKeys: HardwareKeys;
@@ -175,6 +179,16 @@ export class DeviceLinkService {
         seed = null;
       }
     }
+    const versions = new Map<string, string>();
+    if (this.d.listMyDevices) {
+      try {
+        for (const x of await this.d.listMyDevices()) {
+          if (typeof x.appVersion === "string" && x.appVersion.length > 0 && x.appVersion.length <= 32) versions.set(x.deviceId, x.appVersion);
+        }
+      } catch {
+        // Versions are informational only; the verified device list still loads.
+      }
+    }
     const devices: OwnDeviceView[] = state.devices.map((x) => ({
       deviceId: x.deviceId,
       name: seed ? openDeviceName(seed, x.deviceId, x.encName) : null,
@@ -182,6 +196,7 @@ export class DeviceLinkService {
       state: x.effectiveState,
       activatesAt: x.effectiveState === "PENDING" ? x.activatesAt : null,
       isThisDevice: x.deviceId === own.deviceId,
+      appVersion: versions.get(x.deviceId) ?? null,
     }));
     if (seed) zeroize(seed);
     const thisDevice = devices.find((x) => x.isThisDevice) ?? null;

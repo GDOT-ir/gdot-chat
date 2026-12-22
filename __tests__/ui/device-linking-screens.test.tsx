@@ -13,6 +13,7 @@ import DevicesScreen from "@/app/devices";
 import LinkApproveScreen from "@/app/link-approve";
 import { AppLockCard } from "@/components/identity/app-lock-card";
 import { DevicePendingBanner, devicePendingBannerText } from "@/components/identity/device-pending-banner";
+import { CLIENT_VERSION } from "@/lib/config";
 import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { EMPTY_DEVICE_LINK_STATE, mockAppServices, mockDeviceLinkService, mockRemovalCosignService, randomId, renderWithServices } from "./helpers";
 
@@ -258,7 +259,7 @@ describe("Link a new device (existing phone)", () => {
 });
 
 describe("Your devices", () => {
-  const dev = (o: Partial<{ deviceId: string; name: string | null; state: "ACTIVE" | "PENDING"; activatesAt: number | null; isThisDevice: boolean }>) => ({
+  const dev = (o: Partial<{ deviceId: string; name: string | null; state: "ACTIVE" | "PENDING"; activatesAt: number | null; isThisDevice: boolean; appVersion: string | null }>) => ({
     deviceId: randomId("dev"),
     name: "Phone",
     hwLevel: "STRONGBOX" as const,
@@ -272,6 +273,46 @@ describe("Your devices", () => {
     const deviceLinkService = mockDeviceLinkService(state);
     return { services: mockAppServices({ deviceLinkService } as never), deviceLinkService };
   }
+
+  describe("app versions (P2-07)", () => {
+    it("shows each device's version and flags an older active device", () => {
+      const me = dev({ isThisDevice: true, name: "My phone", appVersion: CLIENT_VERSION });
+      const old = dev({ name: "Old tablet", appVersion: "0.3.9" });
+      const current = dev({ name: "Laptop", appVersion: CLIENT_VERSION });
+      const { services } = servicesWith({ thisDevice: me, devices: [me, old, current] });
+      renderWithServices(<DevicesScreen />, services);
+      expect(screen.getByTestId(`device-version-${old.deviceId}`)).toHaveTextContent("v0.3.9");
+      expect(screen.getByTestId(`device-version-${me.deviceId}`)).toHaveTextContent(`v${CLIENT_VERSION}`);
+      expect(screen.getByTestId(`device-outdated-${old.deviceId}`)).toHaveTextContent("Update needed");
+      expect(screen.queryByTestId(`device-outdated-${current.deviceId}`)).toBeNull();
+      expect(screen.queryByTestId(`device-outdated-${me.deviceId}`)).toBeNull();
+      expect(screen.getByTestId("devices-outdated-notice")).toHaveTextContent(/A device needs an update/);
+      expect(screen.getByTestId("devices-outdated-notice")).toHaveTextContent(/Keep all your devices on the latest app/);
+    });
+
+    it("counts several outdated devices", () => {
+      const me = dev({ isThisDevice: true, appVersion: CLIENT_VERSION });
+      const a = dev({ appVersion: "0.1.0" });
+      const b = dev({ appVersion: "0.3.0-beta.2" });
+      const { services } = servicesWith({ thisDevice: me, devices: [me, a, b] });
+      renderWithServices(<DevicesScreen />, services);
+      expect(screen.getByTestId("devices-outdated-notice")).toHaveTextContent(/2 devices need an update/);
+    });
+
+    it("hides the warning when every device is current, unknown, newer or still pending", () => {
+      const me = dev({ isThisDevice: true, appVersion: "0.0.1" });
+      const unknown = dev({ appVersion: null });
+      const newer = dev({ appVersion: "99.0.0" });
+      const junk = dev({ appVersion: "garbage" });
+      const pending = dev({ state: "PENDING", activatesAt: Date.now() + 3600_000, appVersion: "0.1.0" });
+      const { services } = servicesWith({ thisDevice: me, devices: [me, unknown, newer, junk, pending] });
+      renderWithServices(<DevicesScreen />, services);
+      expect(screen.queryByTestId("devices-outdated-notice")).toBeNull();
+      expect(screen.queryByText("Update needed")).toBeNull();
+      expect(screen.queryByTestId(`device-version-${unknown.deviceId}`)).toBeNull();
+      expect(screen.getByTestId(`device-version-${newer.deviceId}`)).toHaveTextContent("v99.0.0");
+    });
+  });
 
   it("lists devices with state and countdown; vetoes a pending device after confirmation", async () => {
     const me = dev({ isThisDevice: true, name: "My phone" });

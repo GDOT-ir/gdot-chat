@@ -37,7 +37,7 @@ public class DevicesController : ControllerBase
 
     /// <summary>List devices belonging to the authenticated user.</summary>
     [HttpGet("me")]
-    public async Task<ActionResult<IReadOnlyList<DeviceSummaryDto>>> ListMyDevicesAsync(CancellationToken ct) =>
+    public async Task<ActionResult<IReadOnlyList<OwnDeviceSummaryDto>>> ListMyDevicesAsync(CancellationToken ct) =>
         Ok(await _deviceService.ListDevicesForUserAsync(User.GetUserId(), ct));
 
     /// <summary>Round 6: register/rotate this device's sealed-delivery access key hash and policy.</summary>

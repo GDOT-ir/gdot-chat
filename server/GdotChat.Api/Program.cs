@@ -233,12 +233,22 @@ builder.Services
                 var device = await db.Set<Device>()
                     .AsNoTracking()
                     .Where(d => d.Id == deviceId && d.UserId == userId && (d.State == GdotChat.Domain.Enums.DeviceState.Active || d.State == GdotChat.Domain.Enums.DeviceState.Pending))
-                    .Select(d => new { d.State, d.ActivatesAt })
+                    .Select(d => new { d.State, d.ActivatesAt, d.AppVersion })
                     .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
                 if (device is null)
                 {
                     context.Fail("Device is logged out.");
                     return;
+                }
+                // P2-07: remember the app version this device runs (own-device view only). Written only
+                // when it changed, so normal requests add no database write.
+                var reported = ClientVersionGateMiddleware.RecordableVersion(
+                    context.HttpContext.Request.Headers[ClientVersionGateMiddleware.HeaderName].ToString());
+                if (reported is not null && !string.Equals(reported, device.AppVersion, StringComparison.Ordinal))
+                {
+                    await db.Set<Device>()
+                        .Where(d => d.Id == deviceId)
+                        .ExecuteUpdateAsync(s => s.SetProperty(d => d.AppVersion, reported), context.HttpContext.RequestAborted);
                 }
                 // Decision 2026-12-06 (1): mark not-yet-activated pending devices ([RequireActiveDevice]).
                 if (device.State == GdotChat.Domain.Enums.DeviceState.Pending
@@ -615,6 +625,9 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 });
+
+// P2-07: fail fast on a Client:MinVersion below the 0.4.0 protocol floor (or not a version).
+ClientVersionGateMiddleware.ResolveMinVersion(builder.Configuration);
 
 var app = builder.Build();
 

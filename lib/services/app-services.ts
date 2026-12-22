@@ -548,6 +548,7 @@ const syncService = new SyncService(
 );
 const deviceLinkService = new DeviceLinkService({
   accountsApi,
+  listMyDevices: () => devicesApi.listMyDevices(),
   linkApi: linkSessionsApi,
   ownIdentityStore,
   deviceListStore,

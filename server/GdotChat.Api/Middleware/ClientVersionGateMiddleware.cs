@@ -4,7 +4,7 @@ namespace GdotChat.Api.Middleware;
 
 /// <summary>
 /// Step 11 cutover: every API call (<c>/v1/*</c>) must carry <c>X-Gdot-Client: &lt;semver&gt;</c> at or above
-/// <c>Client:MinVersion</c> (default 0.3.0). Older apps — which predate the header — get 426 Upgrade Required
+/// <c>Client:MinVersion</c> (default 0.4.0; P2-07: never lower). Older apps — which predate the header — get 426 Upgrade Required
 /// with <c>{ "error": "UPGRADE_REQUIRED", "minVersion": "…" }</c> so they can show an update screen.
 /// Round 5: <c>/v1/updates/*</c> and <c>/v1/server/info</c> are exempted so outdated clients can still
 /// inspect server metadata and download signed APK updates directly from the server.
@@ -21,8 +21,40 @@ public sealed class ClientVersionGateMiddleware
     public ClientVersionGateMiddleware(RequestDelegate next, IConfiguration config)
     {
         _next = next;
-        _minText = config["Client:MinVersion"] is { Length: > 0 } v ? v : DefaultMinVersion;
-        _min = TryParse(_minText) ?? throw new InvalidOperationException($"Client:MinVersion '{_minText}' is not a version.");
+        (_min, _minText) = ResolveMinVersion(config);
+    }
+
+    /// <summary>Longest X-Gdot-Client value recorded as a device's app version.</summary>
+    public const int MaxRecordedVersionLength = 32;
+
+    /// <summary>
+    /// P2-07: <c>Client:MinVersion</c> (default <see cref="DefaultMinVersion"/>). Throws at startup when it is
+    /// not a version or is below <see cref="DefaultMinVersion"/>: older apps predate the v4 protocol and USK
+    /// rotation (gdot.own.usk_update.v1), so an operator can never re-admit them by mistake.
+    /// </summary>
+    public static (Version Min, string Text) ResolveMinVersion(IConfiguration config)
+    {
+        var text = config["Client:MinVersion"] is { Length: > 0 } v ? v.Trim() : DefaultMinVersion;
+        var min = TryParse(text)
+            ?? throw new InvalidOperationException($"Client:MinVersion '{text}' is not a version (expected MAJOR.MINOR.PATCH).");
+        var floor = TryParse(DefaultMinVersion)!;
+        if (min < floor)
+            throw new InvalidOperationException(
+                $"Client:MinVersion '{text}' is below the protocol floor {DefaultMinVersion}; older apps cannot rotate the USK or speak Signal protocol v4.");
+        return (min, text);
+    }
+
+    /// <summary>
+    /// P2-07: the normalised app version ("0.4.0") a device reported in X-Gdot-Client, or null when the
+    /// header is missing, oversized or not a version.
+    /// </summary>
+    public static string? RecordableVersion(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header) || header.Length > MaxRecordedVersionLength) return null;
+        var v = TryParse(header);
+        if (v is null || v.Major < 0 || v.Minor < 0) return null;
+        var text = $"{v.Major}.{v.Minor}.{v.Build}";
+        return text.Length <= MaxRecordedVersionLength ? text : null;
     }
 
     /// <summary>"0.2.0", "0.2.0-beta.1", "0.2.0+42" → 0.2.0. Null when it is not a version.</summary>

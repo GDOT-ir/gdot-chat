@@ -23,6 +23,8 @@ export interface DeviceSummaryDto {
   deviceId: string;
   name: string;
   registrationId: number;
+  /** P2-07: last app version this own device reported (X-Gdot-Client). Own devices only. */
+  appVersion?: string | null;
 }
 
 export interface KyberPreKeyDto {

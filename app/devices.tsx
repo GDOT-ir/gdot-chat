@@ -24,6 +24,8 @@ import { formatActivation, formatCountdown } from "@/lib/identity/device-name";
 import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { CLIENT_VERSION } from "@/lib/config";
+import { isOlderVersion } from "@/lib/version/semver";
 import type { HistoryPhase } from "@/lib/history/history-transfer-service";
 
 const TICK_MS = 30_000;
@@ -182,6 +184,9 @@ export default function DevicesScreen() {
   const thisActive = state.thisDevice?.state === "ACTIVE";
   // Round 1b: chat history can move between two ACTIVE devices, started from either phone.
   const otherActive = state.devices.filter((d) => !d.isThisDevice && d.state === "ACTIVE");
+  // P2-07: another own device on an older app than this one misses newer sync / security features.
+  const isOutdated = (d: OwnDeviceView) => !d.isThisDevice && d.state === "ACTIVE" && isOlderVersion(d.appVersion, CLIENT_VERSION);
+  const outdatedCount = state.devices.filter(isOutdated).length;
   const openHistory = (mode: "send" | "receive", device?: string) =>
     router.push({ pathname: "/history-transfer", params: device ? { mode, device } : { mode } } as unknown as Href);
   const historyRunning = HISTORY_RUNNING.includes(history.phase);
@@ -239,6 +244,13 @@ export default function DevicesScreen() {
         </View>
       ))}
 
+      {outdatedCount > 0 ? (
+        <View style={styles.notice} testID="devices-outdated-notice">
+          <ThemedText type="defaultSemiBold">{outdatedCount === 1 ? "A device needs an update" : `${outdatedCount} devices need an update`}</ThemedText>
+          <ThemedText style={styles.sub}>{`Keep all your devices on the latest app (v${CLIENT_VERSION}) so sync and security features work everywhere.`}</ThemedText>
+        </View>
+      ) : null}
+
       {state.devices.map((d) => (
         <View key={d.deviceId} style={styles.row} testID={`device-row-${d.deviceId}`}>
           <View style={styles.rowText}>
@@ -246,6 +258,14 @@ export default function DevicesScreen() {
             <ThemedText style={styles.sub}>
               {d.state === "PENDING" && d.activatesAt ? `Pending · active in ${formatCountdown(d.activatesAt, now)}` : "Active"}
             </ThemedText>
+            {d.appVersion ? (
+              <ThemedText style={styles.sub} testID={`device-version-${d.deviceId}`}>{`v${d.appVersion}`}</ThemedText>
+            ) : null}
+            {isOutdated(d) ? (
+              <View style={styles.badge} testID={`device-outdated-${d.deviceId}`}>
+                <ThemedText style={styles.badgeText}>Update needed</ThemedText>
+              </View>
+            ) : null}
           </View>
           {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
             <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} disabled={busy} onPress={() => onVeto(d)}>
@@ -329,6 +349,8 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   notice: { borderWidth: 1, borderColor: colors.warning, borderRadius: 12, padding: 12, gap: 6 },
   row: { flexDirection: "row", alignItems: "center", gap: 8, borderWidth: 1, borderColor: colors.surfaceBorder, borderRadius: 12, padding: 12 },
   rowText: { flex: 1, gap: 2 },
+  badge: { alignSelf: "flex-start", borderWidth: 1, borderColor: colors.warning, borderRadius: 6, paddingVertical: 2, paddingHorizontal: 6 },
+  badgeText: { color: colors.warning, fontSize: 12, fontWeight: "600" },
   button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center" },
   smallButton: { backgroundColor: colors.tint, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 8, alignSelf: "flex-start" },
   dangerButton: { backgroundColor: colors.error, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignItems: "center" },

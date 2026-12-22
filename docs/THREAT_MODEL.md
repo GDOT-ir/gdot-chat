@@ -241,7 +241,10 @@ security toggle stays on. A backup of another account is refused.
   devices defeat "two devices" modes; removal by two devices does not replace the USK (only the
   recovery code does), so the removed device keeps the old USK; it cannot remove a device that
   approved another still-listed device or take part in its own removal; removal requests live in
-  memory for 5 minutes and are never sent through the server; apps older than 0.3.0 are refused.
+  memory for 5 minutes and are never sent through the server; apps older than 0.4.0 are refused
+  (P2-07: the server refuses to start with `Client:MinVersion` below 0.4.0; unknown `gdot.*` control
+  envelopes from newer apps are dropped silently instead of shown as chat text; each device's last
+  reported app version is visible only on its owner's Devices screen, which flags outdated devices).
   See the round-9 entry in the TODO list.
 
 ## Out of scope (MVP)

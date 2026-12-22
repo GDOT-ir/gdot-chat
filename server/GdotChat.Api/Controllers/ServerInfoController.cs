@@ -59,9 +59,7 @@ public sealed class ServerInfoController : ControllerBase
         _sealedSender = sealedSender.Value;
         _kt = kt.Value;
         _federation = federation;
-        _minClientVersion = config["Client:MinVersion"] is { Length: > 0 } v
-            ? v
-            : ClientVersionGateMiddleware.DefaultMinVersion;
+        _minClientVersion = ClientVersionGateMiddleware.ResolveMinVersion(config).Text;
         _resolvedServerId = ResolveServerId(_server.ServerId, _ktSigner.PublicKey);
     }
 

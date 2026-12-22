@@ -253,7 +253,7 @@ public class DeviceService : IDeviceService
         return DtoMapper.ToBundleDto(device, spk, otk, kyber);
     }
 
-    public async Task<IReadOnlyList<DeviceSummaryDto>> ListDevicesForUserAsync(
+    public async Task<IReadOnlyList<OwnDeviceSummaryDto>> ListDevicesForUserAsync(
         Guid userId,
         CancellationToken ct = default)
     {
@@ -263,7 +263,7 @@ public class DeviceService : IDeviceService
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .Where(d => d.UserId == userId)
             .OrderByDescending(d => d.LastSeenAt)
-            .Select(d => new DeviceSummaryDto(d.Id, d.Name, d.RegistrationId))
+            .Select(d => new OwnDeviceSummaryDto(d.Id, d.Name, d.RegistrationId, d.AppVersion))
             .ToListAsync(ct);
     }
 

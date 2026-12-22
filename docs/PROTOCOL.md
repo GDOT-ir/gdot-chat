@@ -26,7 +26,19 @@ EXPO_PUBLIC_API_URL=http://10.0.2.2:5066/v1
 
 Every request carries `X-Gdot-Client: <app version>` (`lib/config.ts` `CLIENT_VERSION`, kept equal to
 `package.json` / `app.json` by a test). A missing or older version than `Client:MinVersion`
-(default `0.3.0`) gets **426 Upgrade Required** `{ error, minVersion }`; the app shows "Update required".
+(default `0.4.0`) gets **426 Upgrade Required** `{ error, minVersion }`; the app shows "Update required".
+`Client:MinVersion` can be raised but never set below `0.4.0` (or to a non-version): the server fails at
+startup, because older apps predate protocol v4 and USK rotation (`gdot.own.usk_update.v1`).
+
+The server records each device's last valid `X-Gdot-Client` (normalised `MAJOR.MINOR.PATCH`, max 32
+chars, written only when it changes) and returns it as `appVersion` on the owner's own
+`GET /devices/me` only — never on user, prekey-bundle, device-list or other public endpoints. The
+Devices screen shows it and flags another active own device that runs an older version.
+
+Forward compatibility: a decrypted plaintext that is a raw JSON object with a `"type"` starting with
+`gdot.` that no control handler consumed (e.g. a control message added in a newer release) is acked
+and dropped silently — never stored or shown as a chat bubble. Chat messages are structured payloads
+(`{"v":1,"t":"text","text":…}`), so a user typing such JSON as text is unaffected.
 
 ### Identity (Phase 1, no passwords)
 
@@ -86,7 +98,7 @@ server `UsernameRules.cs`).
   against its own verified chain, co-signs and submits the DSK2 list to the normal
   `POST /accounts/{userId}/device-lists`. Servers and clients run the same validator (shared
   vectors `test-vectors/identity/device-list-v2.json`, `…-transitions-v2.json`). The minimum
-  client version is 0.3.0 (older apps cannot read format 2 lists; `426`).
+  client version is 0.4.0 (older apps cannot read format 2 lists or speak protocol v4; `426`).
 - **Logout** signs the device's own removal (DSK) when it is not the only device; the only device
   does a server-only logout.
 - **Contacts** see `contact_device_removed`; their own group sender keys rotate for every group

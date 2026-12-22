@@ -141,6 +141,38 @@ describe("DeviceLinkService", () => {
     expect(catchUpGroups).toHaveBeenCalledTimes(1);
   });
 
+  it("P2-07: merges own-device app versions from GET /v1/devices/me; failures or junk never break the list", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const b = await newLink(server);
+    await approveLinkWithMik(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr), { entropy: a.id.recoveryEntropy });
+    await finish(server, b);
+    const otherId = b.started.device.deviceId;
+    const listMyDevices = vi.fn(async () => [
+      { deviceId: a.id.own.deviceId, appVersion: "0.4.0" },
+      { deviceId: otherId, appVersion: "0.3.9" },
+      { deviceId: "not-in-the-verified-list", appVersion: "9.9.9" },
+    ]);
+    const { svc } = serviceFor(server, a, { t: Date.now() }, { listMyDevices });
+    await svc.refresh();
+    let s = svc.store.getState();
+    expect(s.devices.find((d) => d.isThisDevice)?.appVersion).toBe("0.4.0");
+    expect(s.devices.find((d) => d.deviceId === otherId)?.appVersion).toBe("0.3.9");
+    expect(s.devices.some((d) => d.deviceId === "not-in-the-verified-list")).toBe(false);
+
+    listMyDevices.mockResolvedValueOnce([{ deviceId: otherId, appVersion: "x".repeat(33) }]);
+    await svc.refresh();
+    s = svc.store.getState();
+    expect(s.devices.find((d) => d.deviceId === otherId)?.appVersion).toBeNull();
+
+    listMyDevices.mockRejectedValueOnce(new Error("offline"));
+    await svc.refresh();
+    s = svc.store.getState();
+    expect(s.error).toBeNull();
+    expect(s.devices).toHaveLength(2);
+    expect(s.devices.every((d) => d.appVersion === null)).toBe(true);
+  });
+
   it("instant (recovery code) link: ACTIVE with USK, catches up groups, does not ask for the USK", async () => {
     const server = new FakeIdentityServer();
     const a = await registered(server);

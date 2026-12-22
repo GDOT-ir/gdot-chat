@@ -57,7 +57,7 @@ import {
   systemClock,
 } from "./constants";
 import type { ReceiptRetryService } from "@/lib/session/receipt-retry";
-import { isInvalidStructuredPayload } from "./structured-payload";
+import { isInvalidStructuredPayload, isUnknownGdotControlPlaintext } from "./structured-payload";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 
 export type InboundLogFn = (event: {
@@ -970,6 +970,11 @@ export class InboundEnvelopeProcessor {
     // Own-device sync is only ever accepted from our own devices on the direct path without a
     // conversation (processGroupPeerDirectEnvelope); from a contact or a group it is dropped.
     if (isOwnSyncPlaintext(plaintext)) {
+      if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
+      return;
+    }
+    // P2-07: unknown / future gdot.* control envelopes are consumed silently (never a chat bubble).
+    if (isUnknownGdotControlPlaintext(plaintext)) {
       if (!opts?.skipAck) await this.deps.messagesApi.ack(env.id);
       return;
     }

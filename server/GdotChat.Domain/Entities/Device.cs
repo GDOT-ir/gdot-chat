@@ -31,6 +31,8 @@ public class Device
     /// <summary>FEAT-04: push transport platform ("fcm" or "apns").</summary>
     public string? PushPlatform { get; set; }
     public DateTimeOffset? PushTokenUpdatedAt { get; set; }
+    /// <summary>P2-07: last app version this device reported in X-Gdot-Client (own-device view only).</summary>
+    public string? AppVersion { get; set; }
     public ICollection<SignedPreKey> SignedPreKeys { get; set; } = [];
     public ICollection<OneTimePreKey> OneTimePreKeys { get; set; } = [];
     public ICollection<KyberPreKey> KyberPreKeys { get; set; } = [];
