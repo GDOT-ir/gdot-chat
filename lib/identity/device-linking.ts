@@ -45,6 +45,7 @@ import {
   dskStrengthenPolicy,
   mikAddDevice,
   mikRevokeDevice,
+  mikRotateUsk,
   mikSetPolicy,
   removalByDevicesBlocker,
   removalByDevicesEligibility,
@@ -709,6 +710,48 @@ export async function revokeDeviceWithMik(
   try {
     const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) =>
       mikRevokeDevice({ mik, prev, deviceId: id, issuedAt, rotateUsk: { newUsk, oldSeed } }),
+    );
+    const wrapped = await d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, newUsk.seed, USK_PRIVATE_AAD);
+    const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
+    await d.ownIdentityStore.save({ ...own, uskPublic: newUsk.publicKey, uskPrivateWrapped: wrapped });
+    await d.deviceListStore?.save(own.userId, next.signed, (d.now ?? Date.now)());
+    try {
+      await d.onUskRotated?.({ oldUskPublic: hadCurrent ? own.uskPublic : null, newUskPublic: newUsk.publicKey, listVersion: next.signed.list.version });
+    } catch {
+      // best effort: other devices also ask for the new USK themselves
+    }
+    return res;
+  } finally {
+    if (oldSeed) zeroize(oldSeed);
+    zeroize(newUsk.seed);
+  }
+}
+
+/**
+ * Standalone USK rotation with the 24-word recovery code (P2-06): keeps every device and the
+ * approval policy unchanged, certifies a new USK with the MIK, and re-seals every device name
+ * under it (or clears unreadable names when this device does not hold the current USK).
+ * Order mirrors `revokeDeviceWithMik`: wrap first (a failure changes nothing), submit, save
+ * locally, then best-effort `onUskRotated` (offline devices catch up when they come back online).
+ */
+export async function rotateUskWithRecoveryCode(
+  d: Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now" | "hardwareKeys"> & {
+    submit: Pick<AccountsApi, "submitDeviceList">;
+    ownIdentityStore: IOwnIdentityStore;
+    onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>;
+  },
+  recovery: { entropy: Uint8Array; passphrase?: string },
+) {
+  const own = (await d.ownIdentityStore.get()) ?? d.own;
+  const { chain } = await verifiedOwnChain({ ...d, own }, { requireActive: false });
+  const prev = chain[chain.length - 1]!;
+  const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
+  const hadCurrent = holdsCurrentUsk(own, prev.list);
+  const oldSeed = hadCurrent ? await revealUskSeed(d.hardwareKeys, own) : null;
+  const newUsk = generateUsk();
+  try {
+    const next = await withMik(recovery.entropy, recovery.passphrase ?? "", (mik) =>
+      mikRotateUsk({ mik, prev, issuedAt, rotateUsk: { newUsk, oldSeed } }),
     );
     const wrapped = await d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, newUsk.seed, USK_PRIVATE_AAD);
     const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });

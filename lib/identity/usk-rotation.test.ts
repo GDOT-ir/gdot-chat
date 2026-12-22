@@ -14,8 +14,9 @@ import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { MemoryContactTrustStore } from "@/lib/identity/contact-trust-store";
 import { checkContactSig, signContact } from "@/lib/identity/contact-verification";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
-import { mikRemoveDevices, mikRevokeDevice, openDeviceName, resealDeviceNames, sealDeviceName } from "@/lib/identity/device-list";
-import { approveLinkWithMik, inspectLink, revokeDeviceWithMik, type UskRotatedEvent } from "@/lib/identity/device-linking";
+import { buildDeviceList, deriveDeviceListState, mikRemoveDevices, mikRevokeDevice, mikRotateUsk, openDeviceName, resealDeviceNames, sealDeviceName, signListWithDsk } from "@/lib/identity/device-list";
+import { approveLinkWithMik, inspectLink, revokeDeviceWithMik, rotateUskWithRecoveryCode, type UskRotatedEvent } from "@/lib/identity/device-linking";
+import { listSigMessage } from "@/lib/identity/hash";
 import { withMik } from "@/lib/identity/mik";
 import { OwnDeviceControl, USK_REQUEST_TYPE, USK_SHARE_TYPE, USK_UPDATE_TYPE } from "@/lib/identity/own-device-control";
 import { ed25519PublicFromSeed } from "@/lib/identity/signatures";
@@ -155,6 +156,156 @@ describe("revokeDeviceWithMik replaces the USK (round 8)", () => {
       return validateTransition(prev, mikRemoveDevices({ mik, prev, deviceIds: [c.id.own.deviceId], issuedAt: Date.now(), account }).signed);
     });
     expect(res).toMatchObject({ ok: false, code: "USK_ROTATION_NAMES_NOT_RESEALED" });
+  });
+});
+
+describe("standalone USK rotation (P2-06)", () => {
+  it("mikRotateUsk keeps all devices and policy, removes nothing, certifies a new USK, and re-seals all names", async () => {
+    const { server, a, b, c } = await threeDevices();
+    const chain = server.chain(a.id.own.userId);
+    const prev = chain.at(-1)!;
+    const oldSeed = await seedOf(a);
+    const newUsk = generateUsk();
+    const rotated = await withMik(a.id.recoveryEntropy, "", (mik) =>
+      mikRotateUsk({ mik, prev, issuedAt: prev.list.issuedAt + 10, rotateUsk: { newUsk, oldSeed } }),
+    );
+    expect(rotated.signed.list.removed).toEqual([]);
+    expect(rotated.signed.list.devices.map((d) => d.deviceId).sort()).toEqual(prev.list.devices.map((d) => d.deviceId).sort());
+    expect(rotated.signed.list.policy).toEqual(prev.list.policy);
+    expect(rotated.signed.list.uskPublic).toEqual(newUsk.publicKey);
+    expect(rotated.signed.list.uskPublic).not.toEqual(prev.list.uskPublic);
+    expect(validateTransition(prev, rotated.signed).ok).toBe(true);
+    const derived = deriveDeviceListState([...chain, rotated.signed], { now: () => rotated.signed.list.issuedAt, pinnedMik: prev.list.mikPublic });
+    expect(derived.ok).toBe(true);
+    for (const d of rotated.signed.list.devices) {
+      const oldEntry = prev.list.devices.find((x) => x.deviceId === d.deviceId)!;
+      expect(d.encName).not.toEqual(oldEntry.encName);
+      expect(openDeviceName(newUsk.seed, d.deviceId, d.encName)).toBe(openDeviceName(oldSeed, d.deviceId, oldEntry.encName));
+      expect(openDeviceName(oldSeed, d.deviceId, d.encName)).toBeNull();
+    }
+    // Rejects reusing the current USK.
+    await expect(
+      withMik(a.id.recoveryEntropy, "", (mik) =>
+        mikRotateUsk({ mik, prev, issuedAt: prev.list.issuedAt + 20, rotateUsk: { newUsk: { seed: oldSeed, publicKey: prev.list.uskPublic }, oldSeed } }),
+      ),
+    ).rejects.toThrow(/differ/);
+    // Keep refs used cleanly.
+    expect(b.id.own.deviceId).not.toBe(c.id.own.deviceId);
+  });
+
+  it("validator rejects standalone USK rotation signed by DSK or DSK2, bad uskCertSig, or un-resealed names", async () => {
+    const { server, a, b } = await threeDevices();
+    const prev = server.chain(a.id.own.userId).at(-1)!;
+    const oldSeed = await seedOf(a);
+    const newUsk = generateUsk();
+    const resealed = resealDeviceNames(prev.list.devices, oldSeed, newUsk.seed);
+    const cert = await withMik(a.id.recoveryEntropy, "", (mik) => certifyUsk(mik, prev.list.accountId, newUsk.publicKey));
+    const body = buildDeviceList({
+      prev,
+      account: { accountId: prev.list.accountId, mikPublic: prev.list.mikPublic, uskPublic: newUsk.publicKey, uskCertSig: cert },
+      devices: resealed,
+      removed: [],
+      issuedAt: prev.list.issuedAt + 10,
+    });
+
+    // Single DSK signer rejected.
+    const dskSigned = await signListWithDsk(a.hardwareKeys, a.id.own.deviceId, body, a.id.own.dskAlias);
+    expect(validateTransition(prev, dskSigned.signed)).toMatchObject({ ok: false, code: "USK_CHANGE_NEEDS_MIK" });
+
+    // Two-device co-signer (DSK2) rejected.
+    const pairs = [
+      { id: a.id.own.deviceId, sig: await a.hardwareKeys.sign(a.id.own.dskAlias, listSigMessage(body.body)) },
+      { id: b.id.own.deviceId, sig: await b.hardwareKeys.sign(b.id.own.dskAlias, listSigMessage(body.body)) },
+    ].sort((x, y) => (x.id < y.id ? -1 : 1));
+    const dsk2Signed = { body: body.body, list: body.list, signer: { kind: "DSK2" as const, deviceIdA: pairs[0]!.id, deviceIdB: pairs[1]!.id }, sigs: [pairs[0]!.sig, pairs[1]!.sig] };
+    expect(validateTransition(prev, dsk2Signed)).toMatchObject({ ok: false, code: "USK_CHANGE_NEEDS_MIK" });
+
+    // Bad uskCertSig rejected even when MIK-signed.
+    const badCert = cert.slice();
+    badCert[0]! ^= 0xff;
+    const badCertList = await withMik(a.id.recoveryEntropy, "", (mik) => {
+      const b2 = buildDeviceList({
+        prev,
+        account: { accountId: prev.list.accountId, mikPublic: prev.list.mikPublic, uskPublic: newUsk.publicKey, uskCertSig: badCert },
+        devices: resealed,
+        removed: [],
+        issuedAt: prev.list.issuedAt + 10,
+      });
+      return { body: b2.body, list: b2.list, signer: { kind: "MIK" as const }, sigs: [mik.sign(listSigMessage(b2.body))] };
+    });
+    expect(validateTransition(prev, badCertList)).toMatchObject({ ok: false, code: "BAD_CERT" });
+
+    // Un-resealed device names rejected even when MIK-signed.
+    const unresealedList = await withMik(a.id.recoveryEntropy, "", (mik) => {
+      const b3 = buildDeviceList({
+        prev,
+        account: { accountId: prev.list.accountId, mikPublic: prev.list.mikPublic, uskPublic: newUsk.publicKey, uskCertSig: cert },
+        devices: prev.list.devices,
+        removed: [],
+        issuedAt: prev.list.issuedAt + 10,
+      });
+      return { body: b3.body, list: b3.list, signer: { kind: "MIK" as const }, sigs: [mik.sign(listSigMessage(b3.body))] };
+    });
+    expect(validateTransition(prev, unresealedList)).toMatchObject({ ok: false, code: "USK_ROTATION_NAMES_NOT_RESEALED" });
+  });
+
+  it("rotateUskWithRecoveryCode submits, wraps & saves new USK, triggers onUskRotated, and zeroizes key material", async () => {
+    const { server, a, b, c } = await threeDevices();
+    const oldPub = a.id.own.uskPublic;
+    const oldSeed = await seedOf(a);
+    const events: UskRotatedEvent[] = [];
+    const realWrap = a.hardwareKeys.wrap.bind(a.hardwareKeys);
+    let wrappedSeedCopy: Uint8Array | null = null;
+    const wrapSpy = vi.spyOn(a.hardwareKeys, "wrap").mockImplementationOnce(async (alias, seed, aad) => {
+      wrappedSeedCopy = seed;
+      return realWrap(alias, seed, aad);
+    });
+
+    await rotateUskWithRecoveryCode(removeDeps(server, a, async (e) => void events.push(e)), { entropy: a.id.recoveryEntropy });
+
+    const last = server.chain(a.id.own.userId).at(-1)!.list;
+    expect(last.devices.map((d) => d.deviceId).sort()).toEqual([a.id.own.deviceId, b.id.own.deviceId, c.id.own.deviceId].sort());
+    expect(last.removed).toEqual([]);
+    expect(last.uskPublic).not.toEqual(oldPub);
+    expect(checkUskCert(last.mikPublic, last.accountId, last.uskPublic, last.uskCertSig)).toBe(true);
+    const ownA = (await a.stores.ownIdentityStore.get())!;
+    expect(ownA.uskPublic).toEqual(last.uskPublic);
+    expect(holdsCurrentUsk(ownA, last)).toBe(true);
+    const newSeed = await seedOf(a);
+    for (const d of last.devices) {
+      expect(openDeviceName(newSeed, d.deviceId, d.encName)).not.toBeNull();
+      expect(openDeviceName(oldSeed, d.deviceId, d.encName)).toBeNull();
+    }
+    expect(events).toEqual([{ oldUskPublic: oldPub, newUskPublic: last.uskPublic, listVersion: last.version }]);
+    // newUsk.seed passed to hardwareKeys.wrap must be zeroized in finally.
+    expect(wrappedSeedCopy).not.toBeNull();
+    expect(wrappedSeedCopy!.every((byte) => byte === 0)).toBe(true);
+    wrapSpy.mockRestore();
+  });
+
+  it("rotateUskWithRecoveryCode works from a stale phone (clears unreadable names, oldUskPublic is null) and tolerates failing callbacks", async () => {
+    const { server, a, b, c } = await threeDevices();
+    await revokeDeviceWithMik(removeDeps(server, a), c.id.own.deviceId, { entropy: a.id.recoveryEntropy });
+    const events: UskRotatedEvent[] = [];
+    // B still holds the pre-rotation USK; wrong code or refused submit changes nothing first.
+    const beforeB = (await b.stores.ownIdentityStore.get())!;
+    await expect(rotateUskWithRecoveryCode(removeDeps(server, b), { entropy: crypto.getRandomValues(new Uint8Array(32)) })).rejects.toThrow();
+    const refused = { ...removeDeps(server, b), submit: { submitDeviceList: async () => Promise.reject(new Error("409 conflict")) } };
+    await expect(rotateUskWithRecoveryCode(refused, { entropy: a.id.recoveryEntropy })).rejects.toThrow(/409/);
+    expect((await b.stores.ownIdentityStore.get())!.uskPublic).toEqual(beforeB.uskPublic);
+
+    await rotateUskWithRecoveryCode(
+      removeDeps(server, b, async (e) => {
+        events.push(e);
+        throw new Error("offline");
+      }),
+      { entropy: a.id.recoveryEntropy },
+    );
+    const last = server.chain(a.id.own.userId).at(-1)!.list;
+    expect(last.removed).toEqual([]);
+    expect(last.devices.every((x) => x.encName.length === 0)).toBe(true);
+    expect((await b.stores.ownIdentityStore.get())!.uskPublic).toEqual(last.uskPublic);
+    expect(events).toEqual([{ oldUskPublic: null, newUskPublic: last.uskPublic, listVersion: last.version }]);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   completeLink,
   pollLink,
   revokeDeviceWithMik,
+  rotateUskWithRecoveryCode,
   startLink,
   strengthenPolicyWithDsk,
   type ApproverDeps,
@@ -127,6 +128,27 @@ export async function revokeDeviceFromServices(services: AppServices, deviceId: 
       }),
     },
     deviceId,
+    recovery,
+  );
+}
+
+/**
+ * Standalone USK rotation with the 24-word recovery code (P2-06): keeps every device, replaces
+ * the USK, re-signs contact cross-signatures and pushes the new USK to our other devices.
+ */
+export async function rotateUskFromServices(services: AppServices, recovery: { entropy: Uint8Array; passphrase?: string }) {
+  const deps = await approverDepsFromServices(services);
+  return rotateUskWithRecoveryCode(
+    {
+      ...deps,
+      submit: services.accountsApi,
+      ownIdentityStore: services.ownIdentityStore,
+      onUskRotated: afterLocalUskRotation({
+        contactTrust: services.contactTrust,
+        ownDeviceControl: services.ownDeviceControl,
+        refresh: () => services.deviceLinkService.refresh(),
+      }),
+    },
     recovery,
   );
 }

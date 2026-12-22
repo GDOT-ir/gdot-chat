@@ -15,7 +15,7 @@ import type { OwnDeviceView } from "@/lib/identity/device-link-service";
 import { mockAppServices, mockDeviceLinkService, mockHistoryTransfer, randomId, renderWithServices } from "./helpers";
 
 // The crypto + network flows Devices imports are not exercised here (covered elsewhere).
-jest.mock("@/lib/auth/link-flows", () => ({ approverDepsFromServices: jest.fn(), revokeDeviceFromServices: jest.fn() }));
+jest.mock("@/lib/auth/link-flows", () => ({ approverDepsFromServices: jest.fn(), revokeDeviceFromServices: jest.fn(), rotateUskFromServices: jest.fn() }));
 jest.mock("@/lib/identity/device-linking", () => ({ checkCosignRequest: jest.fn(), cosignLink: jest.fn(), vetoDevice: jest.fn() }));
 jest.mock("@/lib/identity/identity-rotation-flow", () => ({ rotateIdentityKeyWithServices: jest.fn() }));
 

@@ -351,6 +351,27 @@ export function mikRevokeDevice(opts: { mik: Mik; prev: SignedDeviceList; device
 }
 
 /**
+ * Standalone MIK-signed USK rotation (P2-06): keeps every listed device (`removed = []`) and the
+ * approval policy unchanged, certifies a new USK with the MIK, and re-seals every device name
+ * under the new USK seed (or clears unreadable names when `oldSeed` is null).
+ */
+export function mikRotateUsk(opts: { mik: Mik; prev: SignedDeviceList; issuedAt: number; rotateUsk: UskRotation }) {
+  const p = opts.prev.list;
+  if (!bytesEqual(opts.mik.publicKey, p.mikPublic)) throw new Error("recovery code does not belong to this account");
+  const { newUsk, oldSeed } = opts.rotateUsk;
+  if (bytesEqual(newUsk.publicKey, p.uskPublic)) throw new Error("new USK must differ from the current USK");
+  const t = Math.max(opts.issuedAt, p.issuedAt + 1);
+  const devices = resealDeviceNames(p.devices, oldSeed, newUsk.seed);
+  const account: AccountKeys = {
+    accountId: p.accountId,
+    mikPublic: p.mikPublic,
+    uskPublic: newUsk.publicKey,
+    uskCertSig: certifyUsk(opts.mik, p.accountId, newUsk.publicKey),
+  };
+  return signListWithMik(opts.mik, buildDeviceList({ prev: opts.prev, account, devices, removed: [], issuedAt: t }));
+}
+
+/**
  * MIK re-key of one device's Signal identity key (identity-key rotation): same DSK, level and
  * name, new identity key under a fresh MIK certificate.
  */

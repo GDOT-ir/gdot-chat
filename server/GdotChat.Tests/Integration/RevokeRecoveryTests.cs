@@ -222,4 +222,69 @@ public sealed class RevokeRecoveryTests
         Assert.Equal(DeviceState.Active, await StateAsync(a.Id));
         Assert.Equal(DeviceState.Active, await StateAsync(b.Id));
     }
+
+    [Fact]
+    public async Task StandaloneUskRotation_ByMik_AcceptedAndUpdatesUserSigningKey()
+    {
+        var (acct, a, b, _, _) = await TwoDevicesAsync();
+        using var _ = acct;
+        var prevUsk = acct.UskPublic;
+        acct.RotateUsk(KitAccount.NewEdKey());
+        var resealed = acct.Carried().Select(d => d with { EncName = [9, 8, 7, .. BitConverter.GetBytes(d.DeviceId.GetHashCode())] }).ToList();
+        var v3 = acct.SignMik(acct.Body(3, resealed, removed: []));
+
+        var r = await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v3);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        Assert.Equal(DeviceState.Active, await StateAsync(a.Id));
+        Assert.Equal(DeviceState.Active, await StateAsync(b.Id));
+        using var scope = _factory.Services.CreateScope();
+        var user = await IdentityApi.Db(scope).Users.AsNoTracking().SingleAsync(u => u.Id == acct.AccountId);
+        Assert.NotEqual(prevUsk, user.UserSigningKey);
+        Assert.Equal(acct.UskPublic, user.UserSigningKey);
+        Assert.Equal(3, user.CurrentDeviceListVersion);
+    }
+
+    [Fact]
+    public async Task StandaloneUskRotation_RejectedForDsk_Dsk2_UnresealedNames_AndBadCert()
+    {
+        var (acct, a, b, _, _) = await TwoDevicesAsync();
+        using var _ = acct;
+        var prevUskPub = acct.UskPublic;
+        var originalCarried = acct.Carried();
+        var resealed = originalCarried.Select(d => d with { EncName = [4, 5, 6] }).ToList();
+
+        acct.RotateUsk(KitAccount.NewEdKey());
+
+        // Single DSK cannot rotate the USK.
+        var byDsk = acct.SignDsk(acct.Body(3, resealed, removed: []), a);
+        var rDsk = await IdentityApi.SubmitAsync(_factory.CreateClient(), acct.AccountId, byDsk);
+        Assert.Equal(HttpStatusCode.BadRequest, rDsk.StatusCode);
+        Assert.StartsWith(TransitionErrorCodes.UskChangeNeedsMik, await IdentityApi.ErrorAsync(rDsk));
+
+        // Two-device co-signer (DSK2) cannot rotate the USK either.
+        var byDsk2 = acct.SignDsk2(acct.Body(3, resealed, removed: []), a, b);
+        var rDsk2 = await IdentityApi.SubmitAsync(_factory.CreateClient(), acct.AccountId, byDsk2);
+        Assert.Equal(HttpStatusCode.BadRequest, rDsk2.StatusCode);
+        Assert.StartsWith(TransitionErrorCodes.UskChangeNeedsMik, await IdentityApi.ErrorAsync(rDsk2));
+
+        // MIK-signed rotation that leaves device names un-resealed is rejected.
+        var unresealed = acct.SignMik(acct.Body(3, originalCarried, removed: []));
+        var rUnresealed = await IdentityApi.SubmitAsync(_factory.CreateClient(), acct.AccountId, unresealed);
+        Assert.Equal(HttpStatusCode.BadRequest, rUnresealed.StatusCode);
+        Assert.StartsWith(TransitionErrorCodes.UskRotationNamesNotResealed, await IdentityApi.ErrorAsync(rUnresealed));
+
+        // MIK-signed rotation with invalid uskCertSig is rejected.
+        var badCert = acct.SignEd(acct.Mik, DeviceListHashing.UskCertMessage(acct.AccountId, acct.UskPublic));
+        badCert[0] ^= 0xff;
+        var withBadCert = acct.SignMik(acct.Body(3, resealed, removed: [], uskCertSig: badCert));
+        var rBadCert = await IdentityApi.SubmitAsync(_factory.CreateClient(), acct.AccountId, withBadCert);
+        Assert.Equal(HttpStatusCode.BadRequest, rBadCert.StatusCode);
+        Assert.StartsWith(TransitionErrorCodes.BadCert, await IdentityApi.ErrorAsync(rBadCert));
+
+        // Server state stays unchanged.
+        using var scope = _factory.Services.CreateScope();
+        var user = await IdentityApi.Db(scope).Users.AsNoTracking().SingleAsync(u => u.Id == acct.AccountId);
+        Assert.Equal(prevUskPub, user.UserSigningKey);
+        Assert.Equal(2, user.CurrentDeviceListVersion);
+    }
 }

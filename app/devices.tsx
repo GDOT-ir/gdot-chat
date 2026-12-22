@@ -16,7 +16,7 @@ import { useStore } from "zustand";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { approverDepsFromServices, revokeDeviceFromServices } from "@/lib/auth/link-flows";
+import { approverDepsFromServices, revokeDeviceFromServices, rotateUskFromServices } from "@/lib/auth/link-flows";
 import { checkCosignRequest, cosignLink, vetoDevice } from "@/lib/identity/device-linking";
 import { removalByDevicesEligibility } from "@/lib/identity/device-list";
 import type { OwnDeviceView } from "@/lib/identity/device-link-service";
@@ -51,6 +51,7 @@ export default function DevicesScreen() {
   const [busy, setBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<OwnDeviceView | null>(null);
   const [rotating, setRotating] = useState(false);
+  const [rotatingUsk, setRotatingUsk] = useState(false);
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const history = useStore(services.historyTransfer.ui);
@@ -163,8 +164,33 @@ export default function DevicesScreen() {
   const closeModal = () => {
     setRemoveTarget(null);
     setRotating(false);
+    setRotatingUsk(false);
     setWords("");
     setPassphrase("");
+  };
+
+  const onConfirmRotateUsk = async () => {
+    let entropy: Uint8Array;
+    try {
+      entropy = parseRecoveryPhrase(words);
+    } catch (e) {
+      Alert.alert("Recovery code", e instanceof Error ? e.message : "Check the 24 words.");
+      return;
+    }
+    const ok = await run(async () => {
+      try {
+        await rotateUskFromServices(services, { entropy, passphrase });
+      } finally {
+        entropy.fill(0);
+      }
+    }, "Could not rotate account key");
+    if (ok) {
+      closeModal();
+      Alert.alert(
+        "Account key rotated",
+        "Your account now uses a new USK and your device names have been re-encrypted. Your 24-word recovery code did not change. Other devices get the new key automatically (offline ones when they come back online).",
+      );
+    }
   };
 
   const onConfirmRotate = async () => {
@@ -315,22 +341,36 @@ export default function DevicesScreen() {
           <ThemedText>{`Device approval rules · ${state.policy.addMode === "cosign" ? "two devices to add" : `${state.policy.pendingWindowHours} h wait`}${state.policy.removeByDevices === "cosign" ? " · two devices to remove" : ""}`}</ThemedText>
         </ScalePressable>
       ) : null}
+      {thisActive || state.loaded ? (
+        <ScalePressable testID="devices-rotate-usk" style={styles.secondaryButton} disabled={busy} onPress={() => setRotatingUsk(true)}>
+          <ThemedText>Rotate account key (USK)</ThemedText>
+        </ScalePressable>
+      ) : null}
       {busy ? <ActivityIndicator /> : null}
 
-      <Modal visible={removeTarget !== null || rotating} transparent animationType="fade" onRequestClose={closeModal}>
+      <Modal visible={removeTarget !== null || rotating || rotatingUsk} transparent animationType="fade" onRequestClose={closeModal}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
-            <ThemedText type="defaultSemiBold">{rotating ? "Rotate this phone's key?" : `Remove “${removeTarget?.name ?? "this device"}”?`}</ThemedText>
+            <ThemedText type="defaultSemiBold">
+              {rotating ? "Rotate this phone's key?" : rotatingUsk ? "Rotate account key (USK)?" : `Remove “${removeTarget?.name ?? "this device"}”?`}
+            </ThemedText>
             <ThemedText style={styles.sub}>
               {rotating
                 ? "Enter your 24 recovery words. This phone gets a new identity key; contacts must accept the new safety number before messages continue."
-                : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
+                : rotatingUsk
+                  ? "Enter your 24 recovery words to replace the internal key (USK) that encrypts device names and signs verified-contact links. Your 24-word recovery code itself does not change, and your other devices get the new key automatically (offline ones when they come back online)."
+                  : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
             </ThemedText>
-            {!rotating && removeTarget?.state === "ACTIVE" && state.policy.removeByDevices === "cosign" && thisActive ? (
+            {!rotating && !rotatingUsk && removeTarget?.state === "ACTIVE" && state.policy.removeByDevices === "cosign" && thisActive ? (
               removalCheck?.ok ? (
-                <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
-                  <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
-                </ScalePressable>
+                <>
+                  <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
+                    <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
+                  </ScalePressable>
+                  <ThemedText testID="remove-with-devices-usk-note" style={styles.sub}>
+                    Two-device removal cuts off messaging and device access immediately. Replacing the account key (USK, which encrypts device names) requires your 24-word recovery code — you can run it anytime from Devices → Rotate account key (USK).
+                  </ThemedText>
+                </>
               ) : removalCheck && (removalCheck.reason === "NEED_THIRD_DEVICE" || removalCheck.reason === "ENDORSED_OTHERS") ? (
                 <View testID="remove-with-devices-blocked" style={[styles.blockedNote, { borderColor: colors.surfaceBorder, backgroundColor: colors.surface }]}>
                   <ThemedText style={styles.sub}>{REMOVAL_BLOCKED_NOTE[removalCheck.reason]}</ThemedText>
@@ -342,6 +382,10 @@ export default function DevicesScreen() {
             {rotating ? (
               <ScalePressable testID="rotate-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRotate()}>
                 <ThemedText style={styles.buttonText}>Rotate key</ThemedText>
+              </ScalePressable>
+            ) : rotatingUsk ? (
+              <ScalePressable testID="rotate-usk-confirm" style={styles.button} disabled={busy} onPress={() => void onConfirmRotateUsk()}>
+                <ThemedText style={styles.buttonText}>Rotate account key (USK)</ThemedText>
               </ScalePressable>
             ) : (
               <ScalePressable testID="remove-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRemove()}>

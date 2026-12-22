@@ -229,9 +229,13 @@ security toggle stays on. A backup of another account is refused.
   USK. Once it has the new key it re-signs its own cross-signatures and asks for any it missed.
 - **What stays the same:** messages (Signal sessions and group sender keys are not tied to the
   USK; group sender keys already rotate on every removal); safety numbers (based on the MIK).
-- **Limits:** see the round-8 entry in the TODO list (removal from a device that is itself stale
-  clears names; a crash between submit and the local save leaves this phone stale until another
-  device shares the key; a removed device keeps the names it already knew).
+- **Standalone rotation (P2-06):** you can also replace the USK anytime without removing a device
+  from **Devices → Rotate account key (USK)** using your 24-word recovery code. The same MIK-only
+  rule applies (same device list, `removed = []`, fresh MIK-certified `uskPublic`, every device
+  name re-sealed under the new seed), and your 24-word recovery code itself never changes.
+- **Limits:** see the round-8 entry in the TODO list (rotation or removal from a device that is
+  itself stale clears names; a crash between submit and the local save leaves this phone stale
+  until another device shares the key; a removed device keeps the names it already knew).
 
 ## Device approval policies (Phase 2 round 9)
 
@@ -249,8 +253,10 @@ security toggle stays on. A backup of another account is refused.
   only with the recovery code). Removal by two devices is off until you turn it on (with the
   recovery code, because it is a loosening).
 - **Limits:** an attacker with the recovery code is not stopped by any policy; two compromised
-  devices defeat "two devices" modes; removal by two devices does not replace the USK (only the
-  recovery code does), so the removed device keeps the old USK; it cannot remove a device that
+  devices defeat "two devices" modes; removal by two devices and logout still do not replace the
+  USK (preserving the MIK-only root of trust), so after a two-device removal you can run
+  standalone MIK-signed USK rotation anytime from **Devices → Rotate account key (USK)** with
+  your 24-word recovery code (your 24-word code stays the same); it cannot remove a device that
   approved another still-listed device or take part in its own removal (so it needs at least 3
   active devices: two co-signers other than the target — `REMOVAL_REMOVES_SIGNER` — and the target
   must not be the endorser of a still-listed device — `ENDORSED_OTHERS`). P2-12: the client checks
