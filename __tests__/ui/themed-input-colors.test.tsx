@@ -162,6 +162,7 @@ const mockFlows = {
   pollLinkWithServices: jest.fn(),
   completeLinkWithServices: jest.fn(),
   approverDepsFromServices: jest.fn(async () => ({})),
+  renameDeviceFromServices: jest.fn(async () => ({})),
   revokeDeviceFromServices: jest.fn(async () => ({})),
   rotateUskFromServices: jest.fn(async () => ({})),
 };
@@ -170,6 +171,7 @@ jest.mock("@/lib/auth/link-flows", () => ({
   pollLinkWithServices: (...a: unknown[]) => (mockFlows.pollLinkWithServices as (...x: unknown[]) => unknown)(...a),
   completeLinkWithServices: (...a: unknown[]) => (mockFlows.completeLinkWithServices as (...x: unknown[]) => unknown)(...a),
   approverDepsFromServices: (...a: unknown[]) => (mockFlows.approverDepsFromServices as (...x: unknown[]) => unknown)(...a),
+  renameDeviceFromServices: (...a: unknown[]) => (mockFlows.renameDeviceFromServices as (...x: unknown[]) => unknown)(...a),
   revokeDeviceFromServices: (...a: unknown[]) => (mockFlows.revokeDeviceFromServices as (...x: unknown[]) => unknown)(...a),
   rotateUskFromServices: (...a: unknown[]) => (mockFlows.rotateUskFromServices as (...x: unknown[]) => unknown)(...a),
 }));

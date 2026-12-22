@@ -287,4 +287,33 @@ public sealed class RevokeRecoveryTests
         Assert.Equal(prevUskPub, user.UserSigningKey);
         Assert.Equal(2, user.CurrentDeviceListVersion);
     }
+
+    [Fact]
+    public async Task DeviceRename_ByDsk_AcceptedAndPersistsEncName()
+    {
+        var (acct, a, b, _, _) = await TwoDevicesAsync();
+        using var _ = acct;
+        var prevUskPub = acct.UskPublic;
+        var originalB = acct.Carried().Single(d => d.DeviceId == b.Id);
+        byte[] newEncName = [11, 22, 33, 44, 55, 66, 77, 88];
+        var updatedDevices = acct.Carried()
+            .Select(d => d.DeviceId == a.Id ? d with { EncName = newEncName } : d)
+            .ToList();
+        var v3 = acct.SignDsk(acct.Body(3, updatedDevices, removed: []), a);
+
+        var r = await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v3);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = IdentityApi.Db(scope);
+        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == acct.AccountId);
+        Assert.Equal(3, user.CurrentDeviceListVersion);
+        Assert.Equal(prevUskPub, user.UserSigningKey);
+
+        var storedV3 = await db.DeviceLists.AsNoTracking()
+            .SingleAsync(v => v.UserId == acct.AccountId && v.Version == 3);
+        var parsed = DeviceListCodec.DecodeSigned(storedV3.SignedEnvelope);
+        Assert.Equal(newEncName, parsed.List.Devices.Single(d => d.DeviceId == a.Id).EncName);
+        Assert.Equal(originalB.EncName, parsed.List.Devices.Single(d => d.DeviceId == b.Id).EncName);
+    }
 }

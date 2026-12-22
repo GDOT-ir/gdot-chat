@@ -9,6 +9,7 @@ import {
   changePolicyWithMik,
   completeLink,
   pollLink,
+  renameDevice,
   revokeDeviceWithMik,
   rotateUskWithRecoveryCode,
   startLink,
@@ -92,6 +93,14 @@ export async function approverDepsFromServices(services: AppServices): Promise<A
     deviceListStore: services.deviceListStore,
     contacts,
   };
+}
+
+/** P2-08: rename a listed device (DSK-signed, sealed under the current USK; no recovery code). */
+export async function renameDeviceFromServices(services: AppServices, targetDeviceId: string, newName: string) {
+  const deps = await approverDepsFromServices(services);
+  const res = await renameDevice({ ...deps, submit: services.accountsApi, ownIdentityStore: services.ownIdentityStore }, targetDeviceId, newName);
+  await services.deviceLinkService.refresh();
+  return res;
 }
 
 /** Round 9: make the account stricter with this one device (no recovery code). */

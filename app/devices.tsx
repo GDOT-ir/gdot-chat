@@ -16,7 +16,7 @@ import { useStore } from "zustand";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { approverDepsFromServices, revokeDeviceFromServices, rotateUskFromServices } from "@/lib/auth/link-flows";
+import { approverDepsFromServices, renameDeviceFromServices, revokeDeviceFromServices, rotateUskFromServices } from "@/lib/auth/link-flows";
 import { checkCosignRequest, cosignLink, vetoDevice } from "@/lib/identity/device-linking";
 import { removalByDevicesEligibility } from "@/lib/identity/device-list";
 import type { OwnDeviceView } from "@/lib/identity/device-link-service";
@@ -52,6 +52,8 @@ export default function DevicesScreen() {
   const [removeTarget, setRemoveTarget] = useState<OwnDeviceView | null>(null);
   const [rotating, setRotating] = useState(false);
   const [rotatingUsk, setRotatingUsk] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<OwnDeviceView | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [words, setWords] = useState("");
   const [passphrase, setPassphrase] = useState("");
   const history = useStore(services.historyTransfer.ui);
@@ -167,6 +169,29 @@ export default function DevicesScreen() {
     setRotatingUsk(false);
     setWords("");
     setPassphrase("");
+  };
+
+  const openRenameModal = (d: OwnDeviceView) => {
+    setRenameTarget(d);
+    setRenameValue(d.name ?? "");
+  };
+
+  const closeRenameModal = () => {
+    setRenameTarget(null);
+    setRenameValue("");
+  };
+
+  const onConfirmRename = async () => {
+    if (!renameTarget) return;
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      Alert.alert("Device name", "Enter a device name.");
+      return;
+    }
+    const ok = await run(async () => {
+      await renameDeviceFromServices(services, renameTarget.deviceId, trimmed);
+    }, "Could not rename");
+    if (ok) closeRenameModal();
   };
 
   const onConfirmRotateUsk = async () => {
@@ -303,6 +328,11 @@ export default function DevicesScreen() {
               </View>
             ) : null}
           </View>
+          {thisActive && state.hasUsk ? (
+            <ScalePressable testID={`rename-${d.deviceId}`} style={styles.secondaryButton} disabled={busy} onPress={() => openRenameModal(d)}>
+              <ThemedText>Rename</ThemedText>
+            </ScalePressable>
+          ) : null}
           {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
             <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} disabled={busy} onPress={() => onVeto(d)}>
               <ThemedText style={styles.buttonText}>Cancel</ThemedText>
@@ -361,6 +391,14 @@ export default function DevicesScreen() {
                   ? "Enter your 24 recovery words to replace the internal key (USK) that encrypts device names and signs verified-contact links. Your 24-word recovery code itself does not change, and your other devices get the new key automatically (offline ones when they come back online)."
                   : "Enter your 24 recovery words. The device stops receiving messages right away, and your account's signing key is replaced so the removed device's copy stops working. Your other devices get the new key automatically (offline ones when they come back online)."}
             </ThemedText>
+            {state.uskStale && !rotating ? (
+              <View testID="stale-usk-names-warning" style={styles.notice}>
+                <ThemedText type="defaultSemiBold">Device names will be cleared</ThemedText>
+                <ThemedText style={styles.sub}>
+                  This phone has not synced your latest account key yet, so continuing from here will clear existing device names. You can rename your devices afterward from Devices.
+                </ThemedText>
+              </View>
+            ) : null}
             {!rotating && !rotatingUsk && removeTarget?.state === "ACTIVE" && state.policy.removeByDevices === "cosign" && thisActive ? (
               removalCheck?.ok ? (
                 <>
@@ -393,6 +431,31 @@ export default function DevicesScreen() {
               </ScalePressable>
             )}
             <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeModal}>
+              <ThemedText>Cancel</ThemedText>
+            </ScalePressable>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={renameTarget !== null} transparent animationType="fade" onRequestClose={closeRenameModal}>
+        <View style={styles.modalBackdrop} testID="rename-device-modal">
+          <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
+            <ThemedText type="defaultSemiBold">Rename device</ThemedText>
+            <ThemedText style={styles.sub}>
+              This name is encrypted with your account key so the server cannot read it.
+            </ThemedText>
+            <TextInput
+              testID="rename-device-input"
+              style={styles.input}
+              autoCapitalize="words"
+              placeholder="Device name"
+              value={renameValue}
+              onChangeText={setRenameValue}
+            />
+            <ScalePressable testID="rename-device-confirm" style={styles.button} disabled={busy} onPress={() => void onConfirmRename()}>
+              <ThemedText style={styles.buttonText}>Save name</ThemedText>
+            </ScalePressable>
+            <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeRenameModal}>
               <ThemedText>Cancel</ThemedText>
             </ScalePressable>
           </View>

@@ -27,6 +27,7 @@ const mockFlows = {
   pollLinkWithServices: jest.fn(),
   completeLinkWithServices: jest.fn(),
   approverDepsFromServices: jest.fn(async (..._a: unknown[]) => ({ deps: "approver" })),
+  renameDeviceFromServices: jest.fn(async (..._a: unknown[]) => ({})),
   revokeDeviceFromServices: jest.fn(async (..._a: unknown[]) => ({})),
   rotateUskFromServices: jest.fn(async (..._a: unknown[]) => ({})),
 };
@@ -35,6 +36,7 @@ jest.mock("@/lib/auth/link-flows", () => ({
   pollLinkWithServices: (...a: unknown[]) => mockFlows.pollLinkWithServices(...a),
   completeLinkWithServices: (...a: unknown[]) => mockFlows.completeLinkWithServices(...a),
   approverDepsFromServices: (...a: unknown[]) => mockFlows.approverDepsFromServices(...a),
+  renameDeviceFromServices: (...a: unknown[]) => mockFlows.renameDeviceFromServices(...a),
   revokeDeviceFromServices: (...a: unknown[]) => mockFlows.revokeDeviceFromServices(...a),
   rotateUskFromServices: (...a: unknown[]) => mockFlows.rotateUskFromServices(...a),
 }));
@@ -626,6 +628,104 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices")).toBeNull();
       expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
+    });
+  });
+
+  describe("device renaming and stale-USK warning (P2-08)", () => {
+    it("shows Rename button when hasUsk is true and hides it when hasUsk is false (stale USK)", () => {
+      const me = dev({ isThisDevice: true, name: "My Phone" });
+      const other = dev({ name: "Tablet" });
+
+      const { unmount } = renderWithServices(
+        <DevicesScreen />,
+        mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never),
+      );
+      expect(screen.getByTestId(`rename-${me.deviceId}`)).toBeTruthy();
+      expect(screen.getByTestId(`rename-${other.deviceId}`)).toBeTruthy();
+      unmount();
+
+      renderWithServices(
+        <DevicesScreen />,
+        mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never),
+      );
+      expect(screen.queryByTestId(`rename-${me.deviceId}`)).toBeNull();
+      expect(screen.queryByTestId(`rename-${other.deviceId}`)).toBeNull();
+    });
+
+    it("rename modal prefills current name, validates blank input, calls renameDeviceFromServices, and refreshes", async () => {
+      const me = dev({ isThisDevice: true, name: "My Phone" });
+      const other = dev({ name: "Old Tablet" });
+      const dls = mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false });
+      const services = mockAppServices({ deviceLinkService: dls } as never);
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, services);
+
+      await user.press(screen.getByTestId(`rename-${other.deviceId}`));
+      expect(screen.getByTestId("rename-device-modal")).toBeTruthy();
+      const input = screen.getByTestId("rename-device-input");
+      expect(input.props.value).toBe("Old Tablet");
+
+      // Blank input shows validation alert and does not submit.
+      fireEvent.changeText(input, "   ");
+      await user.press(screen.getByTestId("rename-device-confirm"));
+      expect(alertSpy).toHaveBeenCalledWith("Device name", "Enter a device name.");
+      expect(mockFlows.renameDeviceFromServices).not.toHaveBeenCalled();
+
+      // Valid trimmed name submits, refreshes device list, and closes modal.
+      fireEvent.changeText(input, "  Work Tablet  ");
+      await user.press(screen.getByTestId("rename-device-confirm"));
+      await waitFor(() => expect(mockFlows.renameDeviceFromServices).toHaveBeenCalledWith(services, other.deviceId, "Work Tablet"));
+      expect(dls.refresh).toHaveBeenCalled();
+      expect(screen.queryByTestId("rename-device-modal")).toBeNull();
+    });
+
+    it("rename failure shows error alert and keeps modal open", async () => {
+      const me = dev({ isThisDevice: true, name: "My Phone" });
+      const other = dev({ name: null });
+      mockFlows.renameDeviceFromServices.mockRejectedValueOnce(new Error("This phone does not hold your account's current key yet."));
+      const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never);
+      const user = userEvent.setup();
+      renderWithServices(<DevicesScreen />, services);
+
+      await user.press(screen.getByTestId(`rename-${other.deviceId}`));
+      expect(screen.getByTestId("rename-device-input").props.value).toBe("");
+      fireEvent.changeText(screen.getByTestId("rename-device-input"), "Restored Tablet");
+      await user.press(screen.getByTestId("rename-device-confirm"));
+      await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rename", "This phone does not hold your account's current key yet."));
+      expect(screen.getByTestId("rename-device-modal")).toBeTruthy();
+    });
+
+    it("shows stale-usk-names-warning in recovery-code removal and standalone USK rotation when uskStale is true", async () => {
+      const me = dev({ isThisDevice: true, name: null });
+      const other = dev({ name: null });
+      const user = userEvent.setup();
+      const { unmount } = renderWithServices(
+        <DevicesScreen />,
+        mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never),
+      );
+
+      // Recovery-code removal modal shows the warning.
+      await user.press(screen.getByTestId(`remove-${other.deviceId}`));
+      expect(screen.getByTestId("stale-usk-names-warning")).toBeTruthy();
+      await user.press(screen.getByText("Cancel"));
+
+      // Standalone USK rotation modal shows the warning.
+      await user.press(screen.getByTestId("devices-rotate-usk"));
+      expect(screen.getByTestId("stale-usk-names-warning")).toBeTruthy();
+      await user.press(screen.getByText("Cancel"));
+
+      // Identity-key rotation modal does NOT clear names, so no warning.
+      await user.press(screen.getByTestId("rotate-key"));
+      expect(screen.queryByTestId("stale-usk-names-warning")).toBeNull();
+      unmount();
+
+      // When USK is current (uskStale: false), no warning is shown.
+      renderWithServices(
+        <DevicesScreen />,
+        mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never),
+      );
+      await user.press(screen.getByTestId("devices-rotate-usk"));
+      expect(screen.queryByTestId("stale-usk-names-warning")).toBeNull();
     });
   });
 

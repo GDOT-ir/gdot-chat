@@ -233,9 +233,11 @@ security toggle stays on. A backup of another account is refused.
   from **Devices → Rotate account key (USK)** using your 24-word recovery code. The same MIK-only
   rule applies (same device list, `removed = []`, fresh MIK-certified `uskPublic`, every device
   name re-sealed under the new seed), and your 24-word recovery code itself never changes.
-- **Limits:** see the round-8 entry in the TODO list (rotation or removal from a device that is
-  itself stale clears names; a crash between submit and the local save leaves this phone stale
-  until another device shares the key; a removed device keeps the names it already knew).
+- **Limits:** rotation or removal from a device that is itself stale clears existing device names
+  (Devices warns before continuing, and any device can be renamed afterward from **Devices → Rename**
+  once the phone holds the current USK — DSK-signed, no recovery code needed); a crash between
+  submit and the local save leaves this phone stale until another device shares the key; a removed
+  device keeps the names it already knew.
 
 ## Device approval policies (Phase 2 round 9)
 

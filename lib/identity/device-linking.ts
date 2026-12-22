@@ -41,6 +41,7 @@ import {
   buildDeviceList,
   buildRemovalDraft,
   deriveDeviceListState,
+  dskRenameDevice,
   endorsedPendingEntry,
   dskStrengthenPolicy,
   mikAddDevice,
@@ -94,7 +95,9 @@ export class DeviceLinkError extends Error {
       | "NOT_ACTIVE"
       | "BAD_DRAFT"
       | "POLICY_REFUSES"
-      | "NO_ACCOUNT",
+      | "NO_ACCOUNT"
+      | "INVALID_NAME"
+      | "STALE_USK",
     message: string,
   ) {
     super(message);
@@ -651,6 +654,52 @@ export async function cosignLink(d: ApproverDeps, check: CosignCheck) {
     await remember(d, decodeSignedDeviceList(encodeSignedDeviceList(body, signer, sigs)));
   }
   return res;
+}
+
+/**
+ * P2-08: rename any listed device (active or pending) by publishing a DSK-signed device-list
+ * version with an updated `encName` sealed under the account's current USK. Refuses if this
+ * phone's USK is stale or missing so a name is never sealed under an old key.
+ */
+export async function renameDevice(
+  d: Pick<ApproverDeps, "accountsApi" | "own" | "hardwareKeys" | "deviceListStore" | "now"> & {
+    submit: Pick<AccountsApi, "submitDeviceList">;
+    ownIdentityStore?: IOwnIdentityStore;
+  },
+  targetDeviceId: string,
+  newName: string,
+) {
+  const trimmed = newName.trim();
+  if (!trimmed) throw new DeviceLinkError("INVALID_NAME", "Enter a device name.");
+  const own = (await d.ownIdentityStore?.get()) ?? d.own;
+  const { chain, state } = await verifiedOwnChain({ ...d, own });
+  const id = targetDeviceId.toLowerCase();
+  if (!state.devices.some((x) => x.deviceId === id)) {
+    throw new DeviceLinkError("NOT_IN_LIST", "That device is not in your list.");
+  }
+  const prev = chain[chain.length - 1]!;
+  if (!holdsCurrentUsk(own, prev.list)) {
+    throw new DeviceLinkError("STALE_USK", "This phone does not hold your account's current key yet. Wait for it to sync before renaming devices.");
+  }
+  const uskSeed = await revealUskSeed(d.hardwareKeys, own);
+  try {
+    const encName = sealDeviceName(uskSeed, id, trimmed);
+    const issuedAt = Math.max((d.now ?? Date.now)(), prev.list.issuedAt + 1);
+    const next = await dskRenameDevice({
+      hardwareKeys: d.hardwareKeys,
+      prev,
+      signerDeviceId: own.deviceId,
+      targetDeviceId: id,
+      encName,
+      issuedAt,
+      alias: own.dskAlias,
+    });
+    const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
+    await d.deviceListStore?.save(own.userId, next.signed, (d.now ?? Date.now)());
+    return res;
+  } finally {
+    zeroize(uskSeed);
+  }
 }
 
 /** Veto a PENDING device with this device's DSK (any active own device may). */

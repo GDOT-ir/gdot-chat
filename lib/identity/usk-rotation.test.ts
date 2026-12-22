@@ -14,8 +14,8 @@ import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { MemoryContactTrustStore } from "@/lib/identity/contact-trust-store";
 import { checkContactSig, signContact } from "@/lib/identity/contact-verification";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
-import { buildDeviceList, deriveDeviceListState, mikRemoveDevices, mikRevokeDevice, mikRotateUsk, openDeviceName, resealDeviceNames, sealDeviceName, signListWithDsk } from "@/lib/identity/device-list";
-import { approveLinkWithMik, inspectLink, revokeDeviceWithMik, rotateUskWithRecoveryCode, type UskRotatedEvent } from "@/lib/identity/device-linking";
+import { buildDeviceList, deriveDeviceListState, dskRenameDevice, mikRemoveDevices, mikRevokeDevice, mikRotateUsk, openDeviceName, resealDeviceNames, sealDeviceName, signListWithDsk } from "@/lib/identity/device-list";
+import { approveLinkWithMik, DeviceLinkError, inspectLink, renameDevice, revokeDeviceWithMik, rotateUskWithRecoveryCode, type UskRotatedEvent } from "@/lib/identity/device-linking";
 import { listSigMessage } from "@/lib/identity/hash";
 import { withMik } from "@/lib/identity/mik";
 import { OwnDeviceControl, USK_REQUEST_TYPE, USK_SHARE_TYPE, USK_UPDATE_TYPE } from "@/lib/identity/own-device-control";
@@ -419,6 +419,116 @@ describe("contact cross-signatures after a USK change", () => {
     expect(await svc.resignAfterUskRotation(own.uskPublic)).toBe(0);
     expect(await svc.resignAfterUskRotation(null)).toBe(0);
     expect(await svc.resignAfterUskRotation(fresh.uskPublic)).toBe(0);
+  });
+});
+
+describe("DSK-signed device renaming (P2-08)", () => {
+  it("dskRenameDevice produces a valid DSK-signed transition that updates only the target encName", async () => {
+    const { server, a, b } = await threeDevices();
+    const chainBefore = server.chain(a.id.own.userId);
+    const prev = chainBefore.at(-1)!;
+    const seed = await seedOf(a);
+    const encName = sealDeviceName(seed, b.id.own.deviceId, "Work Phone");
+
+    const next = await dskRenameDevice({
+      hardwareKeys: a.hardwareKeys,
+      prev,
+      signerDeviceId: a.id.own.deviceId,
+      targetDeviceId: b.id.own.deviceId,
+      encName,
+      issuedAt: prev.list.issuedAt + 10,
+      alias: a.id.own.dskAlias,
+    });
+
+    expect(validateTransition(prev, next.signed)).toEqual({ ok: true });
+    const derived = deriveDeviceListState([...chainBefore, next.signed], {
+      now: () => prev.list.issuedAt + 10,
+      pinnedMik: a.id.own.mikPublic,
+    });
+    expect(derived.ok).toBe(true);
+    expect(next.signed.list.removed).toEqual([]);
+    expect(next.signed.list.uskPublic).toEqual(prev.list.uskPublic);
+
+    const updatedB = next.signed.list.devices.find((d) => d.deviceId === b.id.own.deviceId)!;
+    const unchangedA = next.signed.list.devices.find((d) => d.deviceId === a.id.own.deviceId)!;
+    const prevA = prev.list.devices.find((d) => d.deviceId === a.id.own.deviceId)!;
+    expect(openDeviceName(seed, b.id.own.deviceId, updatedB.encName)).toBe("Work Phone");
+    expect(unchangedA.encName).toEqual(prevA.encName);
+
+    await expect(
+      dskRenameDevice({
+        hardwareKeys: a.hardwareKeys,
+        prev,
+        signerDeviceId: a.id.own.deviceId,
+        targetDeviceId: crypto.randomUUID(),
+        encName,
+        issuedAt: prev.list.issuedAt + 10,
+        alias: a.id.own.dskAlias,
+      }),
+    ).rejects.toThrow(/not in the list/);
+  });
+
+  it("renameDevice submits, saves locally, zeroizes the USK seed, and restores names cleared by a stale-USK rotation", async () => {
+    const { server, a, b, c } = await threeDevices();
+    // A rotates USK first, making B stale.
+    await rotateUskWithRecoveryCode(removeDeps(server, a), { entropy: a.id.recoveryEntropy });
+    // Stale B rotates USK with the recovery code -> clears all device names.
+    await rotateUskWithRecoveryCode(removeDeps(server, b), { entropy: a.id.recoveryEntropy });
+    const cleared = server.chain(a.id.own.userId).at(-1)!;
+    expect(cleared.list.devices.every((d) => d.encName.length === 0)).toBe(true);
+
+    // Track the unwrapped seed buffer to verify zeroization in finally.
+    let revealedSeed: Uint8Array | null = null;
+    const origUnwrap = b.hardwareKeys.unwrap.bind(b.hardwareKeys);
+    const unwrapSpy = vi.spyOn(b.hardwareKeys, "unwrap").mockImplementation(async (...args) => {
+      const buf = await origUnwrap(...args);
+      revealedSeed = buf;
+      return buf;
+    });
+
+    await renameDevice(removeDeps(server, b), c.id.own.deviceId, "  Living Room Tablet  ");
+    expect(revealedSeed).not.toBeNull();
+    expect(revealedSeed!.every((byte) => byte === 0)).toBe(true);
+    unwrapSpy.mockRestore();
+
+    const latest = server.chain(a.id.own.userId).at(-1)!;
+    const stored = await b.stores.deviceListStore.latest(a.id.own.userId);
+    expect(stored?.signed.list.version).toBe(latest.list.version);
+    const seedB = await seedOf(b);
+    const renamedC = latest.list.devices.find((d) => d.deviceId === c.id.own.deviceId)!;
+    expect(openDeviceName(seedB, c.id.own.deviceId, renamedC.encName)).toBe("Living Room Tablet");
+  });
+
+  it("renameDevice rejects blank names, unknown devices, and stale or missing USK", async () => {
+    const { server, a, b } = await threeDevices();
+    const versionBefore = server.chain(a.id.own.userId).at(-1)!.list.version;
+
+    await expect(renameDevice(removeDeps(server, a), b.id.own.deviceId, "   ")).rejects.toMatchObject({
+      name: "DeviceLinkError",
+      code: "INVALID_NAME",
+    });
+    await expect(renameDevice(removeDeps(server, a), crypto.randomUUID(), "Phone")).rejects.toMatchObject({
+      name: "DeviceLinkError",
+      code: "NOT_IN_LIST",
+    });
+
+    // Rotate USK on A so B holds a stale USK; B must refuse to rename.
+    await rotateUskWithRecoveryCode(removeDeps(server, a), { entropy: a.id.recoveryEntropy });
+    await expect(renameDevice(removeDeps(server, b), a.id.own.deviceId, "New Name")).rejects.toMatchObject({
+      name: "DeviceLinkError",
+      code: "STALE_USK",
+    });
+
+    // Missing wrapped USK is also refused.
+    const ownB = (await b.stores.ownIdentityStore.get())!;
+    await b.stores.ownIdentityStore.save({ ...ownB, uskPrivateWrapped: new Uint8Array(0) });
+    await expect(renameDevice(removeDeps(server, b), a.id.own.deviceId, "New Name")).rejects.toMatchObject({
+      name: "DeviceLinkError",
+      code: "STALE_USK",
+    });
+
+    // Only A's USK rotation advanced the list version; none of the rejected renames submitted.
+    expect(server.chain(a.id.own.userId).at(-1)!.list.version).toBe(versionBefore + 1);
   });
 });
 

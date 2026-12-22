@@ -387,6 +387,34 @@ export function mikRekeyDevice(opts: { mik: Mik; prev: SignedDeviceList; deviceI
   return signListWithMik(opts.mik, buildDeviceList({ prev: opts.prev, account: accountKeysOf(p), devices, issuedAt: opts.issuedAt }));
 }
 
+/**
+ * P2-08: rename a listed device (update its USK-sealed `encName` only), signed by this active
+ * device's DSK — no recovery code needed.
+ */
+export async function dskRenameDevice(opts: {
+  hardwareKeys: HardwareKeys;
+  prev: SignedDeviceList;
+  signerDeviceId: string;
+  targetDeviceId: string;
+  encName: Uint8Array;
+  issuedAt: number;
+  alias?: string;
+}) {
+  const p = opts.prev.list;
+  const targetId = opts.targetDeviceId.toLowerCase();
+  if (!p.devices.some((d) => d.deviceId === targetId)) {
+    throw new Error(`device ${opts.targetDeviceId} is not in the list`);
+  }
+  const t = Math.max(opts.issuedAt, p.issuedAt + 1);
+  const devices = p.devices.map((d) => (d.deviceId === targetId ? { ...d, encName: opts.encName } : d));
+  return signListWithDsk(
+    opts.hardwareKeys,
+    opts.signerDeviceId,
+    buildDeviceList({ prev: opts.prev, account: accountKeysOf(p), devices, removed: [], issuedAt: t }),
+    opts.alias,
+  );
+}
+
 /** A device's own signed removal (logout): DSK-signed list without this device. */
 export async function dskRemoveSelf(opts: { hardwareKeys: HardwareKeys; prev: SignedDeviceList; deviceId: string; issuedAt: number; alias?: string }) {
   const p = opts.prev.list;
