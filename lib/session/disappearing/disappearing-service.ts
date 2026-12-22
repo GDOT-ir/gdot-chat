@@ -27,6 +27,8 @@ import type { IMediaBlobCache } from "@/lib/media/media-blob-cache";
 import { mediaPreviewLabel, serializeTimerPayload, withExpiry, type TimerPayload } from "@/lib/protocol/payload";
 
 import type { ExpiryEntry, IDisappearingStore } from "./disappearing-store";
+import { isSealedExpiringText } from "./ephemeral-bucket-cipher";
+import type { ExpiryReaperManifest } from "./expiry-reaper-manifest";
 import {
   incomingExpiresAt,
   isNewerTimer,
@@ -63,6 +65,12 @@ export type DisappearingDeps = {
   deleteAttachmentFiles?: (row: LocalAttachment) => Promise<void>;
   /** e.g. PRAGMA wal_checkpoint(TRUNCATE) after a sweep. */
   checkpoint?: () => Promise<void>;
+  /** P2-02: PII-free sidecar manifest for time-bucket key-shredding & background file reaping. */
+  manifest?: ExpiryReaperManifest | null;
+  /** P2-02: clear stale OS notifications when expired messages are purged. */
+  cancelNotifications?: () => Promise<unknown>;
+  /** P2-02: resolve durable .genc path for an attachment id so background reaper can delete it. */
+  durableUriForAttachment?: (attachmentId: string) => string;
   localIdentity: () => Promise<{ userId: string; deviceId: string } | null>;
   sendDirect?: (conversation: Conversation, plaintext: string) => Promise<unknown>;
   sendGroup?: (groupId: string, plaintext: string) => Promise<unknown>;
@@ -127,30 +135,95 @@ export class DisappearingService {
 
   async trackOutgoing(m: { id: string; conversationId: string; isGroup: boolean }, ttlSec: number, sentAtMs: number): Promise<void> {
     if (ttlSec <= 0) return;
+    const expiresAtMs = outgoingExpiresAt(sentAtMs, ttlSec);
     await this.d.store.track({
       messageId: m.id,
       conversationId: m.conversationId,
       isGroup: m.isGroup,
       direction: "outgoing",
       ttlSec,
-      expiresAtMs: outgoingExpiresAt(sentAtMs, ttlSec),
+      expiresAtMs,
     });
+    await this.sealMessageAndFiles(m.id, expiresAtMs);
     this.schedule();
   }
 
   /** An incoming message stated a timer: only the unread cap runs until it is displayed. */
   async trackIncoming(m: { id: string; conversationId: string; isGroup: boolean }, ttlSec: number, receivedAtMs: number): Promise<void> {
     if (ttlSec <= 0) return;
+    const expiresAtMs = incomingExpiresAt(receivedAtMs, ttlSec);
     await this.d.store.track({
       messageId: m.id,
       conversationId: m.conversationId,
       isGroup: m.isGroup,
       direction: "incoming",
       ttlSec,
-      expiresAtMs: incomingExpiresAt(receivedAtMs, ttlSec),
+      expiresAtMs,
     });
+    await this.sealMessageAndFiles(m.id, expiresAtMs);
     await this.adoptFromStamp(m.conversationId, ttlSec);
     this.schedule();
+  }
+
+  /** P2-02: seal a disappearing message plaintext under its time-bucket key and register any attachment files. */
+  private async sealMessageAndFiles(messageId: string, expiresAtMs: number): Promise<void> {
+    const manifest = this.d.manifest;
+    if (!manifest) return;
+    try {
+      const msg = await this.d.messageStore.getById(messageId);
+      if (msg && msg.plaintext && !isSealedExpiringText(msg.plaintext) && this.d.messageStore.updatePlaintext) {
+        const sealed = await manifest.sealMessage(messageId, msg.plaintext, expiresAtMs);
+        await this.d.messageStore.updatePlaintext(messageId, sealed);
+      }
+      const attachments: LocalAttachment[] = [];
+      const byMsg = await this.d.attachmentStore.getByMessageId(messageId);
+      if (byMsg) attachments.push(byMsg);
+      if (msg?.attachmentId && msg.attachmentId !== byMsg?.attachmentId) {
+        const byId = await this.d.attachmentStore.get(msg.attachmentId);
+        if (byId) attachments.push(byId);
+      }
+      for (const a of attachments) {
+        await this.registerAttachmentPaths(a, expiresAtMs);
+      }
+    } catch (e) {
+      if (!isQuietDbCancel(e)) throw e;
+    }
+  }
+
+  private async registerAttachmentPaths(a: Pick<LocalAttachment, "attachmentId" | "localUri" | "sourceUri">, expiresAtMs: number): Promise<void> {
+    const manifest = this.d.manifest;
+    if (!manifest) return;
+    const uris = new Set<string>();
+    if (a.localUri) uris.add(a.localUri);
+    if (a.sourceUri) uris.add(a.sourceUri);
+    if (this.d.durableUriForAttachment) uris.add(this.d.durableUriForAttachment(a.attachmentId));
+    for (const uri of uris) {
+      await manifest.registerFile(uri, expiresAtMs);
+    }
+  }
+
+  /** P2-02: register a newly written .genc or share-temp file if its message is disappearing. */
+  async registerExpiringFile(filePath: string, ref: { messageId?: string; attachmentId?: string }): Promise<void> {
+    const manifest = this.d.manifest;
+    if (!manifest || !filePath) return;
+    let messageId = ref.messageId;
+    if (!messageId && ref.attachmentId) {
+      const att = await this.d.attachmentStore.get(ref.attachmentId).catch(() => null);
+      messageId = att?.messageId;
+    }
+    if (!messageId) return;
+    const exp = await this.d.store.get(messageId).catch(() => null);
+    if (!exp) return;
+    await manifest.registerFile(filePath, exp.expiresAtMs);
+  }
+
+  /** P2-02: seal a conversation/group preview if its message is disappearing. */
+  async sealPreviewIfExpiring(conversationId: string, preview: string, messageId?: string): Promise<string> {
+    const manifest = this.d.manifest;
+    if (!manifest || !preview || !messageId || isSealedExpiringText(preview)) return preview;
+    const exp = await this.d.store.get(messageId).catch(() => null);
+    if (!exp) return preview;
+    return manifest.sealPreview(conversationId, preview, exp.expiresAtMs);
   }
 
   /**
@@ -288,6 +361,18 @@ export class DisappearingService {
       return m?.createdAt ?? null;
     });
     if (changed.length > 0) {
+      const refreshedConvs = new Map<string, boolean>();
+      for (const e of changed) {
+        if (e.expiresAtMs > now) {
+          await this.sealMessageAndFiles(e.messageId, e.expiresAtMs);
+          refreshedConvs.set(e.conversationId, e.isGroup);
+        }
+      }
+      if (this.d.manifest) {
+        for (const [cid, isGroup] of refreshedConvs) {
+          await this.refreshPreview(cid, isGroup, true).catch(() => undefined);
+        }
+      }
       if (changed.some((e) => e.expiresAtMs <= now)) {
         await this.sweep();
       } else {
@@ -324,7 +409,11 @@ export class DisappearingService {
         if (due.length < DISAPPEARING_SWEEP_BATCH) break;
       }
       for (const [id, isGroup] of touched) await this.refreshPreview(id, isGroup);
+      const reaped = await this.d.manifest?.reap(now).catch(() => null);
       if (removed > 0) await this.d.checkpoint?.().catch(() => undefined);
+      if (removed > 0 || reaped?.clearedNotifications) {
+        await this.d.cancelNotifications?.().catch(() => undefined);
+      }
     } catch (e) {
       // Locked mid-sweep: the rest is redone at the next unlock (expiry rows are removed last).
       if (!isQuietDbCancel(e)) throw e;
@@ -351,6 +440,13 @@ export class DisappearingService {
       } catch {
         /* a missing file is fine; the row still goes */
       }
+      if (this.d.manifest) {
+        if (a.localUri) await this.d.manifest.unregisterFile(a.localUri).catch(() => undefined);
+        if (a.sourceUri) await this.d.manifest.unregisterFile(a.sourceUri).catch(() => undefined);
+        if (this.d.durableUriForAttachment) {
+          await this.d.manifest.unregisterFile(this.d.durableUriForAttachment(a.attachmentId)).catch(() => undefined);
+        }
+      }
       await this.d.attachmentStore.delete(a.attachmentId);
     }
     await this.d.reactionStore.deleteForMessage(e.messageId);
@@ -364,17 +460,20 @@ export class DisappearingService {
     await this.d.store.untrack(e.messageId);
   }
 
-  private async refreshPreview(conversationId: string, isGroup: boolean): Promise<void> {
+  private async refreshPreview(conversationId: string, isGroup: boolean, forceReseal = false): Promise<void> {
     const last = (await this.d.messageStore.listByConversation(conversationId, 20)).filter((m) => m.kind !== "system").pop();
-    const preview = !last ? "" : isMediaMessageKind(last.kind) ? mediaPreviewLabel(last.kind) : last.plaintext.slice(0, 120);
+    const plainPreview = !last ? "" : isMediaMessageKind(last.kind) ? mediaPreviewLabel(last.kind) : last.plaintext.slice(0, 120);
+    const storedPreview = last && plainPreview ? await this.sealPreviewIfExpiring(conversationId, plainPreview, last.id) : plainPreview;
     if (isGroup) {
       const g = await this.d.groupStore?.getGroup(conversationId);
-      if (g && g.lastMessagePreview !== preview) await this.d.groupStore?.touchPreview(conversationId, preview, last?.createdAt ?? g.lastMessageAt);
+      if (g && (forceReseal || g.lastMessagePreview !== plainPreview)) {
+        await this.d.groupStore?.touchPreview(conversationId, storedPreview, last?.createdAt ?? g.lastMessageAt);
+      }
       return;
     }
     const c = await this.d.conversationStore.getById(conversationId);
-    if (c && c.lastMessagePreview !== preview) {
-      await this.d.conversationStore.upsert({ ...c, lastMessagePreview: preview, lastMessageAt: last?.createdAt ?? c.lastMessageAt });
+    if (c && (forceReseal || c.lastMessagePreview !== plainPreview)) {
+      await this.d.conversationStore.upsert({ ...c, lastMessagePreview: storedPreview, lastMessageAt: last?.createdAt ?? c.lastMessageAt });
     }
   }
 
@@ -406,10 +505,27 @@ export class DisappearingService {
     this.handle = null;
   }
 
-  /** App start / unlock: sweep now, then keep the timer armed. */
+  /** App start / unlock: reload sidecar manifest (picking up native shreds), sweep now, and arm timer. */
   async start(): Promise<number> {
     this.stopped = false;
+    await this.d.manifest?.reload().catch(() => undefined);
     return this.sweep();
+  }
+
+  /** Best-effort bounded sweep immediately before DB close on lock (never hangs lock). */
+  async sweepBeforeLock(timeoutMs = 450): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      await Promise.race([
+        this.sweep().catch(() => 0),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer != null) clearTimeout(timer);
+      this.stop();
+    }
   }
 
   /** Lock / sign-out: no timer while the DB is closed. */

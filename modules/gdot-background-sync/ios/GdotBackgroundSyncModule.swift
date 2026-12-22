@@ -11,6 +11,7 @@ import UserNotifications
 public final class GdotBackgroundSyncModule: Module {
   public static let backgroundTaskIdentifier = "com.gdotchat.app.background-sync"
   private static let earliestBeginIntervalSeconds: TimeInterval = 15 * 60
+  private static let expiryManifestDefaultsKey = "gdot.expiry_reaper.manifest_path"
 
   private let lock = NSLock()
   private var isRegisteredWithScheduler = false
@@ -95,6 +96,21 @@ public final class GdotBackgroundSyncModule: Module {
       center.removeAllPendingNotificationRequests()
       return true
     }
+
+    AsyncFunction("configureExpiryReaper") { (manifestPath: String) -> Bool in
+      let trimmed = manifestPath.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !trimmed.isEmpty else { return false }
+      UserDefaults.standard.set(trimmed, forKey: Self.expiryManifestDefaultsKey)
+      if #available(iOS 13.0, *) {
+        self.ensureTaskRegistered()
+        self.scheduleNextAppRefresh()
+      }
+      return true
+    }
+
+    AsyncFunction("runExpiryReaperNow") { () -> [String: Any] in
+      return Self.reapConfiguredManifest()
+    }
   }
 
   @available(iOS 13.0, *)
@@ -133,6 +149,8 @@ public final class GdotBackgroundSyncModule: Module {
   @available(iOS 13.0, *)
   private func handleAppRefresh(task: BGAppRefreshTask) {
     scheduleNextAppRefresh()
+    // P2-02: always shred expired time-bucket keys and delete expired media/temp files on wake.
+    _ = Self.reapConfiguredManifest()
 
     lock.lock()
     let baseUrl = apiBaseUrl
@@ -206,6 +224,133 @@ public final class GdotBackgroundSyncModule: Module {
     components.query = nil
     components.fragment = nil
     return components.url?.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+  }
+
+  private static func reapConfiguredManifest(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String: Any] {
+    let empty: [String: Any] = ["shreddedBuckets": 0, "deletedFiles": 0, "clearedNotifications": false]
+    guard let rawPath = UserDefaults.standard.string(forKey: expiryManifestDefaultsKey), !rawPath.isEmpty else {
+      return empty
+    }
+    let manifestUrl = normalizeFileUrl(rawPath)
+    guard let data = try? Data(contentsOf: manifestUrl),
+          var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+      return empty
+    }
+
+    var shreddedBuckets = 0
+    if var buckets = root["buckets"] as? [String: [String: Any]] {
+      for (id, entry) in buckets {
+        if let exp = (entry["expiresAtMs"] as? NSNumber)?.int64Value, exp <= nowMs {
+          buckets.removeValue(forKey: id)
+          shreddedBuckets += 1
+        }
+      }
+      root["buckets"] = buckets
+    }
+
+    var deletedFiles = 0
+    var filesChanged = false
+    if let files = root["files"] as? [[String: Any]] {
+      let allowedRoots = sandboxRoots()
+      var kept: [[String: Any]] = []
+      for entry in files {
+        guard let path = entry["path"] as? String,
+              let exp = (entry["expiresAtMs"] as? NSNumber)?.int64Value else {
+          continue
+        }
+        if exp <= nowMs {
+          filesChanged = true
+          let targetUrl = normalizeFileUrl(path).standardizedFileURL
+          if isInsideSandbox(targetUrl, roots: allowedRoots) && zeroAndDelete(targetUrl) {
+            deletedFiles += 1
+          }
+        } else {
+          kept.append(entry)
+        }
+      }
+      root["files"] = kept
+    }
+
+    var notifyExpired = 0
+    if let notify = root["notifyExpiresAtMs"] as? [NSNumber] {
+      let keptNotify = notify.filter { $0.int64Value > nowMs }
+      notifyExpired = notify.count - keptNotify.count
+      root["notifyExpiresAtMs"] = keptNotify
+    }
+
+    let changed = shreddedBuckets > 0 || filesChanged || notifyExpired > 0
+    if changed {
+      if let updated = try? JSONSerialization.data(withJSONObject: root) {
+        zeroFileBytes(manifestUrl)
+        try? updated.write(to: manifestUrl, options: .atomic)
+      }
+      let center = UNUserNotificationCenter.current()
+      center.removeAllDeliveredNotifications()
+      center.removeAllPendingNotificationRequests()
+    }
+
+    return [
+      "shreddedBuckets": shreddedBuckets,
+      "deletedFiles": deletedFiles,
+      "clearedNotifications": changed,
+    ]
+  }
+
+  private static func normalizeFileUrl(_ raw: String) -> URL {
+    if raw.hasPrefix("file://"), let url = URL(string: raw) {
+      return url
+    }
+    return URL(fileURLWithPath: raw)
+  }
+
+  private static func sandboxRoots() -> [String] {
+    let fm = FileManager.default
+    var roots: [String] = []
+    if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
+      roots.append(docs.standardizedFileURL.path)
+    }
+    if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+      roots.append(caches.standardizedFileURL.path)
+    }
+    roots.append(URL(fileURLWithPath: NSTemporaryDirectory()).standardizedFileURL.path)
+    return roots
+  }
+
+  private static func isInsideSandbox(_ url: URL, roots: [String]) -> Bool {
+    let path = url.standardizedFileURL.path
+    for root in roots {
+      let prefix = root.hasSuffix("/") ? root : root + "/"
+      if path.hasPrefix(prefix) { return true }
+    }
+    return false
+  }
+
+  private static func zeroFileBytes(_ url: URL) {
+    guard let handle = try? FileHandle(forUpdating: url) else { return }
+    defer { try? handle.close() }
+    let size = handle.seekToEndOfFile()
+    guard size > 0 else { return }
+    handle.seek(toFileOffset: 0)
+    let zeros = Data(count: Int(min(size, 8192)))
+    var remaining = size
+    while remaining > 0 {
+      let chunk = Int(min(remaining, UInt64(zeros.count)))
+      handle.write(chunk == zeros.count ? zeros : Data(count: chunk))
+      remaining -= UInt64(chunk)
+    }
+    handle.synchronizeFile()
+  }
+
+  private static func zeroAndDelete(_ url: URL) -> Bool {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: url.path) else { return false }
+    zeroFileBytes(url)
+    do {
+      try fm.removeItem(at: url)
+      return true
+    } catch {
+      return false
+    }
   }
 
   private static func hasPendingEnvelopes(_ data: Data) -> Bool {

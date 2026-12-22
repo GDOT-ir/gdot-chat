@@ -7,9 +7,14 @@ function delay(ms: number): Promise<void> {
 }
 
 describe("runLockShutdown", () => {
-  it("awaits stopSync before closeDb", async () => {
+  it("awaits preClose then stopSync before closeDb", async () => {
     const order: string[] = [];
     await runLockShutdown({
+      preClose: async () => {
+        order.push("pre-start");
+        await delay(15);
+        order.push("pre-end");
+      },
       stopSync: async () => {
         order.push("stop-start");
         await delay(30);
@@ -19,19 +24,25 @@ describe("runLockShutdown", () => {
         order.push("close");
       },
     });
-    expect(order).toEqual(["stop-start", "stop-end", "close"]);
+    expect(order).toEqual(["pre-start", "pre-end", "stop-start", "stop-end", "close"]);
   });
 
-  it("still closes when stopSync throws", async () => {
+  it("still stops sync and closes when preClose or stopSync throws", async () => {
+    let stopped = false;
     let closed = false;
     await runLockShutdown({
+      preClose: async () => {
+        throw new Error("sweep failed");
+      },
       stopSync: async () => {
+        stopped = true;
         throw new Error("stop failed");
       },
       closeDb: async () => {
         closed = true;
       },
     });
+    expect(stopped).toBe(true);
     expect(closed).toBe(true);
   });
 });

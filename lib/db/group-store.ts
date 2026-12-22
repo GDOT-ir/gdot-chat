@@ -1,5 +1,7 @@
 import type { StoredMembershipOp } from "@/lib/identity/group-membership";
 
+import type { ExpiringTextCodec } from "@/lib/session/disappearing/ephemeral-bucket-cipher";
+
 import type { IDatabase } from "./database-types";
 
 export type MemberAuthState = "legacy" | "member" | "quarantine";
@@ -147,7 +149,24 @@ const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joine
 const NOT_QUARANTINED = `COALESCE(a.auth_state, 'legacy') <> 'quarantine'`;
 
 export class GroupStore implements IGroupStore {
-  constructor(private readonly db: IDatabase) {}
+  private expiringCodec: ExpiringTextCodec | null;
+
+  constructor(private readonly db: IDatabase, expiringCodec?: ExpiringTextCodec | null) {
+    this.expiringCodec = expiringCodec ?? null;
+  }
+
+  /** Attach or update the time-bucket unsealer for disappearing previews (P2-02). */
+  setExpiringCodec(codec: ExpiringTextCodec | null): void {
+    this.expiringCodec = codec;
+  }
+
+  private unsealGroup(row: GroupRow): LocalGroup {
+    const g = mapGroup(row);
+    if (this.expiringCodec && g.lastMessagePreview) {
+      g.lastMessagePreview = this.expiringCodec.unsealPreview(g.id, g.lastMessagePreview);
+    }
+    return g;
+  }
 
   async upsertGroup(group: LocalGroup): Promise<void> {
     await this.db.run(
@@ -185,14 +204,14 @@ export class GroupStore implements IGroupStore {
 
   async getGroup(id: string): Promise<LocalGroup | null> {
     const row = await this.db.getFirst<GroupRow>(`${GROUP_SELECT} WHERE g.id=?`, [id]);
-    return row ? mapGroup(row) : null;
+    return row ? this.unsealGroup(row) : null;
   }
 
   async listGroups(): Promise<LocalGroup[]> {
     const rows = await this.db.getAll<GroupRow>(
       `${GROUP_SELECT} ORDER BY g.last_message_at DESC, g.created_at DESC`,
     );
-    return rows.map(mapGroup);
+    return rows.map((r) => this.unsealGroup(r));
   }
 
   async upsertMember(member: LocalGroupMember): Promise<void> {

@@ -97,5 +97,30 @@ class GdotBackgroundSyncModule : Module() {
       nm?.cancelAll()
       promise.resolve(true)
     }
+
+    AsyncFunction("configureExpiryReaper") { manifestPath: String, promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      promise.resolve(ExpiryReaper.configure(ctx, manifestPath))
+    }
+
+    AsyncFunction("runExpiryReaperNow") { promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.resolve(mapOf("shreddedBuckets" to 0, "deletedFiles" to 0, "clearedNotifications" to false))
+        return@AsyncFunction
+      }
+      val result = ExpiryReaper.reap(ctx)
+      promise.resolve(
+        mapOf(
+          "shreddedBuckets" to result.shreddedBuckets,
+          "deletedFiles" to result.deletedFiles,
+          "clearedNotifications" to result.clearedNotifications,
+        ),
+      )
+    }
   }
 }

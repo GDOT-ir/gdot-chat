@@ -59,6 +59,8 @@ export type MediaPlaybackVaultDeps = {
   native?: NativePlaybackBridge | null;
   /** Encode bytes to standard base64 for native. */
   bytesToBase64?: (bytes: Uint8Array) => string;
+  /** P2-02: called when a decrypted share/open temp copy is written on disk. */
+  onShareTempCreated?: (uri: string, attachmentId: string) => void | Promise<void>;
 };
 
 export class MediaPlaybackVault {
@@ -66,11 +68,17 @@ export class MediaPlaybackVault {
   private readonly files: VaultFileAccess;
   private readonly native: NativePlaybackBridge | null;
   private readonly bytesToBase64: (bytes: Uint8Array) => string;
+  private onShareTempCreated?: (uri: string, attachmentId: string) => void | Promise<void>;
 
   constructor(deps: MediaPlaybackVaultDeps) {
     this.files = deps.files;
     this.native = deps.native ?? null;
     this.bytesToBase64 = deps.bytesToBase64 ?? defaultBytesToBase64;
+    this.onShareTempCreated = deps.onShareTempCreated;
+  }
+
+  setOnShareTempCreated(cb?: (uri: string, attachmentId: string) => void | Promise<void>): void {
+    this.onShareTempCreated = cb;
   }
 
   /** Clear native keys/sessions and delete any leftover plaintext temps. */
@@ -282,9 +290,14 @@ export class MediaPlaybackVault {
     try {
       await this.files.ensureDir("tmp");
       const name = row.fileName || `file.${SHARE_TMP_EXT}`;
-      if (this.files.writeTmpNamedFile) return await this.files.writeTmpNamedFile(row.attachmentId, name, plain);
-      const uri = this.files.tmpUri(row.attachmentId, SHARE_TMP_EXT);
-      await this.files.writeFileBytes(uri, plain);
+      let uri: string;
+      if (this.files.writeTmpNamedFile) {
+        uri = await this.files.writeTmpNamedFile(row.attachmentId, name, plain);
+      } else {
+        uri = this.files.tmpUri(row.attachmentId, SHARE_TMP_EXT);
+        await this.files.writeFileBytes(uri, plain);
+      }
+      await Promise.resolve(this.onShareTempCreated?.(uri, row.attachmentId)).catch(() => undefined);
       return uri;
     } finally {
       plain.fill(0);

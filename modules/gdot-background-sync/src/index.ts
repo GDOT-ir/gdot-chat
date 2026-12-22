@@ -2,7 +2,7 @@ import { Platform, requireNativeModule } from "expo-modules-core";
 
 import type { GdotBackgroundSyncNative } from "./types";
 
-export type { BackgroundSyncStatus, GdotBackgroundSyncNative } from "./types";
+export type { BackgroundSyncStatus, ExpiryReapResult, GdotBackgroundSyncNative } from "./types";
 
 let native: GdotBackgroundSyncNative | null = null;
 try {

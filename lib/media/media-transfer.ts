@@ -142,7 +142,7 @@ export class MediaTransferService {
     this.sanitizer = extras?.sanitizer ?? sanitizeMedia;
   }
 
-  private disappearing: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null = null;
+  private disappearing: (Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> & Partial<Pick<DisappearingService, "registerExpiringFile">>) | null = null;
 
   /** Phase 2 round 6: stamp the chat's timer into media descriptors and track their expiry. */
   private sealedSenderApi: SealedSenderApi | null = null;
@@ -189,7 +189,7 @@ export class MediaTransferService {
     await this.attachmentsApi.complete(attachmentId);
   }
 
-  setDisappearing(svc: Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> | null): void {
+  setDisappearing(svc: (Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> & Partial<Pick<DisappearingService, "registerExpiringFile">>) | null): void {
     this.disappearing = svc;
   }
 
@@ -721,6 +721,7 @@ export class MediaTransferService {
       updatedAt: Date.now(),
     };
     await this.attachmentStore.upsert(next);
+    await this.disappearing?.registerExpiringFile?.(durableUri, { messageId: row.messageId, attachmentId: row.attachmentId }).catch(() => undefined);
     return next;
   }
 

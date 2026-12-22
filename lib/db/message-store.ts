@@ -1,6 +1,8 @@
 import { MESSAGE_FULL_SELECT, MESSAGE_LIST_COLUMNS, MESSAGE_LIST_SELECT } from "./message-list-columns";
 import type { IDatabase } from "./database-types";
 import { isMediaMessageKind, type LocalMessage, type MessageStatus } from "./types";
+import type { ExpiringTextCodec } from "@/lib/session/disappearing/ephemeral-bucket-cipher";
+
 import { GROUP_ANCHOR_PREFIX } from "./conversation-store";
 
 export interface IMessageStore {
@@ -17,6 +19,8 @@ export interface IMessageStore {
   updateStatus(id: string, status: MessageStatus): Promise<void>;
   updateServerEnvelopeId(id: string, serverEnvelopeId: string): Promise<void>;
   updateAttachmentId(id: string, attachmentId: string): Promise<void>;
+  /** P2-02: update stored plaintext (e.g. sealing/re-sealing disappearing messages). */
+  updatePlaintext?(id: string, plaintext: string): Promise<void>;
   getById(id: string): Promise<LocalMessage | null>;
   getByClientId(clientId: string): Promise<LocalMessage | null>;
   getByServerEnvelopeId(serverEnvelopeId: string): Promise<LocalMessage | null>;
@@ -91,7 +95,40 @@ function mapRow(row: MessageRow): LocalMessage {
 }
 
 export class MessageStore implements IMessageStore {
-  constructor(private readonly db: IDatabase) {}
+  private expiringCodec: ExpiringTextCodec | null;
+
+  constructor(private readonly db: IDatabase, expiringCodec?: ExpiringTextCodec | null) {
+    this.expiringCodec = expiringCodec ?? null;
+  }
+
+  /** Attach or update the time-bucket unsealer for disappearing messages (P2-02). */
+  setExpiringCodec(codec: ExpiringTextCodec | null): void {
+    this.expiringCodec = codec;
+  }
+
+  private unsealList(rows: MessageRow[]): LocalMessage[] {
+    const out: LocalMessage[] = [];
+    for (const row of rows) {
+      const mapped = mapRow(row);
+      if (this.expiringCodec) {
+        const plain = this.expiringCodec.unsealMessage(mapped.id, mapped.plaintext);
+        if (plain === null) continue;
+        mapped.plaintext = plain;
+      }
+      out.push(mapped);
+    }
+    return out;
+  }
+
+  private unsealSingle(row: MessageRow | null): LocalMessage | null {
+    if (!row) return null;
+    const mapped = mapRow(row);
+    if (this.expiringCodec) {
+      const plain = this.expiringCodec.unsealMessage(mapped.id, mapped.plaintext);
+      mapped.plaintext = plain === null ? "" : plain;
+    }
+    return mapped;
+  }
 
   /**
    * Group messages live in `messages` with conversation_id = group id, and the foreign key needs a
@@ -188,7 +225,7 @@ export class MessageStore implements IMessageStore {
       }
     }
     // SQL is DESC (newest first); reverse to oldest-first for bottom-anchored FlashList.
-    return rows.map(mapRow).reverse();
+    return this.unsealList(rows).reverse();
   }
 
   async updateStatus(id: string, status: MessageStatus): Promise<void> {
@@ -215,6 +252,13 @@ export class MessageStore implements IMessageStore {
     ]);
   }
 
+  async updatePlaintext(id: string, plaintext: string): Promise<void> {
+    await this.db.run("UPDATE messages SET plaintext = ? WHERE id = ?", [
+      plaintext,
+      id,
+    ]);
+  }
+
   async delete(id: string): Promise<void> {
     await this.db.run(`DELETE FROM messages WHERE id = ?`, [id]);
   }
@@ -224,7 +268,7 @@ export class MessageStore implements IMessageStore {
       `SELECT ${MESSAGE_FULL_SELECT} FROM messages WHERE id = ?`,
       [id],
     );
-    return row ? mapRow(row) : null;
+    return this.unsealSingle(row);
   }
 
   async getByClientId(clientId: string): Promise<LocalMessage | null> {
@@ -232,7 +276,7 @@ export class MessageStore implements IMessageStore {
       `SELECT ${MESSAGE_FULL_SELECT} FROM messages WHERE client_id = ?`,
       [clientId],
     );
-    return row ? mapRow(row) : null;
+    return this.unsealSingle(row);
   }
 
   async getByServerEnvelopeId(
@@ -242,7 +286,7 @@ export class MessageStore implements IMessageStore {
       `SELECT ${MESSAGE_FULL_SELECT} FROM messages WHERE server_envelope_id = ?`,
       [serverEnvelopeId],
     );
-    return row ? mapRow(row) : null;
+    return this.unsealSingle(row);
   }
 
   async searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]> {
@@ -309,6 +353,6 @@ export class MessageStore implements IMessageStore {
         throw err;
       }
     }
-    return rows.map(mapRow);
+    return this.unsealList(rows);
   }
 }

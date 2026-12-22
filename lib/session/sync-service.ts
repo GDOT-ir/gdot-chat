@@ -1395,9 +1395,13 @@ export class SyncService {
       await this.messageStore.updateServerEnvelopeId(id, result.envelopeId);
       await this.messageStore.updateStatus(id, "sent");
       await this.sendRetry?.markDelivered(clientId);
+      const rawPreview = text.slice(0, 120);
+      const storedPreview = ttlSec > 0 && this.disappearing
+        ? await this.disappearing.sealPreviewIfExpiring(conversationId, rawPreview, id)
+        : rawPreview;
       await this.conversationStore.upsert({
         ...conversation,
-        lastMessagePreview: text.slice(0, 120),
+        lastMessagePreview: storedPreview,
         lastMessageAt: createdAt,
       });
       await this.outboxStore.upsertPending({
@@ -1545,7 +1549,11 @@ export class SyncService {
       await this.messageStore.updateServerEnvelopeId(id, envelopeId);
       await this.messageStore.updateStatus(id, "sent");
       await this.sendRetry?.markDelivered(clientId);
-      await this.groupStore?.touchPreview(groupId, text.slice(0, 120), createdAt);
+      const rawGroupPreview = text.slice(0, 120);
+      const storedGroupPreview = ttlSec > 0 && this.disappearing
+        ? await this.disappearing.sealPreviewIfExpiring(groupId, rawGroupPreview, id)
+        : rawGroupPreview;
+      await this.groupStore?.touchPreview(groupId, storedGroupPreview, createdAt);
       await this.outboxStore.upsertPending({
         clientMessageId: clientId,
         localMessageId: id,

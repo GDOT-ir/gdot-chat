@@ -51,7 +51,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore, disappearing } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -231,13 +231,14 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       if (!isPublicRoute(path)) {
         routerRef.current.replace(LOCK_ROUTE as Href);
       }
-      // stop sync/SignalR (+ abort HTTP) before draining/closing DB.
+      // P2-02: bounded disappearing sweep before stopping sync and closing DB.
       void runLockShutdown({
+        preClose: () => disappearing?.sweepBeforeLock?.() ?? Promise.resolve(),
         stopSync: () => syncService.stop(),
         closeDb: () => db.close(),
       });
     });
-  }, [appLockStore, kekManager, db, syncService, mediaVault, controller]);
+  }, [appLockStore, kekManager, db, syncService, mediaVault, controller, disappearing]);
 
   // GC-16: a dead native DB handle cannot recover in place — lock, so the next unlock reopens it.
   useEffect(() => {
@@ -254,6 +255,10 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       const prefs = lockPrefsRef.current;
       // Privacy cover: in-app view (iOS app switcher) and, on Android, the FLAG_SECURE hiding.
       const away = state !== "active";
+      // P2-02: best-effort disappearing sweep as the app moves to inactive/background.
+      if ((state === "background" || state === "inactive") && appLockStore.isUnlocked) {
+        void disappearing?.sweep?.().catch(() => undefined);
+      }
       setCovered(prefs.hideInSwitcher && away);
       void screenCapture.set({ switcherCover: Platform.OS === "android" && prefs.hideInSwitcher && away });
       controller.onAppState(state);
@@ -271,7 +276,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     };
     const sub = AppState.addEventListener("change", onChange);
     return () => sub.remove();
-  }, [appLockStore, controller]);
+  }, [appLockStore, controller, disappearing]);
 
   useEffect(() => {
     if (!dbReady && !isPublicRoute(pathname)) {

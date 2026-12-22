@@ -21,6 +21,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
@@ -54,6 +56,7 @@ class GdotBackgroundSyncService : Service() {
   private var client: OkHttpClient? = null
   private var socket: WebSocket? = null
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  private var reaperScheduler: ScheduledExecutorService? = null
 
   private val reconnectRunnable = Runnable { connectSocket() }
 
@@ -93,6 +96,7 @@ class GdotBackgroundSyncService : Service() {
 
     backoff.reset()
     lastReconnectAttempts = 0
+    startExpiryReaperLoop()
     disconnectSocket()
     connectSocket()
 
@@ -106,11 +110,29 @@ class GdotBackgroundSyncService : Service() {
     isRunning = false
     isConnected = false
     mainHandler.removeCallbacks(reconnectRunnable)
+    reaperScheduler?.shutdownNow()
+    reaperScheduler = null
     unregisterNetworkCallback()
     disconnectSocket()
     client?.dispatcher?.executorService?.shutdown()
     client = null
     super.onDestroy()
+  }
+
+  private fun startExpiryReaperLoop() {
+    if (reaperScheduler != null) return
+    val exec = Executors.newSingleThreadScheduledExecutor()
+    reaperScheduler = exec
+    exec.scheduleAtFixedRate(
+      {
+        if (!stopping.get()) {
+          runCatching { ExpiryReaper.reap(applicationContext) }
+        }
+      },
+      0L,
+      60L,
+      TimeUnit.SECONDS,
+    )
   }
 
   private fun ensureClient(): OkHttpClient {

@@ -89,8 +89,12 @@ import { SqlHistoryTransferStore } from "@/lib/db/history-transfer-store";
 import { freeDiskBytes } from "@/lib/history/free-disk";
 import { createMissingMediaFetcher } from "@/lib/history/fetch-missing-media";
 import { HistoryTransferService } from "@/lib/history/history-transfer-service";
+import nativeBgSync from "gdot-background-sync";
+import { MEDIA_AT_REST_EXT } from "@/lib/media/media-at-rest";
 import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import { SqlDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
+import { ExpiryReaperManifest } from "@/lib/session/disappearing/expiry-reaper-manifest";
+import { createExpiryManifestStorage } from "@/lib/session/disappearing/expiry-reaper-manifest-fs";
 import { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
 import * as GdotEncryptedMedia from "gdot-encrypted-media";
 import { authStore } from "@/lib/session/auth-store";
@@ -101,7 +105,7 @@ import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { ProfileMetaStore } from "@/lib/db/profile-meta-store";
-import { activeProfile, profileRegistry } from "@/lib/servers/active-profile";
+import { activeNames, activeProfile, profileRegistry } from "@/lib/servers/active-profile";
 import { createAppProfiles } from "@/lib/servers/app-profiles";
 import { reportTrustBlock } from "@/lib/servers/pin-status";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
@@ -181,7 +185,25 @@ const messagesApi = new MessagesApi(apiClient);
 const sessionResetApi = new SessionResetApi(apiClient);
 const usersApi = new UsersApi(apiClient);
 const groupsApi = new GroupsApi(apiClient);
-const groupStore = new GroupStore(sqlCipherDatabase);
+// P2-02 (Option 2): PII-free sidecar manifest for background cryptographic key-shredding
+// and .genc/temp file reaping while the app is closed (zero PIN-lock weakening).
+const expiryManifestFileName =
+  activeNames().profileId === "default"
+    ? "expiry-reaper-manifest.json"
+    : "expiry-reaper-manifest-p-" + activeNames().profileId + ".json";
+const expiryReaperManifest = new ExpiryReaperManifest({
+  storage: createExpiryManifestStorage(expiryManifestFileName),
+});
+void expiryReaperManifest.ensureLoaded().catch(() => undefined);
+const expiryManifestPath = expiryReaperManifest.manifestPath();
+if (expiryManifestPath) {
+  void nativeBgSync?.configureExpiryReaper?.(expiryManifestPath).catch(() => undefined);
+}
+appLockStore.onUnlock(() => {
+  void expiryReaperManifest.reload().catch(() => undefined);
+});
+
+const groupStore = new GroupStore(sqlCipherDatabase, expiryReaperManifest);
 const groupReceiptStore = new GroupReceiptStore(sqlCipherDatabase);
 const senderKeyStore = new HardwareWrappedSenderKeyStore(new SenderKeyStore(sqlCipherDatabase), recordCipher);
 const envelopeQuarantineStore = new EnvelopeQuarantineStore(sqlCipherDatabase);
@@ -191,15 +213,16 @@ const envelopeAttemptStore = new EnvelopeAttemptStore(sqlCipherDatabase);
 // change; open chats reload on it instead of polling (SyncService.onMessagesChanged).
 const messageChangeBus = new MessageChangeBus();
 const messageStore = withMessageChangeNotifications(
-  new MessageStore(sqlCipherDatabase),
+  new MessageStore(sqlCipherDatabase, expiryReaperManifest),
   messageChangeBus,
 );
 const outboxStore = new OutboxStore(sqlCipherDatabase);
 const pendingReceiptStore = new PendingReceiptStore(sqlCipherDatabase);
 const pendingOutgoingSendStore = new PendingOutgoingSendStore(sqlCipherDatabase);
 const mediaBlobCache = new MediaBlobCacheStore(sqlCipherDatabase);
+const vaultFiles = createNativeVaultFileAccess();
 const mediaVault = new MediaPlaybackVault({
-  files: createNativeVaultFileAccess(),
+  files: vaultFiles,
   native: {
     registerSession: (params) => GdotEncryptedMedia.registerSession(params),
     unregisterSession: (id) => GdotEncryptedMedia.unregisterSession(id),
@@ -209,7 +232,7 @@ const mediaVault = new MediaPlaybackVault({
 // Wipe any leftover plaintext temps from older app versions (startup).
 void wipeMediaPlaybackTemp().catch(() => undefined);
 const reactionStore = new ReactionStore(sqlCipherDatabase);
-const conversationStore = new ConversationStore(sqlCipherDatabase);
+const conversationStore = new ConversationStore(sqlCipherDatabase, expiryReaperManifest);
 const attachmentStore = withAttachmentChangeNotifications(
   new AttachmentStore(sqlCipherDatabase),
   messageChangeBus,
@@ -582,6 +605,9 @@ const disappearing = new DisappearingService({
   checkpoint: async () => {
     await sqlCipherDatabase.getFirst("PRAGMA wal_checkpoint(TRUNCATE)");
   },
+  manifest: expiryReaperManifest,
+  cancelNotifications: () => nativeBgSync?.cancelAllNotifications() ?? Promise.resolve(false),
+  durableUriForAttachment: (attachmentId) => vaultFiles.durableUri(attachmentId, MEDIA_AT_REST_EXT),
   localIdentity: async () => {
     const l = await identityStore.getLocalIdentity();
     return l ? { userId: l.userId, deviceId: l.deviceId } : null;
@@ -600,6 +626,9 @@ const disappearing = new DisappearingService({
 });
 syncService.setDisappearing(disappearing);
 mediaTransfer.setDisappearing(disappearing);
+mediaVault.setOnShareTempCreated((uri, attachmentId) =>
+  disappearing.registerExpiringFile(uri, { attachmentId }),
+);
 
 // Phase 3 round 1b: full chat-history transfer to another own ACTIVE device (QR + PIN on the
 // sending phone; encrypted segments relayed through /v1/history-blobs).
@@ -867,6 +896,7 @@ export const appServices = {
   profiles,
   profileMeta,
   disappearing,
+  expiryReaperManifest,
   pendingRevokes: new SecureStorePendingRevokeStore(),
   appLockStore,
   kekManager,

@@ -1158,13 +1158,20 @@ export class InboundEnvelopeProcessor {
     if (disappearing && ttlSec > 0) {
       await disappearing.trackIncoming({ id: msg.id, conversationId: msg.conversationId, isGroup: isGroupChannel }, ttlSec, this.clock());
     }
+    const rawIncomingPreview = text.slice(0, 120);
     if (isGroupChannel && env.groupId) {
       // Group previews live in local_groups, not in the 1:1 conversations table.
-      await this.touchGroupPreview(env.groupId, text, msg.createdAt);
+      const storedGroupPreview = disappearing && ttlSec > 0
+        ? await disappearing.sealPreviewIfExpiring(env.groupId, rawIncomingPreview, msg.id)
+        : rawIncomingPreview;
+      await this.touchGroupPreview(env.groupId, storedGroupPreview, msg.createdAt);
     } else {
+      const storedDirectPreview = disappearing && ttlSec > 0
+        ? await disappearing.sealPreviewIfExpiring(conversation.id, rawIncomingPreview, msg.id)
+        : rawIncomingPreview;
       await this.deps.conversationStore.upsert({
         ...conversation,
-        lastMessagePreview: text.slice(0, 120),
+        lastMessagePreview: storedDirectPreview,
         lastMessageAt: msg.createdAt,
         unreadCount: conversation.unreadCount + 1,
       });

@@ -1,3 +1,5 @@
+import type { ExpiringTextCodec } from "@/lib/session/disappearing/ephemeral-bucket-cipher";
+
 import type { IDatabase } from "./database-types";
 import type { Conversation } from "./types";
 
@@ -53,7 +55,24 @@ function mapRow(row: ConversationRow): Conversation {
 }
 
 export class ConversationStore implements IConversationStore {
-  constructor(private readonly db: IDatabase) {}
+  private expiringCodec: ExpiringTextCodec | null;
+
+  constructor(private readonly db: IDatabase, expiringCodec?: ExpiringTextCodec | null) {
+    this.expiringCodec = expiringCodec ?? null;
+  }
+
+  /** Attach or update the time-bucket unsealer for disappearing previews (P2-02). */
+  setExpiringCodec(codec: ExpiringTextCodec | null): void {
+    this.expiringCodec = codec;
+  }
+
+  private unsealConv(row: ConversationRow): Conversation {
+    const c = mapRow(row);
+    if (this.expiringCodec && c.lastMessagePreview) {
+      c.lastMessagePreview = this.expiringCodec.unsealPreview(c.id, c.lastMessagePreview);
+    }
+    return c;
+  }
 
   async upsert(c: Conversation): Promise<void> {
     if (c.peerServerDomain) {
@@ -107,7 +126,7 @@ export class ConversationStore implements IConversationStore {
     const rows = await this.db.getAll<ConversationRow>(
       `SELECT * FROM conversations ORDER BY last_message_at DESC`,
     );
-    return rows.map(mapRow);
+    return rows.map((r) => this.unsealConv(r));
   }
 
   async count(): Promise<number> {
@@ -122,7 +141,7 @@ export class ConversationStore implements IConversationStore {
       `SELECT * FROM conversations WHERE peer_user_id = ?`,
       [peerUserId],
     );
-    return row ? mapRow(row) : null;
+    return row ? this.unsealConv(row) : null;
   }
 
   async getById(id: string): Promise<Conversation | null> {
@@ -130,7 +149,7 @@ export class ConversationStore implements IConversationStore {
       `SELECT * FROM conversations WHERE id = ?`,
       [id],
     );
-    return row ? mapRow(row) : null;
+    return row ? this.unsealConv(row) : null;
   }
 
   async deleteIfEmpty(id: string): Promise<void> {

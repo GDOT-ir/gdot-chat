@@ -4,6 +4,12 @@ export type BackgroundSyncStatus = {
   reconnectAttempts: number;
 };
 
+export type ExpiryReapResult = {
+  shreddedBuckets: number;
+  deletedFiles: number;
+  clearedNotifications: boolean;
+};
+
 export interface GdotBackgroundSyncNative {
   /** True on Android, false on iOS/web. */
   isSupported(): boolean;
@@ -19,4 +25,8 @@ export interface GdotBackgroundSyncNative {
   requestIgnoreBatteryOptimizations(): Promise<boolean>;
   /** Cancel all connection and message notifications (used on sign-out and duress wipe). */
   cancelAllNotifications(): Promise<boolean>;
+  /** P2-02: Register the PII-free expiry reaper manifest path for background key-shredding and file reaping. */
+  configureExpiryReaper?(manifestPath: string): Promise<boolean>;
+  /** P2-02: Run the native expiry reaper immediately on demand. */
+  runExpiryReaperNow?(): Promise<ExpiryReapResult>;
 }
