@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: "GDOT Chat Ops"
+    orgId: 1
+    folder: "GDOT Chat"
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

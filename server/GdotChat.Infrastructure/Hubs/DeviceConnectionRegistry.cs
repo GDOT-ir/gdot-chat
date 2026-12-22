@@ -23,6 +23,7 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
     private readonly ConcurrentDictionary<string, DeviceBucket> _byDevice = new(StringComparer.Ordinal);
     private readonly int _maxConnectionsPerDevice;
     private long _nextSequence;
+    private int _activeConnections;
 
     public DeviceConnectionRegistry(IOptions<SignalROptions>? options = null)
     {
@@ -30,6 +31,8 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
     }
 
     public int MaxConnectionsPerDevice => _maxConnectionsPerDevice;
+
+    public int ActiveConnectionCount => Math.Max(0, Volatile.Read(ref _activeConnections));
 
     public void Add(string deviceId, HubCallerContext context)
     {
@@ -44,6 +47,8 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
                 if (bucket.Removed)
                     continue;
 
+                if (!bucket.Connections.ContainsKey(context.ConnectionId))
+                    Interlocked.Increment(ref _activeConnections);
                 bucket.Connections[context.ConnectionId] = (seq, context);
 
                 while (bucket.Connections.Count > _maxConnectionsPerDevice)
@@ -67,7 +72,8 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
                     if (oldestKey is null || oldestCtx is null)
                         break;
 
-                    bucket.Connections.Remove(oldestKey);
+                    if (bucket.Connections.Remove(oldestKey))
+                        Interlocked.Decrement(ref _activeConnections);
                     evicted ??= new List<HubCallerContext>(1);
                     evicted.Add(oldestCtx);
                 }
@@ -89,7 +95,8 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
         lock (bucket.Gate)
         {
             if (bucket.Removed) return;
-            bucket.Connections.Remove(connectionId);
+            if (bucket.Connections.Remove(connectionId))
+                Interlocked.Decrement(ref _activeConnections);
             if (bucket.Connections.Count == 0)
             {
                 bucket.Removed = true;
@@ -117,6 +124,7 @@ public sealed class DeviceConnectionRegistry : IDeviceConnectionTerminator
             snapshot = new List<HubCallerContext>(bucket.Connections.Count);
             foreach (var entry in bucket.Connections.Values)
                 snapshot.Add(entry.Context);
+            Interlocked.Add(ref _activeConnections, -snapshot.Count);
             bucket.Connections.Clear();
         }
 

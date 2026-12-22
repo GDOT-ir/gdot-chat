@@ -1,0 +1,139 @@
+# GDOT Chat — Production Operations Guide
+
+This guide covers deploying and operating GDOT Chat in production using the self-hosted Docker Compose stack in `deploy/`.
+
+---
+
+## 1. Architecture Overview
+
+The production stack (`deploy/docker-compose.prod.yml`) runs on an internal Docker network (`gdot-internal`):
+
+- **Core profile (always started):**
+  - `caddy` (`caddy:2-alpine`) — Automatic HTTPS/TLS, security headers, WebSocket proxying for `/hubs/messages` and `/hubs/notify`, routes `/health` and `/ready`, and blocks external access to `/metrics` (`404`).
+  - `api` (built from `server/GdotChat.Api/Dockerfile`) — Non-root .NET 8 API with read-only root filesystem, structured JSON logs, `/health`, `/ready`, and internal-only `/metrics`.
+  - `postgres` (`postgres:16-alpine`) — Accounts, devices, prekeys, and Key Transparency log. Internal network only.
+  - `minio` (`minio/minio`) — Encrypted attachment storage with no exposed console port. Internal network only.
+- **Optional `scale` profile:**
+  - `redis` (`redis:7-alpine`) — Password-protected SignalR backplane for horizontal API scaling.
+- **Optional `observability` profile:**
+  - `prometheus` (bound to `127.0.0.1:9090`) — Scrapes `http://api:8080/metrics` every 15s (zero per-user PII labels).
+  - `grafana` (bound to `127.0.0.1:3000`) — Pre-provisioned with the Prometheus datasource and the **GDOT Chat — Production Ops** dashboard.
+  - `glitchtip-web` & `glitchtip-worker` (bound to `127.0.0.1:8000`) — Self-hosted, open-source Sentry-compatible crash server for opt-in, PII-scrubbed mobile crash reports.
+
+---
+
+## 2. Initial Production Deploy
+
+1. Copy the example environment file and lock permissions:
+   ```bash
+   cp deploy/.env.prod.example deploy/.env.prod
+   chmod 600 deploy/.env.prod
+   ```
+2. Edit `deploy/.env.prod` and generate strong random secrets for every `CHANGE_ME_*` field:
+   ```bash
+   openssl rand -base64 32   # POSTGRES_PASSWORD, MINIO_ROOT_PASSWORD, REDIS_PASSWORD
+   openssl rand -base64 48   # JWT_SIGNING_KEY
+   openssl rand -hex 32      # GLITCHTIP_SECRET_KEY
+   ```
+3. Validate the Compose configuration without starting containers:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod config >/dev/null
+   ```
+4. Build and start the core stack:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+   ```
+5. Verify liveness and readiness:
+   ```bash
+   curl -fsS https://chat.example.com/health
+   curl -fsS https://chat.example.com/ready
+   ```
+   Confirm `/metrics` is blocked externally:
+   ```bash
+   curl -i https://chat.example.com/metrics   # Expect 404
+   ```
+
+---
+
+## 3. Enabling Scale & Observability Profiles
+
+### Scale profile (Redis backplane)
+Set `REDIS_PASSWORD` and `SIGNALR_REDIS_CONNECTION_STRING=redis:6379,password=<REDIS_PASSWORD>` in `deploy/.env.prod`, then run:
+```bash
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod --profile scale up -d
+```
+
+### Observability profile (Prometheus + Grafana + GlitchTip)
+Recommended VPS size: **4 GB RAM / 2 vCPU** or higher.
+
+1. Set `GRAFANA_ADMIN_PASSWORD`, `GLITCHTIP_SECRET_KEY`, and `GLITCHTIP_DB_PASSWORD` in `deploy/.env.prod`.
+2. Start the observability profile:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod --profile observability up -d
+   ```
+3. Access Grafana and Prometheus safely over an SSH tunnel (they bind to `127.0.0.1` only):
+   ```bash
+   ssh -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090 -L 8000:127.0.0.1:8000 user@your-vps
+   ```
+   - Grafana: `http://localhost:3000` (dashboard: **GDOT Chat / GDOT Chat — Production Ops**)
+   - Prometheus: `http://localhost:9090`
+   - GlitchTip: `http://localhost:8000`
+4. Create a GlitchTip superuser once migrations finish:
+   ```bash
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec glitchtip-web ./manage.py createsuperuser
+   ```
+5. To accept opt-in mobile crash reports from users, uncomment the `{$GLITCHTIP_DOMAIN}` block in `deploy/Caddyfile`, reload Caddy, create a project in GlitchTip, and configure the project's HTTPS DSN in the mobile app's **Settings → Crash reporting**.
+
+---
+
+## 4. Automated Encrypted Backups
+
+Never store unencrypted Postgres dumps offsite — Postgres contains account metadata, device lists, and the Key Transparency log.
+
+### Generate an `age` encryption key (recommended)
+```bash
+age-keygen -o /root/gdot-backup-age.key
+chmod 600 /root/gdot-backup-age.key
+```
+Copy the **public key** (`age1...`) into `BACKUP_AGE_RECIPIENT` in `deploy/.env.prod`. Store the private key offline (password manager / hardware backup), **not** alongside the backups.
+
+### Schedule daily backups (cron)
+```cron
+# /etc/cron.d/gdot-backups
+0 3 * * * root /opt/gdot-chat/deploy/scripts/backup-postgres.sh >> /var/log/gdot-backup.log 2>&1
+30 3 * * * root /opt/gdot-chat/deploy/scripts/backup-minio.sh >> /var/log/gdot-backup.log 2>&1
+```
+
+### Or schedule with a systemd timer
+Create `/etc/systemd/system/gdot-backup.service` running `/opt/gdot-chat/deploy/scripts/backup-postgres.sh` and a companion `gdot-backup.timer` with `OnCalendar=*-*-* 03:00:00` and `Persistent=true`, then run `systemctl enable --now gdot-backup.timer`.
+
+---
+
+## 5. Restore Drill
+
+Test restores quarterly on a staging host before you ever need one in an incident:
+
+```bash
+./deploy/scripts/restore-postgres.sh \
+  /var/backups/gdot-chat/postgres/gdot-postgres-YYYYMMDDTHHMMSSZ.sql.gz.age \
+  --confirm-overwrite \
+  --age-identity /root/gdot-backup-age.key
+```
+
+The script verifies the `.sha256` checksum, decrypts the archive, stops `api`, restores Postgres with `ON_ERROR_STOP=1`, and restarts `api`. Verify health afterward with `curl -fsS https://chat.example.com/ready`.
+
+---
+
+## 6. Rotating Legacy Dev Postgres & MinIO Passwords
+
+Hosts deployed before `SEC-09` may still have legacy development credentials for Postgres or MinIO. Rotate them safely without losing data:
+
+1. Preview the rotation plan (dry run):
+   ```bash
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod
+   ```
+2. Execute the rotation:
+   ```bash
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --apply
+   ```
+3. Verify `/ready` returns `200 OK` with `"postgres": "ok"` and `"minio": "ok"`.

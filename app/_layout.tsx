@@ -1,5 +1,7 @@
 import "@/lib/polyfills";
 import { ThemeProvider } from "@react-navigation/native";
+import { AppErrorBoundary } from "@/components/telemetry/app-error-boundary";
+import { installGlobalCrashHandler } from "@/lib/telemetry/crash-reporter";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo } from "react";
@@ -119,13 +121,16 @@ function RootNavigation() {
   );
 }
 
+installGlobalCrashHandler();
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <KeyboardProvider>
         <ThemeInitializer>
-          {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
-          <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
+          <AppErrorBoundary>
+            {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
+            <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
             <AppServicesProvider>
               <AuthProvider>
                 <AppLockProvider>
@@ -135,7 +140,8 @@ export default function RootLayout() {
                 </AppLockProvider>
               </AuthProvider>
             </AppServicesProvider>
-          </AppGate>
+            </AppGate>
+          </AppErrorBoundary>
         </ThemeInitializer>
       </KeyboardProvider>
     </GestureHandlerRootView>

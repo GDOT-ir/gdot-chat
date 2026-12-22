@@ -1,0 +1,63 @@
+{
+    email {$ACME_EMAIL}
+}
+
+{$GDOT_DOMAIN} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        -Server
+    }
+
+    # Never expose internal Prometheus metrics publicly
+    respond /metrics 404
+
+    # Health & readiness probes
+    handle /health {
+        reverse_proxy api:8080
+    }
+    handle /ready {
+        reverse_proxy api:8080
+    }
+
+    # SignalR WebSocket hubs (long-lived connections)
+    handle /hubs/messages* {
+        reverse_proxy api:8080 {
+            flush_interval -1
+            transport http {
+                read_timeout 0
+                write_timeout 0
+            }
+        }
+    }
+    handle /hubs/notify* {
+        reverse_proxy api:8080 {
+            flush_interval -1
+            transport http {
+                read_timeout 0
+                write_timeout 0
+            }
+        }
+    }
+
+    # REST API and all other routes
+    handle {
+        reverse_proxy api:8080
+    }
+}
+
+# Optional: uncomment to expose self-hosted GlitchTip under a dedicated subdomain
+# {$GLITCHTIP_DOMAIN} {
+#     encode zstd gzip
+#     header {
+#         Strict-Transport-Security "max-age=31536000; includeSubDomains"
+#         X-Content-Type-Options "nosniff"
+#         Referrer-Policy "no-referrer"
+#         -Server
+#     }
+#     reverse_proxy glitchtip-web:8000
+# }

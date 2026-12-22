@@ -4,6 +4,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Middleware;
+using GdotChat.Api.Observability;
 using GdotChat.Api.Security;
 using GdotChat.Domain.Entities;
 using Microsoft.AspNetCore.Authorization;
@@ -19,6 +20,16 @@ using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+if (builder.Configuration.GetValue<bool>("Logging:JsonConsole") || builder.Environment.IsProduction())
+{
+    builder.Logging.AddJsonConsole(o =>
+    {
+        o.IncludeScopes = false;
+        o.TimestampFormat = "yyyy-MM-ddTHH:mm:ss.fffZ";
+        o.UseUtcTimestamp = true;
+    });
+}
 
 // SEC-02: the Staging (tunnel) launch profile reuses this machine's user-secrets when it asks to
 // (Gdot__LoadUserSecrets=true). ASP.NET only loads user-secrets in Development by default.
@@ -47,6 +58,9 @@ builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOpt
 builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
 builder.Services.Configure<KtOptions>(builder.Configuration.GetSection(KtOptions.SectionName));
 builder.Services.Configure<FederationOptions>(builder.Configuration.GetSection(FederationOptions.SectionName));
+builder.Services.Configure<ObservabilityOptions>(builder.Configuration.GetSection(ObservabilityOptions.SectionName));
+builder.Services.AddSingleton<GdotMetricsCollector>();
+builder.Services.AddSingleton<ReadinessChecker>();
 builder.Services.AddHttpClient("kt-witness");
 builder.Services.AddHostedService<GdotChat.Api.Services.KtWitnessCollectorService>();
 
@@ -641,13 +655,16 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 app.UseMiddleware<AccessTokenQueryRedactionMiddleware>();
+app.UseMiddleware<HttpMetricsMiddleware>();
 app.UseMiddleware<ExceptionHandlingMiddleware>();
 // LAN phones use http://<ip>:5066; redirecting to HTTPS breaks fetch (untrusted dev cert).
 if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"))
 {
     if (securityHeadersOptions.Enabled && securityHeadersOptions.EnableHsts)
         app.UseHsts();
-    app.UseHttpsRedirection();
+    app.UseWhen(
+        ctx => !IsInternalOpsPath(ctx.Request.Path),
+        branch => branch.UseHttpsRedirection());
 }
 app.UseRouting();
 if (app.Environment.IsDevelopment())
@@ -660,6 +677,42 @@ app.UseAuthentication();
 // BUG-02: after routing (endpoint policies) and authentication (partitions read the user/device).
 app.UseRateLimiter();
 app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new { status = "ok" })).AllowAnonymous();
+
+app.MapGet("/ready", async (
+    AppDbContext db,
+    GdotChat.Application.Interfaces.IAttachmentStorage storage,
+    IServiceProvider sp,
+    IConfiguration config,
+    IHostEnvironment env,
+    ReadinessChecker checker,
+    CancellationToken ct) =>
+{
+    var (isReady, pgStatus, minioStatus) = await checker.CheckAsync(db, storage, sp, config, env, ct);
+    var payload = new
+    {
+        status = isReady ? "ready" : "not_ready",
+        checks = new { postgres = pgStatus, minio = minioStatus },
+    };
+    return isReady
+        ? Results.Ok(payload)
+        : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
+}).AllowAnonymous();
+
+app.MapGet("/metrics", (
+    HttpContext ctx,
+    GdotMetricsCollector metrics,
+    DeviceConnectionRegistry registry,
+    Microsoft.Extensions.Options.IOptions<ObservabilityOptions> obsOptions,
+    IHostEnvironment env) =>
+{
+    if (!MetricsAccessGuard.IsAllowed(ctx, obsOptions.Value, env.IsEnvironment("Testing")))
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+    var text = metrics.FormatPrometheus(registry.ActiveConnectionCount);
+    return Results.Text(text, "text/plain; version=0.0.4; charset=utf-8");
+}).AllowAnonymous();
 
 app.MapControllers();
 // SEC-04: close the hub connection when its access token expires (no silent long-lived sockets).
@@ -685,5 +738,10 @@ static string DevicePartition(HttpContext ctx) =>
     UserIdOf(ctx) is { Length: > 0 } userId && ctx.User.FindFirstValue("device_id") is { Length: > 0 } deviceId
         ? $"user:{userId}:device:{deviceId}"
         : IpPartition(ctx);
+
+static bool IsInternalOpsPath(PathString path) =>
+    path.Equals("/health", StringComparison.OrdinalIgnoreCase)
+    || path.Equals("/ready", StringComparison.OrdinalIgnoreCase)
+    || path.Equals("/metrics", StringComparison.OrdinalIgnoreCase);
 
 public partial class Program;
