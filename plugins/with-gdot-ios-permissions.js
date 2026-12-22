@@ -1,15 +1,18 @@
 /**
- * Expo config plugin for FEAT-05 & FEAT-04 (iOS privacy strings, Bonjour services,
- * background modes, and BGTaskScheduler permitted identifiers).
+ * Expo config plugin for FEAT-05, FEAT-04 & D-01 (iOS privacy strings, Bonjour services,
+ * background modes, BGTaskScheduler permitted identifiers, and env-gated APNs entitlement).
  *
  * Ensures every Info.plist declaration required by iOS (Photo Library, Bluetooth,
  * Local Network + Bonjour mesh services, Remote Notifications, Background Fetch,
  * and BGTaskScheduler) is applied reproducibly on every expo prebuild.
+ *
+ * Sets aps-environment ONLY when GDOT_IOS_APS_ENV is set to "development" or "production"
+ * so unsigned Simulator CI builds continue passing with zero provisioning errors.
  */
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { withInfoPlist } = require("@expo/config-plugins");
+const { withEntitlementsPlist, withInfoPlist } = require("@expo/config-plugins");
 
 export const IOS_BACKGROUND_SYNC_TASK_ID = "com.gdotchat.app.background-sync";
 
@@ -19,6 +22,9 @@ export const IOS_REQUIRED_BACKGROUND_MODES = [
   "remote-notification",
   "fetch",
 ];
+
+export const IOS_APS_ENV_VAR = "GDOT_IOS_APS_ENV";
+export const IOS_VALID_APS_ENVS = ["development", "production"];
 
 export const IOS_DEFAULT_PRIVACY_DESCRIPTIONS = {
   NSPhotoLibraryUsageDescription:
@@ -66,9 +72,32 @@ export function patchIosPermissionsInfoPlist(infoPlist) {
   return infoPlist;
 }
 
+/**
+ * @param {Record<string, unknown>} entitlements
+ * @param {Record<string, string | undefined>} [env]
+ */
+export function patchIosEntitlementsPlist(entitlements, env = process.env) {
+  const raw = typeof env?.[IOS_APS_ENV_VAR] === "string" ? env[IOS_APS_ENV_VAR].trim().toLowerCase() : "";
+  if (!raw) {
+    return entitlements;
+  }
+  if (!IOS_VALID_APS_ENVS.includes(raw)) {
+    throw new Error(
+      `Invalid ${IOS_APS_ENV_VAR}="${env[IOS_APS_ENV_VAR]}". Expected one of: ${IOS_VALID_APS_ENVS.join(", ")}.`,
+    );
+  }
+  entitlements["aps-environment"] = raw;
+  return entitlements;
+}
+
 export default function withGdotIosPermissions(config) {
-  return withInfoPlist(config, (cfg) => {
+  config = withInfoPlist(config, (cfg) => {
     patchIosPermissionsInfoPlist(cfg.modResults);
     return cfg;
   });
+  config = withEntitlementsPlist(config, (cfg) => {
+    patchIosEntitlementsPlist(cfg.modResults, process.env);
+    return cfg;
+  });
+  return config;
 }

@@ -156,7 +156,7 @@ export function AppLockCard() {
             <Switch testID="privacy-screenshots-switch" value={lockPrefs.screenSecurity} onValueChange={(v) => void setLockPrefs({ screenSecurity: v })} />
           </View>
           <ThemedText style={styles.muted}>
-            Screenshot blocking works on Android. On iPhone the system does not allow apps to block screenshots; the app switcher cover still applies.
+            Uses FLAG_SECURE on Android. On iPhone it applies a secure layer, covers the screen during recording, and notifies sensitive screens on screenshots; the app switcher cover also applies.
           </ThemedText>
         </View>
       ) : null}

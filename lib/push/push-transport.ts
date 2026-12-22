@@ -43,6 +43,87 @@ export const NOOP_FCM_ADAPTER: OptionalFcmAdapter = {
   getToken: async () => null,
 };
 
+export type ExpoNotificationsLike = {
+  getPermissionsAsync?: () => Promise<{ granted?: boolean; status?: string }>;
+  requestPermissionsAsync?: () => Promise<{ granted?: boolean; status?: string }>;
+  getDevicePushTokenAsync?: () => Promise<{ type?: string; data?: unknown }>;
+};
+
+export type ExpoApnsAdapterOptions = {
+  /** Override for tests or custom platform checks; defaults to react-native Platform.OS. */
+  platformOS?: string;
+  /** Override for tests; defaults to true when not running on a known simulator. */
+  isDevice?: boolean;
+  /** Optional injected expo-notifications module (avoids hard runtime dependency when absent). */
+  notificationsModule?: ExpoNotificationsLike | null;
+};
+
+function defaultRuntimePlatformOS(): string {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const rn = require("react-native") as { Platform?: { OS?: string } };
+    return rn?.Platform?.OS ?? "web";
+  } catch {
+    return "web";
+  }
+}
+
+function tryLoadExpoNotifications(): ExpoNotificationsLike | null {
+  try {
+    // Dynamic lookup: expo-notifications is an optional APNs dependency absent in Simulator/bare test builds.
+    const modName = "expo-notifications";
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    return require(modName) as ExpoNotificationsLike;
+  } catch {
+    return null;
+  }
+}
+
+function isNotificationPermissionGranted(res?: { granted?: boolean; status?: string } | null): boolean {
+  if (!res) return false;
+  return res.granted === true || res.status === "granted";
+}
+
+/**
+ * D-01: Optional iOS APNs adapter backed by expo-notifications when installed and authorized.
+ * Cleanly reports isConfigured = false on non-iOS, simulators, web, or builds without expo-notifications.
+ */
+export function createExpoApnsAdapter(options: ExpoApnsAdapterOptions = {}): OptionalFcmAdapter {
+  const os = options.platformOS ?? defaultRuntimePlatformOS();
+  if (os !== "ios" || options.isDevice === false) {
+    return { isConfigured: false, platform: "apns", getToken: async () => null };
+  }
+  const mod =
+    options.notificationsModule !== undefined ? options.notificationsModule : tryLoadExpoNotifications();
+  if (!mod || typeof mod.getDevicePushTokenAsync !== "function") {
+    return { isConfigured: false, platform: "apns", getToken: async () => null };
+  }
+
+  return {
+    isConfigured: true,
+    platform: "apns",
+    async getToken(): Promise<string | null> {
+      try {
+        if (typeof mod.getPermissionsAsync === "function") {
+          const current = await mod.getPermissionsAsync();
+          if (!isNotificationPermissionGranted(current)) {
+            if (typeof mod.requestPermissionsAsync !== "function") return null;
+            const requested = await mod.requestPermissionsAsync();
+            if (!isNotificationPermissionGranted(requested)) return null;
+          }
+        }
+        const deviceToken = await mod.getDevicePushTokenAsync?.();
+        if (!deviceToken || typeof deviceToken.data !== "string") return null;
+        if (deviceToken.type && deviceToken.type !== "ios") return null;
+        const trimmed = deviceToken.data.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
 export class DirectWebSocketTransport implements PushTransport {
   readonly kind = "direct_ws" as const;
   private active = false;
@@ -168,8 +249,8 @@ export class PushFallbackController {
       deps.getNotifyToken ?? deps.getAccessToken,
       deps.clientVersion,
     );
-    this.fcmTransport = new OptionalFcmTransport(fcmAdapter, (token) =>
-      deps.api.setPushToken(token),
+    this.fcmTransport = new OptionalFcmTransport(fcmAdapter, (token, platform) =>
+      deps.api.setPushToken(token, platform),
     );
 
     this.state = {

@@ -138,7 +138,16 @@ export async function wipeAppAfterFailedPins(services: AppServices): Promise<Des
     result.failures.push({ step: "wipe-other-profiles", error: e instanceof Error ? e.message : String(e) });
   }
   // The next run must look like a fresh install (default server); restart off another profile.
-  if (!isDefaultProfileActive()) setTimeout(() => void restartApp(), 300);
+  if (!isDefaultProfileActive()) {
+    setTimeout(() => {
+      if (!restartApp()) {
+        Alert.alert(
+          "Restart required",
+          "Close the app completely and open it again to finish switching server profiles.",
+        );
+      }
+    }, 300);
+  }
   return result;
 }
 

@@ -27,7 +27,7 @@ export const appHardwareKeys = new HardwareKeys({
 /** The shared FLAG_SECURE owner (recovery screens, "Block screenshots", app-switcher cover). */
 export const screenCapture = new ScreenCapture(async (blocked) => nativeModule?.setScreenCaptureBlocked(blocked));
 
-/** Android FLAG_SECURE for secret screens (recovery code). No-op on iOS / without the module. */
+/** Screen-capture protection for secret screens (Android FLAG_SECURE; iOS secure layer + recording overlay). */
 export function setScreenCaptureBlocked(blocked: boolean): Promise<void> {
   return screenCapture.set({ forced: blocked });
 }

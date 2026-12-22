@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { GdotBackgroundSyncNative } from "../../modules/gdot-background-sync/src/types";
 import {
+  createExpoApnsAdapter,
   PushFallbackController,
   type OptionalFcmAdapter,
   type PushApiClient,
@@ -186,5 +187,107 @@ describe("PushFallbackController", () => {
       "notify-only-jwt",
       "0.4.0",
     );
+  });
+});
+
+describe("createExpoApnsAdapter (D-01 iOS APNs)", () => {
+  it("disables cleanly on non-iOS platforms, simulators, and missing modules", async () => {
+    const androidAdapter = createExpoApnsAdapter({
+      platformOS: "android",
+      isDevice: true,
+      notificationsModule: { getDevicePushTokenAsync: async () => ({ type: "ios", data: "tok" }) },
+    });
+    expect(androidAdapter.isConfigured).toBe(false);
+    expect(await androidAdapter.getToken()).toBeNull();
+
+    const simAdapter = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: false,
+      notificationsModule: { getDevicePushTokenAsync: async () => ({ type: "ios", data: "tok" }) },
+    });
+    expect(simAdapter.isConfigured).toBe(false);
+    expect(await simAdapter.getToken()).toBeNull();
+
+    const missingAdapter = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: true,
+      notificationsModule: null,
+    });
+    expect(missingAdapter.isConfigured).toBe(false);
+    expect(await missingAdapter.getToken()).toBeNull();
+  });
+
+  it("requests notification permission when needed and returns null if denied", async () => {
+    const requestPermissionsAsync = vi.fn(async () => ({ granted: false, status: "denied" }));
+    const getDevicePushTokenAsync = vi.fn(async () => ({ type: "ios", data: "deadbeef" }));
+
+    const adapter = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: true,
+      notificationsModule: {
+        getPermissionsAsync: async () => ({ granted: false, status: "undetermined" }),
+        requestPermissionsAsync,
+        getDevicePushTokenAsync,
+      },
+    });
+    expect(adapter.isConfigured).toBe(true);
+    expect(adapter.platform).toBe("apns");
+    expect(await adapter.getToken()).toBeNull();
+    expect(requestPermissionsAsync).toHaveBeenCalledTimes(1);
+    expect(getDevicePushTokenAsync).not.toHaveBeenCalled();
+  });
+
+  it("returns the APNs device token and forwards platform='apns' to setPushToken", async () => {
+    const adapter = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: true,
+      notificationsModule: {
+        getPermissionsAsync: async () => ({ granted: true, status: "granted" }),
+        getDevicePushTokenAsync: async () => ({ type: "ios", data: " apns-hex-token-123 " }),
+      },
+    });
+    expect(await adapter.getToken()).toBe("apns-hex-token-123");
+
+    const native = makeNativeBg();
+    const api: PushApiClient = {
+      setPushToken: vi.fn(async () => undefined),
+      probePush: vi.fn(async () => ({ fcmConfigured: false, fcmReachable: false, reason: "fcm_not_configured", probeId: null })),
+    };
+
+    const ctrl = new PushFallbackController({
+      api,
+      getHubUrl: () => "https://chat.example.org/hubs/notify",
+      getAccessToken: async () => "jwt",
+      clientVersion: "0.4.0",
+      nativeModule: native,
+      fcmAdapter: adapter,
+      storage: makeMemoryStorage(),
+    });
+    await ctrl.reconcile();
+    expect(api.setPushToken).toHaveBeenCalledWith("apns-hex-token-123", "apns");
+  });
+
+  it("ignores non-ios token payloads and catches token errors gracefully", async () => {
+    const wrongType = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: true,
+      notificationsModule: {
+        getPermissionsAsync: async () => ({ granted: true }),
+        getDevicePushTokenAsync: async () => ({ type: "android", data: "fcm-token" }),
+      },
+    });
+    expect(await wrongType.getToken()).toBeNull();
+
+    const throwsAdapter = createExpoApnsAdapter({
+      platformOS: "ios",
+      isDevice: true,
+      notificationsModule: {
+        getPermissionsAsync: async () => {
+          throw new Error("boom");
+        },
+        getDevicePushTokenAsync: async () => ({ type: "ios", data: "tok" }),
+      },
+    });
+    expect(await throwsAdapter.getToken()).toBeNull();
   });
 });

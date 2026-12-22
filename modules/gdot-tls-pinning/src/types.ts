@@ -34,8 +34,11 @@ export type GdotTlsPinningNative = {
    * NativeProbeResult) for the one-time "confirm this server's fingerprint" step. No request is sent.
    */
   probe(host: string, port: number): Promise<string>;
-  /** Restart the JS runtime (profile switch). */
-  restartApp(): void;
+  /**
+   * Restart the JS runtime (profile switch).
+   * Android exits and relaunches the app (void); iOS triggers RCTTriggerReloadCommandListeners (boolean).
+   */
+  restartApp(): boolean | void;
   /** "verified" on Android (JVM tests + device), "unverified" on iOS until tested on an iPhone. */
   platformStatus(): string;
 };

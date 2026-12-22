@@ -69,6 +69,16 @@ jobs:
           npx tsc --noEmit
           npx vitest run lib/session/biometric-label.test.ts lib/intranet/ios-permissions-plugin.test.ts lib/push/push-transport.test.ts
 
+      - name: Run native iOS Swift smoke tests (HardwareKeys/D-03 & TLS pinning DER)
+        run: |
+          bash modules/gdot-hardware-keys/ios-smoke/run.sh
+          bash modules/gdot-tls-pinning/ios-smoke/run.sh
+          swiftc -parse \
+            modules/gdot-tls-pinning/ios/*.swift \
+            modules/gdot-background-sync/ios/*.swift \
+            modules/gdot-hardware-keys/ios/*.swift \
+            modules/gdot-libsignal/ios/*.swift
+
       - name: Build & test GdotLibSignal.xcframework (libsignal v0.109.3)
         run: bash tools/build/build-libsignal-ios.sh
 

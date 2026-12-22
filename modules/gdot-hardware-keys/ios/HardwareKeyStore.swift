@@ -307,6 +307,7 @@ public final class HardwareKeyStore: NativeWrapProvider {
       kSecAttrAccount as String: alias,
       kSecValueData as String: mutableSecret,
       kSecAttrAccessControl as String: access,
+      kSecAttrSynchronizable as String: false,
     ]
     let status = SecItemAdd(query as CFDictionary, nil)
     guard status == errSecSuccess else {

@@ -83,6 +83,6 @@ export async function probeServer(baseUrl: string): Promise<NativeProbeResult> {
 /** Restart the JS runtime; false when this build cannot (the user must reopen the app). */
 export function nativeRestartApp(): boolean {
   if (!native) return false;
-  native.restartApp();
-  return true;
+  const result = native.restartApp();
+  return result !== false;
 }

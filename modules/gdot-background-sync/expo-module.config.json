@@ -1,16 +1,10 @@
 {
-  "platforms": [
-    "android",
-    "ios"
-  ],
-  "android": {
-    "modules": [
-      "expo.modules.gdotbackgroundsync.GdotBackgroundSyncModule"
-    ]
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["GdotBackgroundSyncModule"],
+    "appDelegateSubscribers": ["GdotBackgroundSyncAppDelegateSubscriber"]
   },
-  "ios": {
-    "modules": [
-      "GdotBackgroundSyncModule"
-    ]
+  "android": {
+    "modules": ["expo.modules.gdotbackgroundsync.GdotBackgroundSyncModule"]
   }
 }

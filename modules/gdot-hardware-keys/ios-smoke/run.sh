@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 OUT="${TMPDIR:-/tmp}/gdot-hwk-smoke"
-swiftc -O -o "$OUT" ../ios/HardwareKeyStore.swift main.swift
+swiftc -O -o "$OUT" ../ios/HardwareKeyStore.swift ../ios/GdotNativeKeyVault.swift ../ios/NativeArgon2id.swift ../ios/NativeScrypt.swift main.swift
 "$OUT" | tee "$OUT.log"
 (cd ../../.. && node modules/gdot-hardware-keys/ios-smoke/verify-noble.cjs) < "$OUT.log"
 rm -f "$OUT" "$OUT.log"

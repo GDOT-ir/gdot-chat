@@ -53,7 +53,7 @@ function walkRuntimeFiles(dir: string, out: string[] = []): string[] {
         entry.name === "build" ||
         entry.name === "dist" ||
         entry.name === ".gradle" ||
-        (entry.name === "test" && full.includes(path.join("modules", ""))) ||
+        ((entry.name === "test" || entry.name === "ios-smoke") && full.includes(path.join("modules", ""))) ||
         full.endsWith(path.join("lib", "test"))
       ) {
         continue;

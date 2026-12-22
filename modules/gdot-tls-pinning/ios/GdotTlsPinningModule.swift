@@ -6,7 +6,12 @@ public class GdotTlsPinningModule: Module {
   public func definition() -> ModuleDefinition {
     Name("GdotTlsPinning")
 
+    OnCreate {
+      GdotTlsPinningInstaller.install()
+    }
+
     Function("setPins") { (json: String) in
+      GdotTlsPinningInstaller.install()
       try? PinTable.shared.setPinsJson(json)
     }
 
@@ -35,8 +40,8 @@ public class GdotTlsPinningModule: Module {
       task.resume()
     }
 
-    Function("restartApp") {
-      // iOS apps cannot self-relaunch; profile switch reloads JS context on next boot.
+    Function("restartApp") { () -> Bool in
+      return GdotTlsPinningInstaller.reloadReactNative(reason: "Server profile switched")
     }
 
     Function("platformStatus") { () -> String in
@@ -72,14 +77,14 @@ private final class ProbeSessionDelegate: NSObject, URLSessionDelegate {
       return
     }
 
-    let chain: [[String: Any]] = certs.enumerated().map { idx, cert in
-      let summary = (SecCertificateCopySubjectSummary(cert) as String?) ?? ""
+    let chain: [[String: Any]] = certs.map { cert in
+      let meta = PinTable.certificateMetadata(for: cert)
       return [
-        "pin": PinTable.spkiPin(for: cert) ?? "",
-        "subject": summary,
-        "issuer": "",
-        "isCa": idx > 0,
-        "notAfter": 0,
+        "pin": meta.pin,
+        "subject": meta.subject,
+        "issuer": meta.issuer,
+        "isCa": meta.isCa,
+        "notAfter": meta.notAfter,
       ]
     }
     if let data = try? JSONSerialization.data(withJSONObject: ["chain": chain]),

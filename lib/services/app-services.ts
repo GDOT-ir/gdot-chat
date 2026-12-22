@@ -18,7 +18,7 @@ import { BackupStore } from "@/lib/db/backup-store";
 import { backupFilesIo, wipeTempBackups } from "@/lib/backup/backup-file-io";
 import { BackupService } from "@/lib/backup/backup-service";
 import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, makeDynamicDestinationPolicy } from "@/lib/backup/backup-destinations";
-import { PushFallbackController } from "@/lib/push/push-transport";
+import { createExpoApnsAdapter, PushFallbackController } from "@/lib/push/push-transport";
 import { UpdateService } from "@/lib/updates/update-service";
 import { applyBackupSettings, readBackupSettings } from "@/lib/backup/backup-settings";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
@@ -861,6 +861,7 @@ const pushController = new PushFallbackController({
   getAccessToken: () => authStore.getAccessToken(),
   getNotifyToken: () => authStore.getNotifyToken(),
   clientVersion: CLIENT_VERSION,
+  fcmAdapter: createExpoApnsAdapter(),
   onSwitchoverSync: () => syncService.pullPending(),
 });
 // N4-09 Option 3: always zeroize KEK-unwrapped full session tokens on lock; notify token remains

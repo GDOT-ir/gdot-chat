@@ -1,6 +1,9 @@
 import Darwin
 import ExpoModulesCore
 import Foundation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// Phase 2 round 3 (SEC-23): ms since boot including sleep, unaffected by clock changes.
 private func continuousMs() -> Double {
@@ -19,9 +22,158 @@ private func bootSessionId() -> String {
   return String(cString: buf)
 }
 
+#if canImport(UIKit)
+/// Strongest screen-capture & screen-recording protection allowed by iOS:
+/// 1. Covers the key window with an opaque privacy view while UIScreen.main.isCaptured == true.
+/// 2. Hosts the window layer inside a secure UITextField canvas sublayer while blocked so
+///    sensitive views (e.g. recovery codes) are blanked in screenshots and recordings.
+/// 3. Emits onScreenshotTaken when UIApplication.userDidTakeScreenshotNotification fires while blocked.
+private final class ScreenCaptureProtector {
+  var onScreenshotTaken: ((Int64) -> Void)?
+
+  private var isBlocked = false
+  private var observers: [NSObjectProtocol] = []
+  private weak var protectedWindow: UIWindow?
+  private var recordingOverlay: UIView?
+  private var secureField: UITextField?
+  private weak var originalSuperlayer: CALayer?
+
+  private func keyWindow() -> UIWindow? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    if let active = scenes.first(where: { $0.activationState == .foregroundActive }) {
+      return active.windows.first(where: { $0.isKeyWindow }) ?? active.windows.first
+    }
+    return scenes.flatMap(\.windows).first(where: { $0.isKeyWindow }) ?? scenes.flatMap(\.windows).first
+  }
+
+  func setBlocked(_ blocked: Bool) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.isBlocked = blocked
+      if blocked {
+        self.installObserversIfNeeded()
+        self.applySecureLayerIfPossible()
+        self.updateRecordingOverlay()
+      } else {
+        self.removeRecordingOverlay()
+        self.removeSecureLayer()
+        self.removeObservers()
+      }
+    }
+  }
+
+  func teardown() {
+    setBlocked(false)
+  }
+
+  private func installObserversIfNeeded() {
+    guard observers.isEmpty else { return }
+    let nc = NotificationCenter.default
+    observers.append(
+      nc.addObserver(forName: UIScreen.capturedDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        self?.updateRecordingOverlay()
+      }
+    )
+    observers.append(
+      nc.addObserver(forName: UIApplication.userDidTakeScreenshotNotification, object: nil, queue: .main) { [weak self] _ in
+        guard let self, self.isBlocked else { return }
+        self.onScreenshotTaken?(Int64(Date().timeIntervalSince1970 * 1000))
+      }
+    )
+    observers.append(
+      nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        guard let self, self.isBlocked else { return }
+        self.applySecureLayerIfPossible()
+        self.updateRecordingOverlay()
+      }
+    )
+  }
+
+  private func removeObservers() {
+    let nc = NotificationCenter.default
+    for obs in observers {
+      nc.removeObserver(obs)
+    }
+    observers.removeAll()
+  }
+
+  private func applySecureLayerIfPossible() {
+    guard secureField == nil, let window = keyWindow(), let superlayer = window.layer.superlayer else {
+      return
+    }
+    let field = UITextField()
+    field.isSecureTextEntry = true
+    field.isUserInteractionEnabled = false
+    field.backgroundColor = .clear
+    window.addSubview(field)
+    window.layer.superlayer?.addSublayer(field.layer)
+    guard let secureCanvasLayer = field.layer.sublayers?.last else {
+      field.layer.removeFromSuperlayer()
+      field.removeFromSuperview()
+      return
+    }
+    originalSuperlayer = superlayer
+    protectedWindow = window
+    secureField = field
+    window.layer.removeFromSuperlayer()
+    secureCanvasLayer.addSublayer(window.layer)
+  }
+
+  private func removeSecureLayer() {
+    guard let field = secureField else { return }
+    if let window = protectedWindow, let orig = originalSuperlayer {
+      window.layer.removeFromSuperlayer()
+      orig.addSublayer(window.layer)
+    }
+    field.layer.removeFromSuperlayer()
+    field.removeFromSuperview()
+    secureField = nil
+    protectedWindow = nil
+    originalSuperlayer = nil
+  }
+
+  private func updateRecordingOverlay() {
+    guard isBlocked, UIScreen.main.isCaptured else {
+      removeRecordingOverlay()
+      return
+    }
+    guard recordingOverlay == nil, let window = keyWindow() else {
+      return
+    }
+    let overlay = UIView(frame: window.bounds)
+    overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    overlay.backgroundColor = .systemBackground
+    let label = UILabel()
+    label.text = "Screen recording is blocked while viewing sensitive content."
+    label.textColor = .secondaryLabel
+    label.font = .preferredFont(forTextStyle: .callout)
+    label.textAlignment = .center
+    label.numberOfLines = 0
+    label.translatesAutoresizingMaskIntoConstraints = false
+    overlay.addSubview(label)
+    NSLayoutConstraint.activate([
+      label.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
+      label.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
+      label.leadingAnchor.constraint(greaterThanOrEqualTo: overlay.leadingAnchor, constant: 24),
+      label.trailingAnchor.constraint(lessThanOrEqualTo: overlay.trailingAnchor, constant: -24),
+    ])
+    window.addSubview(overlay)
+    recordingOverlay = overlay
+  }
+
+  private func removeRecordingOverlay() {
+    recordingOverlay?.removeFromSuperview()
+    recordingOverlay = nil
+  }
+}
+#endif
+
 /// Expo bridge for `HardwareKeyStore` and `GdotNativeKeyVault` (never exports H, P, or K).
 public class GdotHardwareKeysModule: Module {
   private lazy var store = HardwareKeyStore(storage: KeychainBlobStorage())
+  #if canImport(UIKit)
+  private let captureProtector = ScreenCaptureProtector()
+  #endif
 
   private func bytes(_ b64: String) throws -> Data {
     guard let d = Data(base64Encoded: b64) else { throw Exception(name: "InvalidParams", description: "not base64") }
@@ -36,6 +188,23 @@ public class GdotHardwareKeysModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("GdotHardwareKeys")
+
+    Events("onScreenshotTaken")
+
+    OnCreate {
+      #if canImport(UIKit)
+      self.captureProtector.onScreenshotTaken = { [weak self] ts in
+        self?.sendEvent("onScreenshotTaken", ["timestamp": ts])
+      }
+      #endif
+    }
+
+    OnDestroy {
+      #if canImport(UIKit)
+      self.captureProtector.onScreenshotTaken = nil
+      self.captureProtector.teardown()
+      #endif
+    }
 
     AsyncFunction("bestAvailableLevel") { () -> String in self.store.bestAvailableLevel }
 
@@ -79,8 +248,11 @@ public class GdotHardwareKeysModule: Module {
 
     AsyncFunction("deleteKey") { (alias: String) in try self.run { try self.store.deleteKey(alias) } }
 
-    // iOS cannot block screenshots; the recovery-code screen shows a warning instead.
-    AsyncFunction("setScreenCaptureBlocked") { (_: Bool) in }
+    AsyncFunction("setScreenCaptureBlocked") { (blocked: Bool) in
+      #if canImport(UIKit)
+      self.captureProtector.setBlocked(blocked)
+      #endif
+    }
 
     AsyncFunction("saveBiometricSecret") { (alias: String, secret: Data, _: String) in
       try self.run { try self.store.saveBiometricSecret(alias, secret: secret) }

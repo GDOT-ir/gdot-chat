@@ -94,7 +94,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       lockPrefsRef.current = p;
       setLockPrefsState(p);
       controller.setPrefs({ timeoutMs: p.timeoutMs, idleMs: p.idleMs });
-      void screenCapture.set({ setting: Platform.OS === "android" && p.screenSecurity });
+      void screenCapture.set({ setting: (Platform.OS === "android" || Platform.OS === "ios") && p.screenSecurity });
     },
     [controller],
   );
@@ -288,7 +288,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         void disappearing?.sweep?.().catch(() => undefined);
       }
       setCovered(prefs.hideInSwitcher && away);
-      void screenCapture.set({ switcherCover: Platform.OS === "android" && prefs.hideInSwitcher && away });
+      void screenCapture.set({ switcherCover: (Platform.OS === "android" || Platform.OS === "ios") && prefs.hideInSwitcher && away });
       controller.onAppState(state);
       const suppressing = appLockStore.isSuppressingBackgroundLock();
       // Resume while locked: ensure /lock even if a background replace was dropped.
