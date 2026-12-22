@@ -18,16 +18,15 @@ import { ensureConversation } from "@/lib/auth/start-conversation";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import {
-  PIN_SCRYPT,
   resetPinKdfStateForTests,
   setPinKdfCalibrationClockForTests,
-  serializePinWrappedKek,
-  wrapKekWithPin,
 } from "@/lib/crypto/pin-kek";
 import { SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, SECURE_STORE_PIN_WRAPPED_KEK_KEY } from "@/lib/db/constants";
-import { parseLocalKeyEnvelope } from "@/lib/db/local-key-envelope";
+import { parseLocalKeyEnvelope, sealLocalKey, serializeLocalKeyEnvelope } from "@/lib/db/local-key-envelope";
+import { hexToBytes } from "@/lib/db/sql-utils";
 import { KekManager } from "@/lib/db/kek-manager";
-import { HardwareKeys, LOCAL_ERA_ALIAS } from "@/lib/identity/hardware-keys";
+import { HardwareKeys } from "@/lib/identity/hardware-keys";
+import { setQuickCryptoArgon2MissingForTests } from "@/lib/test/quick-crypto-stub";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
@@ -113,15 +112,17 @@ describe("server-e2e: Argon2id app PIN (round 1)", () => {
       expect(parseLocalKeyEnvelope((await envelopeRaw())!).kdf).toEqual({ alg: "argon2id", m: 65536, t: 3, p: 1, dkLen: 32 });
       const passphrase = await kekManager.getPassphraseForDb();
 
-      // The same phone as an older build left it: only a native scrypt v2 PIN blob around the same key.
-      await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(await wrapKekWithPin(passphrase, pin, PIN_SCRYPT)));
-      await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
-      // A phone from before the envelope existed never had the round 10 "envelope era" marker either
-      // (with the marker present the same swap is a refused downgrade; see kek-manager-downgrade.e2e.test.ts).
-      await hardwareKeys.deleteKey(LOCAL_ERA_ALIAS);
+      // The same phone as a scrypt-envelope build left it (native Argon2 unavailable at seal time).
+      setQuickCryptoArgon2MissingForTests(true);
+      const scryptSealed = await sealLocalKey(hardwareKeys, hexToBytes(passphrase), pin);
+      setQuickCryptoArgon2MissingForTests(false);
+      resetPinKdfStateForTests();
+      setPinKdfCalibrationClockForTests(() => 0);
+      await SecureStore.setItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, serializeLocalKeyEnvelope(scryptSealed.envelope));
+      expect("alg" in parseLocalKeyEnvelope((await envelopeRaw())!).kdf).toBe(false);
       kekManager.clearCachedPassphrase();
 
-      // App opens: unlock with the PIN → same database passphrase, now sealed in the envelope.
+      // App opens: unlock with the PIN → same database passphrase, envelope upgraded to Argon2id.
       expect(await new KekManager({ hardwareKeys }).getPassphraseForDb({ pin })).toBe(passphrase);
       expect(await legacyRaw()).toBeNull();
       expect(parseLocalKeyEnvelope((await envelopeRaw())!).kdf).toMatchObject({ alg: "argon2id" });

@@ -40,13 +40,17 @@ afterEach(() => {
   argon2CallsForTests.length = 0;
 });
 
-/** A phone set up before round 1: DB key wrapped with native scrypt v2 only (what the app wrote). */
-async function scryptPhone() {
+/** A phone whose hardware-bound envelope was sealed with scrypt (e.g. while native Argon2 was missing). */
+async function scryptEnvelopePhone() {
   const pin = freshPin();
-  const passphrase = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
-  const old = await wrapKekWithPin(passphrase, pin, PIN_SCRYPT);
-  await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(old));
-  await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "pin");
+  setQuickCryptoArgon2MissingForTests(true);
+  const setup = new KekManager();
+  await setup.createKek(pin);
+  const passphrase = await setup.getPassphraseForDb();
+  setup.clearCachedPassphrase();
+  setQuickCryptoArgon2MissingForTests(false);
+  resetPinKdfStateForTests();
+  setPinKdfCalibrationClockForTests(() => 0);
   argon2CallsForTests.length = 0;
   return { pin, passphrase };
 }
@@ -57,10 +61,10 @@ beforeEach(() => setPinKdfCalibrationClockForTests(() => 0));
 
 describe("KekManager: scrypt → Argon2id on unlock", () => {
   it(
-    "unlocks the old blob, replaces it by an Argon2id envelope around the same key, then keeps it",
+    "unlocks a scrypt envelope, replaces it by an Argon2id envelope around the same key, then keeps it",
     async () => {
-      const { pin, passphrase } = await scryptPhone();
-      expect(await envelopeRaw()).toBeNull();
+      const { pin, passphrase } = await scryptEnvelopePhone();
+      expect("alg" in (await envelope()).kdf).toBe(false);
 
       const a = new KekManager();
       expect(await a.getPassphraseForDb({ pin })).toBe(passphrase);
@@ -82,9 +86,9 @@ describe("KekManager: scrypt → Argon2id on unlock", () => {
   );
 
   it(
-    "native Argon2 missing: the old blob still unlocks, becomes a scrypt envelope, and Argon2 upgrades it later",
+    "native Argon2 missing: scrypt envelope unlocks without re-wrap, and Argon2 upgrades it once available",
     async () => {
-      const { pin, passphrase } = await scryptPhone();
+      const { pin, passphrase } = await scryptEnvelopePhone();
       setQuickCryptoArgon2MissingForTests(true);
       const a = new KekManager();
       expect(await a.getPassphraseForDb({ pin })).toBe(passphrase);
@@ -102,6 +106,24 @@ describe("KekManager: scrypt → Argon2id on unlock", () => {
       expect(await new KekManager().getPassphraseForDb({ pin })).toBe(passphrase);
       expect((await envelope()).kdf).toMatchObject({ alg: "argon2id" });
       expect(await new KekManager().getPassphraseForDb({ pin })).toBe(passphrase);
+    },
+    120_000,
+  );
+
+  it(
+    "P2-20: a legacy PIN-only scrypt blob (no envelope) is refused with DEVICE_KEY_GONE instead of upgraded",
+    async () => {
+      const pin = freshPin();
+      const passphrase = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
+      const old = await wrapKekWithPin(passphrase, pin, PIN_SCRYPT);
+      await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, serializePinWrappedKek(old));
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "pin");
+
+      await expect(new KekManager().getPassphraseForDb({ pin })).rejects.toMatchObject({
+        code: "DEVICE_KEY_GONE",
+        detail: "LEGACY_PIN_BLOB",
+      });
+      expect(await envelopeRaw()).toBeNull();
     },
     120_000,
   );

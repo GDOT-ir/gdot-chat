@@ -173,7 +173,33 @@ describe("KekManager + hardware-bound envelope (round 2)", () => {
     expect(await kek.getPassphraseForDb({ pin })).toBe(passphrase);
   }, T);
 
-  it("old PIN blob + old fingerprint copy of K: the copy is never read; one PIN unlock upgrades both (same key)", async () => {
+  it("envelope + old fingerprint copy of K: the copy is never read; one PIN unlock upgrades the shortcut (same key)", async () => {
+    const hw = newHardware();
+    const pin = freshPin();
+    const setup = new KekManager({ hardwareKeys: hw.keys });
+    await setup.createKek(pin);
+    const passphrase = await setup.getPassphraseForDb();
+    setup.clearCachedPassphrase();
+
+    // Simulate a legacy fingerprint copy holding K itself (no bio format marker).
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_KEY, passphrase, { requireAuthentication: true });
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "pin_biometric");
+
+    const kek = new KekManager({ hardwareKeys: hw.keys });
+    stub.__clearCallLog?.();
+    await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "PIN_UPGRADE_REQUIRED" });
+    expect(stub.__getGetCalls().some((c) => c.key === SECURE_STORE_KEK_KEY)).toBe(false);
+
+    expect(await kek.getPassphraseForDb({ pin })).toBe(passphrase);
+    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).not.toBeNull();
+    expect((await get(SECURE_STORE_KEK_KEY))!.startsWith("p1:")).toBe(true);
+    expect(await get(SECURE_STORE_KEK_BIO_FORMAT_KEY)).toBe("p1");
+    expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb()).toBe(passphrase);
+  }, T);
+
+  it("P2-20: old PIN-only blob + old fingerprint copy of K (no envelope) is refused without reading K or unlocking", async () => {
     const hw = newHardware();
     const pin = freshPin();
     const passphrase = bytesToHex(crypto.getRandomValues(new Uint8Array(32)));
@@ -187,12 +213,11 @@ describe("KekManager + hardware-bound envelope (round 2)", () => {
     await expect(kek.getPassphraseForDb()).rejects.toMatchObject({ code: "PIN_UPGRADE_REQUIRED" });
     expect(stub.__getGetCalls().some((c) => c.key === SECURE_STORE_KEK_KEY)).toBe(false);
 
-    expect(await kek.getPassphraseForDb({ pin })).toBe(passphrase);
-    expect(await get(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).toBeNull();
-    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).not.toBeNull();
-    expect((await get(SECURE_STORE_KEK_KEY))!.startsWith("p1:")).toBe(true);
-    expect(await get(SECURE_STORE_KEK_BIO_FORMAT_KEY)).toBe("p1");
-    expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb()).toBe(passphrase);
+    await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({
+      code: "DEVICE_KEY_GONE",
+      detail: "LEGACY_PIN_BLOB",
+    });
+    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).toBeNull();
   }, T);
 
   it("SEC-09: legacy fingerprint-only install (no PIN envelope) fails closed and is never unlocked", async () => {

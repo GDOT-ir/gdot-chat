@@ -56,30 +56,41 @@ beforeEach(() => {
 });
 afterEach(() => resetPinKdfStateForTests());
 
-describe("KekManager envelope era: no downgrade to the PIN-only blob (round 10)", () => {
-  it("a real old install still upgrades once (no marker yet) and the marker appears with the envelope", async () => {
+describe("KekManager envelope era: no downgrade to the PIN-only blob (round 10 + P2-20)", () => {
+  it("P2-20: a legacy PIN-only blob without an envelope is refused even with no marker; nothing counted; nothing written", async () => {
     const hw = newHardware();
     const pin = freshPin();
     const passphrase = freshKekHex();
-    await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, await legacyBlob(passphrase, pin));
-    await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "pin");
-    expect(hw.native!.aliases).not.toContain(LOCAL_ERA_ALIAS);
-
-    expect(await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb({ pin })).toBe(passphrase);
-    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).not.toBeNull();
-    expect(await get(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).toBeNull();
-    expect(hw.native!.aliases).toEqual(expect.arrayContaining([LOCAL_KEY_WRAP_ALIAS, LOCAL_ERA_ALIAS]));
-  }, T);
-
-  it("delete the envelope and restore the old PIN-only blob: refused, even with the right PIN; nothing counted; nothing written", async () => {
-    const hw = newHardware();
-    const pin = freshPin();
-    const passphrase = freshKekHex();
-    const oldBlob = await legacyBlob(passphrase, pin); // what an attacker kept from before the upgrade
+    const oldBlob = await legacyBlob(passphrase, pin);
     await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, oldBlob);
     await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, "pin");
-    await new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb({ pin }); // upgrade → envelope + marker
+    expect(hw.native!.aliases).not.toContain(LOCAL_ERA_ALIAS);
+    const lockoutBefore = await get(SECURE_STORE_PIN_LOCKOUT_KEY);
 
+    const kek = new KekManager({ hardwareKeys: hw.keys });
+    for (const attempt of [pin, freshPin()]) {
+      await expect(kek.getPassphraseForDb({ pin: attempt })).rejects.toMatchObject({
+        code: "DEVICE_KEY_GONE",
+        detail: "LEGACY_PIN_BLOB",
+      });
+    }
+    expect(kek.hasCachedPassphrase()).toBe(false);
+    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).toBeNull();
+    expect(await get(SECURE_STORE_PIN_WRAPPED_KEK_KEY)).toBe(oldBlob);
+    expect(await get(SECURE_STORE_PIN_LOCKOUT_KEY)).toBe(lockoutBefore);
+    expect(hw.native!.aliases).not.toContain(LOCAL_ERA_ALIAS);
+  }, T);
+
+  it("delete the envelope and restore the old PIN-only blob: refused with ENVELOPE_ERA, even with the right PIN; nothing counted; nothing written", async () => {
+    const hw = newHardware();
+    const pin = freshPin();
+    const setup = new KekManager({ hardwareKeys: hw.keys });
+    await setup.createKek(pin);
+    const passphrase = await setup.getPassphraseForDb();
+    setup.clearCachedPassphrase();
+    expect(hw.native!.aliases).toEqual(expect.arrayContaining([LOCAL_KEY_WRAP_ALIAS, LOCAL_ERA_ALIAS]));
+
+    const oldBlob = await legacyBlob(passphrase, pin); // what an attacker kept from before the upgrade
     await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
     await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, oldBlob);
     const lockoutBefore = await get(SECURE_STORE_PIN_LOCKOUT_KEY);
@@ -150,15 +161,24 @@ describe("KekManager envelope era: no downgrade to the PIN-only blob (round 10)"
     await expect(new KekManager({ hardwareKeys: hw.keys }).getPassphraseForDb({ pin })).rejects.toMatchObject({ detail: "ENVELOPE_ERA" });
   }, T);
 
-  it("another phone with the copied legacy blob is unaffected by this phone's marker (no marker there: the old path is what it always was)", async () => {
+  it("P2-20: another phone (or software-only phone) with a copied legacy blob and no marker is also refused", async () => {
     const mine = newHardware();
     const pin = freshPin();
     await new KekManager({ hardwareKeys: mine.keys }).createKek(pin);
     const other = newHardware();
+    const soft = newHardware({ hardware: false });
     const passphrase = freshKekHex();
     await SecureStore.deleteItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
     await SecureStore.setItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY, await legacyBlob(passphrase, pin));
-    expect(await new KekManager({ hardwareKeys: other.keys }).getPassphraseForDb({ pin })).toBe(passphrase);
+    await expect(new KekManager({ hardwareKeys: other.keys }).getPassphraseForDb({ pin })).rejects.toMatchObject({
+      code: "DEVICE_KEY_GONE",
+      detail: "LEGACY_PIN_BLOB",
+    });
+    await expect(new KekManager({ hardwareKeys: soft.keys }).getPassphraseForDb({ pin })).rejects.toMatchObject({
+      code: "DEVICE_KEY_GONE",
+      detail: "LEGACY_PIN_BLOB",
+    });
+    expect(await get(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY)).toBeNull();
   }, T);
 });
 

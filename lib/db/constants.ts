@@ -7,13 +7,13 @@ export const SECURE_STORE_KEK_MODE_KEY = "gdot.db.kek.mode";
  * (or the mode key) — never decrypt {@link SECURE_STORE_KEK_KEY} just to probe.
  */
 export const SECURE_STORE_KEK_PRESENT_KEY = "gdot.db.kek.present";
-/** JSON PinWrappedKek when mode is pin (no requireAuthentication). */
+/** Retired pre-round-2 PIN-only blob key (P2-20: never unlocked; only deleted on write/wipe). */
 export const SECURE_STORE_PIN_WRAPPED_KEK_KEY = "gdot.db.kek.pin";
 export const MIGRATIONS_TABLE = "schema_migrations";
 export const SECURE_STORE_PIN_LOCKOUT_KEY = "gdot.db.pin.lockout";
 /**
  * Phase 2 round 2: JSON LocalKeyEnvelope — the DB key wrapped by HKDF(H ‖ Argon2id(PIN)), H held
- * by this phone's hardware key. Replaces SECURE_STORE_PIN_WRAPPED_KEK_KEY (read once to upgrade).
+ * by this phone's hardware key. Replaces SECURE_STORE_PIN_WRAPPED_KEK_KEY (P2-20: legacy fallback removed).
  */
 export const SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY = "gdot.db.key.env";
 /** Non-auth marker of the fingerprint copy's format: "p1" = it holds P (never the DB key). */

@@ -9,7 +9,7 @@ import {
   mapSecureStoreAuthError,
 } from "@/lib/auth/biometric-capability";
 import { textToBytes } from "@/lib/crypto/encoding";
-import { parsePinWrappedKek, unwrapKekWithPinBytes, validateAppPin, type PinInput } from "@/lib/crypto/pin-kek";
+import { validateAppPin, type PinInput } from "@/lib/crypto/pin-kek";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { LOCAL_ERA_ALIAS, LOCAL_KEY_WRAP_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
 import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
@@ -72,11 +72,13 @@ const AUTH_PROMPT = "Unlock Gdot Chat";
  * without a PIN envelope) is gone. Such a leftover state FAILS CLOSED: it resolves to "none"
  * (no usable key) and is never unlocked without a PIN.
  *
- * Old blobs (D3 option B, upgrade in place, no PRAGMA rekey): a PIN-only blob
- * (SECURE_STORE_PIN_WRAPPED_KEK_KEY, scrypt/Argon2id) is opened once more on the next PIN unlock
- * and replaced by an envelope around the SAME K. An old fingerprint copy that holds K itself is
- * never read again in "pin_biometric" mode (PIN_UPGRADE_REQUIRED); that PIN unlock replaces it
- * with a P copy (one fingerprint prompt) or turns the shortcut off if that fails.
+ * P2-20: the legacy pre-round-2 PIN-only blob (SECURE_STORE_PIN_WRAPPED_KEK_KEY, gdot.db.kek.pin)
+ * unlock fallback has been removed completely. KekManager only ever unlocks from the hardware-bound
+ * LocalKeyEnvelope (gdot.db.key.env); any leftover gdot.db.kek.pin without an envelope is refused
+ * unconditionally with DEVICE_KEY_GONE (without counting a wrong PIN or writing anything), while
+ * writeEnvelope() and wipeKek() still delete any leftover key. An old fingerprint copy that holds
+ * K itself next to an envelope is never read again in "pin_biometric" mode (PIN_UPGRADE_REQUIRED);
+ * the next PIN unlock replaces it with a P copy (one fingerprint prompt) or turns the shortcut off.
  */
 export type LockMode = "none" | "pin" | "pin_biometric";
 
@@ -578,34 +580,34 @@ export class KekManager implements IKekManager {
     const limit = await this.getPinAttemptLimit();
 
     const env = await this.readEnvelope();
-    const legacyRaw = env ? null : await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
-    if (!env && !legacyRaw) throw new AppAuthError("KEK_MISSING");
-    // Round 10: an envelope existed on this phone, so an old PIN-only blob is a downgrade, not a
-    // legacy install. Refused before anything is counted (this is not a wrong PIN).
-    if (!env && legacyRaw && (await this.envelopeEraStarted())) {
-      throw new AppAuthError("DEVICE_KEY_GONE", undefined, "ENVELOPE_ERA");
+    if (!env) {
+      const legacyRaw = await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
+      if (!legacyRaw) throw new AppAuthError("KEK_MISSING");
+      // P2-20: legacy PIN-only blob fallback removed. Refuse unconditionally before anything is
+      // counted (not a wrong PIN) and without writing anything, whether or not the round-10
+      // envelope-era marker is present.
+      throw new AppAuthError(
+        "DEVICE_KEY_GONE",
+        undefined,
+        (await this.envelopeEraStarted()) ? "ENVELOPE_ERA" : "LEGACY_PIN_BLOB",
+      );
     }
-    const legacy = legacyRaw ? parsePinWrappedKek(legacyRaw) : null;
     // Phase 2 round 0: count the attempt as failed BEFORE the slow KDF, so killing the app while
     // it runs cannot skip the failure and its delay. Success resets it below.
     const failed = registerPinFailure(lockState, now);
     await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(failed));
     let key: Uint8Array;
-    let pinKey: Uint8Array | null = null;
+    let pinKey: Uint8Array;
     try {
-      if (env) {
-        // One KDF pass, checked against the real envelope AND the duress record.
-        const check = await checkLocalKeyPin(this.keys, env, pin, await this.readDuress());
-        if (check.kind === "duress") {
-          // Not a failed attempt: put the counter back, then the same silent wipe as at the limit.
-          await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
-          await this.silentWipe("duress");
-          throw new AppAuthError("SILENT_WIPE");
-        }
-        ({ key, pinKey } = check);
-      } else {
-        key = await unwrapKekWithPinBytes(legacy!, pin);
+      // One KDF pass, checked against the real envelope AND the duress record.
+      const check = await checkLocalKeyPin(this.keys, env, pin, await this.readDuress());
+      if (check.kind === "duress") {
+        // Not a failed attempt: put the counter back, then the same silent wipe as at the limit.
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        await this.silentWipe("duress");
+        throw new AppAuthError("SILENT_WIPE");
       }
+      ({ key, pinKey } = check);
       await this.resetLockout();
     } catch (e) {
       // Duress: everything (the counter too) is already gone; write nothing back.
@@ -627,30 +629,25 @@ export class KekManager implements IKekManager {
       // Upgrades after a verified PIN. Best effort: a failure keeps the current blob (retried on
       // the next unlock) and never blocks the unlock itself.
       try {
-        if (!env) {
-          const sealed = await sealLocalKey(this.keys, key, pin);
-          await this.writeEnvelope(sealed.envelope);
-          pinKey = sealed.pinKey;
-          if (!(await this.hasCurrentBiometricCopy())) await this.renewBiometricCopy(pinKey);
-        } else if (localKeyNeedsKdfUpgrade(env)) {
+        if (localKeyNeedsKdfUpgrade(env)) {
           const sealed = await rewrapLocalKey(this.keys, env, key, pin);
           await this.writeEnvelope(sealed.envelope);
-          pinKey?.fill(0);
+          pinKey.fill(0);
           pinKey = sealed.pinKey;
           await this.renewBiometricCopy(pinKey);
         } else if (!(await this.hasCurrentBiometricCopy())) {
           // Envelope already there but the fingerprint copy is still an old copy of K.
-          await this.renewBiometricCopy(pinKey!);
+          await this.renewBiometricCopy(pinKey);
         }
       } catch {
-        /* keep the current blob */
+        /* keep the current envelope */
       }
-      if (env) await this.markEnvelopeEra(); // envelopes written before round 10 get the marker now
-      if (env) await this.ensureDuressRecord().catch(() => undefined); // installs from before round 4
+      await this.markEnvelopeEra(); // envelopes written before round 10 get the marker now
+      await this.ensureDuressRecord().catch(() => undefined); // installs from before round 4
       return this.setCacheBytes(key, pinKey);
     } finally {
       key.fill(0);
-      pinKey?.fill(0);
+      pinKey.fill(0);
     }
   }
 
