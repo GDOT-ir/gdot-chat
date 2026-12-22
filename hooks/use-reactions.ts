@@ -1,9 +1,8 @@
 import * as Haptics from "expo-haptics";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { Reaction } from "@/components/reactions/types";
 import { useAppServices } from "@/lib/services/app-services-context";
-import { useReactionsStore } from "@/stores/reactions-store";
 
 export type UseReactionsOptions = {
   conversationId: string | undefined;
@@ -13,35 +12,61 @@ export type UseReactionsOptions = {
 
 export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
   const { reactionStore, identityStore, syncService } = useAppServices();
-  const setConversationReactions = useReactionsStore(
-    (s) => s.setConversationReactions,
-  );
-  const setMessageReactions = useReactionsStore((s) => s.setMessageReactions);
-  const byConversation = useReactionsStore((s) =>
-    conversationId ? s.byConversation[conversationId] : undefined,
-  );
+  const [reactionsByMessageId, setReactionsByMessageId] = useState<
+    Record<string, Reaction[]>
+  >({});
+  const reactionsRef = useRef<Record<string, Reaction[]>>({});
+  const hydrateSeqRef = useRef(0);
   const [currentUserId, setCurrentUserId] = useState("");
 
+  const updateAll = useCallback((next: Record<string, Reaction[]>) => {
+    reactionsRef.current = next;
+    setReactionsByMessageId(next);
+  }, []);
+
+  const updateMessage = useCallback(
+    (messageId: string, reactions: Reaction[]) => {
+      setReactionsByMessageId((prev) => {
+        const next = { ...prev, [messageId]: reactions };
+        reactionsRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
   useEffect(() => {
+    let cancelled = false;
     void (async () => {
       const identity = await identityStore.getLocalIdentity();
-      setCurrentUserId(identity?.userId ?? "");
+      if (!cancelled) {
+        setCurrentUserId(identity?.userId ?? "");
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [identityStore]);
 
   const hydrateFromDb = useCallback(async () => {
-    if (!conversationId) return;
+    const seq = ++hydrateSeqRef.current;
+    if (!conversationId) {
+      updateAll({});
+      return;
+    }
     const map = await reactionStore.listForConversation(conversationId);
+    if (seq !== hydrateSeqRef.current) return;
     const record: Record<string, Reaction[]> = {};
     for (const [messageId, reactions] of map) {
       record[messageId] = reactions;
     }
-    setConversationReactions(conversationId, record);
-  }, [conversationId, reactionStore, setConversationReactions]);
+    updateAll(record);
+  }, [conversationId, reactionStore, updateAll]);
 
   useEffect(() => {
+    updateAll({});
     void hydrateFromDb();
-  }, [hydrateFromDb]);
+  }, [hydrateFromDb, updateAll]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -71,10 +96,7 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
         return;
       }
 
-      const previous =
-        useReactionsStore.getState().byConversation[conversationId]?.[
-          messageId
-        ] ?? [];
+      const previous = reactionsRef.current[messageId] ?? [];
 
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
 
@@ -94,7 +116,7 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
           op,
         );
         applied = true;
-        setMessageReactions(conversationId, messageId, reactions);
+        updateMessage(messageId, reactions);
 
         await syncService.sendReaction({
           conversationId,
@@ -113,9 +135,9 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
             currentUserId,
             op === "add" ? "remove" : "add",
           );
-          setMessageReactions(conversationId, messageId, reverted);
+          updateMessage(messageId, reverted);
         } else {
-          setMessageReactions(conversationId, messageId, previous);
+          updateMessage(messageId, previous);
         }
       }
     },
@@ -124,13 +146,13 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
       groupId,
       currentUserId,
       reactionStore,
-      setMessageReactions,
+      updateMessage,
       syncService,
     ],
   );
 
   return {
-    reactionsByMessageId: byConversation ?? {},
+    reactionsByMessageId,
     sendReaction,
     hydrateFromDb,
     currentUserId,

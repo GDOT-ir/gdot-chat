@@ -15,7 +15,6 @@ import { markUpgradeRequired, resetAppGateForTests } from "@/lib/app-gate/app-ga
 import { COMPOSER_BLOCK_MESSAGES } from "@/lib/identity/composer-block";
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import type { HardwareFailure } from "@/lib/identity/hardware-keys";
-import { useReactionsStore } from "@/stores/reactions-store";
 import { mockAppServices, mockContactTrust, randomId, renderWithServices, trustStatus } from "./helpers";
 
 const expoRouter = jest.requireMock("expo-router") as { useLocalSearchParams: jest.Mock };
@@ -124,7 +123,6 @@ async function draftLoaded(s: ReturnType<typeof setup>) {
 
 beforeEach(() => {
   resetAppGateForTests();
-  useReactionsStore.setState({ byConversation: {} });
   // Long-press measures the bubble to anchor the reaction picker.
   jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (this: View, cb: (x: number, y: number, w: number, h: number) => void) {
     cb(12, 80, 160, 40);

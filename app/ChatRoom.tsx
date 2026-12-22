@@ -67,6 +67,7 @@ import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { useVideoRecorder } from "@/hooks/use-video-recorder";
 import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
+import type { Message } from "@/lib/chat/types";
 import { createStableMapper } from "@/lib/chat/stable-map";
 import type { LocalMessage } from "@/lib/db/types";
 import { isSendNotQueued } from "@/lib/session/send-errors";
@@ -79,7 +80,6 @@ import {
 import { SendBlockedBanner, useComposerBlock } from "@/components/identity/send-blocked-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useInputStore, type RecordMode } from "@/stores/input-store";
-import { useMessagesStore } from "@/stores/messages-store";
 import { useRecordingStore } from "@/stores/recording-store";
 import { useColors } from "@/stores/theme-store";
 const HOLD_MS = 320;
@@ -97,10 +97,7 @@ export default function ChatRoomScreen() {
   const [composerError, setComposerError] = useState<string | null>(null);
   const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys, federatedTrustStore } =
     useAppServices();
-  const activePlaybackId = useMessagesStore((state) => state.activePlaybackId);
-  const setActivePlayback = useMessagesStore(
-    (state) => state.setActivePlayback,
-  );
+  const [activePlaybackId, setActivePlayback] = useState<string | null>(null);
 
   // The text is subscribed to by the input (and "has text" by ComposerActionSlot) only; this screen never re-renders for typing.
   const {
@@ -155,7 +152,7 @@ export default function ChatRoomScreen() {
   const [dragY, setDragY] = useState(0);
   const [recordHudTick, setRecordHudTick] = useState(0);
   const [inputFocused, setInputFocused] = useState(false);
-  const listRef = useRef<FlashListRef<import("@/stores/messages-store").Message>>(null);
+  const listRef = useRef<FlashListRef<Message>>(null);
   const inputRef = useRef<TextInput>(null);
   const holdRecordControlsRef = useRef<HoldRecordControlsHandle>(null);
   const slideCancelFabX = useSharedValue(0);

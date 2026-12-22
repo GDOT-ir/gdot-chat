@@ -144,7 +144,7 @@ describe("LockScreen PIN unlock", () => {
 });
 
 /** A KEK manager mock per test (fresh jest.fn instances, nothing shared). */
-function kekMock(mode: "pin" | "pin_biometric" | "biometric_only", opts: { cached?: boolean } = {}) {
+function kekMock(mode: "pin" | "pin_biometric", opts: { cached?: boolean } = {}) {
   return {
     hasKek: jest.fn(async () => true),
     getLockMode: jest.fn(async () => mode),
@@ -213,71 +213,29 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
   });
 });
 
-describe("LockScreen legacy fingerprint-only install → PIN becomes required", () => {
+describe("LockScreen SEC-09 hardening (PIN-required & PIN state cleared)", () => {
   beforeEach(() => {
     mockUnlock.mockReset();
     mockLockEpoch = 2_000_000 + Math.floor(Math.random() * 1e6);
     mockUnlock.mockResolvedValue({ ok: true });
   });
 
-  it("fingerprint unlock, then must set a PIN (same KEK) before the app opens", async () => {
-    const kek = kekMock("biometric_only");
-    const services = mockAppServices({ kekManager: kek as never });
-    const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
-
-    // Auto fingerprint prompt unwraps the KEK, but the app stays locked.
-    await waitFor(() => expect(screen.getByText("Set your app PIN")).toBeTruthy());
-    expect(kek.getPassphraseForDb).toHaveBeenCalledTimes(1);
-    expect(mockUnlock).not.toHaveBeenCalled();
-    expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/(tabs)/chats");
-
-    // Mismatch is refused.
-    const pin = `pin_${randomId("n")}`;
-    await user.type(screen.getByPlaceholderText(/New app PIN/i), pin);
-    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), `${pin}x`);
-    await user.press(screen.getByText("Save PIN and continue"));
-    expect(kek.setRequiredPin).not.toHaveBeenCalled();
-
-    await user.clear(screen.getByPlaceholderText(/Confirm app PIN/i));
-    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
-    kek.getLockMode.mockResolvedValue("pin_biometric" as never);
-    await user.press(screen.getByText("Save PIN and continue"));
-    await waitFor(() => {
-      expect(kek.setRequiredPin).toHaveBeenCalledWith(pin);
-      expect(mockUnlock).toHaveBeenCalledWith(undefined); // cached KEK, no second prompt
-      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats");
-    });
+  it("warm session with cached passphrase auto-unlocks directly without a legacy Set-PIN screen", async () => {
+    const kek = kekMock("pin", { cached: true });
+    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(undefined));
+    expect(screen.queryByText("Set your app PIN")).toBeNull();
   });
 
-  it("a short PIN is refused", async () => {
-    const kek = kekMock("biometric_only");
+  it("clears the typed PIN from input state immediately upon submission", async () => {
+    mockUnlock.mockResolvedValueOnce({ ok: false, code: "PIN_INVALID" });
+    const pin = `pin_${randomId("clr")}`;
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
-    await waitFor(() => expect(screen.getByText("Set your app PIN")).toBeTruthy());
-    await user.type(screen.getByPlaceholderText(/New app PIN/i), "123");
-    await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), "123");
-    await user.press(screen.getByText("Save PIN and continue"));
-    expect(kek.setRequiredPin).not.toHaveBeenCalled();
-  });
-
-  it("warm session goes straight to 'Set your app PIN' without another fingerprint prompt", async () => {
-    const kek = kekMock("biometric_only", { cached: true });
-    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
-    await waitFor(() => expect(screen.getByText("Set your app PIN")).toBeTruthy());
-    expect(kek.getPassphraseForDb).not.toHaveBeenCalled();
-    expect(mockUnlock).not.toHaveBeenCalled();
-  });
-
-  it("a cancelled fingerprint prompt leaves the fingerprint button to retry", async () => {
-    const kek = kekMock("biometric_only");
-    kek.getPassphraseForDb.mockRejectedValueOnce(Object.assign(new Error("cancel"), { code: "USER_CANCEL" }));
-    const user = userEvent.setup();
-    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
-    await waitFor(() => expect(screen.getByTestId("biometric-unlock-button")).toBeTruthy());
-    await waitFor(() => expect(kek.getPassphraseForDb).toHaveBeenCalledTimes(1));
-    await user.press(screen.getByTestId("biometric-unlock-button"));
-    await waitFor(() => expect(screen.getByText("Set your app PIN")).toBeTruthy());
-    expect(screen.queryByPlaceholderText(/^App PIN/i)).toBeNull();
+    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kekMock("pin") as never }));
+    await waitFor(() => expect(screen.getByTestId("lock-pin-input")).toBeTruthy());
+    await user.type(screen.getByTestId("lock-pin-input"), pin);
+    await user.press(screen.getByTestId("pin-unlock-button"));
+    await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(pin));
+    expect(screen.getByTestId("lock-pin-input").props.value).toBe("");
   });
 });

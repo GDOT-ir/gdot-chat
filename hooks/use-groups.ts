@@ -1,5 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import {
   DEFAULT_GROUP_LIST_PAGE_SIZE,
@@ -78,10 +78,6 @@ export function useGroups() {
   const upsertGroup = useCallback((group: GroupSummary) => {
     setGroups((prev) => mergeGroupsById(prev, [group]));
   }, []);
-
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
 
   useFocusEffect(
     useCallback(() => {

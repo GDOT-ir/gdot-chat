@@ -17,7 +17,6 @@ import { MessageChangeBus, withMessageChangeNotifications } from "@/lib/chat/mes
 import type { LocalMessage } from "@/lib/db/types";
 import { markSendNotQueued } from "@/lib/session/send-errors";
 import { MemoryMessageStore } from "@/lib/test/memory-stores";
-import { useReactionsStore } from "@/stores/reactions-store";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 const expoRouter = jest.requireMock("expo-router") as { useLocalSearchParams: jest.Mock };
@@ -104,10 +103,6 @@ function services(id: string, sync: ReturnType<typeof fakeSync>, messageStore: M
     } as never,
   });
 }
-
-beforeEach(() => {
-  useReactionsStore.setState({ byConversation: {} });
-});
 
 describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
   it("clears the composer and shows the pending bubble before the network send finishes", async () => {

@@ -1,7 +1,7 @@
 import type { Reaction } from "@/components/reactions/types";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
 import { isMediaMessageKind, type LocalAttachment, type LocalMessage } from "@/lib/db/types";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 
 export function localMessageToUi(
   m: LocalMessage,

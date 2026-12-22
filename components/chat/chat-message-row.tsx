@@ -19,7 +19,7 @@ import {
 import { VoiceMessageBubble } from "@/components/voice-message-bubble";
 import { formatMediaDuration } from "@/lib/chat/format-duration";
 import { bubbleMetaColorsFor } from "@/lib/ui/bubble-meta-colors";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 import { useColors } from "@/stores/theme-store";
 
 const VIDEO_BUBBLE_PLAYING_MIN_HEIGHT = Math.max(

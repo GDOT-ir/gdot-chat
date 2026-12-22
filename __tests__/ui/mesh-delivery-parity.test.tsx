@@ -6,7 +6,7 @@ import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { deliveryTransportBadgeLabel } from "@/components/reactions/delivery-status";
 import { DEFAULT_MESH_SETTINGS } from "@/lib/mesh/mesh-types";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 
 let mockMeshSnap = {
   settings: { ...DEFAULT_MESH_SETTINGS, enabled: false },

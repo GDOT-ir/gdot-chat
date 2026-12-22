@@ -9,7 +9,7 @@ import { fireEvent, screen } from "@testing-library/react-native";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import type { LocalAttachment } from "@/lib/db/types";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 function attachment(over: Partial<LocalAttachment>): LocalAttachment {

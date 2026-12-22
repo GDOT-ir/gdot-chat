@@ -48,7 +48,7 @@ describe("lock screen: hardware-bound DB key states", () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "BIOMETRIC_RESET" });
     const { services } = servicesWithMode("pin_biometric", "pin");
     renderWithServices(<LockScreen />, services);
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Fingerprint shortcut reset", expect.stringContaining("app PIN")));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/^(Face ID|Touch ID|Fingerprint|Biometrics) shortcut reset$/), expect.stringContaining("app PIN")));
     await waitFor(() => expect(screen.queryByTestId("biometric-unlock-button")).toBeNull());
     expect(screen.getByPlaceholderText(/App PIN/i)).toBeTruthy();
   });

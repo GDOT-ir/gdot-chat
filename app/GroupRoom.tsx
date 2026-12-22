@@ -66,6 +66,7 @@ import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { useVideoRecorder } from "@/hooks/use-video-recorder";
 import { useVoiceRecorder } from "@/hooks/use-voice-recorder";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
+import type { Message } from "@/lib/chat/types";
 import { createStableMapper } from "@/lib/chat/stable-map";
 import type { LocalMessage } from "@/lib/db/types";
 import { isSendNotQueued } from "@/lib/session/send-errors";
@@ -81,7 +82,6 @@ import {
   useInputStore,
   type RecordMode,
 } from "@/stores/input-store";
-import { useMessagesStore } from "@/stores/messages-store";
 import { useRecordingStore } from "@/stores/recording-store";
 import { useColors } from "@/stores/theme-store";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -242,10 +242,9 @@ export default function GroupRoomScreen() {
     }
   }, [groupId, groupSenderKeyService, memberAlerts, memberList]);
 
-  const activePlaybackId = useMessagesStore((s) => s.activePlaybackId);
-  const setActivePlayback = useMessagesStore((s) => s.setActivePlayback);
+  const [activePlaybackId, setActivePlayback] = useState<string | null>(null);
 
-  const listRef = useRef<FlashListRef<import("@/stores/messages-store").Message>>(null);
+  const listRef = useRef<FlashListRef<Message>>(null);
   const holdRecordControlsRef = useRef<HoldRecordControlsHandle>(null);
   const pressDownAt = useRef(0);
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

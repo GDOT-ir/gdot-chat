@@ -5,9 +5,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { signOutApp } from "@/lib/providers/auth-provider";
 import { ALL_STORES, resetAllStores } from "@/stores/reset-all-stores";
-import { useChatsStore } from "@/stores/chats-store";
-import { useContactsStore } from "@/stores/contacts-store";
-import { useMessagesStore } from "@/stores/messages-store";
+import { useMediaStore } from "@/stores/media-store";
+import { useRecordingStore } from "@/stores/recording-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { mockAppServices } from "./helpers";
 
@@ -32,10 +31,13 @@ describe("SEC-04: every zustand store is reset", () => {
   });
 
   it("resets state and deletes persisted copies", async () => {
-    useChatsStore.setState({ chats: [] } as never);
-    useContactsStore.setState({ contacts: [] } as never);
+    // Seed legacy pre-SQLCipher plaintext keys to verify resetAllStores purges them too.
+    await AsyncStorage.setItem("smash_chats_v1", JSON.stringify({ state: { chats: [{ id: "1" }] } }));
+    await AsyncStorage.setItem("smash_contacts_v1", JSON.stringify({ state: { contacts: [{ id: "1" }] } }));
+    await AsyncStorage.setItem("gdot_messages_store_v1", JSON.stringify({ state: {} }));
     useSettingsStore.setState({ toggles: { "x-test": true } } as never);
-    useMessagesStore.setState({ messages: { leaked: [] } } as never);
+    useMediaStore.setState({ autoDownloadPolicy: "never" } as never);
+    useRecordingStore.setState({ recordingChatId: "chat-leaked", recordingElapsedMs: 1500, recordingLocked: true });
     await new Promise((r) => setTimeout(r, 0)); // let persist write
     const persistedBefore = await AsyncStorage.getAllKeys();
     expect(persistedBefore.length).toBeGreaterThan(0);
@@ -46,7 +48,7 @@ describe("SEC-04: every zustand store is reset", () => {
       expect(store.getState()).toEqual(store.getInitialState());
     }
     const persistedAfter = await AsyncStorage.getAllKeys();
-    for (const key of ["smash_settings_v1", "smash_chats_v1", "smash_contacts_v1", "smash_media_prefs_v1"]) {
+    for (const key of ["smash_settings_v1", "smash_chats_v1", "smash_contacts_v1", "gdot_messages_store_v1", "smash_media_prefs_v1"]) {
       expect(persistedAfter).not.toContain(key);
     }
   });

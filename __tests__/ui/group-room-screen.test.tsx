@@ -3,7 +3,6 @@ import { View } from "react-native";
 import { fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
 
 import GroupRoomScreen from "@/app/GroupRoom";
-import { useReactionsStore } from "@/stores/reactions-store";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 const expoRouter = jest.requireMock("expo-router") as {
@@ -74,7 +73,6 @@ function baseVoiceMocks(groupId: string) {
 
 describe("GroupRoomScreen", () => {
   beforeEach(() => {
-    useReactionsStore.setState({ byConversation: {} });
     jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (
       this: View,
       cb: (x: number, y: number, w: number, h: number) => void,

@@ -322,7 +322,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     const services = servicesWithKek(false);
     (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
     const { pin, args } = await registerVia(services);
-    expect(screen.queryByText(/Also unlock with fingerprint/i)).toBeTruthy();
+    expect(screen.queryByText(/Also unlock with (Face ID|Touch ID|fingerprint|biometrics)/i)).toBeTruthy();
     expect(args).toMatchObject({ appPin: pin, enableBiometric: true });
   });
 

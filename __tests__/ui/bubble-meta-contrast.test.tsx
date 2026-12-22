@@ -17,7 +17,7 @@ import {
   toHex,
   withAlpha,
 } from "@/lib/ui/contrast";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 import { useThemeStore } from "@/stores/theme-store";
 
 import { randomId, renderWithServices } from "./helpers";

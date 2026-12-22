@@ -12,7 +12,7 @@ import { SHARE_LOCK_EXEMPTION_MS, SHARE_UNAVAILABLE_TEXT } from "@/components/fi
 import { imageBubbleSize } from "@/components/image-message-bubble";
 import { ATTACHMENT_ROW_POLL_MS } from "@/hooks/use-attachment-row";
 import type { LocalAttachment } from "@/lib/db/types";
-import type { Message } from "@/stores/messages-store";
+import type { Message } from "@/lib/chat/types";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 jest.mock("@/lib/session/external-activity-lock-exemption", () => ({

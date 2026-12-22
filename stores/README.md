@@ -1,233 +1,32 @@
-<!-- # Smash State Management Migration
+# Zustand Stores (UI Preferences & Ephemeral State Only)
 
-## ✅ Level 1: Auth Store - COMPLETED
+## Single Source of Truth Architecture (N4-12)
 
-**Status**: Migrated from Context to Zustand ✓
+**SQLCipher (`lib/db/`) is the sole source of truth** for all sensitive and account-scoped chat data:
 
-**Benefits**:
-- ⚡ **Performance**: Components only re-render when their specific auth data changes
-- 🎯 **Simplicity**: No Provider wrapper needed in component tree
-- 🔒 **Security**: Maintained existing SecureStore (native) + AsyncStorage (web) persistence
-- 🧪 **DX**: Easier to test, no need to mock Context providers
+- **Conversations & groups:** `lib/db/conversation-store.ts`, `lib/db/group-store.ts` (hooks: `useConversations`, `useGroups`)
+- **Messages:** `lib/db/message-store.ts` + `lib/chat/message-change-bus.ts` (hook: `useConversationMessages`, UI types: `lib/chat/types.ts`)
+- **Reactions:** `lib/db/reaction-store.ts` (hook: `useReactions`)
+- **Composer drafts:** `lib/db/draft-store.ts` (hook: `useComposerDraft`)
+- **Profile preferences:** `lib/db/profile-store.ts` (hook: `useProfilePrefs`)
 
-**Files Created**:
-- `stores/auth-store.ts` - Zustand store with persist middleware
+Chat lists, contacts, messages, reactions, and unsent drafts **must never** be cached or persisted in Zustand / `AsyncStorage`.
 
-**Files Modified**:
-- `app/_layout.tsx` - Removed `<AuthProvider>`, added `AuthInitializer` component
-- `app/login.tsx` - Updated to use `useAuthStore()`
-- `app/verify-otp.tsx` - Updated to use `useAuthStore()`
-- `app/(tabs)/profile.tsx` - Updated to use `useAuthStore()`
-- `app/(tabs)/_layout.tsx` - Updated to use `useAuthStore()`
+## Remaining Stores in `stores/`
 
----
+| File | Persistence | Purpose |
+| --- | --- | --- |
+| `stores/theme-store.ts` | `AsyncStorage` (`smash_theme_palette_v1`) | App theme palette & color scheme |
+| `stores/settings-store.ts` | `AsyncStorage` (`smash_settings_v1`) | Non-sensitive app toggle preferences |
+| `stores/media-store.ts` | `AsyncStorage` (`smash_media_prefs_v1`) | Auto-download, autoplay, image/video quality prefs |
+| `stores/input-store.ts` | `AsyncStorage` (`gdot_composer_prefs_v1`) | `recordMode` (`"voice" \| "video"`) and `recordHintSeen` only (drafts live in SQLCipher; `focusedChatId` is memory-only) |
+| `stores/recording-store.ts` | Memory only (not persisted) | Ephemeral hold-to-record UI state (`recordingChatId`, `recordingElapsedMs`, `recordingLocked`) |
+| `stores/auth-store.ts` | `SecureStore` (web fallback `AsyncStorage`) | Legacy profile auth state compatibility |
+| `stores/reset-all-stores.ts` | — | Registry (`ALL_STORES`) that resets every Zustand store on sign-out/wipe and purges legacy plaintext `AsyncStorage` keys (`smash_chats_v1`, `smash_contacts_v1`, `gdot_messages_store_v1`, etc.) |
 
-## ✅ Level 2: Theme Store - COMPLETED
+> `stores/profile-prefs-store.ts` is kept as a deprecated type-only re-export (`ProfilePrefs`).
 
-**Status**: Migrated from Context to Zustand ✓
+## Rules for Adding a Store
 
-**Benefits**:
-- ⚡ **Performance**: Selective re-renders - only components using specific theme properties re-render
-- 🎨 **Computed Properties**: Theme colors, navigation theme, and legacy colors auto-computed from state
-- 🌓 **System Sync**: Automatically tracks system color scheme changes
-- 🎯 **Simplicity**: No Provider wrapper, direct store access
-
-**Files Created**:
-- `stores/theme-store.ts` - Zustand store with computed theme properties
-
-**Files Modified** (21 files total)
-
----
-
-## ✅ Level 3: Chats Store - COMPLETED
-
-**Status**: Migrated from local state to Zustand ✓
-
-**Benefits**:
-- 💾 **Persistence**: Chats persist across app restarts via AsyncStorage
-- 🔍 **Search**: Built-in search/filter logic in the store
-- 🎯 **Operations**: Clean API for add, update, delete, markAsRead
-- ⚡ **Performance**: Selective re-renders, computed filtered chats
-
-**Files Created**:
-- `stores/chats-store.ts` - Zustand store with chat management
-
----
-
-## ✅ Level 4: Messages Store - COMPLETED
-
-**Status**: Migrated from local state to Zustand ✓
-
-**Benefits**:
-- 💾 **Persistence**: Messages persist per chat across app restarts
-- 🎯 **Chat Isolation**: Messages organized by `chatId`
-- 🎵 **Unified Playback**: Single `activePlaybackId` for all media (voice/video)
-- 📊 **CRUD API**: Full CRUD operations for messages
-
-**Files Created**:
-- `stores/messages-store.ts` - Messages with multi-chat support
-
-**Files Modified**:
-- `app/ChatRoom.tsx` - Integrated messages store
-
-**Store API**:
-- `addMessage(chatId, message)` - Add new message
-- `updateMessage(chatId, messageId, updates)` - Update existing message
-- `deleteMessage(chatId, messageId)` - Remove message
-- `getMessagesForChat(chatId)` - Get all messages for a chat
-- `setActivePlayback(messageId)` - Set active media playback
-- `clearChatMessages(chatId)` - Clear all messages for a chat
-- `initializeMockMessages(chatId)` - Load mock data for development
-
----
-
-## ✅ Level 5: Input Store - COMPLETED
-
-**Status**: Migrated from local state to Zustand ✓
-
-**Benefits**:
-- 💾 **Draft Persistence**: Text drafts saved per chat
-- 🎛️ **Composer Mode**: Per-chat mode (send/voice/video) persisted
-- 🎙️ **Recording State**: Centralized recording management
-- 🎯 **Focus Management**: Track which chat is focused
-
-**Files Created**:
-- `stores/input-store.ts` - Input and composer state management
-
-**Files Modified**:
-- `app/ChatRoom.tsx` - Integrated input store for drafts and composer mode
-
-**Store API**:
-- `getDraft(chatId)` / `setDraft(chatId, text)` / `clearDraft(chatId)` - Draft management
-- `recordMode` / `setRecordMode(mode)` / `toggleRecordMode()` - GC-15: what the empty-composer button records (`"video"` default, `"voice"`); remembered across chats (persisted)
-- `recordHintSeen` / `markRecordHintSeen()` - the one-time "Hold to record, tap to switch" hint
-- `setFocusedChat(chatId)` - Track focused chat
-
-Recording lives in **`recording-store`** (see below).
-
----
-
-## ✅ Level 6: Contacts Store - COMPLETED
-
-**Files**: `stores/contacts-store.ts`
-**Wired**: `app/Contacts.tsx` — list, search, mock init, navigate to chat.
-
----
-
-## ✅ Level 7: Media Preferences Store - COMPLETED
-
-**Files**: `stores/media-store.ts`
-**Purpose**: Persisted media-related preferences (`autoDownloadPolicy`, `videoAutoplayInChat`, `imageSendQuality`, `videoRecordingQuality`). Wire into pickers/screens as you build them.
-
----
-
-## ✅ Level 8: Recording Store - COMPLETED
-
-**Files**: `stores/recording-store.ts`
-**Wired**: `app/ChatRoom.tsx` — hold-to-record session synced with native voice/video capture.
-**Removed from**: `input-store` (drafts + composer only).
-
-**Store API**:
-- `startRecording(chatId)` / `stopRecording()` / `cancelRecording()`
-- `updateRecordingTime(elapsedMs)` / `lockRecording()` / `isRecording(chatId?)`
-
----
-
-## ✅ Level 9: Settings Store - COMPLETED
-
-**Files**: `stores/settings-store.ts`
-**Wired**: `app/(tabs)/profile.tsx` — persisted toggles for settings rows with `hasToggle` (e.g. notifications, fast-mode).
-
----
-
-## 📊 Migration Summary
-
-**Total Stores Created**: 9 (Auth, Theme, Chats, Messages, Input, Contacts, Media, Recording, Settings)
-**Total Files Modified**: 22+
-**Old Providers Deprecated**: 2 (auth-provider, theme-palette-provider)
-
-**TypeScript**: ✅ Passes compilation
-**Linting**: ✅ Clean
-**No Breaking Changes**: ✅ All functionality maintained
-
----
-
-## ⚡ Optimization: Selector Functions
-
-**Issue Fixed**: "The result of getSnapshot should be cached to avoid an infinite loop"
-
-We removed computed getters from stores and replaced them with selector functions to prevent re-render loops and improve performance.
-
-**Before (problematic):**
-```typescript
-export const useThemeStore = create<ThemeStore>()(
-  persist((set, get) => ({
-    themeId: DEFAULT_THEME_ID,
-    get colors() {
-      return resolveThemeColors(get().themeId, get()._systemMode);
-    },
-  }))
-);
-```
-
-**After (optimized):**
-```typescript
-// Store only contains state and actions
-export const useThemeStore = create<ThemeStore>()(
-  persist((set, get) => ({
-    themeId: DEFAULT_THEME_ID,
-    mode: "light",
-  }))
-);
-
-// Selector functions compute derived values
-export const selectColors = (state: ThemeStore): AppColorScheme => {
-  return resolveThemeColors(state.themeId, state.mode);
-};
-```
-
-**Usage with shallow comparison hooks (recommended):**
-```typescript
-// ✅ Best: Use pre-configured hooks with shallow comparison
-import { useColors, useLegacyColors, useNavigationTheme } from "@/stores/theme-store";
-
-const colors = useColors();
-const legacyColors = useLegacyColors();
-const navigationTheme = useNavigationTheme();
-```
-
-**Or use selector functions directly with useShallow:**
-```typescript
-// ✅ Good: Use selector with useShallow wrapper
-import { useThemeStore, selectColors } from "@/stores/theme-store";
-import { useShallow } from "zustand/react/shallow";
-
-const colors = useThemeStore(useShallow(selectColors));
-```
-
-**Avoid:**
-```typescript
-// ❌ Don't use getters (causes infinite loops)
-const colors = useThemeStore((state) => state.colors);
-
-// ❌ Don't use selectors without shallow comparison
-const colors = useThemeStore(selectColors); // Infinite re-renders!
-```
-
-**Benefits:**
-- ✅ No infinite loop warnings
-- ✅ Proper memoization by Zustand
-- ✅ Better performance (only recomputes when dependencies change)
-- ✅ Prevents unnecessary re-renders
-
-**Files Updated**: All 21 files using `useThemeStore` now use selector functions
-
----
-
-## 🎯 Next Steps
-
-### Future Levels (10+):
-- UI/UX State (modals, bottom sheets, toast notifications)
-- Keyboard State (visibility, height tracking)
-- Network State (connection status, sync queue)
-- Wire **media-store** into profile “Media and storage” / composer quality UI -->
+1. Never store or persist messages, chats, contacts, reactions, or drafts in Zustand.
+2. Any new Zustand store **must** be registered in `ALL_STORES` in `stores/reset-all-stores.ts` (enforced by `__tests__/ui/sign-out-wipe.test.tsx`).
