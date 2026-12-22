@@ -137,7 +137,7 @@ describe("Link this phone (new phone)", () => {
   it("shows the QR + check code with the phone model as name, then a pending approval leads to the 48 h notice and /lock", async () => {
     mockFlows.pollLinkWithServices.mockResolvedValueOnce({ status: "waiting" }).mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
     const activatesAt = Date.now() + H48;
-    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt, contacts: [] });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt, pendingWindowHours: 48, contacts: [] });
     const { pin, s, user, services } = await toQr();
     expect(await screen.findByTestId("link-qr")).toBeTruthy();
     expect(screen.getByTestId("link-safety-code").props.children).toBe(s.safetyCode);
@@ -154,7 +154,7 @@ describe("Link this phone (new phone)", () => {
 
   it("the pending notice tells the real waiting time of the account (72 hours)", async () => {
     mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
-    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt: Date.now() + 72 * 3600_000, contacts: [] });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt: Date.now() + 72 * 3600_000, pendingWindowHours: 72, contacts: [] });
     await toQr();
     await act(async () => {
       jest.advanceTimersByTime(2100);
@@ -164,9 +164,34 @@ describe("Link this phone (new phone)", () => {
     expect(notice.props.children).not.toMatch(/48/);
   });
 
+  it("the pending notice shows the signed 72 h wait even when this phone's clock is hours off (P2-17)", async () => {
+    mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
+    // Local clock 13 h ahead of the approver: a Date.now() countdown would say 59 hours.
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt: Date.now() + 59 * 3600_000, pendingWindowHours: 72, contacts: [] });
+    await toQr();
+    await act(async () => {
+      jest.advanceTimersByTime(2100);
+    });
+    const notice = await screen.findByTestId("link-pending-notice");
+    expect(notice.props.children).toMatch(/\(after 72 hours\)/);
+    expect(notice.props.children).not.toMatch(/59/);
+  });
+
+  it("fallback without a signed window says '1 hour', never '1 hours'", async () => {
+    mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt: Date.now() + 10 * 60_000, pendingWindowHours: null, contacts: [] });
+    await toQr();
+    await act(async () => {
+      jest.advanceTimersByTime(2100);
+    });
+    const notice = await screen.findByTestId("link-pending-notice");
+    expect(notice.props.children).toMatch(/\(after 1 hour\)/);
+    expect(notice.props.children).not.toMatch(/1 hours/);
+  });
+
   it("instant approval: active right away", async () => {
     mockFlows.pollLinkWithServices.mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
-    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "ACTIVE", activatesAt: null, contacts: [] });
+    mockFlows.completeLinkWithServices.mockResolvedValue({ state: "ACTIVE", activatesAt: null, pendingWindowHours: null, contacts: [] });
     await toQr();
     expect(await screen.findByText(/This phone is active/)).toBeTruthy();
   });

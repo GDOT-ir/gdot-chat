@@ -210,7 +210,7 @@ export default function LinkDeviceScreen() {
       <ThemedText type="title">{done?.state === "PENDING" ? "Linked — pending" : "Linked"}</ThemedText>
       {done?.state === "PENDING" && done.activatesAt ? (
         <ThemedText style={styles.sub} testID="link-pending-notice">
-          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${Math.max(1, Math.round((done.activatesAt - Date.now()) / 3_600_000))} hours). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
+          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - Date.now()) / 3_600_000)))}). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
         </ThemedText>
       ) : (
         <ThemedText style={styles.sub}>This phone is active and will receive your new messages.</ThemedText>
@@ -220,6 +220,11 @@ export default function LinkDeviceScreen() {
       </ScalePressable>
     </SafeAreaView>
   );
+}
+
+/** "1 hour" / "N hours" for the signed waiting period (P2-17). */
+export function formatWaitHours(hours: number): string {
+  return hours + " " + (hours === 1 ? "hour" : "hours");
 }
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({

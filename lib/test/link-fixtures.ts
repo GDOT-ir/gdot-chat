@@ -63,7 +63,7 @@ export async function newLink(server: FakeIdentityServer, name = "Pixel 9") {
   return { ...p, started };
 }
 
-export async function finish(server: FakeIdentityServer, b: Awaited<ReturnType<typeof newLink>>) {
+export async function finish(server: FakeIdentityServer, b: Awaited<ReturnType<typeof newLink>>, now?: () => number) {
   const outcome = await pollLink(server.linkSessionsApi, b.started);
   if (outcome.status !== "approved") throw new Error(`not approved: ${outcome.status}`);
   const setTokens = vi.fn(async () => undefined);
@@ -79,6 +79,7 @@ export async function finish(server: FakeIdentityServer, b: Awaited<ReturnType<t
     ownIdentityStore: b.stores.ownIdentityStore,
     deviceListStore: b.stores.deviceListStore,
     loginOrigin: TEST_LOGIN_ORIGIN,
+    now,
   });
   return { done, setTokens };
 }

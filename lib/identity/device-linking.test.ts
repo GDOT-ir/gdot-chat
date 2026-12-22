@@ -25,10 +25,12 @@ import {
   revokeDeviceWithMik,
   sealApproval,
   startCosign,
+  strengthenPolicyWithDsk,
   vetoDevice,
   type ApprovalPayload,
   type ApproverDeps,
 } from "@/lib/identity/device-linking";
+import { DEFAULT_POLICY } from "@/lib/identity/types";
 import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
 import { TEST_LOGIN_ORIGIN } from "@/lib/test/identity-fixtures";
 import { finish, newLink, registered, secondActive } from "@/lib/test/link-fixtures";
@@ -129,6 +131,43 @@ describe("sealed approval", () => {
   });
 });
 
+describe("signed waiting period on the new phone (P2-17)", () => {
+  const SKEW = 5 * 3600_000;
+  for (const skew of [0, SKEW, -SKEW]) {
+    it("pendingWindowHours is the signed 48 h with a clock skew of " + skew / 3600_000 + " h", async () => {
+      const server = new FakeIdentityServer();
+      const a = await registered(server);
+      const b = await newLink(server);
+      await approveLinkPending(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr));
+      const { done } = await finish(server, b, () => Date.now() + skew);
+      expect(done.state).toBe("PENDING");
+      expect(done.pendingWindowHours).toBe(48);
+    });
+  }
+
+  it("pendingWindowHours follows a custom 72 h policy even when the new phone's clock is hours off", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    await strengthenPolicyWithDsk({ ...a.approver, submit: server.accountsApi }, { ...DEFAULT_POLICY, pendingWindowHours: 72 });
+    const b = await newLink(server);
+    const r = await approveLinkPending(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr));
+    const { done } = await finish(server, b, () => Date.now() + 7 * 3600_000);
+    expect(done.state).toBe("PENDING");
+    expect(done.activatesAt).toBe(r.activatesAt);
+    expect(done.pendingWindowHours).toBe(72);
+  });
+
+  it("pendingWindowHours is null for an instant recovery-code add", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const b = await newLink(server);
+    await approveLinkWithMik(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr), { entropy: a.id.recoveryEntropy });
+    const { done } = await finish(server, b);
+    expect(done.state).toBe("ACTIVE");
+    expect(done.pendingWindowHours).toBeNull();
+  });
+});
+
 describe("linking flows (fake server)", () => {
   it("pending add: same check code on both phones, B logs in PENDING for 48 h without the USK; result is read-once", async () => {
     const server = new FakeIdentityServer();
@@ -168,6 +207,7 @@ describe("linking flows (fake server)", () => {
     await approveLinkWithMik(a.approver, scanned, { entropy: a.id.recoveryEntropy });
     const { done } = await finish(server, b);
     expect(done.state).toBe("ACTIVE");
+    expect(done.pendingWindowHours).toBeNull();
     expect(done.activatesAt).toBeNull();
     expect(done.own.uskPrivateWrapped.length).toBeGreaterThan(0);
     expect(server.chain(a.id.own.userId).at(-1)!.signer.kind).toBe("MIK");
@@ -256,6 +296,7 @@ describe("two-device instant add (co-sign)", () => {
     expect(last.signer.kind).toBe("DSK2");
     const { done } = await finish(server, b);
     expect(done.state).toBe("ACTIVE");
+    expect(done.pendingWindowHours).toBeNull();
     expect(done.own.uskPrivateWrapped.length).toBeGreaterThan(0);
     expect((await a2.stores.deviceListStore.latest(a.id.own.userId))?.signed.list.version).toBe(last.list.version);
   });

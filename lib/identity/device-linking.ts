@@ -310,6 +310,12 @@ export type CompletedLink = {
   own: OwnIdentity;
   state: "PENDING" | "ACTIVE";
   activatesAt: number | null;
+  /**
+   * The signed waiting period in hours (P2-17): activatesAt - issuedAt of the list that added
+   * this device, which the transition validator pins to the previous list's policy window.
+   * Independent of this phone's clock. null when the device is ACTIVE.
+   */
+  pendingWindowHours: number | null;
   contacts: ContactTrustEntry[];
 };
 
@@ -404,11 +410,19 @@ export async function completeLink(opts: {
   await opts.ownIdentityStore.save(own);
   for (const s of chain) await opts.deviceListStore.save(payload.userId, s, now());
   zeroize(started.ephemeralPrivate, started.secret);
+  let pendingWindowHours: number | null = null;
+  if (me.effectiveState === "PENDING" && me.activatesAt !== null) {
+    const addedList = chain.find((s) => s.list.version === me.addedInVersion);
+    pendingWindowHours = addedList
+      ? Math.round((me.activatesAt - addedList.list.issuedAt) / 3_600_000)
+      : state.list.policy.pendingWindowHours;
+  }
   return {
     auth,
     own,
     state: me.effectiveState,
     activatesAt: me.effectiveState === "PENDING" ? me.activatesAt : null,
+    pendingWindowHours,
     contacts: payload.contacts,
   };
 }
