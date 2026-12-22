@@ -11,7 +11,7 @@ import GroupRoomScreen from "@/app/GroupRoom";
 import SafetyNumberScreen from "@/app/safety-number";
 import { identityBannerText } from "@/components/identity/identity-alert-banner";
 import type { IdentityAlertStore } from "@/lib/identity/identity-alerts";
-import { mockAppServices, mockContactTrust, mockIdentityAlerts, randomId, renderWithServices, trustStatus } from "./helpers";
+import { mockAppServices, mockContactTrust, mockDeviceLinkService, mockIdentityAlerts, randomId, renderWithServices, trustStatus } from "./helpers";
 
 const expoRouter = jest.requireMock("expo-router") as {
   useLocalSearchParams: jest.Mock;
@@ -105,6 +105,49 @@ describe("SafetyNumberScreen (MIK)", () => {
     await waitFor(() => expect(screen.getByTestId("safety-mark-verified").props.accessibilityState?.disabled).toBe(false));
     await user.press(screen.getByTestId("safety-mark-verified"));
     await waitFor(() => expect(screen.getByTestId("safety-error").props.children).toBe("This device can't verify contacts yet."));
+  });
+
+  it("P2-11: shows stale-USK sync note when uskStale is true (and hides it when false or mikChanged)", async () => {
+    const peerUserId = randomId("peer");
+    expoRouter.useLocalSearchParams.mockReturnValue({ peerUserId });
+
+    // 1) uskStale = false -> no stale note
+    const normal = safetyServices(peerUserId);
+    const { unmount } = renderWithServices(<SafetyNumberScreen />, normal.services);
+    await waitFor(() => expect(screen.getByTestId("safety-verified-state")).toBeTruthy());
+    expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull();
+    unmount();
+
+    // 2) uskStale = true -> note is shown
+    const staleLink = mockDeviceLinkService({ uskStale: true });
+    const contactTrust = mockContactTrust();
+    contactTrust.statuses.set(peerUserId, trustStatus(peerUserId, { safetyNumber: digits() }));
+    const staleServices = mockAppServices({
+      contactTrust: contactTrust as never,
+      identityAlerts: mockIdentityAlerts() as never,
+      deviceLinkService: staleLink as never,
+    });
+    const staleRender = renderWithServices(<SafetyNumberScreen />, staleServices);
+    await waitFor(() => expect(screen.getByTestId("safety-stale-usk-note")).toBeTruthy());
+
+    // Reactive store update: once uskStale clears, note disappears
+    act(() => {
+      staleLink.store.setState({ uskStale: false });
+    });
+    await waitFor(() => expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull());
+    staleRender.unmount();
+
+    // 3) uskStale = true + mikChanged = true -> note is hidden while MIK-changed warning is shown
+    const mikChangedTrust = mockContactTrust();
+    mikChangedTrust.statuses.set(peerUserId, trustStatus(peerUserId, { safetyNumber: digits(), mikChanged: true }));
+    const mikChangedServices = mockAppServices({
+      contactTrust: mikChangedTrust as never,
+      identityAlerts: mockIdentityAlerts() as never,
+      deviceLinkService: mockDeviceLinkService({ uskStale: true }) as never,
+    });
+    renderWithServices(<SafetyNumberScreen />, mikChangedServices);
+    await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
+    expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull();
   });
 });
 

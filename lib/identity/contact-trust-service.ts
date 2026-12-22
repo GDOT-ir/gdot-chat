@@ -210,13 +210,16 @@ export class ContactTrustService {
    * Phase 2 round 8: our USK was replaced (a device was removed with the recovery code). Every
    * cross-signature we hold that checks under the OLD key is re-signed with the new one, keeping
    * its time, so verified contacts stay verified; anything still signed with the old key (e.g.
-   * sent later by the removed device) no longer checks. Returns how many were re-signed.
+   * sent later by the removed device) no longer checks. When `opts.broadcast` is true (P2-11: a
+   * stale device just adopted the new USK), each re-signed verification is also broadcast to our
+   * other active devices so any contact verified while stale catches up everywhere. Returns how
+   * many were re-signed.
    */
-  async resignAfterUskRotation(oldUskPublic: Uint8Array | null): Promise<number> {
+  async resignAfterUskRotation(oldUskPublic: Uint8Array | null, opts?: { broadcast?: boolean }): Promise<number> {
     const own = await this.d.ownIdentityStore.get();
     if (!own || !oldUskPublic || own.uskPrivateWrapped.length === 0 || bytesEqual(oldUskPublic, own.uskPublic)) return 0;
     const seed = await revealUskSeed(this.d.hardwareKeys, own);
-    let n = 0;
+    const resigned: { peerUserId: string; mikPublic: Uint8Array; at: number; sig: Uint8Array; mikChanged: boolean }[] = [];
     try {
       for (const t of await this.d.trustStore.list()) {
         if (!t.crossSig || t.crossSignedAt === null) continue;
@@ -225,12 +228,24 @@ export class ContactTrustService {
         // Read-modify-write: keep anything else that changed meanwhile.
         const cur = (await this.d.trustStore.get(t.userId)) ?? t;
         await this.d.trustStore.save({ ...cur, crossSig: sig, crossSignedAt: t.crossSignedAt });
-        n++;
+        resigned.push({ peerUserId: t.userId, mikPublic: t.mikPublic, at: t.crossSignedAt, sig, mikChanged: !!cur.mikChangedTo });
       }
     } finally {
       zeroize(seed);
     }
-    return n;
+    if (opts?.broadcast) {
+      for (const r of resigned) {
+        if (r.mikChanged) continue;
+        await this.broadcast(own, {
+          t: CONTACT_VERIFIED_TYPE,
+          peerUserId: r.peerUserId,
+          mikBase64: bytesToBase64(r.mikPublic),
+          at: r.at,
+          sigBase64: bytesToBase64(r.sig),
+        });
+      }
+    }
+    return resigned.length;
   }
 
   /** Own-device control: a cross-signature (or its removal) from another of our devices. */

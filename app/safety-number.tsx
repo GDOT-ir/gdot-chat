@@ -7,7 +7,7 @@
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useState , useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -22,10 +22,21 @@ export default function SafetyNumberScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
-  const { contactTrust, syncService } = useAppServices();
+  const { contactTrust, syncService, deviceLinkService } = useAppServices();
   const { status, reload } = useContactTrust(peerUserId);
+  const [uskStale, setUskStale] = useState(() => deviceLinkService?.store?.getState().uskStale ?? false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const store = deviceLinkService?.store;
+    if (!store) {
+      setUskStale(false);
+      return;
+    }
+    setUskStale(store.getState().uskStale);
+    return store.subscribe((s) => setUskStale(s.uskStale));
+  }, [deviceLinkService]);
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     if (!peerUserId) return;
@@ -72,6 +83,13 @@ export default function SafetyNumberScreen() {
           <ThemedText testID="safety-verified-state" style={status.verified ? styles.ok : undefined}>
             {status.verified ? "✓ Verified — stays verified when they add or remove devices." : "Not verified"}
           </ThemedText>
+        ) : null}
+        {uskStale && !status?.mikChanged ? (
+          <View style={styles.staleNote} testID="safety-stale-usk-note">
+            <ThemedText style={styles.staleNoteText}>
+              This phone&apos;s account key is still syncing. Verifications made here stay saved on this phone and will sync to your other devices once this phone&apos;s key finishes syncing.
+            </ThemedText>
+          </View>
         ) : null}
         {status ? (
           <ThemedText testID="safety-device-count" style={styles.muted}>
@@ -152,6 +170,8 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   muted: { opacity: 0.75, lineHeight: 20 },
   codeBox: { padding: 16, borderRadius: 12, backgroundColor: colors.infoSurface },
   code: { fontSize: 18, fontFamily: "monospace", lineHeight: 28 },
+  staleNote: { padding: 12, borderRadius: 12, backgroundColor: colors.infoSurface },
+  staleNoteText: { lineHeight: 20, opacity: 0.85 },
   alerts: { gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.warningSurface },
   alertText: { lineHeight: 20 },
   button: { backgroundColor: colors.success, padding: 14, borderRadius: 10, alignItems: "center" },

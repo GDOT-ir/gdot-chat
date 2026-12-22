@@ -226,7 +226,8 @@ security toggle stays on. A backup of another account is refused.
   no longer matches the verified list, shows names as "hidden until synced", and asks its other
   devices; it accepts a seed only if it matches the MIK-certified key in the verified list and
   comes from an active own device of the account. It never hands out or seals names with its old
-  USK. Once it has the new key it re-signs its own cross-signatures and asks for any it missed.
+  USK. Once it has the new key it re-signs its own cross-signatures, broadcasts them to the
+  account's other active devices, and asks for any it missed (P2-11).
 - **What stays the same:** messages (Signal sessions and group sender keys are not tied to the
   USK; group sender keys already rotate on every removal); safety numbers (based on the MIK).
 - **Standalone rotation (P2-06):** you can also replace the USK anytime without removing a device

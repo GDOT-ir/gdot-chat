@@ -11,7 +11,11 @@ import { ApiError } from "@/lib/api/api-client";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { revealUskSeed } from "@/lib/identity/account-setup";
-import { ContactTrustService } from "@/lib/identity/contact-trust-service";
+import { CONTACT_SYNC_REQUEST_TYPE, CONTACT_VERIFIED_TYPE, ContactTrustService } from "@/lib/identity/contact-trust-service";
+import { MemoryDeviceListStore } from "@/lib/identity/device-list-store";
+import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
+import { PeerDirectory } from "@/lib/identity/peer-directory";
+import { afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { MemoryContactTrustStore } from "@/lib/identity/contact-trust-store";
 import { checkContactSig, signContact } from "@/lib/identity/contact-verification";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
@@ -420,6 +424,110 @@ describe("contact cross-signatures after a USK change", () => {
     expect(await svc.resignAfterUskRotation(own.uskPublic)).toBe(0);
     expect(await svc.resignAfterUskRotation(null)).toBe(0);
     expect(await svc.resignAfterUskRotation(fresh.uskPublic)).toBe(0);
+  });
+
+  it("P2-11: contact verified on a stale device is rejected under USK_old, then auto-broadcast and accepted after USK_new adoption", async () => {
+    const { server, a, b, c } = await threeDevices();
+    const bob = await registered(server);
+    const bobUserId = bob.id.own.userId;
+
+    const makeTrust = (p: Phone) => {
+      const trustStore = new MemoryContactTrustStore();
+      const alerts = new IdentityAlertStore();
+      const directory = new PeerDirectory({
+        accountsApi: server.accountsApi,
+        deviceListStore: new MemoryDeviceListStore(),
+        trustStore,
+        ownIdentityStore: p.stores.ownIdentityStore,
+        alerts,
+        maxAgeMs: 0,
+      });
+      const sent: Sent[] = [];
+      const svc = new ContactTrustService({
+        directory,
+        trustStore,
+        ownIdentityStore: p.stores.ownIdentityStore,
+        hardwareKeys: p.hardwareKeys,
+        alerts,
+        distribute: async (m) => void sent.push(m),
+      });
+      return { svc, sent, trustStore };
+    };
+
+    const trustA = makeTrust(a);
+    const trustB = makeTrust(b);
+    const ctlA = control(server, a);
+    const ctlB = control(server, b, { onUskAdopted: afterUskAdopted(trustB.svc) });
+
+    // Phone A rotates USK by removing C; Phone B has NOT received USK_new yet (B is stale).
+    const oldUskPub = a.id.own.uskPublic;
+    await revokeDeviceWithMik(removeDeps(server, a), c.id.own.deviceId, { entropy: a.id.recoveryEntropy });
+    expect((await a.stores.ownIdentityStore.get())!.uskPublic).not.toEqual(oldUskPub);
+    expect((await b.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldUskPub);
+
+    // While stale, Phone B verifies Bob -> B marks Bob locally under USK_old and broadcasts to A.
+    await trustB.svc.markVerified(bobUserId);
+    expect((await trustB.svc.status(bobUserId)).verified).toBe(true);
+    const staleBroadcasts = trustB.sent.splice(0);
+    expect(staleBroadcasts.some((m) => m.recipientDeviceId === a.id.own.deviceId && JSON.parse(m.plaintext).t === CONTACT_VERIFIED_TYPE)).toBe(true);
+
+    // Phone A strictly rejects the USK_old cross-signature (security invariant preserved).
+    for (const m of staleBroadcasts) {
+      if (m.recipientDeviceId === a.id.own.deviceId) {
+        expect(await trustA.svc.handleControl(m.plaintext, ctxOf(b))).toBe(true);
+      }
+    }
+    expect((await trustA.svc.status(bobUserId)).verified).toBe(false);
+
+    // Now Phone A pushes USK_new to Phone B; B adopts it and afterUskAdopted runs automatically.
+    expect(await ctlA.ctl.pushUskUpdate()).toBe(1);
+    const uskUpdate = ctlA.sent.find((m) => m.recipientDeviceId === b.id.own.deviceId)!;
+    expect(await ctlB.ctl.handle(uskUpdate.plaintext, ctxOf(a))).toBe(true);
+
+    // B re-signed Bob under USK_new, broadcast CONTACT_VERIFIED_TYPE to A, and also requested sync.
+    const types = trustB.sent.filter((m) => m.recipientDeviceId === a.id.own.deviceId).map((m) => JSON.parse(m.plaintext).t);
+    expect(types).toContain(CONTACT_VERIFIED_TYPE);
+    expect(types).toContain(CONTACT_SYNC_REQUEST_TYPE);
+
+    // Deliver B's post-adoption messages to A -> A accepts the USK_new cross-signature!
+    for (const m of trustB.sent) {
+      if (m.recipientDeviceId === a.id.own.deviceId) {
+        await trustA.svc.handleControl(m.plaintext, ctxOf(b));
+      }
+    }
+    expect((await trustB.svc.status(bobUserId)).verified).toBe(true);
+    expect((await trustA.svc.status(bobUserId)).verified).toBe(true);
+  });
+
+  it("resignAfterUskRotation without broadcast option does not send messages", async () => {
+    const { server, a, c } = await threeDevices();
+    const bob = await registered(server);
+    const trustStore = new MemoryContactTrustStore();
+    const alerts = new IdentityAlertStore();
+    const directory = new PeerDirectory({
+      accountsApi: server.accountsApi,
+      deviceListStore: new MemoryDeviceListStore(),
+      trustStore,
+      ownIdentityStore: a.stores.ownIdentityStore,
+      alerts,
+      maxAgeMs: 0,
+    });
+    const sent: Sent[] = [];
+    const svc = new ContactTrustService({
+      directory,
+      trustStore,
+      ownIdentityStore: a.stores.ownIdentityStore,
+      hardwareKeys: a.hardwareKeys,
+      alerts,
+      distribute: async (m) => void sent.push(m),
+    });
+    const oldPub = a.id.own.uskPublic;
+    await svc.markVerified(bob.id.own.userId);
+    sent.length = 0;
+
+    await revokeDeviceWithMik(removeDeps(server, a), c.id.own.deviceId, { entropy: a.id.recoveryEntropy });
+    expect(await svc.resignAfterUskRotation(oldPub)).toBe(1);
+    expect(sent).toHaveLength(0);
   });
 });
 
