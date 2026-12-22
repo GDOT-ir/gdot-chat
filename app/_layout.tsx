@@ -14,7 +14,9 @@ import { AppGate } from "@/components/app-gate";
 import { HardwareKeyWarning } from "@/components/identity/hardware-key-warning";
 import { ServerTrustGate } from "@/components/servers/server-trust-gate";
 import { buildNavigationTheme } from "@/constants/theme";
-import { KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
+import { httpFetch } from "@/lib/api/http-fetch";
+import { checkServerMinVersionOnce } from "@/lib/app-gate/server-min-version";
+import { API_BASE_URL, CLIENT_VERSION, KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { AppLockProvider } from "@/lib/providers/app-lock-provider";
 import { AuthProvider } from "@/lib/providers/auth-provider";
@@ -123,6 +125,14 @@ function RootNavigation() {
 
 installGlobalCrashHandler();
 
+/** P2-15: once per launch, open the update gate early if the server needs a newer app (offline-safe). */
+const startupMinVersionCheck = () =>
+  checkServerMinVersionOnce({
+    baseUrl: API_BASE_URL,
+    clientVersion: CLIENT_VERSION,
+    fetchFn: (url) => httpFetch(url, { method: "GET", headers: {}, timeoutMs: 10_000 }),
+  });
+
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
@@ -130,7 +140,7 @@ export default function RootLayout() {
         <ThemeInitializer>
           <AppErrorBoundary>
             {/* Step 11: update-required (server 426) and release-without-KT-key block the whole app. */}
-            <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__}>
+            <AppGate ktPublicKeyBase64={KT_PUBLIC_KEY_BASE64} isDev={__DEV__} checkMinVersion={startupMinVersionCheck}>
             <AppServicesProvider>
               <AuthProvider>
                 <AppLockProvider>

@@ -12,6 +12,7 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColorScheme } from "@/hooks/use-color-scheme";
+import { CLIENT_VERSION } from "@/lib/config";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
@@ -22,7 +23,7 @@ export function UpdateCard() {
   const isDark = (useColorScheme() ?? "light") === "dark";
   const fallbackState: UpdateState = {
     status: "idle",
-    currentVersionName: "0.3.0",
+    currentVersionName: CLIENT_VERSION,
     currentVersionCode: 1,
     available: null,
     downloadedPath: null,

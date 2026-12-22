@@ -41,7 +41,7 @@ import { OwnIdentityStore } from "@/lib/identity/own-identity-store";
 import { DevicesApi } from "@/lib/api/devices-api";
 import { MessagesApi } from "@/lib/api/messages-api";
 import { SessionResetApi } from "@/lib/api/session-reset-api";
-import { SignalRClient } from "@/lib/api/signalr-client";
+import { SignalRClient, withClientVersionQuery } from "@/lib/api/signalr-client";
 import { UsersApi } from "@/lib/api/users-api";
 import { randomUUID } from "@/lib/crypto/random-id";
 import { GroupsApi } from "@/lib/api/groups-api";
@@ -847,7 +847,7 @@ const updateService = new UpdateService({
 });
 const pushController = new PushFallbackController({
   api: pushApi,
-  getHubUrl: () => SIGNALR_NOTIFY_HUB_URL,
+  getHubUrl: () => withClientVersionQuery(SIGNALR_NOTIFY_HUB_URL, CLIENT_VERSION),
   getAccessToken: () => authStore.getAccessToken(),
   getNotifyToken: () => authStore.getNotifyToken(),
   clientVersion: CLIENT_VERSION,

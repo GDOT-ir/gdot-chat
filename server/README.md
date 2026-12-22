@@ -113,7 +113,7 @@ Do not expose MinIO ports on `0.0.0.0`.
 | Key | Notes |
 |-----|-------|
 | `Kt:SigningKey` | base64 32-byte Ed25519 seed, env `Kt__SigningKey` or user-secrets. Required outside Development/Testing. The public key is logged at startup; build the app with it as `EXPO_PUBLIC_KT_PUBLIC_KEY` (release builds refuse to start without it). |
-| `Client:MinVersion` | default `0.3.0`. Requests without `X-Gdot-Client` or below this get 426. Raise it to force an app update. |
+| `Client:MinVersion` | default `0.4.0`, which is also the floor: the server refuses to start (`InvalidOperationException`) if the value is malformed or below `0.4.0`. Requests to `/v1/*` (except `/v1/updates/*`, `/v1/server/info`, `/v1/s2s/*`, `/v1/federation/info`) and to the SignalR hubs `/hubs/*` (negotiate and WebSocket upgrades) without a valid `X-Gdot-Client` (hubs also accept `?client_version=`) or below this get 426 `{ "error": "UPGRADE_REQUIRED", "minVersion": "…" }`. Leave it unset; set it only to override to a higher version for a breaking cutover that forces an app update. |
 
 Passwords and `/auth/register`, `/auth/login` are removed; accounts are MIK accounts only.
 

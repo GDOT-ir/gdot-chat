@@ -43,6 +43,8 @@ vi.mock("@microsoft/signalr", () => {
 
 vi.mock("@/lib/config", () => ({
   SIGNALR_HUB_URL: "http://api.test/hubs/messages",
+  CLIENT_VERSION: "0.4.0",
+  CLIENT_VERSION_HEADER: "X-Gdot-Client",
 }));
 
 function auth(token: string | null): AuthStore {

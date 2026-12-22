@@ -515,6 +515,7 @@ public sealed class SecurityAndPurgeHardeningTests
             .WithUrl(new Uri(factory.Server.BaseAddress, "/hubs/messages"), o =>
             {
                 o.Transports = HttpTransportType.LongPolling;
+                o.Headers[GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName] = GdotChat.Api.Middleware.ClientVersionGateMiddleware.DefaultMinVersion;
                 o.HttpMessageHandlerFactory = _ => factory.Server.CreateHandler();
                 o.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
             })

@@ -49,3 +49,29 @@ describe("AppGate", () => {
     expect(screen.getByTestId("app-gate-upgrade")).toBeTruthy();
   });
 });
+
+
+describe("AppGate startup min-version check (P2-15)", () => {
+  it("runs the check once on mount and shows the update screen when it raises the gate", async () => {
+    const check = jest.fn(async () => {
+      markUpgradeRequired(JSON.stringify({ error: "UPGRADE_REQUIRED", minVersion: "7.1.0" }));
+    });
+    render(<AppGate ktPublicKeyBase64={KEY} isDev={false} checkMinVersion={check}>{child()}</AppGate>);
+    expect(await screen.findByTestId("app-gate-upgrade")).toBeTruthy();
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("app-content")).toBeNull();
+  });
+
+  it("a failing check never blocks the app (offline-safe)", async () => {
+    const check = jest.fn(async () => {
+      throw new Error("offline");
+    });
+    render(<AppGate ktPublicKeyBase64={KEY} isDev={false} checkMinVersion={check}>{child()}</AppGate>);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("app-content")).toBeTruthy();
+    expect(getAppGateState()).toEqual({ kind: "OK" });
+  });
+});

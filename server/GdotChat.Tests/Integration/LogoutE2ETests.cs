@@ -25,6 +25,7 @@ public sealed class LogoutE2ETests
             .WithUrl(new Uri(_factory.Server.BaseAddress, "/hubs/messages"), o =>
             {
                 o.Transports = HttpTransportType.LongPolling;
+                o.Headers[GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName] = GdotChat.Api.Middleware.ClientVersionGateMiddleware.DefaultMinVersion;
                 o.HttpMessageHandlerFactory = _ => _factory.Server.CreateHandler();
                 o.AccessTokenProvider = () => Task.FromResult<string?>(accessToken);
             })

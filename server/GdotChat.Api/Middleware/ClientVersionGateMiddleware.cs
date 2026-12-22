@@ -6,6 +6,8 @@ namespace GdotChat.Api.Middleware;
 /// Step 11 cutover: every API call (<c>/v1/*</c>) must carry <c>X-Gdot-Client: &lt;semver&gt;</c> at or above
 /// <c>Client:MinVersion</c> (default 0.4.0; P2-07: never lower). Older apps — which predate the header — get 426 Upgrade Required
 /// with <c>{ "error": "UPGRADE_REQUIRED", "minVersion": "…" }</c> so they can show an update screen.
+/// P2-15: SignalR hubs (<c>/hubs/*</c>, incl. negotiate and WebSocket upgrades) are gated too; the version comes
+/// from the header or the <c>client_version</c> query parameter.
 /// Round 5: <c>/v1/updates/*</c> and <c>/v1/server/info</c> are exempted so outdated clients can still
 /// inspect server metadata and download signed APK updates directly from the server.
 /// </summary>
@@ -13,6 +15,12 @@ public sealed class ClientVersionGateMiddleware
 {
     public const string HeaderName = "X-Gdot-Client";
     public const string DefaultMinVersion = "0.4.0";
+
+    /// <summary>
+    /// P2-15: query parameter fallback for SignalR hub requests (<c>/hubs/*</c>). WebSocket handshakes from
+    /// browsers / React Native cannot attach custom headers, so the client also sends <c>?client_version=</c>.
+    /// </summary>
+    public const string QueryParamName = "client_version";
 
     private readonly RequestDelegate _next;
     private readonly Version _min;
@@ -73,14 +81,30 @@ public sealed class ClientVersionGateMiddleware
         || path.StartsWithSegments("/v1/s2s", StringComparison.OrdinalIgnoreCase)
         || path.Equals("/v1/federation/info", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>True for <c>/v1/*</c> (minus exempt paths) and, since P2-15, every SignalR hub path <c>/hubs/*</c>.</summary>
+    public static bool IsGatedPath(PathString path) =>
+        (path.StartsWithSegments("/v1", StringComparison.OrdinalIgnoreCase) && !IsExemptPath(path))
+        || IsHubPath(path);
+
+    public static bool IsHubPath(PathString path) =>
+        path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The header value; on <c>/hubs/*</c> falls back to <c>?client_version=</c> when the header is absent.</summary>
+    public static string? SentVersion(HttpRequest request)
+    {
+        var header = request.Headers[HeaderName].ToString();
+        if (!string.IsNullOrWhiteSpace(header)) return header;
+        if (IsHubPath(request.Path) && request.Query.TryGetValue(QueryParamName, out var q))
+            return q.ToString();
+        return null;
+    }
+
     public async Task InvokeAsync(HttpContext context)
     {
         // CORS preflights carry no custom headers; the real request that follows is gated.
-        if (context.Request.Path.StartsWithSegments("/v1")
-            && !IsExemptPath(context.Request.Path)
-            && !HttpMethods.IsOptions(context.Request.Method))
+        if (IsGatedPath(context.Request.Path) && !HttpMethods.IsOptions(context.Request.Method))
         {
-            var sent = TryParse(context.Request.Headers[HeaderName].ToString());
+            var sent = TryParse(SentVersion(context.Request));
             if (sent is null || sent < _min)
             {
                 context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;

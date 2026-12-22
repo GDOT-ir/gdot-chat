@@ -31,6 +31,74 @@ public sealed class CutoverTests
 
     public sealed record UpgradeBody(string Error, string MinVersion);
 
+    // ── P2-15: SignalR hubs (/hubs/*) are version-gated like /v1/* ──
+
+    [Theory]
+    [InlineData("/hubs/messages", null, null)]
+    [InlineData("/hubs/notify", null, null)]
+    [InlineData("/hubs/messages", "0.3.9", null)]
+    [InlineData("/hubs/notify", "0.3.0", null)]
+    [InlineData("/hubs/messages", null, "0.3.9")]
+    [InlineData("/hubs/notify", null, "0.2.0")]
+    [InlineData("/hubs/messages", "not-a-version", null)]
+    [InlineData("/hubs/notify", null, "garbage")]
+    [InlineData("/hubs/messages", "", "")]
+    public async Task HubNegotiate_WithOldOrMissingVersion_Gets426(string hub, string? header, string? query)
+    {
+        using var c = RawClient(header);
+        var url = hub + "/negotiate?negotiateVersion=1" + (query is null ? "" : "&" + ClientVersionGateMiddleware.QueryParamName + "=" + Uri.EscapeDataString(query));
+        var r = await c.PostAsync(url, null);
+        Assert.Equal(HttpStatusCode.UpgradeRequired, r.StatusCode);
+        var body = (await r.Content.ReadFromJsonAsync<UpgradeBody>())!;
+        Assert.Equal("UPGRADE_REQUIRED", body.Error);
+        Assert.Equal("0.4.0", body.MinVersion);
+    }
+
+    [Fact]
+    public async Task HubWebSocketStyleGet_WithoutVersion_Gets426()
+    {
+        using var c = RawClient(null);
+        var r = await c.GetAsync("/hubs/messages?id=abc");
+        Assert.Equal(HttpStatusCode.UpgradeRequired, r.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/hubs/messages", "0.4.0", null)]
+    [InlineData("/hubs/notify", "0.4.0", null)]
+    [InlineData("/hubs/messages", null, "0.4.0")]
+    [InlineData("/hubs/notify", null, "0.4.1")]
+    [InlineData("/hubs/messages", "0.5.0", "0.1.0")] // the header wins over the query parameter
+    public async Task HubNegotiate_WithCurrentVersion_PassesTheGate(string hub, string? header, string? query)
+    {
+        using var c = RawClient(header);
+        var url = hub + "/negotiate?negotiateVersion=1" + (query is null ? "" : "&" + ClientVersionGateMiddleware.QueryParamName + "=" + Uri.EscapeDataString(query));
+        var r = await c.PostAsync(url, null);
+        // Past the version gate: no access token, so normal hub auth answers (401), never 426.
+        Assert.NotEqual(HttpStatusCode.UpgradeRequired, r.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+    }
+
+    [Fact]
+    public void ClientVersionQueryParam_IsOnlyHonouredOnHubs()
+    {
+        var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        ctx.Request.Path = "/v1/auth/challenge";
+        ctx.Request.QueryString = new Microsoft.AspNetCore.Http.QueryString("?client_version=0.4.0");
+        Assert.Null(ClientVersionGateMiddleware.SentVersion(ctx.Request));
+        ctx.Request.Path = "/hubs/messages/negotiate";
+        Assert.Equal("0.4.0", ClientVersionGateMiddleware.SentVersion(ctx.Request));
+        Assert.True(ClientVersionGateMiddleware.IsGatedPath("/hubs/notify"));
+        Assert.False(ClientVersionGateMiddleware.IsGatedPath("/v1/server/info"));
+    }
+
+    [Fact]
+    public async Task QueryParam_DoesNotBypassTheGate_OnV1()
+    {
+        using var c = RawClient(null);
+        var r = await c.PostAsJsonAsync("/v1/auth/challenge?client_version=0.4.0", new CreateChallengeRequest(Guid.NewGuid()));
+        Assert.Equal(HttpStatusCode.UpgradeRequired, r.StatusCode);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

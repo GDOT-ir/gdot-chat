@@ -17,7 +17,18 @@ import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
-export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBase64: string | null; isDev: boolean; children: React.ReactNode }) {
+export function AppGate({
+  ktPublicKeyBase64,
+  isDev,
+  checkMinVersion,
+  children,
+}: {
+  ktPublicKeyBase64: string | null;
+  isDev: boolean;
+  /** P2-15: optional offline-safe startup check (GET /v1/server/info); run once on mount, errors ignored. */
+  checkMinVersion?: () => Promise<unknown>;
+  children: React.ReactNode;
+}) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { updateService } = useAppServices();
@@ -39,6 +50,13 @@ export function AppGate({ ktPublicKeyBase64, isDev, children }: { ktPublicKeyBas
     setState(getAppGateState());
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (!checkMinVersion) return;
+    void Promise.resolve()
+      .then(checkMinVersion)
+      .catch(() => undefined);
+  }, [checkMinVersion]);
 
   useEffect(() => {
     if (!updateService) return undefined;

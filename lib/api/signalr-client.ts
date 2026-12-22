@@ -1,7 +1,8 @@
 import * as signalR from "@microsoft/signalr";
 import { Platform } from "react-native";
 
-import { SIGNALR_HUB_URL } from "@/lib/config";
+import { markUpgradeRequired } from "@/lib/app-gate/app-gate";
+import { CLIENT_VERSION, CLIENT_VERSION_HEADER, SIGNALR_HUB_URL } from "@/lib/config";
 import { beforeRequest, pinErrorFor } from "@/lib/servers/runtime";
 import type { AuthStore } from "@/lib/session/auth-store";
 import { isOfflineToken } from "@/lib/session/auth-store";
@@ -46,6 +47,29 @@ export function parseIdentityEvent(kind: IdentityEvent["kind"], raw: Record<stri
   const linkId = str("linkId");
   const firstDeviceId = str("firstDeviceId");
   return linkId && firstDeviceId ? { kind, linkId, firstDeviceId } : null;
+}
+
+/**
+ * P2-15: append ?client_version= to a hub URL (keeping existing query params / fragment) so negotiate and
+ * WebSocket upgrades — which cannot carry custom headers — pass the server's /hubs/* version gate.
+ */
+export function withClientVersionQuery(url: string, version: string = CLIENT_VERSION): string {
+  const hashAt = url.indexOf("#");
+  const base = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const hash = hashAt >= 0 ? url.slice(hashAt) : "";
+  const qAt = base.indexOf("?");
+  const path = qAt >= 0 ? base.slice(0, qAt) : base;
+  const params = (qAt >= 0 ? base.slice(qAt + 1) : "").split("&").filter((kv) => kv && !kv.startsWith("client_version="));
+  params.push("client_version=" + encodeURIComponent(version));
+  return path + "?" + params.join("&") + hash;
+}
+
+/** P2-15: true when a SignalR start/negotiate error is the server's 426 UPGRADE_REQUIRED. */
+export function isUpgradeRequiredError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { statusCode?: unknown; message?: unknown };
+  if (e.statusCode === 426) return true;
+  return typeof e.message === "string" && (/(^|\D)426(\D|$)/.test(e.message) || e.message.includes("UPGRADE_REQUIRED"));
 }
 
 /** Backoff for withAutomaticReconnect (ms). Final null stops retrying until manual connect. */
@@ -139,7 +163,10 @@ export class SignalRClient {
     // query param on /hubs/* and request logging redacts it.
     const options: signalR.IHttpConnectionOptions = {
       accessTokenFactory,
+      // P2-15: /hubs/* is version-gated like /v1/*; the URL also carries ?client_version= for WS upgrades.
+      headers: { [CLIENT_VERSION_HEADER]: CLIENT_VERSION },
     };
+    const hubUrl = withClientVersionQuery(SIGNALR_HUB_URL);
 
     // Round 4: the WebSocket obeys the same server-trust rules as REST (native pinning on the socket).
     try {
@@ -154,10 +181,10 @@ export class SignalRClient {
       .configureLogging(signalR.LogLevel.None);
 
     if (Platform.OS === "web") {
-      this.connection = builder.withUrl(SIGNALR_HUB_URL, options).build();
+      this.connection = builder.withUrl(hubUrl, options).build();
     } else {
       this.connection = builder
-        .withUrl(SIGNALR_HUB_URL, {
+        .withUrl(hubUrl, {
           ...options,
           transport: signalR.HttpTransportType.WebSockets,
           skipNegotiation: true,
@@ -247,7 +274,15 @@ export class SignalRClient {
         return;
       }
       this.emitConnection(true);
-    } catch {
+    } catch (err) {
+      if (isUpgradeRequiredError(err)) {
+        // P2-15: the server refused this app version on /hubs/*; open the update gate, stop retrying.
+        this.desireConnected = false;
+        markUpgradeRequired(JSON.stringify({ error: "UPGRADE_REQUIRED", minVersion: null }));
+        await this.disposeConnection();
+        this.emitConnection(false);
+        return;
+      }
       // A native pin failure on the socket blocks the profile in the UI (no silent retry loop).
       pinErrorFor(SIGNALR_HUB_URL);
       await this.disposeConnection();
