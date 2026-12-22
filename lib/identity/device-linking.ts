@@ -727,15 +727,134 @@ export async function vetoDevice(d: Pick<ApproverDeps, "accountsApi" | "own" | "
 
 export type UskRotatedEvent = { oldUskPublic: Uint8Array | null; newUskPublic: Uint8Array; listVersion: number };
 
+export type PendingUskReconcileResult =
+  | { outcome: "none" }
+  | { outcome: "deferred" }
+  | { outcome: "promoted"; own: OwnIdentity; event: UskRotatedEvent }
+  | { outcome: "already-current" }
+  | { outcome: "discarded" };
+
+/**
+ * Counts active MIK USK-rotation submissions so a concurrent `DeviceLinkService.refresh()`
+ * cannot discard a freshly staged `pendingUsk` before the in-flight HTTP request finishes.
+ */
+let inFlightUskSubmits = 0;
+
+/**
+ * True when `err` is an explicit HTTP 4xx server rejection (excluding 408 Request Timeout),
+ * meaning the server definitely did not commit the submitted device list.
+ */
+function isDefiniteClientRejection(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const status = (err as { status?: unknown }).status;
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408;
+}
+
+/**
+ * P2-09: shared write-ahead staging + submit + commit flow for MIK-signed USK rotations.
+ * Stages the hardware-wrapped new USK in `pending_usk` BEFORE submitting so a crash or dropped
+ * response after server accept is recovered automatically on the next verified sync.
+ */
+async function stageSubmitAndCommitUskRotation(d: {
+  own: OwnIdentity;
+  hadCurrent: boolean;
+  newUskPublic: Uint8Array;
+  wrapped: Uint8Array;
+  next: { wire: Uint8Array; signed: SignedDeviceList };
+  submit: Pick<AccountsApi, "submitDeviceList">;
+  ownIdentityStore: IOwnIdentityStore;
+  deviceListStore?: IDeviceListStore;
+  now?: () => number;
+  onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>;
+}) {
+  let res;
+  inFlightUskSubmits += 1;
+  try {
+    await d.ownIdentityStore.savePendingUsk({
+      uskPublic: d.newUskPublic,
+      uskPrivateWrapped: d.wrapped,
+      listVersion: d.next.signed.list.version,
+    });
+    try {
+      res = await d.submit.submitDeviceList(d.own.userId, { signedDeviceListBase64: bytesToBase64(d.next.wire) });
+    } catch (err) {
+      if (isDefiniteClientRejection(err)) {
+        await d.ownIdentityStore.clearPendingUsk().catch(() => undefined);
+      }
+      throw err;
+    }
+    await d.ownIdentityStore.save({ ...d.own, uskPublic: d.newUskPublic, uskPrivateWrapped: d.wrapped });
+    await d.ownIdentityStore.clearPendingUsk();
+  } finally {
+    inFlightUskSubmits -= 1;
+  }
+  await d.deviceListStore?.save(d.own.userId, d.next.signed, (d.now ?? Date.now)());
+  try {
+    await d.onUskRotated?.({
+      oldUskPublic: d.hadCurrent ? d.own.uskPublic : null,
+      newUskPublic: d.newUskPublic,
+      listVersion: d.next.signed.list.version,
+    });
+  } catch {
+    // best effort: other devices also ask for the new USK themselves
+  }
+  return res;
+}
+
+/**
+ * P2-09: reconcile a write-ahead staged pending USK against a freshly verified own device list.
+ * - Matches `latestList.uskPublic`: promotes into `own_identity`, clears the pending slot, and
+ *   runs best-effort `onUskRotated` so contact cross-signatures re-sign and other devices sync.
+ * - Does not match: discards the obsolete pending slot without touching the active USK.
+ */
+export async function reconcilePendingUsk(d: {
+  ownIdentityStore: IOwnIdentityStore;
+  own: OwnIdentity;
+  latestList: DeviceList;
+  onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>;
+}): Promise<PendingUskReconcileResult> {
+  if (inFlightUskSubmits > 0) return { outcome: "deferred" };
+  const pending = await d.ownIdentityStore.getPendingUsk();
+  if (!pending) return { outcome: "none" };
+  const own = (await d.ownIdentityStore.get()) ?? d.own;
+  if (bytesEqual(d.latestList.uskPublic, pending.uskPublic)) {
+    if (holdsCurrentUsk(own, d.latestList)) {
+      await d.ownIdentityStore.clearPendingUsk();
+      return { outcome: "already-current" };
+    }
+    const updated: OwnIdentity = {
+      ...own,
+      uskPublic: pending.uskPublic,
+      uskPrivateWrapped: pending.uskPrivateWrapped,
+    };
+    await d.ownIdentityStore.save(updated);
+    await d.ownIdentityStore.clearPendingUsk();
+    const event: UskRotatedEvent = {
+      oldUskPublic: own.uskPrivateWrapped.length > 0 ? own.uskPublic : null,
+      newUskPublic: pending.uskPublic,
+      listVersion: d.latestList.version,
+    };
+    try {
+      await d.onUskRotated?.(event);
+    } catch {
+      // best effort: other devices also ask for the new USK themselves
+    }
+    return { outcome: "promoted", own: updated, event };
+  }
+  await d.ownIdentityStore.clearPendingUsk();
+  return { outcome: "discarded" };
+}
+
 /**
  * Remove any other own device (ACTIVE or PENDING) with the 24-word recovery code (MIK).
  *
  * Phase 2 round 8: the removal also replaces the USK in the same list version — a new key pair,
  * certified by the MIK, with every remaining device name re-sealed under it — so the removed
  * device's copy of the USK no longer signs anything we trust and cannot read the new names.
- * Order: wrap the new seed first (a failure there changes nothing), submit, then store it locally.
- * `onUskRotated` then re-signs contact cross-signatures and pushes the new USK to our other
- * devices; it never blocks or undoes the removal (offline devices catch up when they come online).
+ * Order (P2-09): wrap the new seed, stage it in `pending_usk` without touching the active USK,
+ * submit, then promote into `own_identity` and clear `pending_usk`. `onUskRotated` then
+ * re-signs contact cross-signatures and pushes the new USK to our other devices; it never blocks
+ * or undoes the removal (offline devices catch up when they come online).
  */
 export async function revokeDeviceWithMik(
   d: Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now" | "hardwareKeys"> & {
@@ -761,15 +880,18 @@ export async function revokeDeviceWithMik(
       mikRevokeDevice({ mik, prev, deviceId: id, issuedAt, rotateUsk: { newUsk, oldSeed } }),
     );
     const wrapped = await d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, newUsk.seed, USK_PRIVATE_AAD);
-    const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
-    await d.ownIdentityStore.save({ ...own, uskPublic: newUsk.publicKey, uskPrivateWrapped: wrapped });
-    await d.deviceListStore?.save(own.userId, next.signed, (d.now ?? Date.now)());
-    try {
-      await d.onUskRotated?.({ oldUskPublic: hadCurrent ? own.uskPublic : null, newUskPublic: newUsk.publicKey, listVersion: next.signed.list.version });
-    } catch {
-      // best effort: other devices also ask for the new USK themselves
-    }
-    return res;
+    return await stageSubmitAndCommitUskRotation({
+      own,
+      hadCurrent,
+      newUskPublic: newUsk.publicKey,
+      wrapped,
+      next,
+      submit: d.submit,
+      ownIdentityStore: d.ownIdentityStore,
+      deviceListStore: d.deviceListStore,
+      now: d.now,
+      onUskRotated: d.onUskRotated,
+    });
   } finally {
     if (oldSeed) zeroize(oldSeed);
     zeroize(newUsk.seed);
@@ -780,8 +902,8 @@ export async function revokeDeviceWithMik(
  * Standalone USK rotation with the 24-word recovery code (P2-06): keeps every device and the
  * approval policy unchanged, certifies a new USK with the MIK, and re-seals every device name
  * under it (or clears unreadable names when this device does not hold the current USK).
- * Order mirrors `revokeDeviceWithMik`: wrap first (a failure changes nothing), submit, save
- * locally, then best-effort `onUskRotated` (offline devices catch up when they come back online).
+ * Order mirrors `revokeDeviceWithMik` (P2-09): wrap, stage in `pending_usk`, submit, promote
+ * into `own_identity` and clear `pending_usk`, then best-effort `onUskRotated`.
  */
 export async function rotateUskWithRecoveryCode(
   d: Pick<ApproverDeps, "accountsApi" | "own" | "deviceListStore" | "now" | "hardwareKeys"> & {
@@ -803,15 +925,18 @@ export async function rotateUskWithRecoveryCode(
       mikRotateUsk({ mik, prev, issuedAt, rotateUsk: { newUsk, oldSeed } }),
     );
     const wrapped = await d.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, newUsk.seed, USK_PRIVATE_AAD);
-    const res = await d.submit.submitDeviceList(own.userId, { signedDeviceListBase64: bytesToBase64(next.wire) });
-    await d.ownIdentityStore.save({ ...own, uskPublic: newUsk.publicKey, uskPrivateWrapped: wrapped });
-    await d.deviceListStore?.save(own.userId, next.signed, (d.now ?? Date.now)());
-    try {
-      await d.onUskRotated?.({ oldUskPublic: hadCurrent ? own.uskPublic : null, newUskPublic: newUsk.publicKey, listVersion: next.signed.list.version });
-    } catch {
-      // best effort: other devices also ask for the new USK themselves
-    }
-    return res;
+    return await stageSubmitAndCommitUskRotation({
+      own,
+      hadCurrent,
+      newUskPublic: newUsk.publicKey,
+      wrapped,
+      next,
+      submit: d.submit,
+      ownIdentityStore: d.ownIdentityStore,
+      deviceListStore: d.deviceListStore,
+      now: d.now,
+      onUskRotated: d.onUskRotated,
+    });
   } finally {
     if (oldSeed) zeroize(oldSeed);
     zeroize(newUsk.seed);

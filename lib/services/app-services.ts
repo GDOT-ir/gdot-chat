@@ -32,7 +32,7 @@ import { PushApi } from "@/lib/api/push-api";
 import { AccountsApi } from "@/lib/api/accounts-api";
 import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
 import { DeviceLinkService } from "@/lib/identity/device-link-service";
-import { afterUskAdopted } from "@/lib/identity/usk-rotation";
+import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
 import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
 import { createChallengeReauthenticator } from "@/lib/auth/registration";
@@ -556,6 +556,7 @@ const deviceLinkService = new DeviceLinkService({
   catchUpGroups: () => syncService.catchUpAllGroups(),
   requestUsk: () => ownDeviceControl.requestUskIfMissing(),
   requestContactSync: () => contactTrust.requestSync(),
+  onUskRotated: afterLocalUskRotation({ contactTrust, ownDeviceControl }),
   groupsCaughtUp: groupCatchUpMarker(),
 });
 signalr.setIdentityEventHandler((ev) => {

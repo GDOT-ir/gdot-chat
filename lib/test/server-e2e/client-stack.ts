@@ -795,6 +795,7 @@ export async function createClientStack(
     catchUpGroups: () => syncService.catchUpAllGroups(),
     requestUsk: () => ownDeviceControl.requestUskIfMissing(),
     requestContactSync: () => contactTrust.requestSync(),
+    onUskRotated: afterLocalUskRotation({ contactTrust, ownDeviceControl }),
     groupsCaughtUp: { has: async (id) => caughtUp.has(id), mark: async (id) => void caughtUp.add(id) },
     now: e2eClock.now,
     // No real timers in tests: activation is driven by explicit refresh() calls.

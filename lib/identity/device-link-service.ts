@@ -16,7 +16,7 @@ import { endorserOf, openDeviceName } from "./device-list";
 import type { IDeviceListStore } from "./device-list-store";
 import { revealUskSeed } from "./account-setup";
 import { bytesEqual, zeroize } from "./bytes";
-import { verifiedOwnChain } from "./device-linking";
+import { reconcilePendingUsk, verifiedOwnChain, type UskRotatedEvent } from "./device-linking";
 import type { HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
 import { DEFAULT_POLICY, type DevicePolicy, type HwLevel } from "./types";
@@ -80,6 +80,12 @@ export type DeviceLinkServiceDeps = {
   requestUsk: () => Promise<number>;
   /** Step 9: ask our other devices for the contacts we verified (ContactTrustService.requestSync). */
   requestContactSync?: () => Promise<unknown>;
+  /**
+   * P2-09: called when a write-ahead pending USK is promoted on sync after a crash or dropped
+   * response between server accept and local save. Re-signs contact cross-signatures and pushes
+   * the new USK to other own devices.
+   */
+  onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>;
   /**
    * Remembers that group catch-up ran for a device that was linked PENDING, so it runs once even
    * when the app was closed at activation time (default: in memory only).
@@ -154,7 +160,7 @@ export class DeviceLinkService {
   }
 
   private async doRefresh(): Promise<void> {
-    const own = await this.d.ownIdentityStore.get();
+    let own = await this.d.ownIdentityStore.get();
     if (!own) {
       this.reset();
       return;
@@ -170,6 +176,15 @@ export class DeviceLinkService {
     const latest = await this.d.deviceListStore.latest(own.userId);
     for (const s of chain) {
       if (!latest || s.list.version > latest.signed.list.version) await this.d.deviceListStore.save(own.userId, s, this.now());
+    }
+    const reconciled = await reconcilePendingUsk({
+      ownIdentityStore: this.d.ownIdentityStore,
+      own,
+      latestList: state.list,
+      onUskRotated: this.d.onUskRotated,
+    });
+    if (reconciled.outcome === "promoted") {
+      own = reconciled.own;
     }
     const current = holdsCurrentUsk(own, state.list);
     let seed: Uint8Array | null = null;

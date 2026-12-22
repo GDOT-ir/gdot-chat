@@ -107,6 +107,27 @@ describe.skipIf(!hasSqlite)("migration 015 on real SQLite", () => {
     expect(await db.getFirst<{ v: string }>(`SELECT v FROM upgrade_probe`)).toEqual({ v: marker });
     expect(await new OwnIdentityStore(db).get()).toBeNull();
   });
+
+  it("upgrades cleanly from migration 30 to 31 (pending_usk) without touching own_identity", async () => {
+    expect(LATEST_MIGRATION_VERSION).toBeGreaterThanOrEqual(31);
+    const db = await migratedDb();
+    const store = new OwnIdentityStore(db);
+    const existing = identity();
+    await store.save(existing);
+
+    // Simulate a version-30 database before migration 031 existed.
+    await db.run(`DROP TABLE pending_usk`);
+    await db.run(`DELETE FROM ${MIGRATIONS_TABLE} WHERE version >= 31`);
+
+    await new MigrationRunner().runMigrations(db);
+    expect(await store.get()).toEqual(existing);
+    expect(await store.getPendingUsk()).toBeNull();
+
+    const pending = { uskPublic: randomBytes(32), uskPrivateWrapped: randomBytes(60), listVersion: 4 };
+    await store.savePendingUsk(pending);
+    expect(await store.getPendingUsk()).toEqual(pending);
+    expect(await store.get()).toEqual(existing);
+  });
 });
 
 type Stores = { own: IOwnIdentityStore; lists: IDeviceListStore };
@@ -135,6 +156,33 @@ describe.each(backends)("identity stores (%s)", (_name, make) => {
     expect(await own.get()).toEqual(second);
     await own.clear();
     expect(await own.get()).toBeNull();
+  });
+
+  it("pending USK (P2-09): save / get / replace / clearPendingUsk without touching active own_identity; clear empties both", async () => {
+    const { own } = await make();
+    const active = identity();
+    await own.save(active);
+    expect(await own.getPendingUsk()).toBeNull();
+
+    const p1 = { uskPublic: randomBytes(32), uskPrivateWrapped: randomBytes(60), listVersion: 2 };
+    await own.savePendingUsk(p1);
+    expect(await own.getPendingUsk()).toEqual(p1);
+    expect(await own.get()).toEqual(active);
+
+    const p2 = { uskPublic: randomBytes(32), uskPrivateWrapped: randomBytes(60), listVersion: 3 };
+    await own.savePendingUsk(p2);
+    expect(await own.getPendingUsk()).toEqual(p2);
+    expect(await own.get()).toEqual(active);
+
+    await own.clearPendingUsk();
+    expect(await own.getPendingUsk()).toBeNull();
+    expect(await own.get()).toEqual(active);
+
+    // Destructive clear() wipes both own_identity and pending_usk.
+    await own.savePendingUsk(p2);
+    await own.clear();
+    expect(await own.get()).toBeNull();
+    expect(await own.getPendingUsk()).toBeNull();
   });
 
   it("device lists: exact bytes, signer and sigs survive; latest / chain order; per-user clear", async () => {

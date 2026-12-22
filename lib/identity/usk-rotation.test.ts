@@ -7,6 +7,7 @@
  */
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/lib/api/api-client";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { revealUskSeed } from "@/lib/identity/account-setup";
@@ -566,5 +567,178 @@ describe("DeviceLinkService on a stale device", () => {
     await svc.refresh();
     expect(svc.store.getState()).toMatchObject({ hasUsk: true, uskStale: false });
     expect(svc.store.getState().devices.every((d) => d.name !== null)).toBe(true);
+  });
+});
+
+describe("P2-09 write-ahead pending USK crash & timeout recovery", () => {
+  function makeLinkService(
+    server: FakeIdentityServer,
+    p: Phone,
+    onUskRotated?: (e: UskRotatedEvent) => Promise<unknown>,
+  ) {
+    return new DeviceLinkService({
+      accountsApi: server.accountsApi,
+      linkApi: { cosignRequests: async () => [] },
+      ownIdentityStore: p.stores.ownIdentityStore,
+      deviceListStore: p.stores.deviceListStore,
+      hardwareKeys: p.hardwareKeys,
+      catchUpGroups: async () => undefined,
+      requestUsk: async () => 0,
+      onUskRotated,
+      groupsCaughtUp: { has: async () => true, mark: async () => undefined },
+      setTimer: () => null,
+      clearTimer: () => undefined,
+    });
+  }
+
+  it.each(["revoke", "rotate"] as const)(
+    "recovers automatically when app crashes between server accept and local save (%s)",
+    async (mode) => {
+      const { server, a, c } = await threeDevices();
+      const oldOwn = (await a.stores.ownIdentityStore.get())!;
+      const crashingStore = {
+        get: () => a.stores.ownIdentityStore.get(),
+        clear: () => a.stores.ownIdentityStore.clear(),
+        savePendingUsk: (pending: Parameters<typeof a.stores.ownIdentityStore.savePendingUsk>[0]) =>
+          a.stores.ownIdentityStore.savePendingUsk(pending),
+        getPendingUsk: () => a.stores.ownIdentityStore.getPendingUsk(),
+        clearPendingUsk: () => a.stores.ownIdentityStore.clearPendingUsk(),
+        save: async () => {
+          throw new Error("simulated crash before local save");
+        },
+      };
+
+      const deps = { ...removeDeps(server, a), ownIdentityStore: crashingStore };
+      if (mode === "revoke") {
+        await expect(revokeDeviceWithMik(deps, c.id.own.deviceId, { entropy: a.id.recoveryEntropy })).rejects.toThrow("simulated crash");
+      } else {
+        await expect(rotateUskWithRecoveryCode(deps, { entropy: a.id.recoveryEntropy })).rejects.toThrow("simulated crash");
+      }
+
+      // Server accepted the new USK, active own_identity still has oldUsk, and pendingUsk is staged.
+      const latestOnServer = server.chain(a.id.own.userId).at(-1)!.list;
+      expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldOwn.uskPublic);
+      const pending = await a.stores.ownIdentityStore.getPendingUsk();
+      expect(pending).not.toBeNull();
+      expect(pending!.uskPublic).toEqual(latestOnServer.uskPublic);
+      expect(pending!.listVersion).toBe(latestOnServer.version);
+
+      // Next sync / launch promotes pendingUsk, clears the pending slot, decrypts names, and fires onUskRotated.
+      const onUskRotated = vi.fn(async () => undefined);
+      const svc = makeLinkService(server, a, onUskRotated);
+      await svc.refresh();
+
+      expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(latestOnServer.uskPublic);
+      expect(await a.stores.ownIdentityStore.getPendingUsk()).toBeNull();
+      expect(svc.store.getState()).toMatchObject({ hasUsk: true, uskStale: false });
+      expect(svc.store.getState().devices.every((d) => d.name !== null)).toBe(true);
+      expect(onUskRotated).toHaveBeenCalledTimes(1);
+      expect(onUskRotated).toHaveBeenCalledWith({
+        oldUskPublic: oldOwn.uskPublic,
+        newUskPublic: latestOnServer.uskPublic,
+        listVersion: latestOnServer.version,
+      });
+    },
+  );
+
+  it("recovers automatically after a network timeout when the server already committed the list", async () => {
+    const { server, a } = await threeDevices();
+    const oldOwn = (await a.stores.ownIdentityStore.get())!;
+    const flakySubmit = {
+      submitDeviceList: async (userId: string, body: { signedDeviceListBase64: string }) => {
+        await server.accountsApi.submitDeviceList(userId, body);
+        throw new Error("network timeout after server commit");
+      },
+    };
+
+    await expect(
+      rotateUskWithRecoveryCode({ ...removeDeps(server, a), submit: flakySubmit }, { entropy: a.id.recoveryEntropy }),
+    ).rejects.toThrow("network timeout");
+
+    const latestOnServer = server.chain(a.id.own.userId).at(-1)!.list;
+    expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldOwn.uskPublic);
+    expect((await a.stores.ownIdentityStore.getPendingUsk())!.uskPublic).toEqual(latestOnServer.uskPublic);
+
+    const onUskRotated = vi.fn(async () => undefined);
+    const svc = makeLinkService(server, a, onUskRotated);
+    await svc.refresh();
+
+    expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(latestOnServer.uskPublic);
+    expect(await a.stores.ownIdentityStore.getPendingUsk()).toBeNull();
+    expect(svc.store.getState()).toMatchObject({ hasUsk: true, uskStale: false });
+    expect(svc.store.getState().devices.every((d) => d.name !== null)).toBe(true);
+    expect(onUskRotated).toHaveBeenCalledTimes(1);
+  });
+
+  it("clears pendingUsk immediately on definite 4xx server rejection and leaves oldUsk untouched", async () => {
+    const { server, a } = await threeDevices();
+    const oldOwn = (await a.stores.ownIdentityStore.get())!;
+
+    for (const status of [400, 409]) {
+      const rejectingSubmit = {
+        submitDeviceList: async () => {
+          throw new ApiError(`rejected ${status}`, status);
+        },
+      };
+      await expect(
+        rotateUskWithRecoveryCode({ ...removeDeps(server, a), submit: rejectingSubmit }, { entropy: a.id.recoveryEntropy }),
+      ).rejects.toThrow(`rejected ${status}`);
+
+      expect(await a.stores.ownIdentityStore.getPendingUsk()).toBeNull();
+      expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldOwn.uskPublic);
+    }
+  });
+
+  it("discards pendingUsk when the timed-out request never reached the server", async () => {
+    const { server, a } = await threeDevices();
+    const oldOwn = (await a.stores.ownIdentityStore.get())!;
+    const droppingSubmit = {
+      submitDeviceList: async () => {
+        throw new Error("socket closed before reaching server");
+      },
+    };
+
+    await expect(
+      rotateUskWithRecoveryCode({ ...removeDeps(server, a), submit: droppingSubmit }, { entropy: a.id.recoveryEntropy }),
+    ).rejects.toThrow("socket closed");
+
+    expect(await a.stores.ownIdentityStore.getPendingUsk()).not.toBeNull();
+
+    const onUskRotated = vi.fn(async () => undefined);
+    const svc = makeLinkService(server, a, onUskRotated);
+    await svc.refresh();
+
+    expect(await a.stores.ownIdentityStore.getPendingUsk()).toBeNull();
+    expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldOwn.uskPublic);
+    expect(svc.store.getState()).toMatchObject({ hasUsk: true, uskStale: false });
+    expect(onUskRotated).not.toHaveBeenCalled();
+  });
+
+  it("discards pendingUsk and does not promote it when the server moved on to a different USK", async () => {
+    const { server, a, b } = await threeDevices();
+    const oldOwn = (await a.stores.ownIdentityStore.get())!;
+    const droppingSubmit = {
+      submitDeviceList: async () => {
+        throw new Error("offline");
+      },
+    };
+
+    // Device A stages a pending USK that never reaches the server.
+    await expect(
+      rotateUskWithRecoveryCode({ ...removeDeps(server, a), submit: droppingSubmit }, { entropy: a.id.recoveryEntropy }),
+    ).rejects.toThrow("offline");
+    expect(await a.stores.ownIdentityStore.getPendingUsk()).not.toBeNull();
+
+    // Device B rotates the account's USK to a different key on the server.
+    await rotateUskWithRecoveryCode(removeDeps(server, b), { entropy: a.id.recoveryEntropy });
+
+    const onUskRotated = vi.fn(async () => undefined);
+    const svc = makeLinkService(server, a, onUskRotated);
+    await svc.refresh();
+
+    expect(await a.stores.ownIdentityStore.getPendingUsk()).toBeNull();
+    expect((await a.stores.ownIdentityStore.get())!.uskPublic).toEqual(oldOwn.uskPublic);
+    expect(svc.store.getState()).toMatchObject({ hasUsk: false, uskStale: true });
+    expect(onUskRotated).not.toHaveBeenCalled();
   });
 });
