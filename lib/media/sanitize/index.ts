@@ -14,7 +14,7 @@ import type { RandomAccessFile } from "../random-access-file";
 import type { MediaKind } from "@/lib/protocol/payload";
 
 import { auditMp4 } from "./audit-mp4";
-import { auditImage, sniffImage, stripImage } from "./image";
+import { auditImage, ROTATED_JPEG_REASON, sniffImage, stripImage } from "./image";
 import { sanitizeMp4 } from "./mp4";
 import { fail, MetadataStripError } from "./errors";
 import { auditOffice, isOfficeDocument, stripOffice } from "./office";
@@ -151,6 +151,8 @@ export async function sanitizeFile(
   try {
     return await cleanByKind(source, kind);
   } catch (e) {
+    // Never fall back to sending an unsanitized rotated JPEG with EXIF/GPS even when allowUnchecked is set.
+    if (e instanceof MetadataStripError && e.reason === ROTATED_JPEG_REASON) throw e;
     if (allowUnchecked) return source;
     throw new UncleanableFileError(e instanceof MetadataStripError ? e.reason : e instanceof Error ? e.message : "strip failed");
   }

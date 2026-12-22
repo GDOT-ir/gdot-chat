@@ -73,7 +73,7 @@ function trak(spec: TrackSpec, id: number, offsets: number[], dirty: boolean, co
   const n = spec.samples.length;
   const tkhd = full("tkhd", 0, 7, times(dirty), u32(id), u32(0), u32(1000), new Uint8Array(8), u16(0), u16(0), u16(0x0100), u16(0), new Uint8Array(36), u32(0), u32(0));
   const mdhd = full("mdhd", dirty ? 1 : 0, 0, times(dirty, dirty), u32(1000), dirty ? cat(u32(0), u32(1000)) : u32(1000), u16(0x55c4), u16(0));
-  const hdlr = full("hdlr", 0, 0, u32(0), spec.handler, new Uint8Array(12), "Handler\0");
+  const hdlr = full("hdlr", 0, 0, u32(0), spec.handler, new Uint8Array(12), dirty ? "Handler\0" : "\0");
   const header = spec.handler === "vide" ? full("vmhd", 0, 1, new Uint8Array(8)) : spec.handler === "soun" ? full("smhd", 0, 0, new Uint8Array(4)) : full("nmhd", 0, 0);
   const dinf = box("dinf", full("dref", 0, 0, u32(1), full("url ", 0, 1)));
   const stsd = full("stsd", 0, 0, u32(0));

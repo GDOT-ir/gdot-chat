@@ -177,11 +177,22 @@ security toggle stays on. A backup of another account is refused.
   instead of uploading if it no longer matches.
 - **What the server sees:** unchanged — the recipient or group and the (stripped) size. The
   descriptor inside the E2EE message has no file name, caption or capture time.
-- **Limits:** the sanitizer is JS, not a native remux, so it does not touch the encoded
-  audio/video streams themselves (codec headers such as encoder names inside `stsd` stay);
-  `hdlr` handler names stay. A rotated JPEG (EXIF orientation ≠ 1) is refused rather than
-  re-encoded. It must be checked on real phones (Android and iPhone recordings inspected with
-  exiftool/ffprobe after receiving).
+- **Container & bitstream metadata (FEAT-10, Option 3):**
+  - MP4 `hdlr` handler name strings (`mdia/hdlr`, `minf/hdlr`, etc.) and 32-byte visual `stsd`
+    `compressorname` strings are zero-filled in place and verified by `audit-mp4.ts`.
+  - H.264 (AVC) and HEVC SEI `user_data_unregistered` (payload type 5, where encoders such as
+    `x264` or `Lavc` embed version strings) are stripped completely from `avcC`/`hvcC` and video
+    samples in `mdat` while preserving non-type-5 SEI messages (HDR mastering display, content
+    light level, timing, recovery point) and rebuilding `mdat`, `stsz`, and `stco`/`co64`
+    offsets; `audit-mp4.ts` verifies none remain (fail closed).
+  - Rotated JPEGs (EXIF orientation ≠ 1) sent as files are automatically re-encoded at full
+    resolution (baking orientation into pixels while preserving Display P3 via `P2-04`) and then
+    run through the lossless strip + audit, never falling back to unsanitized EXIF/GPS;
+    non-rotated JPEGs sent as files stay strictly lossless. Direct `stripImage()` on a rotated
+    JPEG still fails closed.
+- **Limits:** other audio/video bitstream quirks outside H.264/HEVC SEI type 5 (e.g., audio
+  encoder padding/delay patterns) are untouched since we do not transcode. Real-phone recordings
+  (Android and iPhone) should still be spot-checked with exiftool/ffprobe after receiving.
 - **Colour profiles (P2-04, Option 3):** the sender's ICC bytes never survive. The incoming
   profile (JPEG APP2 `ICC_PROFILE`, reassembled from all pieces and capped at 256 KB; PNG `iCCP`,
   inflated with a 256 KB cap so zip bombs fail safely, or PNG `cICP`; WebP `ICCP`) is only

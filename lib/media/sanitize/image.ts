@@ -157,6 +157,26 @@ export function jpegIccProfile(b: Uint8Array, segments: JpegSegment[]): Uint8Arr
   return concatBytes([...Array(count).keys()].map((i) => bySeq.get(i + 1)!));
 }
 
+export const ROTATED_JPEG_REASON = "rotated JPEG needs re-encoding";
+
+/** True when `b` is a JPEG whose EXIF Orientation tag is not 1 (needs pixel rotation via re-encode). */
+export function isRotatedJpeg(b: Uint8Array): boolean {
+  if (sniffImage(b) !== "jpeg") return false;
+  let parsed;
+  try {
+    parsed = parseJpeg(b);
+  } catch {
+    return false;
+  }
+  for (const seg of parsed.segments) {
+    if (seg.marker === 0xe1) {
+      const o = exifOrientation(b, seg);
+      if (o !== null && o !== 1) return true;
+    }
+  }
+  return false;
+}
+
 export function stripJpeg(b: Uint8Array): Uint8Array {
   const { segments } = parseJpeg(b);
   const icc = jpegIccProfile(b, segments);
@@ -171,7 +191,7 @@ export function stripJpeg(b: Uint8Array): Uint8Array {
     if (s.marker !== 0xe0) addIcc();
     if (s.marker === 0xe1) {
       const o = exifOrientation(b, s);
-      if (o !== null && o !== 1) fail("rotated JPEG needs re-encoding");
+      if (o !== null && o !== 1) fail(ROTATED_JPEG_REASON);
       continue;
     }
     if (s.marker === 0xe0) {

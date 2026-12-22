@@ -14,12 +14,17 @@ import { deleteLocalFile, openExistingFile } from "@/lib/media/chunk-file";
 import type { PickedAttachment } from "@/lib/media/attachment-pickers";
 import type { ImageProcessor } from "@/lib/media/image-processor";
 import type { RandomAccessFile } from "@/lib/media/random-access-file";
-import { inspectFile, type FileInspection } from "@/lib/media/sanitize";
+import { IMAGE_MAX_BYTES, inspectFile, METADATA_STRIP_FAILED_TEXT, type FileInspection } from "@/lib/media/sanitize";
+import { isRotatedJpeg, sniffImage } from "@/lib/media/sanitize/image";
+import { readAll } from "@/lib/media/sanitize/segmented-file";
 import { MAX_THUMBNAIL_BYTES, sanitizeFileName } from "@/lib/protocol/payload";
 import type { OutgoingMediaInput } from "@/lib/session/sync-service";
 
 export const IMAGE_MAX_EDGE = 2048;
 export const IMAGE_QUALITY = 0.85;
+/** Full-resolution high-quality re-encode used only when a rotated JPEG is sent as a file. */
+export const FILE_IMAGE_MAX_EDGE = Number.MAX_SAFE_INTEGER;
+export const FILE_IMAGE_QUALITY = 0.95;
 export const THUMBNAIL_MAX_EDGE = 96;
 /** Largest attachment the app sends (the upload keeps the encrypted chunks in memory). */
 export const ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
@@ -110,7 +115,17 @@ export async function prepareAttachment(picked: PickedAttachment, deps: PrepareD
 
   const file = await open(picked.uri);
   const size = file.size;
-  await file.close().catch(() => undefined);
+  let rotatedJpeg = false;
+  try {
+    if (size > 0 && size <= IMAGE_MAX_BYTES) {
+      const head = await file.read(0, Math.min(16, size));
+      if (sniffImage(head) === "jpeg") {
+        rotatedJpeg = isRotatedJpeg(await readAll(file, IMAGE_MAX_BYTES));
+      }
+    }
+  } finally {
+    await file.close().catch(() => undefined);
+  }
   if (size <= 0) {
     await del(picked.uri).catch(() => undefined);
     return { status: "rejected", message: "This file is empty." };
@@ -125,6 +140,31 @@ export async function prepareAttachment(picked: PickedAttachment, deps: PrepareD
     mimeType: picked.mimeType || "application/octet-stream",
     fileName: sanitizeFileName(picked.name) || "file",
   };
+  if (rotatedJpeg) {
+    // FEAT-10: bake EXIF orientation into pixels at full resolution so the lossless strip + audit
+    // succeeds without ever falling back to sending unsanitized EXIF/GPS.
+    let clean;
+    try {
+      clean = await deps.images.reencode(picked.uri, FILE_IMAGE_MAX_EDGE, FILE_IMAGE_QUALITY);
+    } finally {
+      await del(picked.uri).catch(() => undefined);
+    }
+    const reencodedFile = await open(clean.uri);
+    const reencodedSize = reencodedFile.size;
+    await reencodedFile.close().catch(() => undefined);
+    if (reencodedSize > ATTACHMENT_MAX_BYTES) {
+      await del(clean.uri).catch(() => undefined);
+      return { status: "rejected", message: ATTACHMENT_TOO_LARGE_TEXT };
+    }
+    input.uri = clean.uri;
+    input.mimeType = "image/jpeg";
+    const inspection = await inspectFile(() => open(input.uri), input.mimeType);
+    if (!inspection.cleanable) {
+      await del(clean.uri).catch(() => undefined);
+      return { status: "rejected", message: METADATA_STRIP_FAILED_TEXT };
+    }
+    return { status: "ready", input, inspection };
+  }
   const inspection = await inspectFile(() => open(picked.uri), input.mimeType);
   if (!inspection.cleanable) return { status: "needs_confirmation", input, reason: inspection.reason };
   return { status: "ready", input, inspection };

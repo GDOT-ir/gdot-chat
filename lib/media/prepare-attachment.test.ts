@@ -10,13 +10,17 @@ import type { ImageProcessor } from "@/lib/media/image-processor";
 import {
   ATTACHMENT_MAX_BYTES,
   ATTACHMENT_TOO_LARGE_TEXT,
+  FILE_IMAGE_MAX_EDGE,
+  FILE_IMAGE_QUALITY,
   IMAGE_MAX_EDGE,
   jpegName,
   prepareAttachment,
 } from "@/lib/media/prepare-attachment";
+import { MetadataStripError, sanitizeFile } from "@/lib/media/sanitize";
+import { auditImage, isRotatedJpeg, stripImage } from "@/lib/media/sanitize/image";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 import { MAX_THUMBNAIL_BYTES } from "@/lib/protocol/payload";
-import { buildPdf, patternBytes } from "@/lib/test/media-fixtures";
+import { buildJpeg, buildPdf, patternBytes } from "@/lib/test/media-fixtures";
 
 function rig(files: Record<string, Uint8Array> = {}, images?: Partial<ImageProcessor>) {
   const deleted: string[] = [];
@@ -109,6 +113,65 @@ describe("prepareAttachment", () => {
     const empty = await prepareAttachment(picked({ source: "file", type: "file", uri: emptyUri, name: "e.txt", mimeType: "text/plain" }), r.deps);
     expect(empty.status).toBe("rejected");
     expect(r.deleted).toEqual([emptyUri]);
+  });
+
+  it("file: rotated JPEG (orientation 6 or 8) is re-encoded at full resolution, original deleted, and passes audit", async () => {
+    for (const orientation of [6, 8] as const) {
+      const origUri = `file:///cache/${crypto.randomUUID()}.jpg`;
+      const reencodedUri = `file:///cache/reencoded-${crypto.randomUUID()}.jpg`;
+      const rotated = buildJpeg({ dirty: true, orientation, seed: orientation });
+      const upright = buildJpeg({ dirty: false, orientation: 1, seed: orientation + 10 });
+      expect(isRotatedJpeg(rotated)).toBe(true);
+      expect(isRotatedJpeg(upright)).toBe(false);
+
+      const files: Record<string, Uint8Array> = { [origUri]: rotated, [reencodedUri]: upright };
+      const calls: { uri: string; maxEdge: number; quality: number }[] = [];
+      const r = rig(files, {
+        reencode: vi.fn(async (uri: string, maxEdge: number, quality: number) => {
+          calls.push({ uri, maxEdge, quality });
+          return { uri: reencodedUri, width: 4032, height: 3024 };
+        }),
+      });
+
+      const out = await prepareAttachment(
+        picked({ source: "file", type: "file", uri: origUri, name: "IMG_99.JPG", mimeType: "image/jpeg" }),
+        r.deps,
+      );
+      expect(out.status).toBe("ready");
+      if (out.status !== "ready") return;
+      expect(calls).toEqual([{ uri: origUri, maxEdge: FILE_IMAGE_MAX_EDGE, quality: FILE_IMAGE_QUALITY }]);
+      expect(r.deleted).toEqual([origUri]);
+      expect(out.input).toMatchObject({ kind: "file", uri: reencodedUri, mimeType: "image/jpeg", fileName: "IMG_99.JPG" });
+      expect(out.inspection).toEqual({ cleanable: true, kind: "image" });
+      expect(auditImage(stripImage(files[reencodedUri]!))).toEqual([]);
+    }
+  });
+
+  it("file: non-rotated JPEG (orientation 1 or absent) stays lossless without calling reencode", async () => {
+    const uri1 = `file:///cache/${crypto.randomUUID()}.jpg`;
+    const uriNone = `file:///cache/${crypto.randomUUID()}.jpg`;
+    const files: Record<string, Uint8Array> = {
+      [uri1]: buildJpeg({ dirty: true, orientation: 1, seed: 31 }),
+      [uriNone]: buildJpeg({ dirty: false, seed: 32 }),
+    };
+    const r = rig(files);
+    for (const uri of [uri1, uriNone]) {
+      const out = await prepareAttachment(
+        picked({ source: "file", type: "file", uri, name: "photo.jpg", mimeType: "image/jpeg" }),
+        r.deps,
+      );
+      expect(out).toMatchObject({ status: "ready", input: { kind: "file", uri }, inspection: { cleanable: true, kind: "image" } });
+    }
+    expect(r.reencoded).toEqual([]);
+    expect(r.deleted).toEqual([]);
+  });
+
+  it("rotated JPEG fails closed in stripImage() and sanitizeFile(..., allowUnchecked=true) never leaks EXIF/GPS", async () => {
+    const rotated = buildJpeg({ dirty: true, orientation: 6, seed: 44 });
+    expect(() => stripImage(rotated)).toThrow(MetadataStripError);
+    await expect(
+      sanitizeFile(new MemoryRandomAccessFile(new Uint8Array(rotated)), "image/jpeg", true),
+    ).rejects.toThrow(MetadataStripError);
   });
 
   it("jpegName keeps the name and swaps the extension", () => {
