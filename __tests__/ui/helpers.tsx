@@ -24,6 +24,7 @@ export const EMPTY_DEVICE_LINK_STATE: DeviceLinkState = {
   hasUsk: true,
   uskStale: false,
   policy: DEFAULT_POLICY,
+  policyHistory: [],
   error: null,
 };
 
@@ -304,7 +305,10 @@ export function mockAppServices(
     historyTransfer: mockHistoryTransfer(),
     contactTrust: mockContactTrust(),
     identityAlerts: mockIdentityAlerts(),
-    peerDirectory: { subscribe: jest.fn(() => () => undefined) },
+    peerDirectory: {
+      subscribe: jest.fn(() => () => undefined),
+      policyHistoryFor: jest.fn(async () => []),
+    },
     ownIdentityStore: { get: jest.fn(async () => null) },
     deviceListStore: { save: jest.fn(async () => undefined) },
     reactionStore: {

@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useStore } from "zustand";
 
+import { PolicyHistoryList } from "@/components/identity/policy-history-list";
 import { ThemedText } from "@/components/themed-text";
 import { TextInput } from "@/components/ui/activity-text-input";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -30,6 +31,7 @@ export default function DevicePolicyScreen() {
   const router = useRouter();
   const services = useAppServices();
   const current = useStore(services.deviceLinkService.store, (s) => s.policy);
+  const policyHistory = useStore(services.deviceLinkService.store, (s) => s.policyHistory);
   const thisActive = useStore(services.deviceLinkService.store, (s) => s.thisDevice?.state === "ACTIVE");
   const [draft, setDraft] = useState<DevicePolicy>(current);
   const [words, setWords] = useState("");
@@ -122,6 +124,13 @@ export default function DevicePolicyScreen() {
       <ScalePressable testID="policy-save" style={[styles.button, (!change.changed || busy || (!thisActive && !needsRecovery)) && styles.disabled]} disabled={!change.changed || busy || (!thisActive && !needsRecovery)} onPress={() => void onSave()}>
         {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Save rules</ThemedText>}
       </ScalePressable>
+
+      <PolicyHistoryList
+        entries={policyHistory}
+        title="Rule change history"
+        emptyText="No rule changes yet — still on default rules."
+        testIDPrefix="policy-history"
+      />
     </ScrollView>
   );
 }

@@ -11,6 +11,8 @@ import GroupRoomScreen from "@/app/GroupRoom";
 import SafetyNumberScreen from "@/app/safety-number";
 import { identityBannerText } from "@/components/identity/identity-alert-banner";
 import type { IdentityAlertStore } from "@/lib/identity/identity-alerts";
+import type { PolicyHistoryEntry } from "@/lib/identity/policy-history";
+import { DEFAULT_POLICY } from "@/lib/identity/types";
 import { mockAppServices, mockContactTrust, mockDeviceLinkService, mockIdentityAlerts, randomId, renderWithServices, trustStatus } from "./helpers";
 
 const expoRouter = jest.requireMock("expo-router") as {
@@ -148,6 +150,70 @@ describe("SafetyNumberScreen (MIK)", () => {
     renderWithServices(<SafetyNumberScreen />, mikChangedServices);
     await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
     expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull();
+  });
+
+  it("P2-14: shows contact approval-rule history (empty and populated) and hides it when MIK changed", async () => {
+    const peerUserId = randomId("peer");
+    expoRouter.useLocalSearchParams.mockReturnValue({ peerUserId });
+
+    // 1) Empty history shows empty note
+    const empty = safetyServices(peerUserId);
+    const firstRender = renderWithServices(<SafetyNumberScreen />, empty.services);
+    await waitFor(() => expect(screen.getByTestId("contact-policy-history-empty")).toBeTruthy());
+    expect(screen.getByText("No rule changes recorded.")).toBeTruthy();
+    firstRender.unmount();
+
+    // 2) Populated history shows Stricter/Looser entries with generic Device / Recovery code signers
+    const entries: PolicyHistoryEntry[] = [
+      {
+        version: 4,
+        issuedAt: Date.UTC(2026, 11, 22, 16, 15),
+        weakens: true,
+        direction: "looser",
+        before: { pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" },
+        after: DEFAULT_POLICY,
+        changes: ["Waiting time: 72 h → 48 h", "New devices: two devices → waiting time"],
+        signerKind: "MIK",
+        signerDeviceIds: [],
+        signerLabel: "Recovery code",
+      },
+      {
+        version: 3,
+        issuedAt: Date.UTC(2026, 11, 20, 8, 0),
+        weakens: false,
+        direction: "stricter",
+        before: DEFAULT_POLICY,
+        after: { pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" },
+        changes: ["Waiting time: 48 h → 72 h", "New devices: waiting time → two devices"],
+        signerKind: "DSK",
+        signerDeviceIds: ["peer-dev-1"],
+        signerLabel: "Device",
+      },
+    ];
+    const contactTrust = mockContactTrust();
+    contactTrust.statuses.set(peerUserId, trustStatus(peerUserId, { safetyNumber: digits() }));
+    const populatedServices = mockAppServices({
+      contactTrust: contactTrust as never,
+      identityAlerts: mockIdentityAlerts() as never,
+      peerDirectory: {
+        subscribe: jest.fn(() => () => undefined),
+        policyHistoryFor: jest.fn(async () => entries),
+      } as never,
+    });
+    const secondRender = renderWithServices(<SafetyNumberScreen />, populatedServices);
+    await waitFor(() => expect(screen.getByTestId("contact-policy-history-item-4")).toBeTruthy());
+    expect(screen.getByTestId("contact-policy-history-item-3")).toBeTruthy();
+    expect(screen.getByText("Looser")).toBeTruthy();
+    expect(screen.getByText("Stricter")).toBeTruthy();
+    expect(screen.getByText("Signed with Recovery code")).toBeTruthy();
+    expect(screen.getByText("Signed by Device")).toBeTruthy();
+    secondRender.unmount();
+
+    // 3) Hidden while MIK-changed warning is shown
+    const mikChanged = safetyServices(peerUserId, { mikChanged: true, deviceCount: 0 });
+    renderWithServices(<SafetyNumberScreen />, mikChanged.services);
+    await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
+    expect(screen.queryByTestId("contact-policy-history-section")).toBeNull();
   });
 });
 

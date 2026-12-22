@@ -8,7 +8,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api/api-client";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { DeviceLinkService, USK_REQUEST_INTERVAL_MS } from "@/lib/identity/device-link-service";
-import { approveLinkPending, approveLinkWithMik, inspectLink, revokeDeviceWithMik, startCosign } from "@/lib/identity/device-linking";
+import { approveLinkPending, approveLinkWithMik, changePolicyWithMik, inspectLink, revokeDeviceWithMik, startCosign, strengthenPolicyWithDsk } from "@/lib/identity/device-linking";
+import { DEFAULT_POLICY } from "@/lib/identity/types";
 import type { IDeviceListStore } from "@/lib/identity/device-list-store";
 import type { HardwareKeys } from "@/lib/identity/hardware-keys";
 import type { IOwnIdentityStore } from "@/lib/identity/own-identity-store";
@@ -321,5 +322,71 @@ describe("DeviceLinkService", () => {
     expect(await a.stores.deviceListStore.chain(a.id.own.userId)).toEqual([]);
     expect(svc.store.getState().devices).toEqual([]);
     expect((await a.stores.deviceListStore.latest(otherAccount.id.own.userId))?.signed.list.accountId).toBe(otherAccount.id.own.accountId);
+  });
+
+  it("P2-14: populates policyHistory from verified chain on refresh and clears on revocation or reset", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const clock = { t: Date.now() };
+    const { svc } = serviceFor(server, a, clock);
+    await svc.refresh();
+    expect(svc.store.getState().policyHistory).toEqual([]);
+
+    const sub = {
+      accountsApi: server.accountsApi,
+      submit: server.accountsApi,
+      own: a.id.own,
+      deviceListStore: a.stores.deviceListStore,
+      hardwareKeys: a.hardwareKeys,
+      now: () => clock.t,
+    };
+    clock.t += 1_000;
+    await strengthenPolicyWithDsk(sub, { ...DEFAULT_POLICY, pendingWindowHours: 72, addMode: "cosign" });
+    clock.t += 1_000;
+    await changePolicyWithMik(sub, { pendingWindowHours: 72, addMode: "pending", removeByDevices: "cosign" }, { entropy: a.id.recoveryEntropy.slice() });
+
+    await svc.refresh();
+    const history = svc.store.getState().policyHistory;
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({
+      version: 3,
+      direction: "looser",
+      weakens: true,
+      signerKind: "MIK",
+      signerLabel: "Recovery code",
+      changes: ["New devices: two devices → waiting time", "Two-device removal: off → on"],
+    });
+    expect(history[1]).toMatchObject({
+      version: 2,
+      direction: "stricter",
+      weakens: false,
+      signerKind: "DSK",
+      signerDeviceIds: [a.id.own.deviceId],
+      changes: ["Waiting time: 48 h → 72 h", "New devices: waiting time → two devices"],
+    });
+    expect(history[1]!.signerLabel.length).toBeGreaterThan(0);
+
+    // reset() clears policyHistory
+    svc.reset();
+    expect(svc.store.getState().policyHistory).toEqual([]);
+
+    // 401 revocation also clears policyHistory
+    await svc.refresh();
+    expect(svc.store.getState().policyHistory).toHaveLength(2);
+    let reject401 = true;
+    const { svc: revokedSvc } = serviceFor(server, a, clock, {
+      accountsApi: {
+        getDeviceLists: async (userId: string, fromVersion?: number) => {
+          if (reject401) throw new ApiError("Unauthorized", 401);
+          return server.accountsApi.getDeviceLists(userId, fromVersion);
+        },
+      },
+    });
+    reject401 = false;
+    await revokedSvc.refresh();
+    expect(revokedSvc.store.getState().policyHistory).toHaveLength(2);
+    reject401 = true;
+    await revokedSvc.refresh();
+    expect(revokedSvc.store.getState().policyHistory).toEqual([]);
   });
 });

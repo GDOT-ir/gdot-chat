@@ -23,6 +23,7 @@ import type { ContactTrust, IContactTrustStore } from "./contact-trust-store";
 import { deriveDeviceListState, effectiveDevices, type DeviceListState, type EffectiveDevice } from "./device-list";
 import type { IDeviceListStore } from "./device-list-store";
 import { listHash } from "./hash";
+import { extractPolicyHistory, type PolicyHistoryEntry } from "./policy-history";
 import { classifyPolicyChange } from "./transition";
 import type { IdentityAlertStore } from "./identity-alerts";
 import type { IOwnIdentityStore } from "./own-identity-store";
@@ -547,5 +548,14 @@ export class PeerDirectory {
   /** The latest verified chain for `userId` (no fetch). */
   cachedVersion(userId: string): number {
     return this.cache.get(userId)?.state?.version ?? 0;
+  }
+
+  /**
+   * P2-14: verified approval-rule change history for `userId`, derived from the locally cached
+   * signed `device_lists` chain (newest first). Never includes device names.
+   */
+  async policyHistoryFor(userId: string): Promise<PolicyHistoryEntry[]> {
+    const stored = await this.d.deviceListStore.chain(userId);
+    return extractPolicyHistory(stored.map((s) => s.signed));
   }
 }

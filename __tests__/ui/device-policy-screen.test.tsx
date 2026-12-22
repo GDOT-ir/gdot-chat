@@ -11,6 +11,7 @@ import DevicePolicyScreen from "@/app/device-policy";
 import { identityBannerText } from "@/components/identity/identity-alert-banner";
 import type { IdentityAlert } from "@/lib/identity/identity-alerts";
 import { entropyToWords, generateRecoveryEntropy } from "@/lib/identity/recovery-code";
+import type { PolicyHistoryEntry } from "@/lib/identity/policy-history";
 import { DEFAULT_POLICY, type DevicePolicy } from "@/lib/identity/types";
 import { mockAppServices, mockDeviceLinkService, randomId, renderWithServices } from "./helpers";
 
@@ -42,8 +43,8 @@ const me = (state: "ACTIVE" | "PENDING" = "ACTIVE") => ({
   isThisDevice: true,
 });
 
-function render(policy: DevicePolicy = DEFAULT_POLICY, thisDevice = me()) {
-  const deviceLinkService = mockDeviceLinkService({ thisDevice, devices: [thisDevice], policy });
+function render(policy: DevicePolicy = DEFAULT_POLICY, thisDevice = me(), policyHistory: PolicyHistoryEntry[] = []) {
+  const deviceLinkService = mockDeviceLinkService({ thisDevice, devices: [thisDevice], policy, policyHistory });
   const services = mockAppServices({ deviceLinkService } as never);
   const user = userEvent.setup();
   renderWithServices(<DevicePolicyScreen />, services);
@@ -126,6 +127,52 @@ describe("Device approval rules screen", () => {
     expect(screen.getByTestId("policy-window-120").props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId("policy-add-cosign").props.value).toBe(true);
     expect(screen.getByTestId("policy-remove-cosign").props.value).toBe(true);
+  });
+
+  it("P2-14: shows empty rule-change history state on default rules, and renders Stricter/Looser entries with diffs and signers", () => {
+    const empty = render();
+    expect(screen.getByTestId("policy-history-section")).toBeTruthy();
+    expect(screen.getByTestId("policy-history-empty")).toBeTruthy();
+    expect(screen.getByText(/No rule changes yet/)).toBeTruthy();
+    act(() => {
+      empty.deviceLinkService.store.setState({
+        policyHistory: [
+        {
+          version: 3,
+          issuedAt: Date.UTC(2026, 11, 22, 14, 0),
+          weakens: true,
+          direction: "looser",
+          before: { pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" },
+          after: { pendingWindowHours: 72, addMode: "pending", removeByDevices: "cosign" },
+          changes: ["New devices: two devices → waiting time", "Two-device removal: off → on"],
+          signerKind: "MIK",
+          signerDeviceIds: [],
+          signerLabel: "Recovery code",
+        },
+        {
+          version: 2,
+          issuedAt: Date.UTC(2026, 11, 21, 9, 30),
+          weakens: false,
+          direction: "stricter",
+          before: DEFAULT_POLICY,
+          after: { pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" },
+          changes: ["Waiting time: 48 h → 72 h", "New devices: waiting time → two devices"],
+          signerKind: "DSK",
+          signerDeviceIds: ["dev-1"],
+          signerLabel: "My iPhone",
+        },
+      ],
+      });
+    });
+    expect(screen.queryByTestId("policy-history-empty")).toBeNull();
+    expect(screen.getByTestId("policy-history-item-3")).toBeTruthy();
+    expect(screen.getByTestId("policy-history-item-2")).toBeTruthy();
+    expect(screen.getByText("Looser")).toBeTruthy();
+    expect(screen.getByText("Stricter")).toBeTruthy();
+    expect(screen.getByText(/Waiting time: 48 h → 72 h/)).toBeTruthy();
+    expect(screen.getByText(/Two-device removal: off → on/)).toBeTruthy();
+    expect(screen.getByText("Signed with Recovery code")).toBeTruthy();
+    expect(screen.getByText("Signed by My iPhone")).toBeTruthy();
   });
 });
 

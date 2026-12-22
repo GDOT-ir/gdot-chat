@@ -11,10 +11,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { PolicyHistoryList } from "@/components/identity/policy-history-list";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useContactTrust } from "@/hooks/use-contact-trust";
 import { formatSafetyNumber } from "@/lib/identity/contact-verification";
+import type { PolicyHistoryEntry } from "@/lib/identity/policy-history";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export default function SafetyNumberScreen() {
@@ -22,9 +24,10 @@ export default function SafetyNumberScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
-  const { contactTrust, syncService, deviceLinkService } = useAppServices();
+  const { contactTrust, syncService, deviceLinkService, peerDirectory } = useAppServices();
   const { status, reload } = useContactTrust(peerUserId);
   const [uskStale, setUskStale] = useState(() => deviceLinkService?.store?.getState().uskStale ?? false);
+  const [policyHistory, setPolicyHistory] = useState<PolicyHistoryEntry[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,6 +40,32 @@ export default function SafetyNumberScreen() {
     setUskStale(store.getState().uskStale);
     return store.subscribe((s) => setUskStale(s.uskStale));
   }, [deviceLinkService]);
+
+  useEffect(() => {
+    if (!peerUserId || !peerDirectory?.policyHistoryFor) {
+      setPolicyHistory([]);
+      return;
+    }
+    let cancelled = false;
+    const loadHistory = () => {
+      void peerDirectory
+        .policyHistoryFor(peerUserId)
+        .then((entries) => {
+          if (!cancelled) setPolicyHistory(entries);
+        })
+        .catch(() => {
+          if (!cancelled) setPolicyHistory([]);
+        });
+    };
+    loadHistory();
+    const unsubscribe = peerDirectory.subscribe?.((uid) => {
+      if (uid === peerUserId) loadHistory();
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
+  }, [peerUserId, peerDirectory, status?.deviceCount, status?.mikChanged]);
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     if (!peerUserId) return;
@@ -150,6 +179,16 @@ export default function SafetyNumberScreen() {
               onValueChange={(v) => void run(() => contactTrust.setStrict(peerUserId!, v))}
             />
           </View>
+        ) : null}
+
+        {status && !status.mikChanged ? (
+          <PolicyHistoryList
+            entries={policyHistory}
+            title="Approval rule history"
+            emptyText="No rule changes recorded."
+            testIDPrefix="contact-policy-history"
+            compact
+          />
         ) : null}
 
         {error ? (

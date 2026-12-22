@@ -392,4 +392,43 @@ describe("PeerDirectory (step 9 verified device lists)", () => {
       { userId: me.userId, removed: [mine], rekeyed: [] },
     ]);
   });
+
+  it("P2-14: policyHistoryFor returns verified contact rule-change history newest-first without exposing device names", async () => {
+    const { server, dir } = await setup();
+    const bob = await fakeAccount(2);
+    server.add(bob);
+    await dir.verifiedDevices(bob.userId);
+    expect(await dir.policyHistoryFor(bob.userId)).toEqual([]);
+
+    bob.setPolicy({ pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" });
+    await dir.verifiedDevices(bob.userId);
+    bob.setPolicy({ pendingWindowHours: 48, addMode: "pending", removeByDevices: "cosign" });
+    await dir.verifiedDevices(bob.userId);
+
+    const history = await dir.policyHistoryFor(bob.userId);
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({
+      version: 4,
+      direction: "looser",
+      weakens: true,
+      signerKind: "MIK",
+      signerLabel: "Recovery code",
+      changes: [
+        "Waiting time: 72 h → 48 h",
+        "New devices: two devices → waiting time",
+        "Two-device removal: off → on",
+      ],
+    });
+    expect(history[1]).toMatchObject({
+      version: 3,
+      direction: "stricter",
+      weakens: false,
+      changes: [
+        "Waiting time: 48 h → 72 h",
+        "New devices: waiting time → two devices",
+      ],
+    });
+    // Contact history never exposes own-account device names.
+    expect(["Recovery code", "Device", "Two devices"]).toContain(history[1]!.signerLabel);
+  });
 });

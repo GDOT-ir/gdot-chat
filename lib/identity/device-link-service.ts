@@ -19,6 +19,7 @@ import { bytesEqual, zeroize } from "./bytes";
 import { reconcilePendingUsk, verifiedOwnChain, type UskRotatedEvent } from "./device-linking";
 import type { HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
+import { extractPolicyHistory, type PolicyHistoryEntry } from "./policy-history";
 import { DEFAULT_POLICY, type DevicePolicy, type HwLevel } from "./types";
 import { holdsCurrentUsk } from "./usk";
 
@@ -51,6 +52,8 @@ export type DeviceLinkState = {
   uskStale: boolean;
   /** Round 9: the account's current approval policy (from the verified latest list). */
   policy: DevicePolicy;
+  /** P2-14: verified policy-change history derived from the signed own device-list chain (newest first). */
+  policyHistory: PolicyHistoryEntry[];
   error: string | null;
 };
 
@@ -63,6 +66,7 @@ const INITIAL: DeviceLinkState = {
   hasUsk: false,
   uskStale: false,
   policy: DEFAULT_POLICY,
+  policyHistory: [],
   error: null,
 };
 
@@ -185,6 +189,7 @@ export class DeviceLinkService {
           hasUsk: false,
           uskStale: false,
           policy: DEFAULT_POLICY,
+          policyHistory: [],
           error: e instanceof Error ? e.message : String(e),
         });
         return;
@@ -210,6 +215,7 @@ export class DeviceLinkService {
         hasUsk: false,
         uskStale: false,
         policy: DEFAULT_POLICY,
+        policyHistory: [],
         error: null,
       });
       return;
@@ -257,6 +263,19 @@ export class DeviceLinkService {
       appVersion: versions.get(x.deviceId) ?? null,
       endorserDeviceId: endorserOf(x),
     }));
+    const deviceNames = new Map<string, string | null>();
+    if (seed) {
+      for (const s of chain) {
+        for (const d of s.list.devices) {
+          if (!deviceNames.has(d.deviceId)) {
+            const opened = openDeviceName(seed, d.deviceId, d.encName);
+            if (opened) deviceNames.set(d.deviceId, opened);
+          }
+        }
+      }
+    }
+    for (const d of devices) deviceNames.set(d.deviceId, d.name);
+    const policyHistory = extractPolicyHistory(chain, { deviceNames, thisDeviceId: own.deviceId });
     if (seed) zeroize(seed);
     const thisDevice = devices.find((x) => x.isThisDevice) ?? null;
     let cosignRequests: CosignRequestDto[] = [];
@@ -272,6 +291,7 @@ export class DeviceLinkService {
       hasUsk: current,
       uskStale: !current && own.uskPrivateWrapped.length > 0,
       policy: { ...state.list.policy },
+      policyHistory,
       error: null,
     });
 
