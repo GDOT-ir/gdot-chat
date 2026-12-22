@@ -1,3 +1,4 @@
+import type { BlockedSender, IBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import type { KtGossip } from "@/lib/identity/kt-verifier";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
@@ -77,6 +78,8 @@ export type InboundProcessorDeps = {
   conversationStore: IConversationStore;
   reactionStore: IReactionStore;
   quarantineStore: IEnvelopeQuarantineStore;
+  blockedSenderStore?: IBlockedSenderStore | null;
+  onMessageRequestsChanged?: () => void;
   attemptStore: IEnvelopeAttemptStore;
   sessionResetApi: SessionResetApi;
   sessionResetCooldown: SessionResetCooldown;
@@ -220,26 +223,58 @@ export class InboundEnvelopeProcessor {
     }
   }
 
-  async acceptMessageRequest(quarantineId: string): Promise<void> {
-    const all = await this.deps.quarantineStore.listPendingMessageRequests();
-    const row = all.find((r) => r.id === quarantineId);
-    if (!row) throw new Error("Message request not found");
-    if (!row.senderUserId) throw new Error("Message request missing sender user");
+  private emitMessageRequestsChanged(): void {
+    try {
+      this.deps.onMessageRequestsChanged?.();
+    } catch {
+      // Never let UI listener errors break inbound sync.
+    }
+  }
 
-    let username = row.senderUsername ?? null;
+  async acceptMessageRequest(quarantineId: string): Promise<Conversation> {
+    const conv = await this.acceptMessageRequestsFromSender([quarantineId]);
+    if (!conv) throw new Error("Message request not found");
+    return conv;
+  }
+
+  async acceptMessageRequestsFromSender(
+    quarantineIds: string[],
+  ): Promise<Conversation | null> {
+    const idSet = new Set(quarantineIds);
+    if (idSet.size === 0) return null;
+
+    const all = await this.deps.quarantineStore.listPendingMessageRequests();
+    const rows = all
+      .filter((r) => idSet.has(r.id))
+      .sort((a, b) => a.createdAt - b.createdAt);
+    if (rows.length === 0) return null;
+
+    let senderUserId: string | undefined;
+    let username: string | null = null;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (!senderUserId && rows[i]!.senderUserId) {
+        senderUserId = rows[i]!.senderUserId;
+      }
+      if (!username && rows[i]!.senderUsername) {
+        username = rows[i]!.senderUsername!;
+      }
+    }
+    if (!senderUserId) throw new Error("Message request missing sender user");
+
     if (!username && this.deps.resolveUsername) {
-      username = await this.deps.resolveUsername(row.senderUserId);
+      username = await this.deps.resolveUsername(senderUserId);
     }
     username = username ?? "unknown";
 
-    const existing = await this.deps.conversationStore.getByPeer(row.senderUserId);
+    const latestRow = rows[rows.length - 1]!;
+    const existing = await this.deps.conversationStore.getByPeer(senderUserId);
     const conversation: Conversation =
       existing ??
       ({
         id: randomUUID(),
-        peerUserId: row.senderUserId,
+        peerUserId: senderUserId,
         peerUsername: username,
-        peerDeviceId: row.senderDeviceId,
+        peerDeviceId: latestRow.senderDeviceId,
         lastMessagePreview: "",
         lastMessageAt: 0,
         unreadCount: 0,
@@ -250,21 +285,85 @@ export class InboundEnvelopeProcessor {
     }
 
     const now = this.clock();
-    await this.deps.quarantineStore.updateStatus(row.id, "accepted", now);
+    for (const row of rows) {
+      await this.deps.quarantineStore.updateStatus(row.id, "accepted", now);
+      // Re-process locally (already acked on server).
+      await this.decryptQuarantined(row, conversation);
+    }
 
-    // Re-process locally (already acked on server).
-    await this.decryptQuarantined(row, conversation);
+    this.emitMessageRequestsChanged();
+    return conversation;
   }
 
   async rejectMessageRequest(quarantineId: string): Promise<void> {
+    await this.rejectMessageRequestsFromSender([quarantineId]);
+  }
+
+  async rejectMessageRequestsFromSender(quarantineIds: string[]): Promise<void> {
+    const idSet = new Set(quarantineIds);
+    if (idSet.size === 0) return;
+
     const all = await this.deps.quarantineStore.listPendingMessageRequests();
-    const row = all.find((r) => r.id === quarantineId);
-    if (!row) return;
-    await this.deps.quarantineStore.updateStatus(
-      row.id,
-      "rejected",
-      this.clock(),
-    );
+    const rows = all.filter((r) => idSet.has(r.id));
+    if (rows.length === 0) return;
+
+    const now = this.clock();
+    for (const row of rows) {
+      await this.deps.quarantineStore.updateStatus(row.id, "rejected", now);
+    }
+    this.emitMessageRequestsChanged();
+  }
+
+  async blockSender(input: {
+    senderUserId?: string;
+    senderDeviceId?: string;
+    senderUsername?: string;
+    quarantineIds?: string[];
+  }): Promise<BlockedSender> {
+    if (!this.deps.blockedSenderStore) {
+      throw new Error("Blocked sender store not configured");
+    }
+    const blocked = await this.deps.blockedSenderStore.block({
+      senderUserId: input.senderUserId,
+      senderDeviceId: input.senderDeviceId,
+      senderUsername: input.senderUsername,
+      blockedAtMs: this.clock(),
+    });
+
+    const idSet = new Set(input.quarantineIds ?? []);
+    const targetUid = input.senderUserId?.trim().toLowerCase() || null;
+    const targetDid = input.senderDeviceId?.trim().toLowerCase() || null;
+    const all = await this.deps.quarantineStore.listPendingMessageRequests();
+    const now = this.clock();
+    let rejectedAny = false;
+    for (const row of all) {
+      const matchesId = idSet.has(row.id);
+      const matchesUid =
+        targetUid !== null &&
+        row.senderUserId?.trim().toLowerCase() === targetUid;
+      const matchesDid =
+        targetDid !== null &&
+        row.senderDeviceId?.trim().toLowerCase() === targetDid;
+      if (matchesId || matchesUid || matchesDid) {
+        await this.deps.quarantineStore.updateStatus(row.id, "rejected", now);
+        rejectedAny = true;
+      }
+    }
+    if (rejectedAny || idSet.size === 0) {
+      this.emitMessageRequestsChanged();
+    }
+    return blocked;
+  }
+
+  listBlockedSenders(): Promise<BlockedSender[]> {
+    if (!this.deps.blockedSenderStore) return Promise.resolve([]);
+    return this.deps.blockedSenderStore.list();
+  }
+
+  async unblockSender(senderKey: string): Promise<void> {
+    if (!this.deps.blockedSenderStore) return;
+    await this.deps.blockedSenderStore.unblock(senderKey);
+    this.emitMessageRequestsChanged();
   }
 
   listMessageRequests(): Promise<QuarantinedEnvelope[]> {
@@ -351,6 +450,18 @@ export class InboundEnvelopeProcessor {
         return;
       }
       await this.processGroupEnvelope(env);
+      return;
+    }
+
+    if (
+      this.deps.blockedSenderStore &&
+      (await this.deps.blockedSenderStore.isBlocked({
+        senderUserId: env.senderUserId || undefined,
+        senderDeviceId: env.senderDeviceId || undefined,
+      }))
+    ) {
+      await this.deps.attemptStore.clear(env.id);
+      await this.deps.messagesApi.ack(env.id);
       return;
     }
 
@@ -542,6 +653,7 @@ export class InboundEnvelopeProcessor {
       errorClass: "message_request",
       errorName: "unknown_sender",
     });
+    this.emitMessageRequestsChanged();
   }
 
   private async decryptQuarantined(

@@ -75,6 +75,7 @@ import {
 import { OutboxStore } from "@/lib/db/outbox-store";
 import { PendingReceiptStore } from "@/lib/db/pending-receipt-store";
 import { PendingOutgoingSendStore } from "@/lib/db/pending-outgoing-send-store";
+import { SqlBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import { EnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import { EnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
 import { ReactionStore } from "@/lib/db/reaction-store";
@@ -184,6 +185,7 @@ const groupStore = new GroupStore(sqlCipherDatabase);
 const groupReceiptStore = new GroupReceiptStore(sqlCipherDatabase);
 const senderKeyStore = new HardwareWrappedSenderKeyStore(new SenderKeyStore(sqlCipherDatabase), recordCipher);
 const envelopeQuarantineStore = new EnvelopeQuarantineStore(sqlCipherDatabase);
+const blockedSenderStore = new SqlBlockedSenderStore(sqlCipherDatabase);
 const envelopeAttemptStore = new EnvelopeAttemptStore(sqlCipherDatabase);
 // Live chat updates: every message / attachment write (sync, sends, media, disappearing) emits a
 // change; open chats reload on it instead of polling (SyncService.onMessagesChanged).
@@ -473,6 +475,7 @@ const syncService = new SyncService(
   null,
   {
     quarantineStore: envelopeQuarantineStore,
+    blockedSenderStore,
     attemptStore: envelopeAttemptStore,
     sessionResetApi,
     sessionStore,
@@ -914,6 +917,7 @@ export const appServices = {
   reactionStore,
   conversationStore,
   envelopeQuarantineStore,
+  blockedSenderStore,
   envelopeAttemptStore,
   sessionResetApi,
   attachmentStore,

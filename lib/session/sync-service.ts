@@ -18,6 +18,7 @@ import {
 import type { IConversationStore } from "@/lib/db/conversation-store";
 import { MemorySessionResetCooldownStore } from "@/lib/db/envelope-attempt-store";
 import type { IEnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
+import type { BlockedSender, IBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import type { IEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { IMessageStore } from "@/lib/db/message-store";
@@ -117,6 +118,7 @@ export type SyncServiceDeviceDirectory = {
 
 export type SyncServiceInboundDeps = {
   quarantineStore: IEnvelopeQuarantineStore;
+  blockedSenderStore?: IBlockedSenderStore | null;
   attemptStore: IEnvelopeAttemptStore;
   sessionResetApi: SessionResetApi;
   sessionStore: ISessionStore;
@@ -209,6 +211,7 @@ export class SyncService {
   /** Set by stop(), cleared by start(): a send finishing after stop() must not start a pull. */
   private stopped = false;
   private readonly messageChanges: MessageChangeBus;
+  private readonly messageRequestListeners = new Set<() => void>();
   private signalRConnected = false;
   private appInForeground = true;
   private pullDebounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -375,6 +378,8 @@ export class SyncService {
       conversationStore,
       reactionStore,
       quarantineStore: inboundDeps.quarantineStore,
+      blockedSenderStore: inboundDeps.blockedSenderStore ?? null,
+      onMessageRequestsChanged: () => this.emitMessageRequestsChanged(),
       attemptStore: inboundDeps.attemptStore,
       sessionResetApi: inboundDeps.sessionResetApi,
       sessionResetCooldown: this.sessionResetCooldown,
@@ -610,6 +615,23 @@ export class SyncService {
   /** The bus behind {@link onMessagesChanged} (for stores created outside SyncService). */
   getMessageChangeBus(): MessageChangeBus {
     return this.messageChanges;
+  }
+
+  onMessageRequestsChanged(listener: () => void): () => void {
+    this.messageRequestListeners.add(listener);
+    return () => {
+      this.messageRequestListeners.delete(listener);
+    };
+  }
+
+  private emitMessageRequestsChanged(): void {
+    for (const listener of [...this.messageRequestListeners]) {
+      try {
+        listener();
+      } catch {
+        // Ignore broken UI listeners.
+      }
+    }
   }
 
   /**
@@ -1004,8 +1026,33 @@ export class SyncService {
     return this.inbound.acceptMessageRequest(quarantineId);
   }
 
+  acceptMessageRequestsFromSender(quarantineIds: string[]) {
+    return this.inbound.acceptMessageRequestsFromSender(quarantineIds);
+  }
+
   rejectMessageRequest(quarantineId: string) {
     return this.inbound.rejectMessageRequest(quarantineId);
+  }
+
+  rejectMessageRequestsFromSender(quarantineIds: string[]) {
+    return this.inbound.rejectMessageRequestsFromSender(quarantineIds);
+  }
+
+  blockSender(input: {
+    senderUserId?: string;
+    senderDeviceId?: string;
+    senderUsername?: string;
+    quarantineIds?: string[];
+  }): Promise<BlockedSender> {
+    return this.inbound.blockSender(input);
+  }
+
+  listBlockedSenders(): Promise<BlockedSender[]> {
+    return this.inbound.listBlockedSenders();
+  }
+
+  unblockSender(senderKey: string): Promise<void> {
+    return this.inbound.unblockSender(senderKey);
   }
 
   retryIdentityQuarantine(peerUserId: string) {

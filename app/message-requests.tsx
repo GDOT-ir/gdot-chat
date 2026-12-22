@@ -1,101 +1,285 @@
 import { Stack, useRouter } from "expo-router";
-import type { AppColorScheme } from "@/constants/theme";
-import { useColors } from "@/stores/theme-store";
-import React, { useCallback, useEffect, useState , useMemo } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import React, { useMemo, useState } from "react";
+import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import type { QuarantinedEnvelope } from "@/lib/db/envelope-quarantine-store";
-import { useAppServices } from "@/lib/services/app-services-context";
+import type { AppColorScheme } from "@/constants/theme";
+import { useMessageRequests } from "@/hooks/use-message-requests";
+import { formatConversationTime } from "@/lib/chat/format-conversation-time";
+import {
+  formatMessageRequestPreview,
+  type GroupedMessageRequest,
+} from "@/lib/chat/message-requests";
+import { useColors } from "@/stores/theme-store";
 
-/** Minimal UI hook for unknown-sender message requests. */
 export default function MessageRequestsScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { syncService } = useAppServices();
   const router = useRouter();
-  const [items, setItems] = useState<QuarantinedEnvelope[]>([]);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const {
+    groupedRequests,
+    loading,
+    acceptSender,
+    rejectSender,
+    blockSender,
+  } = useMessageRequests();
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const reload = useCallback(async () => {
-    setItems(await syncService.listMessageRequests());
-  }, [syncService]);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-
-  const onAccept = async (id: string) => {
-    setBusyId(id);
+  const onAccept = async (group: GroupedMessageRequest) => {
+    setBusyKey(group.senderKey);
     try {
-      await syncService.acceptMessageRequest(id);
-      await reload();
+      const conv = await acceptSender(group);
+      if (conv) {
+        router.push({
+          pathname: "/ChatRoom",
+          params: {
+            id: conv.id,
+            name: conv.peerUsername || group.displayName,
+          },
+        });
+      }
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
-  const onReject = async (id: string) => {
-    setBusyId(id);
+  const onReject = async (group: GroupedMessageRequest) => {
+    setBusyKey(group.senderKey);
     try {
-      await syncService.rejectMessageRequest(id);
-      await reload();
+      await rejectSender(group);
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
+    }
+  };
+
+  const onBlock = async (group: GroupedMessageRequest) => {
+    setBusyKey(group.senderKey);
+    try {
+      await blockSender(group);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Stack.Screen options={{ title: "Message requests" }} />
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        ListEmptyComponent={
-          <ThemedText style={styles.empty}>No pending message requests.</ThemedText>
-        }
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <ThemedText>
-              {item.senderUsername ?? item.senderUserId ?? item.senderDeviceId}
-            </ThemedText>
-            <View style={styles.actions}>
-              <ScalePressable
-                style={styles.btn}
-                disabled={busyId === item.id}
-                onPress={() => void onAccept(item.id)}
-              >
-                <ThemedText>Accept</ThemedText>
-              </ScalePressable>
-              <ScalePressable
-                style={styles.btn}
-                disabled={busyId === item.id}
-                onPress={() => void onReject(item.id)}
-              >
-                <ThemedText>Reject</ThemedText>
-              </ScalePressable>
-            </View>
-          </View>
-        )}
+    <SafeAreaView
+      testID="message-requests-screen"
+      style={styles.container}
+      edges={["bottom"]}
+    >
+      <Stack.Screen
+        options={{
+          title: "Message requests",
+          headerStyle: { backgroundColor: colors.surfaceElevated },
+          headerTintColor: colors.text,
+          headerShadowVisible: false,
+        }}
       />
-      <ScalePressable style={styles.back} onPress={() => router.back()}>
-        <ThemedText>Back</ThemedText>
-      </ScalePressable>
+      {loading ? (
+        <View style={styles.center}>
+          <ActivityIndicator color={colors.tint} />
+        </View>
+      ) : (
+        <FlatList
+          data={groupedRequests}
+          keyExtractor={(item) => item.senderKey}
+          contentContainerStyle={styles.list}
+          ListEmptyComponent={
+            <View style={styles.emptyWrap}>
+              <ThemedText
+                type="defaultSemiBold"
+                lightColor={colors.text}
+                darkColor={colors.text}
+              >
+                No pending message requests.
+              </ThemedText>
+              <ThemedText
+                style={styles.emptySub}
+                lightColor={colors.textMuted}
+                darkColor={colors.textMuted}
+              >
+                Messages from people you haven&apos;t chatted with yet stay
+                encrypted until you accept them.
+              </ThemedText>
+            </View>
+          }
+          renderItem={({ item }) => {
+            const busy = busyKey === item.senderKey;
+            return (
+              <View
+                testID={`message-request-row-${item.senderKey}`}
+                style={styles.row}
+              >
+                <View style={styles.rowHeader}>
+                  <ThemedText
+                    type="defaultSemiBold"
+                    numberOfLines={1}
+                    style={styles.name}
+                    lightColor={colors.text}
+                    darkColor={colors.text}
+                  >
+                    {item.displayName}
+                  </ThemedText>
+                  <ThemedText
+                    style={styles.time}
+                    lightColor={colors.textMuted}
+                    darkColor={colors.textMuted}
+                  >
+                    {formatConversationTime(item.latestAt)}
+                  </ThemedText>
+                </View>
+                <ThemedText
+                  style={styles.preview}
+                  lightColor={colors.textSecondary}
+                  darkColor={colors.textSecondary}
+                >
+                  {formatMessageRequestPreview(item.count)}
+                </ThemedText>
+                <View style={styles.actions}>
+                  <ScalePressable
+                    testID={`request-accept-${item.senderKey}`}
+                    accessibilityRole="button"
+                    style={[styles.btn, styles.acceptBtn]}
+                    disabled={busy}
+                    onPress={() => void onAccept(item)}
+                  >
+                    <ThemedText
+                      style={styles.acceptText}
+                      lightColor={colors.onPrimary}
+                      darkColor={colors.onPrimary}
+                    >
+                      Accept
+                    </ThemedText>
+                  </ScalePressable>
+                  <ScalePressable
+                    testID={`request-reject-${item.senderKey}`}
+                    accessibilityRole="button"
+                    style={[styles.btn, styles.rejectBtn]}
+                    disabled={busy}
+                    onPress={() => void onReject(item)}
+                  >
+                    <ThemedText
+                      style={styles.rejectText}
+                      lightColor={colors.text}
+                      darkColor={colors.text}
+                    >
+                      Reject
+                    </ThemedText>
+                  </ScalePressable>
+                  <ScalePressable
+                    testID={`request-block-${item.senderKey}`}
+                    accessibilityRole="button"
+                    style={[styles.btn, styles.blockBtn]}
+                    disabled={busy}
+                    onPress={() => void onBlock(item)}
+                  >
+                    <ThemedText
+                      style={styles.blockText}
+                      lightColor={colors.error}
+                      darkColor={colors.error}
+                    >
+                      Block
+                    </ThemedText>
+                  </ScalePressable>
+                </View>
+              </View>
+            );
+          }}
+        />
+      )}
     </SafeAreaView>
   );
 }
 
-const createStyles = (colors: AppColorScheme) => StyleSheet.create({
-  container: { flex: 1, padding: 16 },
-  empty: { opacity: 0.7, marginTop: 24 },
-  row: {
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.surfaceBorder,
-  },
-  actions: { flexDirection: "row", gap: 12, marginTop: 8 },
-  btn: { padding: 8 },
-  back: { marginTop: 16, padding: 12 },
-});
+const createStyles = (colors: AppColorScheme) =>
+  StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    center: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    list: {
+      padding: 16,
+      gap: 12,
+    },
+    emptyWrap: {
+      marginTop: 32,
+      padding: 20,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surfaceElevated,
+      gap: 8,
+    },
+    emptySub: {
+      fontSize: 13,
+      lineHeight: 19,
+    },
+    row: {
+      padding: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: colors.surfaceBorder,
+      backgroundColor: colors.surfaceElevated,
+      gap: 8,
+    },
+    rowHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 8,
+    },
+    name: {
+      flex: 1,
+      fontSize: 16,
+    },
+    time: {
+      fontSize: 12,
+    },
+    preview: {
+      fontSize: 13,
+    },
+    actions: {
+      flexDirection: "row",
+      gap: 10,
+      marginTop: 4,
+    },
+    btn: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+    },
+    acceptBtn: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+    acceptText: {
+      fontWeight: "700",
+      fontSize: 14,
+    },
+    rejectBtn: {
+      backgroundColor: colors.surface,
+      borderColor: colors.surfaceBorder,
+    },
+    rejectText: {
+      fontWeight: "600",
+      fontSize: 14,
+    },
+    blockBtn: {
+      backgroundColor: colors.errorSurface,
+      borderColor: colors.errorBorder,
+    },
+    blockText: {
+      fontWeight: "600",
+      fontSize: 14,
+    },
+  });

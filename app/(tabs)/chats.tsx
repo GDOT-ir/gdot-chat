@@ -12,8 +12,10 @@ import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useConversations } from "@/hooks/use-conversations";
 import { useGroups } from "@/hooks/use-groups";
+import { useMessageRequests } from "@/hooks/use-message-requests";
 import { filterConversations } from "@/lib/chat/filter-conversations";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
+import { formatMessageRequestPreview } from "@/lib/chat/message-requests";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 
 const ROW_HEIGHT = 56;
@@ -26,6 +28,7 @@ export default function ChatsScreen() {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
   const { conversations, loading } = useConversations();
+  const { groupedRequests } = useMessageRequests();
   const {
     groups,
     loading: groupsLoading,
@@ -62,8 +65,28 @@ export default function ChatsScreen() {
       unreadCount: c.unreadCount,
       peerUsername: c.peerUsername,
     }));
-    return [...groupRows, ...chatRows].sort((a, b) => b.at - a.at);
-  }, [filteredChats, groups, searchQuery]);
+    const requestRows = groupedRequests
+      .filter((r) => {
+        if (!q) return true;
+        return (
+          r.displayName.toLowerCase().includes(q) ||
+          "message request".includes(q)
+        );
+      })
+      .map((r) => ({
+        kind: "request" as const,
+        id: `request:${r.senderKey}`,
+        senderKey: r.senderKey,
+        senderUserId: r.senderUserId,
+        senderDeviceId: r.senderDeviceId,
+        senderUsername: r.senderUsername,
+        title: r.displayName,
+        preview: formatMessageRequestPreview(r.count),
+        at: r.latestAt,
+        count: r.count,
+      }));
+    return [...groupRows, ...chatRows, ...requestRows].sort((a, b) => b.at - a.at);
+  }, [filteredChats, groups, groupedRequests, searchQuery]);
 
   return (
     <View style={styles.root}>
@@ -178,13 +201,25 @@ export default function ChatsScreen() {
                         pathname: "/GroupRoom" as never,
                         params: { id: item.id, name: item.title },
                       })
-                    : router.push({
-                        pathname: "/ChatRoom",
-                        params: {
-                          id: item.id,
-                          name: item.title,
-                        },
-                      })
+                    : item.kind === "request"
+                      ? router.push({
+                          pathname: "/ChatRoom",
+                          params: {
+                            id: "",
+                            name: item.title,
+                            requestSenderKey: item.senderKey,
+                            requestUsername: item.senderUsername ?? item.title,
+                            requestUserId: item.senderUserId ?? "",
+                            requestDeviceId: item.senderDeviceId,
+                          },
+                        })
+                      : router.push({
+                          pathname: "/ChatRoom",
+                          params: {
+                            id: item.id,
+                            name: item.title,
+                          },
+                        })
                 }
               >
                 <View
@@ -210,15 +245,37 @@ export default function ChatsScreen() {
 
                 <View style={styles.chatBody}>
                   <View style={styles.topLine}>
-                    <ThemedText
-                      type="defaultSemiBold"
-                      numberOfLines={1}
-                      style={[styles.name, { color: colors.text }]}
-                      lightColor={colors.text}
-                      darkColor={colors.text}
-                    >
-                      {item.title}
-                    </ThemedText>
+                    <View style={styles.nameRow}>
+                      <ThemedText
+                        type="defaultSemiBold"
+                        numberOfLines={1}
+                        style={[styles.name, { color: colors.text }]}
+                        lightColor={colors.text}
+                        darkColor={colors.text}
+                      >
+                        {item.title}
+                      </ThemedText>
+                      {item.kind === "request" ? (
+                        <View
+                          testID={`request-badge-${item.senderKey}`}
+                          style={[
+                            styles.requestBadge,
+                            {
+                              backgroundColor: colors.warningSurface,
+                              borderColor: colors.warningBorder,
+                            },
+                          ]}
+                        >
+                          <ThemedText
+                            style={[styles.requestBadgeText, { color: colors.warning }]}
+                            lightColor={colors.warning}
+                            darkColor={colors.warning}
+                          >
+                            Request
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                    </View>
                     <ThemedText
                       style={[styles.timeText, { color: colors.textMuted }]}
                       lightColor={colors.textMuted}
@@ -398,9 +455,26 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     gap: 8,
   },
-  name: {
+  nameRow: {
     flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    minWidth: 0,
+  },
+  name: {
+    flexShrink: 1,
     fontSize: 16,
+  },
+  requestBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  requestBadgeText: {
+    fontSize: 11,
+    fontWeight: "700",
   },
   timeText: {
     fontSize: 11,

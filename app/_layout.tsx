@@ -99,6 +99,8 @@ function RootNavigation() {
         <Stack.Screen name="server-add" options={{ title: "Add a server" }} />
         <Stack.Screen name="server-detail" options={{ title: "Server" }} />
         <Stack.Screen name="mesh-diagnostics" options={{ title: "Mesh Diagnostics" }} />
+        <Stack.Screen name="message-requests" options={{ title: "Message requests" }} />
+        <Stack.Screen name="blocked-users" options={{ title: "Blocked users" }} />
         <Stack.Screen
           name="modal"
           options={{

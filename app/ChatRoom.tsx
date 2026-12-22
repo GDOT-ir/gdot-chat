@@ -52,6 +52,8 @@ import {
 import { RecordingSlideMeter } from "@/components/recording-slide-meter";
 import { ReactionPicker } from "@/components/reactions/reaction-picker";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
+import { ThemedText } from "@/components/themed-text";
+import { ScalePressable } from "@/components/ui/scale-pressable";
 import { VideoMessage } from "@/components/video-message";
 import { IdentityAlertBanner, identityBannerText } from "@/components/identity/identity-alert-banner";
 import { BleMediaSpeedupModal } from "@/components/mesh/ble-media-speedup-modal";
@@ -62,6 +64,7 @@ import { useMeshBleSpeedup } from "@/hooks/use-mesh-ble-speedup";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useContactTrust } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
+import { useMessageRequests } from "@/hooks/use-message-requests";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { useVideoRecorder } from "@/hooks/use-video-recorder";
@@ -91,8 +94,38 @@ type ComposerMode = RecordMode;
 const NO_REACTIONS: never[] = [];
 
 export default function ChatRoomScreen() {
-  const { id, name } = useLocalSearchParams<{ id: string; name: string }>();
-  const chatId = id || "default";
+  const {
+    id,
+    name,
+    requestSenderKey,
+    requestUsername,
+    requestUserId,
+    requestDeviceId,
+  } = useLocalSearchParams<{
+    id?: string;
+    name?: string;
+    requestSenderKey?: string;
+    requestUsername?: string;
+    requestUserId?: string;
+    requestDeviceId?: string;
+  }>();
+  const [acceptedChatId, setAcceptedChatId] = useState<string | null>(null);
+  const [acceptedContactName, setAcceptedContactName] = useState<string | null>(null);
+  const [requestActionBusy, setRequestActionBusy] = useState<"accept" | "reject" | "block" | null>(null);
+  const [requestActionError, setRequestActionError] = useState<string | null>(null);
+  const {
+    groupedRequests,
+    acceptSender,
+    rejectSender,
+    blockSender,
+  } = useMessageRequests();
+  const activeChatId = acceptedChatId || (id && id !== "" ? id : "");
+  const isRequestMode = Boolean(requestSenderKey && !activeChatId);
+  const matchingRequest = useMemo(() => {
+    if (!requestSenderKey || activeChatId) return null;
+    return groupedRequests.find((g) => g.senderKey === requestSenderKey) ?? null;
+  }, [groupedRequests, requestSenderKey, activeChatId]);
+  const chatId = activeChatId || "default";
 
   const [composerError, setComposerError] = useState<string | null>(null);
   const { syncService, conversationStore, mediaTransfer, contactTrust, hardwareKeys, federatedTrustStore } =
@@ -166,7 +199,15 @@ export default function ChatRoomScreen() {
   // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const keyboardOffset = useKeyboardVerticalOffset();
-  const contactName = useMemo(() => name || "Chat", [name]);
+  const contactName = useMemo(
+    () =>
+      acceptedContactName ||
+      name ||
+      requestUsername ||
+      matchingRequest?.displayName ||
+      "Chat",
+    [acceptedContactName, name, requestUsername, matchingRequest],
+  );
   const {
     messages: localMessages,
     attachments,
@@ -188,6 +229,7 @@ export default function ChatRoomScreen() {
   const [highlightEmoji, setHighlightEmoji] = useState<string | null>(null);
 
   useEffect(() => {
+    if (isRequestMode) return;
     void (async () => {
       const conv = await conversationStore.getById(chatId);
       if (!conv) return;
@@ -202,7 +244,7 @@ export default function ChatRoomScreen() {
         setPeerUnwitnessedKt(false);
       }
     })();
-  }, [chatId, conversationStore, federatedTrustStore]);
+  }, [chatId, conversationStore, federatedTrustStore, isRequestMode]);
 
   // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
   // changes show a banner (alerts are always on).
@@ -832,6 +874,73 @@ export default function ChatRoomScreen() {
   // eslint-disable-next-line react-hooks/exhaustive-deps -- recomputed on every HUD tick on purpose; elapsedMs is read from the live session
   }, [voiceRecordingActive, videoRecordingActive, recordHudTick]);
 
+  const handleAcceptRequest = useCallback(async () => {
+    if (requestActionBusy) return;
+    const ids = matchingRequest?.quarantineIds ?? [];
+    if (ids.length === 0) return;
+    setRequestActionBusy("accept");
+    setRequestActionError(null);
+    try {
+      const conv = await acceptSender(ids);
+      if (conv) {
+        setAcceptedChatId(conv.id);
+        setAcceptedContactName(conv.peerUsername || contactName);
+      } else {
+        setRequestActionError("Could not open conversation for this request.");
+      }
+    } catch {
+      setRequestActionError("Could not accept message request. Try again.");
+    } finally {
+      setRequestActionBusy(null);
+    }
+  }, [acceptSender, contactName, matchingRequest, requestActionBusy]);
+
+  const handleRejectRequest = useCallback(async () => {
+    if (requestActionBusy) return;
+    const ids = matchingRequest?.quarantineIds ?? [];
+    setRequestActionBusy("reject");
+    setRequestActionError(null);
+    try {
+      if (ids.length > 0) {
+        await rejectSender(ids);
+      }
+      router.back();
+    } catch {
+      setRequestActionError("Could not reject message request. Try again.");
+    } finally {
+      setRequestActionBusy(null);
+    }
+  }, [matchingRequest, rejectSender, requestActionBusy, router]);
+
+  const handleBlockRequest = useCallback(async () => {
+    if (requestActionBusy) return;
+    setRequestActionBusy("block");
+    setRequestActionError(null);
+    try {
+      await blockSender({
+        senderUserId: matchingRequest?.senderUserId ?? (requestUserId || undefined),
+        senderDeviceId: matchingRequest?.senderDeviceId ?? (requestDeviceId || ""),
+        senderUsername:
+          matchingRequest?.senderUsername ?? (requestUsername || name || undefined),
+        quarantineIds: matchingRequest?.quarantineIds ?? [],
+      });
+      router.back();
+    } catch {
+      setRequestActionError("Could not block sender. Try again.");
+    } finally {
+      setRequestActionBusy(null);
+    }
+  }, [
+    blockSender,
+    matchingRequest,
+    name,
+    requestActionBusy,
+    requestDeviceId,
+    requestUserId,
+    requestUsername,
+    router,
+  ]);
+
   const showVoiceRecordingMeter = voiceRecordingActive;
   const showVideoRecordingMeter = videoRecordingActive && !voiceRecordingActive;
 
@@ -885,6 +994,141 @@ export default function ChatRoomScreen() {
                 />
               ) : null}
 
+              {isRequestMode ? (
+                <>
+                  <View style={styles.requestBody}>
+                    <View
+                      testID="chat-request-privacy-card"
+                      style={[
+                        styles.requestCard,
+                        {
+                          backgroundColor: colors.surfaceElevated,
+                          borderColor: colors.surfaceBorder,
+                        },
+                      ]}
+                    >
+                      <ThemedText
+                        type="defaultSemiBold"
+                        style={[styles.requestCardTitle, { color: colors.text }]}
+                        lightColor={colors.text}
+                        darkColor={colors.text}
+                      >
+                        Message request from {contactName}
+                      </ThemedText>
+                      <ThemedText
+                        style={[styles.requestCardBody, { color: colors.textSecondary }]}
+                        lightColor={colors.textSecondary}
+                        darkColor={colors.textSecondary}
+                      >
+                        Messages stay encrypted until you accept — no read receipts are sent and no media is downloaded.
+                      </ThemedText>
+                      {matchingRequest ? (
+                        <View
+                          style={[
+                            styles.requestCountPill,
+                            {
+                              backgroundColor: colors.warningSurface,
+                              borderColor: colors.warningBorder,
+                            },
+                          ]}
+                        >
+                          <ThemedText
+                            style={[styles.requestCountText, { color: colors.warning }]}
+                            lightColor={colors.warning}
+                            darkColor={colors.warning}
+                          >
+                            {matchingRequest.count} pending {matchingRequest.count === 1 ? "message" : "messages"}
+                          </ThemedText>
+                        </View>
+                      ) : null}
+                      {requestActionError ? (
+                        <ThemedText
+                          style={[styles.requestErrorText, { color: colors.error }]}
+                          lightColor={colors.error}
+                          darkColor={colors.error}
+                        >
+                          {requestActionError}
+                        </ThemedText>
+                      ) : null}
+                    </View>
+                  </View>
+                  <View
+                    testID="chat-request-action-bar"
+                    style={[
+                      styles.requestActionBar,
+                      {
+                        borderTopColor: colors.surfaceBorder,
+                        backgroundColor: colors.surfaceElevated,
+                      },
+                    ]}
+                  >
+                    <ScalePressable
+                      testID="chat-request-accept-button"
+                      accessibilityRole="button"
+                      disabled={requestActionBusy !== null || !matchingRequest}
+                      onPress={() => void handleAcceptRequest()}
+                      style={[
+                        styles.requestActionBtn,
+                        {
+                          backgroundColor: colors.primary,
+                          borderColor: colors.primary,
+                        },
+                      ]}
+                    >
+                      <ThemedText
+                        style={[styles.requestActionBtnText, { color: colors.onPrimary }]}
+                        lightColor={colors.onPrimary}
+                        darkColor={colors.onPrimary}
+                      >
+                        {requestActionBusy === "accept" ? "Accepting..." : "Accept"}
+                      </ThemedText>
+                    </ScalePressable>
+                    <ScalePressable
+                      testID="chat-request-reject-button"
+                      accessibilityRole="button"
+                      disabled={requestActionBusy !== null}
+                      onPress={() => void handleRejectRequest()}
+                      style={[
+                        styles.requestActionBtn,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.surfaceBorder,
+                        },
+                      ]}
+                    >
+                      <ThemedText
+                        style={[styles.requestActionBtnText, { color: colors.text }]}
+                        lightColor={colors.text}
+                        darkColor={colors.text}
+                      >
+                        {requestActionBusy === "reject" ? "Rejecting..." : "Reject"}
+                      </ThemedText>
+                    </ScalePressable>
+                    <ScalePressable
+                      testID="chat-request-block-button"
+                      accessibilityRole="button"
+                      disabled={requestActionBusy !== null}
+                      onPress={() => void handleBlockRequest()}
+                      style={[
+                        styles.requestActionBtn,
+                        {
+                          backgroundColor: colors.errorSurface,
+                          borderColor: colors.errorBorder,
+                        },
+                      ]}
+                    >
+                      <ThemedText
+                        style={[styles.requestActionBtnText, { color: colors.error }]}
+                        lightColor={colors.error}
+                        darkColor={colors.error}
+                      >
+                        {requestActionBusy === "block" ? "Blocking..." : "Block"}
+                      </ThemedText>
+                    </ScalePressable>
+                  </View>
+                </>
+              ) : (
+                <>
               <FederatedDomainBadge serverDomain={peerServerDomain} unwitnessedWarning={peerUnwitnessedKt} testID="chat-federated-badge" />
               <DisappearingTimerBar conversationId={chatId} isGroup={false} testIDPrefix="chat" />
 
@@ -1103,6 +1347,8 @@ export default function ChatRoomScreen() {
                   onContinueBle={bleSpeedup.onContinueBle}
                 />
               </View>
+                </>
+              )}
             </View>
           </KeyboardAvoidingView>
         </View>
@@ -1114,6 +1360,59 @@ export default function ChatRoomScreen() {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+  },
+  requestBody: {
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  requestCard: {
+    padding: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 10,
+  },
+  requestCardTitle: {
+    fontSize: 17,
+  },
+  requestCardBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  requestCountPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  requestCountText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  requestErrorText: {
+    fontSize: 13,
+    marginTop: 4,
+  },
+  requestActionBar: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  requestActionBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  requestActionBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
   },
   keyboardRoot: {
     flex: 1,
