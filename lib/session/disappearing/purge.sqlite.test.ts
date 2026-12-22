@@ -22,6 +22,13 @@ import { ReactionStore } from "@/lib/db/reaction-store";
 import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
 import { MediaBlobCacheStore } from "@/lib/media/media-blob-cache";
 import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
+import { bytesToBase64 } from "@/lib/crypto/encoding";
+import {
+  MemoryEnvelopeAttemptStore,
+  MemorySessionResetCooldownStore,
+} from "@/lib/db/envelope-attempt-store";
+import { MemoryEnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
+import { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-envelope-processor";
 
 import { DisappearingService } from "./disappearing-service";
 import { SqlDisappearingStore } from "./disappearing-store";
@@ -397,5 +404,85 @@ describe.skipIf(!hasSqlite).each([
     // Already purged and tombstoned immediately inside markDisplayed.
     expect(await relatedRows(r, m)).toEqual(NONE);
     expect(await r.svc.isGone({ serverEnvelopeId: m.serverEnvelopeId, clientId: m.clientId })).toBe(true);
+  });
+});
+
+describe.skipIf(!hasSqlite)("P2-03: group clientMessageId tombstone re-delivery", () => {
+  it("drops a re-delivered expired group message arriving under a new serverEnvelopeId via its cid tombstone", async () => {
+    const r = await rig();
+    const groupId = await chat(r, true);
+    const senderUserId = randomUUID();
+    const senderDeviceId = randomUUID();
+    const clientId = randomUUID();
+    const envId1 = "env-group-1-" + randomUUID();
+    const envId2 = "env-group-2-" + randomUUID();
+    const acked: string[] = [];
+
+    const groupPlaintext = JSON.stringify({
+      v: 1,
+      t: "text",
+      text: "ephemeral group secret",
+      clientMessageId: clientId,
+      exp: { ttlSec: 60 },
+    });
+
+    const processor = new InboundEnvelopeProcessor({
+      messagesApi: {
+        ack: async (id: string) => {
+          acked.push(id);
+        },
+      } as never,
+      signalService: {
+        decryptIncoming: async () => {
+          throw new Error("not used for group");
+        },
+        getIdentityTrust: async () => ({ keyChanged: false, verified: false, hasRemote: true }),
+      } as never,
+      messageStore: r.messages,
+      conversationStore: r.conversations,
+      reactionStore: r.reactions,
+      quarantineStore: new MemoryEnvelopeQuarantineStore(),
+      attemptStore: new MemoryEnvelopeAttemptStore(),
+      sessionResetApi: { request: async () => undefined } as never,
+      sessionResetCooldown: new MemorySessionResetCooldownStore(),
+      mediaTransfer: null,
+      disappearing: r.svc,
+      groupStore: r.groups,
+      decryptGroupCiphertext: async () => ({ text: groupPlaintext }),
+      isDbReady: () => true,
+      clock: () => r.now(),
+    });
+
+    const makeGroupEnvelope = (id: string) => ({
+      id,
+      senderDeviceId,
+      senderUserId,
+      messageType: 4,
+      ciphertextBase64: bytesToBase64(new Uint8Array([1, 2, 3])),
+      createdAt: new Date(r.now()).toISOString(),
+      groupId,
+    });
+
+    // 1. Initial group delivery with env-1 -> stored, tracked, and acked.
+    await processor.processEnvelope(makeGroupEnvelope(envId1));
+    expect(acked).toEqual([envId1]);
+    const stored = await r.messages.getByClientId(clientId);
+    expect(stored).not.toBeNull();
+    expect(stored!.serverEnvelopeId).toBe(envId1);
+
+    // 2. Displayed, expires after 60s, and purged -> cid:<clientId> tombstone recorded.
+    expect(await r.svc.markDisplayed([stored!.id])).toBe(1);
+    r.advance(60_000);
+    expect(await r.svc.sweep()).toBe(1);
+    expect(await relatedRows(r, stored!)).toEqual(NONE);
+    expect(await r.svc.isGone({ serverEnvelopeId: envId2, clientId })).toBe(true);
+
+    // 3. Re-delivery of the same group message under a DIFFERENT serverEnvelopeId (env-2).
+    await processor.processEnvelope(makeGroupEnvelope(envId2));
+
+    // Silently dropped (never re-inserted) and env-2 is acknowledged.
+    expect(await r.messages.getByClientId(clientId)).toBeNull();
+    expect(await r.messages.getByServerEnvelopeId(envId2)).toBeNull();
+    expect(acked).toEqual([envId1, envId2]);
   });
 });

@@ -116,6 +116,8 @@ export interface MeshRelayServiceOptions {
   transport: MeshTransport;
   store: IMeshRelayStore;
   messageStore?: Pick<IMessageStore, "getByClientId" | "insert" | "updateStatus">;
+  /** Optional tombstone check for disappeared messages so expired items never resurrect over mesh. */
+  isTombstoned?: (clientMessageId: string) => Promise<boolean>;
   fileIO?: MeshFileIO;
   /** Destination directory/prefix for incoming streamed media files. */
   incomingMediaDir?: string;
@@ -148,6 +150,7 @@ export class MeshRelayService {
   private readonly transport: MeshTransport;
   private readonly store: IMeshRelayStore;
   private readonly messageStore?: Pick<IMessageStore, "getByClientId" | "insert" | "updateStatus">;
+  private readonly isTombstoned?: (clientMessageId: string) => Promise<boolean>;
   private readonly mediaManager: MeshMediaTransferManager;
   private readonly incomingMediaDir: string;
   private readonly powDifficultyBits: number;
@@ -191,6 +194,7 @@ export class MeshRelayService {
     this.transport = options.transport;
     this.store = options.store;
     this.messageStore = options.messageStore;
+    this.isTombstoned = options.isTombstoned;
     this.incomingMediaDir = options.incomingMediaDir ?? "mesh-incoming";
     this.powDifficultyBits = options.powDifficultyBits ?? DEFAULT_POW_DIFFICULTY_BITS;
     this.maxPacketsPerPeerPerWindow = options.maxPacketsPerPeerPerWindow ?? 120;
@@ -945,6 +949,10 @@ export class MeshRelayService {
         const existing = await this.messageStore.getByClientId(parsed.clientMessageId);
         if (existing) return;
       }
+      // P2-03: never resurrect a disappearing message that was already purged & tombstoned.
+      if (this.isTombstoned && (await this.isTombstoned(parsed.clientMessageId))) {
+        return;
+      }
 
       const bodyBytes = base64ToBytes(parsed.bodyBase64);
       const plaintext = route.decryptInner
@@ -985,6 +993,10 @@ export class MeshRelayService {
 
     if (envelope.flags === MeshEnvelopeFlags.MEDIA_MANIFEST) {
       const manifest = decodeMediaManifest(inner);
+      // P2-03: never resurrect a disappeared media message over mesh.
+      if (manifest.transferId && this.isTombstoned && (await this.isTombstoned(manifest.transferId))) {
+        return;
+      }
       const destUri = `${this.incomingMediaDir}/${manifest.transferId}-${manifest.fileName}`;
       const accepted = await this.mediaManager.beginIncomingTransfer(
         manifest,
@@ -1017,6 +1029,10 @@ export class MeshRelayService {
 
     if (envelope.flags === MeshEnvelopeFlags.MEDIA_CHUNK) {
       const chunk = decodeMediaChunk(inner);
+      // Ignore chunks for transfers that were never accepted (e.g. tombstoned or relay cap).
+      if (!this.mediaManager.getIncomingTransfer(chunk.transferId)) {
+        return;
+      }
       const ack: MeshMediaAck = await this.mediaManager.receiveChunk(chunk);
 
       const incoming = this.mediaManager.getIncomingTransfer(chunk.transferId);

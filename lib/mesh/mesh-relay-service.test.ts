@@ -362,5 +362,142 @@ describe("MeshRelayService", () => {
 
     await svcA.dispose();
   });
-});
 
+  it("P2-03: drops tombstoned DIRECT_TEXT and GROUP_TEXT over mesh while delivering non-tombstoned ones", async () => {
+    const net = new SimulatedMeshNetwork();
+    const tA = net.registerNode("node-a");
+    const tB = net.registerNode("node-b");
+    net.connect("node-a", "node-b", { transports: ["lan"] });
+
+    const directSecret = ENCODER.encode("tombstone-direct-32bytes-0000005");
+    const groupSecret = ENCODER.encode("tombstone-group--32bytes-0000006");
+    const tombstonedIds = new Set<string>(["expired-dm-1", "expired-grp-1"]);
+    const msgB = new MemoryMessageStore();
+    const incomingCallbacks: LocalMessage[] = [];
+
+    const svcA = new MeshRelayService({
+      transport: tA,
+      store: new MemoryMeshRelayStore(),
+      powDifficultyBits: 4,
+    });
+    const svcB = new MeshRelayService({
+      transport: tB,
+      store: new MemoryMeshRelayStore(),
+      messageStore: msgB,
+      powDifficultyBits: 4,
+      isTombstoned: async (clientMessageId) => tombstonedIds.has(clientMessageId),
+      onIncomingMessage: (msg) => incomingCallbacks.push(msg),
+    });
+    svcB.registerRoute({ conversationId: "conv-ab", kind: "direct", sharedSecret: directSecret });
+    svcB.registerRoute({ conversationId: "grp-ab", kind: "group", sharedSecret: groupSecret });
+
+    await Promise.all([svcA.initialize(), svcB.initialize()]);
+    await Promise.all([
+      svcA.updateSettings({ enabled: true, mode: "always_on" }),
+      svcB.updateSettings({ enabled: true, mode: "always_on" }),
+    ]);
+
+    // Tombstoned DIRECT_TEXT -> dropped silently
+    await svcA.sendDirectText({
+      conversationId: "conv-ab",
+      clientMessageId: "expired-dm-1",
+      senderUserId: "user-a",
+      senderDeviceId: "dev-a",
+      sharedSecret: directSecret,
+      payloadBytes: ENCODER.encode("Expired DM should not resurrect"),
+    });
+    // Non-tombstoned DIRECT_TEXT -> delivered normally
+    await svcA.sendDirectText({
+      conversationId: "conv-ab",
+      clientMessageId: "live-dm-1",
+      senderUserId: "user-a",
+      senderDeviceId: "dev-a",
+      sharedSecret: directSecret,
+      payloadBytes: ENCODER.encode("Fresh DM over mesh"),
+    });
+    // Tombstoned GROUP_TEXT -> dropped silently
+    await svcA.sendGroupText({
+      groupId: "grp-ab",
+      clientMessageId: "expired-grp-1",
+      senderUserId: "user-a",
+      senderDeviceId: "dev-a",
+      sharedSecret: groupSecret,
+      payloadBytes: ENCODER.encode("Expired group msg should not resurrect"),
+    });
+    // Non-tombstoned GROUP_TEXT -> delivered normally
+    await svcA.sendGroupText({
+      groupId: "grp-ab",
+      clientMessageId: "live-grp-1",
+      senderUserId: "user-a",
+      senderDeviceId: "dev-a",
+      sharedSecret: groupSecret,
+      payloadBytes: ENCODER.encode("Fresh group msg over mesh"),
+    });
+    await flushAsync();
+
+    expect(await msgB.getByClientId("expired-dm-1")).toBeNull();
+    expect(await msgB.getByClientId("expired-grp-1")).toBeNull();
+    expect((await msgB.getByClientId("live-dm-1"))?.plaintext).toBe("Fresh DM over mesh");
+    expect((await msgB.getByClientId("live-grp-1"))?.plaintext).toBe("Fresh group msg over mesh");
+    expect(incomingCallbacks.map((m) => m.clientId)).toEqual(["live-dm-1", "live-grp-1"]);
+
+    await Promise.all([svcA.dispose(), svcB.dispose()]);
+  });
+
+  it("P2-03: drops tombstoned MEDIA_MANIFEST and ignores its subsequent chunks", async () => {
+    const net = new SimulatedMeshNetwork();
+    const tA = net.registerNode("node-a");
+    const tB = net.registerNode("node-b");
+    net.connect("node-a", "node-b", { transports: ["lan"] });
+
+    const fileIOA = new InMemoryMeshFileIO();
+    const fileIOB = new InMemoryMeshFileIO();
+    const rawMedia = new Uint8Array(70_000);
+    for (let i = 0; i < rawMedia.length; i++) rawMedia[i] = (i * 17) & 0xff;
+    await fileIOA.seedBytes("outgoing/expired.genc", rawMedia);
+
+    const sharedSecret = ENCODER.encode("tombstone-media--32bytes-0000007");
+    const completedTransfers: string[] = [];
+    const storeB = new MemoryMeshRelayStore();
+
+    const svcA = new MeshRelayService({
+      transport: tA,
+      store: new MemoryMeshRelayStore(),
+      fileIO: fileIOA,
+      powDifficultyBits: 4,
+    });
+    const svcB = new MeshRelayService({
+      transport: tB,
+      store: storeB,
+      fileIO: fileIOB,
+      powDifficultyBits: 4,
+      isTombstoned: async (id) => id === "expired-media-tx-1",
+      onIncomingMediaComplete: ({ transferId }) => {
+        completedTransfers.push(transferId);
+      },
+    });
+    svcB.registerRoute({ conversationId: "conv-media", kind: "direct", sharedSecret });
+
+    await Promise.all([svcA.initialize(), svcB.initialize()]);
+    await Promise.all([
+      svcA.updateSettings({ enabled: true, mode: "always_on" }),
+      svcB.updateSettings({ enabled: true, mode: "always_on" }),
+    ]);
+
+    await svcA.sendMedia({
+      peerId: "node-b",
+      sharedSecret,
+      transferId: "expired-media-tx-1",
+      sourceUri: "outgoing/expired.genc",
+      fileName: "expired.genc",
+      mimeType: "application/octet-stream",
+      chunkSize: 65_536,
+    });
+    await flushAsync(8);
+
+    expect(completedTransfers).toEqual([]);
+    expect(await storeB.getMediaTransfer("expired-media-tx-1")).toBeNull();
+
+    await Promise.all([svcA.dispose(), svcB.dispose()]);
+  });
+});

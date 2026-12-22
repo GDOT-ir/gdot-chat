@@ -886,6 +886,7 @@ const meshRelayService = new MeshRelayService({
   transport: getMeshTransport(),
   store: meshRelayStore,
   messageStore,
+  isTombstoned: (clientId) => disappearing.isGone({ clientId }),
   onIncomingMessage: (msg) => {
     messageChangeBus.emit(msg.conversationId);
   },
