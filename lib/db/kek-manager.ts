@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { getRandomBytes } from "expo-crypto";
-import nativeHardwareKeys from "gdot-hardware-keys";
+import nativeHardwareKeys, { type NativeKeyVaultBridge } from "gdot-hardware-keys";
 
 import { AppAuthError } from "@/lib/auth/app-auth-error";
 import {
@@ -134,6 +134,34 @@ function pinInputsEqual(a: PinInput, b: PinInput): boolean {
 
 export type LocalKeyProtection = "hardware" | "software";
 
+/** D-03 / SEC-09 Phase 2: opaque handle to the native DB-key vault, or fallback JS key bytes. */
+export type DbUnlockCredential =
+  | { kind: "vault"; handle: string }
+  | { kind: "bytes"; bytes: Uint8Array };
+
+function defaultNativeKeyVault(): NativeKeyVaultBridge | null {
+  const m = nativeHardwareKeys as Partial<NativeKeyVaultBridge> | null;
+  if (
+    m &&
+    typeof m.sealNewEnvelope === "function" &&
+    typeof m.unlockWithPin === "function" &&
+    typeof m.unlockWithLegacyPinKey === "function" &&
+    typeof m.rewrapEnvelope === "function" &&
+    typeof m.sealDuressRecord === "function" &&
+    typeof m.saveVaultBiometricSecret === "function" &&
+    typeof m.unlockWithBiometric === "function" &&
+    typeof m.releaseVault === "function" &&
+    typeof m.clearAllVaults === "function"
+  ) {
+    return m as NativeKeyVaultBridge;
+  }
+  return null;
+}
+
+function pinToOwnedBytes(pin: PinInput): Uint8Array {
+  return typeof pin === "string" ? textToBytes(pin) : Uint8Array.from(pin);
+}
+
 export interface IKekManager {
   hasKek(): Promise<boolean>;
   getLockMode(): Promise<LockMode>;
@@ -143,6 +171,8 @@ export interface IKekManager {
    * PIN-only lock stays.
    */
   createKek(pin: PinInput, opts?: { biometric?: boolean }): Promise<{ biometricEnabled: boolean }>;
+  /** D-03 / SEC-09 Phase 2: unwrap to a native key-vault handle (preferred) or fallback JS bytes. */
+  getDbUnlockCredential?(opts?: { pin?: PinInput }): Promise<DbUnlockCredential>;
   /** SEC-09 Phase 2: unwrap to a fresh 32-byte Uint8Array copy (no JS hex string). Caller zeroes in finally. */
   getKeyBytesForDb?(opts?: { pin?: PinInput }): Promise<Uint8Array>;
   /** Unwrap with the PIN when given; without it, use the fingerprint shortcut if enabled. */
@@ -209,6 +239,8 @@ export type KekManagerDeps = {
   hardwareKeys?: HardwareKeys;
   /** SEC-09 Phase 2: raw-byte biometric storage (default: gdot-hardware-keys when linked). */
   biometricByteStore?: BiometricByteStore | null;
+  /** D-03 / SEC-09 Phase 2: native DB-key vault bridge (default: gdot-hardware-keys when linked). */
+  nativeVault?: NativeKeyVaultBridge | null;
 };
 
 function isInvalidatedBiometricError(error: unknown): boolean {
@@ -220,6 +252,9 @@ export class KekManager implements IKekManager {
   private readonly clock: LockoutClock;
   private readonly keys: HardwareKeys;
   private readonly bioByteStore: BiometricByteStore | null;
+  private readonly nativeVault: NativeKeyVaultBridge | null;
+  /** D-03 / SEC-09 Phase 2: opaque native key-vault handle (while non-null, cachedKeyBytes/cachedPinKey stay null). */
+  private nativeVaultHandle: string | null = null;
   private attemptLimitHandler: ((reason: SilentWipeReason) => Promise<unknown>) | null = null;
   private attemptWipe: Promise<void> | null = null;
   /**
@@ -245,6 +280,8 @@ export class KekManager implements IKekManager {
     this.keys = deps.hardwareKeys ?? appHardwareKeys;
     this.bioByteStore =
       deps.biometricByteStore !== undefined ? deps.biometricByteStore : defaultBiometricByteStore();
+    this.nativeVault =
+      deps.nativeVault !== undefined ? deps.nativeVault : defaultNativeKeyVault();
   }
 
   private async readEnvelope(): Promise<LocalKeyEnvelope | null> {
@@ -353,10 +390,53 @@ export class KekManager implements IKekManager {
 
   /** Caches K (and P) and returns a fresh wipeable copy of K (zero JS strings). */
   private setCacheBytes(k: Uint8Array, pinKey: Uint8Array | null): Uint8Array {
+    if (this.nativeVaultHandle) {
+      const old = this.nativeVaultHandle;
+      this.nativeVaultHandle = null;
+      this.nativeVault?.releaseVault(old);
+    }
     this.setCachedKey(k);
     this.cachedPinKey?.fill(0);
     this.cachedPinKey = pinKey ? new Uint8Array(pinKey) : null;
     return Uint8Array.from(k);
+  }
+
+  private setVaultHandle(handle: string): string {
+    if (this.nativeVaultHandle && this.nativeVaultHandle !== handle) {
+      this.nativeVault?.releaseVault(this.nativeVaultHandle);
+    }
+    this.cachedKeyBytes?.fill(0);
+    this.cachedKeyBytes = null;
+    this.cachedPinKey?.fill(0);
+    this.cachedPinKey = null;
+    this.nativeVaultHandle = handle;
+    return handle;
+  }
+
+  private async writeVaultBiometricCopy(vaultHandle: string): Promise<void> {
+    if (!this.nativeVault) throw new AppAuthError("PIN_REQUIRED");
+    await assertStrongBiometricForSecureStore();
+    try {
+      await this.nativeVault.saveVaultBiometricSecret(vaultHandle, BIO_SECRET_ALIAS, AUTH_PROMPT);
+    } catch (error) {
+      throw mapSecureStoreAuthError(error);
+    }
+    await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY).catch(() => undefined);
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_PRESENT_KEY, "1");
+    await SecureStore.setItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY, BIO_FORMAT_BYTES);
+  }
+
+  private async renewVaultBiometricCopy(vaultHandle: string): Promise<boolean> {
+    const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
+    if (mode !== STORED_PIN_BIOMETRIC && mode !== STORED_LEGACY_BIOMETRIC) return false;
+    try {
+      await this.writeVaultBiometricCopy(vaultHandle);
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
+      return true;
+    } catch {
+      await this.fallBackToPinOnly();
+      return false;
+    }
   }
 
   /** Store P behind a Strong biometric (single prompt on write; raw bytes via gdot-hardware-keys when linked). */
@@ -422,6 +502,36 @@ export class KekManager implements IKekManager {
 
   async createKek(pin: PinInput, opts?: { biometric?: boolean }): Promise<{ biometricEnabled: boolean }> {
     validateAppPin(pin);
+    if (this.nativeVault) {
+      const pinBytes = pinToOwnedBytes(pin);
+      let res: Awaited<ReturnType<NativeKeyVaultBridge["sealNewEnvelope"]>>;
+      try {
+        res = await this.nativeVault.sealNewEnvelope(pinBytes);
+      } finally {
+        pinBytes.fill(0);
+      }
+      if (res.status === "pin_invalid") throw new AppAuthError("PIN_INVALID", res.message);
+      if (res.status === "device_key_gone") throw new AppAuthError("DEVICE_KEY_GONE", undefined, res.detail);
+      if (res.status === "corrupt") throw new AppAuthError("UNKNOWN", res.message);
+      if (res.status === "ok" && res.envelopeJson) {
+        const parsedEnv = parseLocalKeyEnvelope(res.envelopeJson);
+        await this.writeEnvelope(parsedEnv);
+        await this.writeDuress(dummyDuressRecord());
+        await this.resetLockout();
+        await this.dropBiometricCopy();
+        await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN);
+        this.setVaultHandle(res.vaultHandle);
+        if (!opts?.biometric) return { biometricEnabled: false };
+        try {
+          await this.writeVaultBiometricCopy(res.vaultHandle);
+          await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
+          return { biometricEnabled: true };
+        } catch {
+          await this.dropBiometricCopy();
+          return { biometricEnabled: false };
+        }
+      }
+    }
     const k = getRandomBytes(32);
     const sealed = await sealLocalKey(this.keys, k, pin);
     try {
@@ -449,7 +559,9 @@ export class KekManager implements IKekManager {
   }
 
   private requireUnlocked(): void {
-    if (!this.cachedKeyBytes) throw new AppAuthError("KEK_MISSING", "Unlock the app first.");
+    if (!this.nativeVaultHandle && !this.cachedKeyBytes) {
+      throw new AppAuthError("KEK_MISSING", "Unlock the app first.");
+    }
   }
 
   /** A short-lived copy of the cached K; the caller zeroes it in finally. */
@@ -462,8 +574,32 @@ export class KekManager implements IKekManager {
     validateAppPin(newPin);
     // Verifies the old PIN with the lockout (and upgrades an old blob to an envelope first).
     // A wrong old PIN leaves the unlocked session as it is.
-    const verified = await this.unwrapWithPinBytes(oldPin);
-    verified.fill(0);
+    const verified = await this.unwrapWithPinCredential(oldPin);
+    if (verified.kind === "vault" && this.nativeVault) {
+      const envRaw = await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+      if (!envRaw) throw new AppAuthError("KEK_MISSING");
+      const duressRaw = await SecureStore.getItemAsync(SECURE_STORE_DURESS_KEY);
+      const newPinBytes = pinToOwnedBytes(newPin);
+      let rw: Awaited<ReturnType<NativeKeyVaultBridge["rewrapEnvelope"]>>;
+      try {
+        rw = await this.nativeVault.rewrapEnvelope(verified.handle, newPinBytes, envRaw, true, duressRaw);
+      } finally {
+        newPinBytes.fill(0);
+      }
+      if (rw.status === "pin_invalid") throw new AppAuthError("PIN_INVALID", rw.message);
+      if (rw.status === "device_key_gone") throw new AppAuthError("DEVICE_KEY_GONE", undefined, rw.detail);
+      if (rw.status !== "ok" || !rw.envelopeJson) {
+        throw new AppAuthError("UNKNOWN", "Failed to rewrap local key envelope");
+      }
+      if (rw.duressMatched) await this.writeDuress(dummyDuressRecord());
+      await this.writeEnvelope(parseLocalKeyEnvelope(rw.envelopeJson));
+      await this.resetLockout();
+      this.setVaultHandle(verified.handle);
+      const mode = await SecureStore.getItemAsync(SECURE_STORE_KEK_MODE_KEY);
+      if (mode !== STORED_PIN_BIOMETRIC) return { biometricEnabled: false };
+      return { biometricEnabled: await this.renewVaultBiometricCopy(verified.handle) };
+    }
+    if (verified.kind === "bytes") verified.bytes.fill(0);
     const k = this.copyCachedKey();
     let sealed: Awaited<ReturnType<typeof rewrapLocalKey>>;
     try {
@@ -495,7 +631,13 @@ export class KekManager implements IKekManager {
   async enableBiometric(): Promise<void> {
     this.requireUnlocked();
     if (!(await this.hasPinBlob())) throw new AppAuthError("PIN_REQUIRED");
-    if (!this.cachedPinKey || !(await this.readEnvelope())) throw new AppAuthError("PIN_REQUIRED");
+    if (!(await this.readEnvelope())) throw new AppAuthError("PIN_REQUIRED");
+    if (this.nativeVaultHandle && this.nativeVault) {
+      await this.writeVaultBiometricCopy(this.nativeVaultHandle);
+      await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
+      return;
+    }
+    if (!this.cachedPinKey) throw new AppAuthError("PIN_REQUIRED");
     await this.writeBiometricCopy(this.cachedPinKey);
     await SecureStore.setItemAsync(SECURE_STORE_KEK_MODE_KEY, STORED_PIN_BIOMETRIC);
   }
@@ -507,6 +649,11 @@ export class KekManager implements IKekManager {
 
   clearCachedPassphrase(): void {
     this.lockGeneration++;
+    if (this.nativeVaultHandle) {
+      const handle = this.nativeVaultHandle;
+      this.nativeVaultHandle = null;
+      this.nativeVault?.releaseVault(handle);
+    }
     // SEC-09: zero the key bytes in place before dropping the reference.
     this.cachedKeyBytes?.fill(0);
     this.cachedKeyBytes = null;
@@ -515,23 +662,24 @@ export class KekManager implements IKekManager {
   }
 
   hasCachedPassphrase(): boolean {
-    return this.cachedKeyBytes !== null;
+    return this.nativeVaultHandle !== null || this.cachedKeyBytes !== null;
   }
 
-  async getKeyBytesForDb(opts?: { pin?: PinInput }): Promise<Uint8Array> {
-    if (this.cachedKeyBytes) return Uint8Array.from(this.cachedKeyBytes);
+  async getDbUnlockCredential(opts?: { pin?: PinInput }): Promise<DbUnlockCredential> {
+    if (this.nativeVaultHandle) return { kind: "vault", handle: this.nativeVaultHandle };
+    if (this.cachedKeyBytes) return { kind: "bytes", bytes: Uint8Array.from(this.cachedKeyBytes) };
 
     const generation = this.lockGeneration;
     if (!this.inflight) {
-      const run = this.loadKeyBytes(opts).then((bytes) => {
+      const run = this.loadCredential(opts).then((cred) => {
         try {
           if (generation !== this.lockGeneration) {
-            // The app was locked while this unlock was running: nobody gets the key.
+            if (cred.kind === "vault") this.nativeVault?.releaseVault(cred.handle);
             this.clearCachedPassphrase();
             throw new AppAuthError("USER_CANCEL");
           }
         } finally {
-          bytes.fill(0);
+          if (cred.kind === "bytes") cred.bytes.fill(0);
         }
       });
       this.inflight = run.finally(() => {
@@ -539,10 +687,20 @@ export class KekManager implements IKekManager {
       });
     }
     await this.inflight;
-    if (generation !== this.lockGeneration || !this.cachedKeyBytes) {
+    if (generation !== this.lockGeneration) {
       throw new AppAuthError("USER_CANCEL");
     }
-    return Uint8Array.from(this.cachedKeyBytes);
+    if (this.nativeVaultHandle) return { kind: "vault", handle: this.nativeVaultHandle };
+    if (this.cachedKeyBytes) return { kind: "bytes", bytes: Uint8Array.from(this.cachedKeyBytes) };
+    throw new AppAuthError("USER_CANCEL");
+  }
+
+  async getKeyBytesForDb(opts?: { pin?: PinInput }): Promise<Uint8Array> {
+    const cred = await this.getDbUnlockCredential(opts);
+    if (cred.kind === "vault") {
+      throw new AppAuthError("UNKNOWN", "Native vault is active; raw DB key bytes are never exported to JS");
+    }
+    return cred.bytes;
   }
 
   async getPassphraseForDb(opts?: { pin?: PinInput }): Promise<string> {
@@ -554,18 +712,183 @@ export class KekManager implements IKekManager {
     }
   }
 
-  private async loadKeyBytes(opts?: { pin?: PinInput }): Promise<Uint8Array> {
+  private async loadCredential(opts?: { pin?: PinInput }): Promise<DbUnlockCredential> {
     const mode = await this.getLockMode();
 
     if (mode === "none") {
       throw new AppAuthError("KEK_MISSING");
     }
 
-    if (opts?.pin !== undefined) return this.unwrapWithPinBytes(opts.pin);
+    if (opts?.pin !== undefined) return this.unwrapWithPinCredential(opts.pin);
     if (mode === "pin") throw new AppAuthError("PIN_REQUIRED");
     // An old fingerprint copy holds K itself: never read it again; one PIN unlock upgrades it.
     if (!(await this.hasCurrentBiometricCopy())) throw new AppAuthError("PIN_UPGRADE_REQUIRED");
-    return this.unwrapWithBiometricBytes();
+    return this.unwrapWithBiometricCredential();
+  }
+
+  private async unwrapWithPinCredential(pin: PinInput): Promise<DbUnlockCredential> {
+    if (this.nativeVault) {
+      const vaultHandle = await this.tryUnwrapWithPinViaVault(pin);
+      if (vaultHandle !== null) return { kind: "vault", handle: vaultHandle };
+    }
+    return { kind: "bytes", bytes: await this.unwrapWithPinBytes(pin) };
+  }
+
+  private async tryUnwrapWithPinViaVault(pin: PinInput): Promise<string | null> {
+    const vault = this.nativeVault!;
+    const now = this.clock();
+    const lockRaw = await SecureStore.getItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY);
+    const lockState = normalizePinLockoutState(parsePinLockoutState(lockRaw), now);
+    if (lockState.failedCount > 0) {
+      await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+    }
+    assertPinUnlockAllowed(lockState, now);
+    const limit = await this.getPinAttemptLimit();
+
+    const envRaw = await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+    if (!envRaw) {
+      const legacyRaw = await SecureStore.getItemAsync(SECURE_STORE_PIN_WRAPPED_KEK_KEY);
+      if (!legacyRaw) throw new AppAuthError("KEK_MISSING");
+      throw new AppAuthError(
+        "DEVICE_KEY_GONE",
+        undefined,
+        (await this.envelopeEraStarted()) ? "ENVELOPE_ERA" : "LEGACY_PIN_BLOB",
+      );
+    }
+
+    const failed = registerPinFailure(lockState, now);
+    await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(failed));
+    const duressRaw = await SecureStore.getItemAsync(SECURE_STORE_DURESS_KEY);
+    const pinBytes = pinToOwnedBytes(pin);
+    try {
+      const res = await vault.unlockWithPin(pinBytes, envRaw, duressRaw);
+      if (res.status === "unsupported_backend") {
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        return null;
+      }
+      if (res.status === "duress") {
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        await this.silentWipe("duress");
+        throw new AppAuthError("SILENT_WIPE");
+      }
+      if (res.status === "wrong_pin") {
+        if (attemptsLeft(failed, limit) === 0) {
+          await this.silentWipe("attempt-limit");
+          throw new AppAuthError("ATTEMPTS_EXHAUSTED");
+        }
+        assertPinUnlockAllowed(failed, now);
+        throw new AppAuthError("AUTH_FAILED");
+      }
+      if (res.status === "device_key_gone") {
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        throw new AppAuthError("DEVICE_KEY_GONE", undefined, res.detail);
+      }
+      if (res.status === "pin_invalid") {
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        throw new AppAuthError("PIN_INVALID", res.message);
+      }
+      if (res.status !== "ok") {
+        await SecureStore.setItemAsync(SECURE_STORE_PIN_LOCKOUT_KEY, serializePinLockoutState(lockState));
+        throw new AppAuthError("UNKNOWN", res.status === "corrupt" ? res.message : "Corrupt local key envelope");
+      }
+
+      await this.resetLockout();
+      try {
+        if (res.needsKdfUpgrade) {
+          const rw = await vault.rewrapEnvelope(res.vaultHandle, pinBytes, envRaw, false, null);
+          if (rw.status === "ok" && rw.envelopeJson) {
+            await this.writeEnvelope(parseLocalKeyEnvelope(rw.envelopeJson));
+            await this.renewVaultBiometricCopy(res.vaultHandle);
+          }
+        } else if (!(await this.hasCurrentBiometricCopy())) {
+          await this.renewVaultBiometricCopy(res.vaultHandle);
+        }
+      } catch {
+        /* keep current envelope */
+      }
+      await this.markEnvelopeEra();
+      await this.ensureDuressRecord().catch(() => undefined);
+      return this.setVaultHandle(res.vaultHandle);
+    } finally {
+      pinBytes.fill(0);
+    }
+  }
+
+  private async unwrapWithBiometricCredential(): Promise<DbUnlockCredential> {
+    if (this.nativeVault) {
+      const vaultHandle = await this.tryUnwrapWithBiometricViaVault();
+      if (vaultHandle !== null) return { kind: "vault", handle: vaultHandle };
+    }
+    return { kind: "bytes", bytes: await this.unwrapWithBiometricBytes() };
+  }
+
+  private async tryUnwrapWithBiometricViaVault(): Promise<string | null> {
+    const vault = this.nativeVault!;
+    await assertStrongBiometricForSecureStore();
+    const envRaw = await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+    if (!envRaw) throw new AppAuthError("KEK_MISSING");
+    const parsedEnv = parseLocalKeyEnvelope(envRaw);
+    if (localKeyBackend(parsedEnv) !== "native") return null;
+
+    const fmt = await SecureStore.getItemAsync(SECURE_STORE_KEK_BIO_FORMAT_KEY);
+    const hasNativeBio =
+      fmt === BIO_FORMAT_BYTES ||
+      (this.bioByteStore !== null && (await this.bioByteStore.hasBiometricSecret(BIO_SECRET_ALIAS).catch(() => false)));
+
+    if (hasNativeBio) {
+      let res: Awaited<ReturnType<NativeKeyVaultBridge["unlockWithBiometric"]>>;
+      try {
+        res = await vault.unlockWithBiometric(BIO_SECRET_ALIAS, AUTH_PROMPT, envRaw);
+      } catch (error) {
+        if (isInvalidatedBiometricError(error)) {
+          await this.fallBackToPinOnly();
+          throw new AppAuthError("BIOMETRIC_RESET");
+        }
+        throw mapSecureStoreAuthError(error);
+      }
+      if (res.status === "unsupported_backend") return null;
+      if (res.status === "biometric_missing" || res.status === "wrong_pin") {
+        await this.fallBackToPinOnly();
+        throw new AppAuthError("BIOMETRIC_RESET");
+      }
+      if (res.status === "device_key_gone") throw new AppAuthError("DEVICE_KEY_GONE", undefined, res.detail);
+      if (res.status !== "ok") throw new AppAuthError("UNKNOWN", "Corrupt local key envelope");
+      return this.setVaultHandle(res.vaultHandle);
+    }
+
+    let stored: string | null;
+    try {
+      stored = await SecureStore.getItemAsync(SECURE_STORE_KEK_KEY, {
+        requireAuthentication: true,
+        authenticationPrompt: AUTH_PROMPT,
+      });
+    } catch (error) {
+      if (isInvalidatedBiometricError(error)) {
+        await this.fallBackToPinOnly();
+        throw new AppAuthError("BIOMETRIC_RESET");
+      }
+      throw mapSecureStoreAuthError(error);
+    }
+    if (!stored || !stored.startsWith(BIO_PREFIX) || !/^[0-9a-f]{64,}$/i.test(stored.slice(BIO_PREFIX.length))) {
+      await this.fallBackToPinOnly();
+      throw new AppAuthError("BIOMETRIC_RESET");
+    }
+    const pinKey = hexToBytes(stored.slice(BIO_PREFIX.length));
+    try {
+      const res = await vault.unlockWithLegacyPinKey(pinKey, envRaw);
+      if (res.status === "unsupported_backend") return null;
+      if (res.status === "wrong_pin") {
+        await this.fallBackToPinOnly();
+        throw new AppAuthError("BIOMETRIC_RESET");
+      }
+      if (res.status === "device_key_gone") throw new AppAuthError("DEVICE_KEY_GONE", undefined, res.detail);
+      if (res.status !== "ok") throw new AppAuthError("UNKNOWN", "Corrupt local key envelope");
+      const handle = this.setVaultHandle(res.vaultHandle);
+      await this.writeVaultBiometricCopy(handle).catch(() => undefined);
+      return handle;
+    } finally {
+      pinKey.fill(0);
+    }
   }
 
   private async unwrapWithPinBytes(pin: PinInput): Promise<Uint8Array> {
@@ -653,26 +976,43 @@ export class KekManager implements IKekManager {
 
   async confirmPin(pin: PinInput): Promise<void> {
     if ((await this.getLockMode()) === "none") throw new AppAuthError("PIN_REQUIRED");
-    const verified = await this.unwrapWithPinBytes(pin);
-    verified.fill(0);
+    const verified = await this.unwrapWithPinCredential(pin);
+    if (verified.kind === "bytes") verified.bytes.fill(0);
   }
 
   async setDuressPin(realPin: PinInput, duressPin: PinInput): Promise<void> {
     validateAppPin(duressPin);
     if (pinInputsEqual(duressPin, realPin)) throw new AppAuthError("DURESS_PIN_INVALID");
     // Verifies the real PIN (lockout, limit, duress → wipe) and upgrades old blobs first.
-    const verified = await this.unwrapWithPinBytes(realPin);
-    verified.fill(0);
-    const env = await this.readEnvelope();
-    if (!env) throw new AppAuthError("KEK_MISSING");
+    const verified = await this.unwrapWithPinCredential(realPin);
+    if (verified.kind === "bytes") verified.bytes.fill(0);
+    const envRaw = await SecureStore.getItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY);
+    if (!envRaw) throw new AppAuthError("KEK_MISSING");
+    const env = parseLocalKeyEnvelope(envRaw);
     // A pending KDF upgrade would change the pin salt and silently void the duress PIN.
     if (!localKeyUsesArgon2(env)) throw new AppAuthError("NATIVE_ARGON2_UNAVAILABLE");
+    if (verified.kind === "vault" && this.nativeVault) {
+      const duressBytes = pinToOwnedBytes(duressPin);
+      let res: Awaited<ReturnType<NativeKeyVaultBridge["sealDuressRecord"]>>;
+      try {
+        res = await this.nativeVault.sealDuressRecord(verified.handle, duressBytes, envRaw);
+      } finally {
+        duressBytes.fill(0);
+      }
+      if (res.status === "duress_pin_invalid") throw new AppAuthError("DURESS_PIN_INVALID");
+      if (res.status === "device_key_gone") throw new AppAuthError("DEVICE_KEY_GONE", undefined, res.detail);
+      if (res.status !== "ok" || !res.envelopeJson) throw new AppAuthError("UNKNOWN", "Failed to seal duress record");
+      const parsed = parseDuressRecord(res.envelopeJson);
+      if (!parsed) throw new AppAuthError("UNKNOWN", "Failed to seal duress record");
+      await this.writeDuress(parsed);
+      return;
+    }
     await this.writeDuress(await sealDuressRecord(this.keys, env, duressPin));
   }
 
   async removeDuressPin(realPin: PinInput): Promise<void> {
-    const verified = await this.unwrapWithPinBytes(realPin);
-    verified.fill(0);
+    const verified = await this.unwrapWithPinCredential(realPin);
+    if (verified.kind === "bytes") verified.bytes.fill(0);
     await this.writeDuress(dummyDuressRecord());
   }
 
@@ -812,6 +1152,7 @@ export class KekManager implements IKekManager {
 
   async wipeKek(): Promise<void> {
     this.clearCachedPassphrase();
+    this.nativeVault?.clearAllVaults();
     this.inflight = null;
     await this.bioByteStore?.deleteBiometricSecret(BIO_SECRET_ALIAS).catch(() => undefined);
     await SecureStore.deleteItemAsync(SECURE_STORE_KEK_KEY);

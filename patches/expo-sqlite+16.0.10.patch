@@ -114,10 +114,10 @@ index 2e1c3c1..12b100b 100644
  
    external fun libsql_open_remote(url: String, authToken: String): Int
 diff --git a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
-index ac800ac..7f62dc6 100644
+index ac800ac..a52779b 100644
 --- a/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
 +++ b/node_modules/expo-sqlite/android/src/main/java/expo/modules/sqlite/SQLiteModule.kt
-@@ -171,6 +171,20 @@ class SQLiteModule : Module() {
+@@ -171,6 +171,27 @@ class SQLiteModule : Module() {
          exec(database, source)
        }
  
@@ -135,10 +135,17 @@ index ac800ac..7f62dc6 100644
 +        rekeyBytes(database, newKeyBytes, databaseName ?: "main")
 +      }
 +
++      AsyncFunction("applyKeyFromNativeVaultAsync") { database: NativeDatabase, vaultHandle: String, profileId: String?, databaseName: String? ->
++        applyKeyFromNativeVault(database, vaultHandle, profileId ?: "default", databaseName ?: "main")
++      }.runOnQueue(moduleCoroutineScope)
++      Function("applyKeyFromNativeVaultSync") { database: NativeDatabase, vaultHandle: String, profileId: String?, databaseName: String? ->
++        applyKeyFromNativeVault(database, vaultHandle, profileId ?: "default", databaseName ?: "main")
++      }
++
        AsyncFunction("serializeAsync") { database: NativeDatabase, databaseName: String ->
          return@AsyncFunction serialize(database, databaseName)
        }.runOnQueue(moduleCoroutineScope)
-@@ -366,6 +380,32 @@ class SQLiteModule : Module() {
+@@ -366,6 +387,49 @@ class SQLiteModule : Module() {
      database.ref.sqlite3_exec(source)
    }
  
@@ -153,6 +160,23 @@ index ac800ac..7f62dc6 100644
 +    } finally {
 +      java.util.Arrays.fill(keyBytes, 0.toByte())
 +    }
++  }
++
++  @Throws(AccessClosedResourceException::class, SQLiteErrorException::class)
++  private fun applyKeyFromNativeVault(database: NativeDatabase, vaultHandle: String, profileId: String, databaseName: String) {
++    val keyBytes = try {
++      val bridge = Class.forName("expo.modules.gdothardwarekeys.GdotNativeKeyVaultBridge")
++      val method = bridge.getMethod("deriveProfileDbKey", String::class.java, String::class.java)
++      method.invoke(null, vaultHandle, profileId) as? ByteArray
++        ?: throw SQLiteErrorException("Native key vault returned no key for handle")
++    } catch (e: SQLiteErrorException) {
++      throw e
++    } catch (e: java.lang.reflect.InvocationTargetException) {
++      throw SQLiteErrorException("Native key vault error: " + (e.cause?.message ?: e.message))
++    } catch (e: Exception) {
++      throw SQLiteErrorException("Native key vault bridge unavailable: " + e.message)
++    }
++    applyKeyBytes(database, keyBytes, databaseName)
 +  }
 +
 +  @Throws(AccessClosedResourceException::class, SQLiteErrorException::class)
@@ -172,32 +196,34 @@ index ac800ac..7f62dc6 100644
    private fun serialize(database: NativeDatabase, databaseName: String): ByteArray {
      maybeThrowForClosedDatabase(database)
 diff --git a/node_modules/expo-sqlite/build/NativeDatabase.d.ts b/node_modules/expo-sqlite/build/NativeDatabase.d.ts
-index f0537d1..26cd712 100644
+index f0537d1..e9d3089 100644
 --- a/node_modules/expo-sqlite/build/NativeDatabase.d.ts
 +++ b/node_modules/expo-sqlite/build/NativeDatabase.d.ts
-@@ -9,6 +9,8 @@ export declare class NativeDatabase {
+@@ -9,6 +9,9 @@ export declare class NativeDatabase {
      isInTransactionAsync(): Promise<boolean>;
      closeAsync(): Promise<void>;
      execAsync(source: string): Promise<void>;
 +    applyKeyBytesAsync(keyBytes: Uint8Array, databaseName?: string): Promise<void>;
 +    rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
++    applyKeyFromNativeVaultAsync(vaultHandle: string, profileId?: string, databaseName?: string): Promise<void>;
      serializeAsync(databaseName: string): Promise<Uint8Array>;
      prepareAsync(nativeStatement: NativeStatement, source: string): Promise<NativeStatement>;
      createSessionAsync(nativeSession: NativeSession, dbName: string): Promise<NativeSession>;
-@@ -17,6 +19,8 @@ export declare class NativeDatabase {
+@@ -17,6 +20,9 @@ export declare class NativeDatabase {
      isInTransactionSync(): boolean;
      closeSync(): void;
      execSync(source: string): void;
 +    applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
 +    rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
++    applyKeyFromNativeVaultSync(vaultHandle: string, profileId?: string, databaseName?: string): void;
      serializeSync(databaseName: string): Uint8Array;
      prepareSync(nativeStatement: NativeStatement, source: string): NativeStatement;
      createSessionSync(nativeSession: NativeSession, dbName: string): NativeSession;
 diff --git a/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts b/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
-index 2d0dfdb..2f11da6 100644
+index 2d0dfdb..1f505dc 100644
 --- a/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
 +++ b/node_modules/expo-sqlite/build/SQLiteDatabase.d.ts
-@@ -31,6 +31,10 @@ export declare class SQLiteDatabase {
+@@ -31,6 +31,12 @@ export declare class SQLiteDatabase {
       *
       * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
       */
@@ -205,14 +231,16 @@ index 2d0dfdb..2f11da6 100644
 +    applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
 +    rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
 +    rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
++    applyKeyFromNativeVaultAsync(vaultHandle: string, profileId?: string, databaseName?: string): Promise<void>;
++    applyKeyFromNativeVaultSync(vaultHandle: string, profileId?: string, databaseName?: string): void;
      serializeAsync(databaseName?: string): Promise<Uint8Array>;
      /**
       * Create a [prepared SQLite statement](https://www.sqlite.org/c3ref/prepare.html).
 diff --git a/node_modules/expo-sqlite/build/SQLiteDatabase.js b/node_modules/expo-sqlite/build/SQLiteDatabase.js
-index 8a9fe03..7ea3d53 100644
+index 8a9fe03..5682daf 100644
 --- a/node_modules/expo-sqlite/build/SQLiteDatabase.js
 +++ b/node_modules/expo-sqlite/build/SQLiteDatabase.js
-@@ -42,6 +42,18 @@ export class SQLiteDatabase {
+@@ -42,6 +42,24 @@ export class SQLiteDatabase {
       *
       * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
       */
@@ -227,6 +255,12 @@ index 8a9fe03..7ea3d53 100644
 +    }
 +    rekeyBytesSync(newKeyBytes, databaseName = 'main') {
 +        return this.nativeDatabase.rekeyBytesSync(newKeyBytes, databaseName);
++    }
++    applyKeyFromNativeVaultAsync(vaultHandle, profileId = 'default', databaseName = 'main') {
++        return this.nativeDatabase.applyKeyFromNativeVaultAsync(vaultHandle, profileId, databaseName);
++    }
++    applyKeyFromNativeVaultSync(vaultHandle, profileId = 'default', databaseName = 'main') {
++        return this.nativeDatabase.applyKeyFromNativeVaultSync(vaultHandle, profileId, databaseName);
 +    }
      serializeAsync(databaseName = 'main') {
          return this.nativeDatabase.serializeAsync(databaseName);
@@ -247,10 +281,10 @@ index 8591efd..6bf329c 100644
      swift_flags += ' -DWITH_SQLITE_VEC'
    end
 diff --git a/node_modules/expo-sqlite/ios/SQLiteModule.swift b/node_modules/expo-sqlite/ios/SQLiteModule.swift
-index 15c784f..58c54bb 100644
+index 15c784f..b1d042c 100644
 --- a/node_modules/expo-sqlite/ios/SQLiteModule.swift
 +++ b/node_modules/expo-sqlite/ios/SQLiteModule.swift
-@@ -157,6 +157,20 @@ public final class SQLiteModule: Module {
+@@ -157,6 +157,27 @@ public final class SQLiteModule: Module {
          try exec(database: database, source: source)
        }
  
@@ -268,10 +302,17 @@ index 15c784f..58c54bb 100644
 +        try rekeyBytes(database: database, newKeyBytes: newKeyBytes, databaseName: databaseName ?? "main")
 +      }
 +
++      AsyncFunction("applyKeyFromNativeVaultAsync") { (database: NativeDatabase, vaultHandle: String, profileId: String?, databaseName: String?) in
++        try applyKeyFromNativeVault(database: database, vaultHandle: vaultHandle, profileId: profileId ?? "default", databaseName: databaseName ?? "main")
++      }.runOnQueue(moduleQueue)
++      Function("applyKeyFromNativeVaultSync") { (database: NativeDatabase, vaultHandle: String, profileId: String?, databaseName: String?) in
++        try applyKeyFromNativeVault(database: database, vaultHandle: vaultHandle, profileId: profileId ?? "default", databaseName: databaseName ?? "main")
++      }
++
        AsyncFunction("serializeAsync") { (database: NativeDatabase, databaseName: String) in
          try serialize(database: database, databaseName: databaseName)
        }.runOnQueue(moduleQueue)
-@@ -361,6 +375,46 @@ public final class SQLiteModule: Module {
+@@ -361,6 +382,72 @@ public final class SQLiteModule: Module {
      }
    }
  
@@ -293,6 +334,32 @@ index 15c784f..58c54bb 100644
 +    #else
 +    throw SQLiteErrorException("SQLCipher is not enabled in this build")
 +    #endif
++  }
++
++  private func applyKeyFromNativeVault(database: NativeDatabase, vaultHandle: String, profileId: String, databaseName: String) throws {
++    guard let bridgeClass = NSClassFromString("GdotNativeKeyVaultBridge") as? NSObject.Type else {
++      throw SQLiteErrorException("Native key vault bridge unavailable")
++    }
++    let selector = NSSelectorFromString("deriveProfileDbKey:profileId:")
++    guard bridgeClass.responds(to: selector),
++          let unmanaged = bridgeClass.perform(selector, with: vaultHandle, with: profileId),
++          let nsData = unmanaged.takeUnretainedValue() as? NSData else {
++      throw SQLiteErrorException("Native key vault returned no key for handle")
++    }
++    var keyBytes = Data(bytes: nsData.bytes, count: nsData.length)
++    if let mutableData = nsData as? NSMutableData, mutableData.length > 0 {
++      memset_s(mutableData.mutableBytes, mutableData.length, 0, mutableData.length)
++    }
++    defer {
++      if !keyBytes.isEmpty {
++        keyBytes.withUnsafeMutableBytes { ptr in
++          if let base = ptr.baseAddress {
++            memset_s(base, ptr.count, 0, ptr.count)
++          }
++        }
++      }
++    }
++    try applyKeyBytes(database: database, keyBytes: keyBytes, databaseName: databaseName)
 +  }
 +
 +  private func rekeyBytes(database: NativeDatabase, newKeyBytes: Data, databaseName: String) throws {
@@ -319,32 +386,34 @@ index 15c784f..58c54bb 100644
      try maybeThrowForClosedDatabase(database)
  
 diff --git a/node_modules/expo-sqlite/src/NativeDatabase.ts b/node_modules/expo-sqlite/src/NativeDatabase.ts
-index 8f7e041..54f65d8 100644
+index 8f7e041..d147441 100644
 --- a/node_modules/expo-sqlite/src/NativeDatabase.ts
 +++ b/node_modules/expo-sqlite/src/NativeDatabase.ts
-@@ -13,6 +13,8 @@ export declare class NativeDatabase {
+@@ -13,6 +13,9 @@ export declare class NativeDatabase {
    public isInTransactionAsync(): Promise<boolean>;
    public closeAsync(): Promise<void>;
    public execAsync(source: string): Promise<void>;
 +  public applyKeyBytesAsync(keyBytes: Uint8Array, databaseName?: string): Promise<void>;
 +  public rekeyBytesAsync(newKeyBytes: Uint8Array, databaseName?: string): Promise<void>;
++  public applyKeyFromNativeVaultAsync(vaultHandle: string, profileId?: string, databaseName?: string): Promise<void>;
    public serializeAsync(databaseName: string): Promise<Uint8Array>;
    public prepareAsync(nativeStatement: NativeStatement, source: string): Promise<NativeStatement>;
    public createSessionAsync(nativeSession: NativeSession, dbName: string): Promise<NativeSession>;
-@@ -26,6 +28,8 @@ export declare class NativeDatabase {
+@@ -26,6 +29,9 @@ export declare class NativeDatabase {
    public isInTransactionSync(): boolean;
    public closeSync(): void;
    public execSync(source: string): void;
 +  public applyKeyBytesSync(keyBytes: Uint8Array, databaseName?: string): void;
 +  public rekeyBytesSync(newKeyBytes: Uint8Array, databaseName?: string): void;
++  public applyKeyFromNativeVaultSync(vaultHandle: string, profileId?: string, databaseName?: string): void;
    public serializeSync(databaseName: string): Uint8Array;
    public prepareSync(nativeStatement: NativeStatement, source: string): NativeStatement;
    public createSessionSync(nativeSession: NativeSession, dbName: string): NativeSession;
 diff --git a/node_modules/expo-sqlite/src/SQLiteDatabase.ts b/node_modules/expo-sqlite/src/SQLiteDatabase.ts
-index f993243..c2d88b1 100644
+index f993243..1c42638 100644
 --- a/node_modules/expo-sqlite/src/SQLiteDatabase.ts
 +++ b/node_modules/expo-sqlite/src/SQLiteDatabase.ts
-@@ -55,6 +55,22 @@ export class SQLiteDatabase {
+@@ -55,6 +55,30 @@ export class SQLiteDatabase {
     *
     * @param databaseName The name of the current attached databases. The default value is `main` which is the default database name.
     */
@@ -362,6 +431,14 @@ index f993243..c2d88b1 100644
 +
 +  public rekeyBytesSync(newKeyBytes: Uint8Array, databaseName: string = 'main'): void {
 +    return this.nativeDatabase.rekeyBytesSync(newKeyBytes, databaseName);
++  }
++
++  public applyKeyFromNativeVaultAsync(vaultHandle: string, profileId: string = 'default', databaseName: string = 'main'): Promise<void> {
++    return this.nativeDatabase.applyKeyFromNativeVaultAsync(vaultHandle, profileId, databaseName);
++  }
++
++  public applyKeyFromNativeVaultSync(vaultHandle: string, profileId: string = 'default', databaseName: string = 'main'): void {
++    return this.nativeDatabase.applyKeyFromNativeVaultSync(vaultHandle, profileId, databaseName);
 +  }
 +
    public serializeAsync(databaseName: string = 'main'): Promise<Uint8Array> {

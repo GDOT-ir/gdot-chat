@@ -71,6 +71,21 @@ export class SqlCipherDatabase implements IDatabase {
   }
 
   open(passphrase: string | Uint8Array): Promise<void> {
+    return this.openInternal({ kind: "bytes", value: passphrase });
+  }
+
+  /**
+   * D-03 / SEC-09 Phase 2: open SQLCipher using an opaque native key-vault handle.
+   * expo-sqlite fetches the derived 64-byte profile key straight from GdotNativeKeyVaultBridge
+   * in native memory and passes it to exsqlite3_key_v2 — K never enters Hermes JS.
+   */
+  openWithNativeVault(vaultHandle: string): Promise<void> {
+    return this.openInternal({ kind: "vault", handle: vaultHandle });
+  }
+
+  private openInternal(
+    cred: { kind: "bytes"; value: string | Uint8Array } | { kind: "vault"; handle: string },
+  ): Promise<void> {
     if (this.openPromise) return this.openPromise;
     const closing = this.closePromise;
     if (this.db && !closing) {
@@ -78,7 +93,7 @@ export class SqlCipherDatabase implements IDatabase {
       return Promise.resolve();
     }
     const pending = (closing ? closing.catch(() => undefined) : Promise.resolve())
-      .then(() => (this.db ? this.gate.markOpen() : this.openOnce(passphrase)))
+      .then(() => (this.db ? this.gate.markOpen() : this.openOnce(cred)))
       .finally(() => {
         if (this.openPromise === pending) this.openPromise = null;
       });
@@ -86,17 +101,26 @@ export class SqlCipherDatabase implements IDatabase {
     return pending;
   }
 
-  private async openOnce(passphrase: string | Uint8Array, canRetry = true): Promise<void> {
+  private async openOnce(
+    cred: { kind: "bytes"; value: string | Uint8Array } | { kind: "vault"; handle: string },
+    canRetry = true,
+  ): Promise<void> {
     this.gate.markOpen();
     const handle = await SQLite.openDatabaseAsync(this.dbName);
     try {
       const keyable = handle as SQLite.SQLiteDatabase & {
         applyKeyBytesAsync?: (keyBytes: Uint8Array, databaseName?: string) => Promise<void>;
+        applyKeyFromNativeVaultAsync?: (vaultHandle: string, profileId?: string, databaseName?: string) => Promise<void>;
       };
-      if (typeof keyable.applyKeyBytesAsync === "function") {
+      if (cred.kind === "vault") {
+        if (typeof keyable.applyKeyFromNativeVaultAsync !== "function") {
+          throw new Error("Native key-vault SQLCipher bridge is unavailable in this build");
+        }
+        await keyable.applyKeyFromNativeVaultAsync(cred.handle, this.profileId);
+      } else if (typeof keyable.applyKeyBytesAsync === "function") {
         // SEC-09 Phase 2: pass SQLCipher key bytes directly to sqlite3_key_v2 without creating
         // a PRAGMA SQL string or JS hex string on the Hermes heap.
-        const keyBytes = profileDbKeyBytes(passphrase, this.profileId);
+        const keyBytes = profileDbKeyBytes(cred.value, this.profileId);
         try {
           await keyable.applyKeyBytesAsync(keyBytes);
         } finally {
@@ -104,7 +128,7 @@ export class SqlCipherDatabase implements IDatabase {
         }
       } else {
         // Fallback for non-native / mocked SQLite environments without the patched native bridge.
-        const passphraseStr = typeof passphrase === "string" ? passphrase : bytesToHex(passphrase);
+        const passphraseStr = typeof cred.value === "string" ? cred.value : bytesToHex(cred.value);
         await handle.execAsync(`PRAGMA key = '${escapeSqlString(profileDbKey(passphraseStr, this.profileId))}'`);
       }
       for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
@@ -152,7 +176,7 @@ export class SqlCipherDatabase implements IDatabase {
       if (canRetry && isDeadNativeHandleError(e)) {
         // open() was handed the cached, already-dead native object: drop every reference, retry once.
         await this.forceReleaseNative().catch(() => undefined);
-        return this.openOnce(passphrase, false);
+        return this.openOnce(cred, false);
       }
       throw e;
     }

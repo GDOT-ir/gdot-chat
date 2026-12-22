@@ -1,6 +1,46 @@
 /** Types of the native bridge (kept dependency-free so tests can import them). */
 export type NativeHwLevel = "SE" | "STRONGBOX" | "TEE" | "SOFTWARE";
 
+export type NativeVaultResult =
+  | {
+      status: "ok";
+      vaultHandle: string;
+      envelopeJson?: string | null;
+      usesArgon2?: boolean;
+      needsKdfUpgrade?: boolean;
+      backend?: "native";
+      duressMatched?: boolean;
+    }
+  | { status: "duress" }
+  | { status: "wrong_pin" }
+  | { status: "device_key_gone"; detail?: string }
+  | { status: "unsupported_backend" }
+  | { status: "duress_pin_invalid" }
+  | { status: "biometric_missing" }
+  | { status: "pin_invalid"; message?: string }
+  | { status: "corrupt"; message?: string }
+  | { status: "vault_missing"; message?: string };
+
+export type NativeKeyVaultBridge = {
+  sealNewEnvelope(pinBytes: Uint8Array): Promise<NativeVaultResult>;
+  unlockWithPin(pinBytes: Uint8Array, envelopeJson: string, duressJson: string | null): Promise<NativeVaultResult>;
+  unlockWithLegacyPinKey(pinKeyBytes: Uint8Array, envelopeJson: string): Promise<NativeVaultResult>;
+  rewrapEnvelope(
+    vaultHandle: string,
+    newPinBytes: Uint8Array,
+    envelopeJson: string,
+    keepPinKdf: boolean,
+    duressJson: string | null,
+  ): Promise<NativeVaultResult>;
+  sealDuressRecord(vaultHandle: string, duressPinBytes: Uint8Array, envelopeJson: string): Promise<NativeVaultResult>;
+  saveVaultBiometricSecret(vaultHandle: string, alias: string, promptTitle: string): Promise<void>;
+  unlockWithBiometric(alias: string, promptTitle: string, envelopeJson: string): Promise<NativeVaultResult>;
+  sealAuthTokens(vaultHandle: string, plaintextJson: string): Promise<string>;
+  unsealAuthTokens(vaultHandle: string, sealedJson: string): Promise<string | null>;
+  releaseVault(vaultHandle: string): void;
+  clearAllVaults(): void;
+};
+
 export type GdotHardwareKeysNative = {
   /** Best level a new key can get on this device (no key is created). */
   bestAvailableLevel(): Promise<NativeHwLevel>;
@@ -30,4 +70,4 @@ export type GdotHardwareKeysNative = {
   readBiometricSecret?(alias: string, promptTitle: string): Promise<Uint8Array | null>;
   hasBiometricSecret?(alias: string): Promise<boolean>;
   deleteBiometricSecret?(alias: string): Promise<void>;
-};
+} & Partial<NativeKeyVaultBridge>;

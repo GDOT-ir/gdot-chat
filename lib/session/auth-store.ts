@@ -2,6 +2,7 @@ import { gcm } from "@noble/ciphers/aes.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import * as SecureStore from "expo-secure-store";
+import nativeHardwareKeys, { type NativeKeyVaultBridge } from "gdot-hardware-keys";
 
 import type { AuthResult } from "@/lib/api/api-types";
 import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
@@ -133,12 +134,29 @@ function unsealFullTokens(kekBytes: Uint8Array, raw: string): SealedFullTokens |
   }
 }
 
+export type AuthTokenVaultBridge = Pick<NativeKeyVaultBridge, "sealAuthTokens" | "unsealAuthTokens">;
+
+function defaultAuthTokenVault(): AuthTokenVaultBridge | null {
+  const m = nativeHardwareKeys as Partial<NativeKeyVaultBridge> | null;
+  if (m && typeof m.sealAuthTokens === "function" && typeof m.unsealAuthTokens === "function") {
+    return m as AuthTokenVaultBridge;
+  }
+  return null;
+}
+
 export class AuthStore {
   private readonly sessionExpiredHandlers = new Set<AuthStoreListener>();
   private readonly tokensUpdatedHandlers = new Set<AuthStoreListener>();
+  private readonly tokenVault: AuthTokenVaultBridge | null;
   private kekBytes: Uint8Array | null = null;
+  private nativeVaultHandle: string | null = null;
   private memFull: SealedFullTokens | null = null;
   private unlocked = false;
+
+  constructor(opts?: { nativeTokenVault?: AuthTokenVaultBridge | null }) {
+    this.tokenVault =
+      opts?.nativeTokenVault !== undefined ? opts.nativeTokenVault : defaultAuthTokenVault();
+  }
 
   onSessionExpired(handler: AuthStoreListener): () => void {
     this.sessionExpiredHandlers.add(handler);
@@ -178,8 +196,30 @@ export class AuthStore {
       typeof passphrase === "string"
         ? textToBytes(passphrase)
         : bytesToAsciiHexBytes(passphrase);
+    this.nativeVaultHandle = null;
     this.unlocked = true;
+    await this.finishUnlock();
+  }
 
+  /**
+   * D-03 / SEC-09 Phase 2: unlock full-session token storage using an opaque native key-vault
+   * handle. Sealing/unsealing runs strictly inside native Kotlin/Swift — K never enters Hermes.
+   */
+  async unlockWithNativeVault(vaultHandle: string): Promise<void> {
+    if (!vaultHandle) return;
+    if (!this.tokenVault) {
+      throw new Error("Native key-vault auth-token bridge is unavailable in this build");
+    }
+    if (this.kekBytes) {
+      this.kekBytes.fill(0);
+      this.kekBytes = null;
+    }
+    this.nativeVaultHandle = vaultHandle;
+    this.unlocked = true;
+    await this.finishUnlock();
+  }
+
+  private async finishUnlock(): Promise<void> {
     if (this.memFull) {
       await this.persistSealedFullTokens(this.memFull);
       await this.deleteLegacyPlaintextKeys();
@@ -188,7 +228,7 @@ export class AuthStore {
 
     const sealed = await SecureStore.getItemAsync(SEALED_TOKENS_KEY);
     if (sealed) {
-      const unsealed = unsealFullTokens(this.kekBytes, sealed);
+      const unsealed = await this.openSealedFullTokens(sealed);
       if (unsealed) {
         this.memFull = unsealed;
       }
@@ -214,6 +254,29 @@ export class AuthStore {
     }
   }
 
+  private async openSealedFullTokens(raw: string): Promise<SealedFullTokens | null> {
+    if (this.nativeVaultHandle && this.tokenVault) {
+      const pt = await this.tokenVault.unsealAuthTokens(this.nativeVaultHandle, raw);
+      if (!pt) return null;
+      try {
+        const obj = JSON.parse(pt) as Partial<SealedFullTokens>;
+        if (typeof obj.accessToken !== "string" || typeof obj.refreshToken !== "string") return null;
+        return {
+          accessToken: obj.accessToken,
+          refreshToken: obj.refreshToken,
+          accessTokenExpiresAt:
+            typeof obj.accessTokenExpiresAt === "string"
+              ? obj.accessTokenExpiresAt
+              : (jwtExpiresAtIso(obj.accessToken) ?? ""),
+        };
+      } catch {
+        return null;
+      }
+    }
+    if (!this.kekBytes) return null;
+    return unsealFullTokens(this.kekBytes, raw);
+  }
+
   /**
    * Lock full-session tokens: zeroizes the in-memory KEK material and drops plaintext full tokens.
    * The narrow-scope notify token in SecureStore remains readable for locked background alerts.
@@ -223,13 +286,20 @@ export class AuthStore {
       this.kekBytes.fill(0);
       this.kekBytes = null;
     }
+    this.nativeVaultHandle = null;
     this.unlocked = false;
     this.memFull = null;
   }
 
   private async persistSealedFullTokens(tokens: SealedFullTokens): Promise<void> {
-    if (!this.kekBytes) return;
-    const sealed = sealFullTokens(this.kekBytes, tokens);
+    let sealed: string;
+    if (this.nativeVaultHandle && this.tokenVault) {
+      sealed = await this.tokenVault.sealAuthTokens(this.nativeVaultHandle, JSON.stringify(tokens));
+    } else if (this.kekBytes) {
+      sealed = sealFullTokens(this.kekBytes, tokens);
+    } else {
+      return;
+    }
     await SecureStore.setItemAsync(
       SEALED_TOKENS_KEY,
       sealed,
@@ -303,7 +373,7 @@ export class AuthStore {
       accessTokenExpiresAt: auth.accessTokenExpiresAt,
     };
 
-    if (this.unlocked && this.kekBytes) {
+    if (this.unlocked && (this.nativeVaultHandle || this.kekBytes)) {
       await this.persistSealedFullTokens(this.memFull);
       await this.deleteLegacyPlaintextKeys();
     }

@@ -137,7 +137,23 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       if (!db.isOpen()) {
         if (!openInFlightRef.current) {
           const pending = (async () => {
-            if (typeof kekManager.getKeyBytesForDb === "function") {
+            if (typeof kekManager.getDbUnlockCredential === "function") {
+              const cred = await kekManager.getDbUnlockCredential({ pin });
+              if (cred.kind === "vault") {
+                if (typeof db.openWithNativeVault !== "function" || typeof authStore.unlockWithNativeVault !== "function") {
+                  throw new Error("Native key-vault bridge is unavailable in this build");
+                }
+                await db.openWithNativeVault(cred.handle);
+                await authStore.unlockWithNativeVault(cred.handle);
+              } else {
+                try {
+                  await db.open(cred.bytes);
+                  await authStore.unlock(cred.bytes);
+                } finally {
+                  cred.bytes.fill(0);
+                }
+              }
+            } else if (typeof kekManager.getKeyBytesForDb === "function") {
               const keyBytes = await kekManager.getKeyBytesForDb({ pin });
               try {
                 await db.open(keyBytes);

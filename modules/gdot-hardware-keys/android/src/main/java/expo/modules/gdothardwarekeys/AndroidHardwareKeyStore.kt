@@ -7,7 +7,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -31,12 +30,8 @@ class HardwareKeyException(val code: String, message: String) : Exception(messag
  *    TEE; `setUnlockedDeviceRequired` (API 28+) so a locked phone cannot sign.
  *  - Wrap: AES-256-GCM, Keystore-generated random IV, aad bound.
  *    blob = 0x02 || iv(12) || ciphertext || tag(16).
- *
- * Generation tries the strongest combination first and falls back (StrongBox → TEE, and without
- * unlocked-device-required on devices whose Keystore rejects it). The reported level comes from
- * KeyInfo (API 31+: exact; older: secure hardware → TEE, or STRONGBOX when StrongBox was granted).
  */
-class AndroidHardwareKeyStore(private val context: Context) {
+class AndroidHardwareKeyStore(private val context: Context) : NativeWrapProvider {
   private val ks: KeyStore = KeyStore.getInstance(PROVIDER).apply { load(null) }
   private val prefs = context.getSharedPreferences("gdot.hardware-keys", Context.MODE_PRIVATE)
 
@@ -49,7 +44,7 @@ class AndroidHardwareKeyStore(private val context: Context) {
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
       context.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
 
-  fun bestAvailableLevel(): String = if (hasStrongBox()) "STRONGBOX" else "TEE"
+  override fun bestAvailableLevel(): String = if (hasStrongBox()) "STRONGBOX" else "TEE"
 
   private data class Attempt(val strongBox: Boolean, val unlockedRequired: Boolean)
 
@@ -71,7 +66,6 @@ class AndroidHardwareKeyStore(private val context: Context) {
         prefs.edit().putString("$alias.kind", kind).putBoolean("$alias.strongbox", a.strongBox).apply()
         return r
       } catch (e: Exception) {
-        // StrongBoxUnavailableException, ProviderException, InvalidAlgorithmParameterException…
         last = e
         try { if (ks.containsAlias(alias)) ks.deleteEntry(alias) } catch (_: Exception) {}
       }
@@ -136,10 +130,35 @@ class AndroidHardwareKeyStore(private val context: Context) {
     return securityLevel(alias) ?: "SOFTWARE"
   }
 
+  override fun ensureWrapKeyWithSelfTest(alias: String): String {
+    if (hasKey(alias)) return securityLevel(alias) ?: "SOFTWARE"
+    val level = generateWrapKey(alias)
+    val probe = NativeCryptoPrimitives.randomBytes(32)
+    val aad = NativeCryptoPrimitives.randomBytes(8)
+    var back: ByteArray? = null
+    try {
+      back = unwrap(alias, wrap(alias, probe, aad), aad)
+      if (!probe.contentEquals(back)) {
+        deleteKey(alias)
+        throw HardwareKeyException("SelfTestFailed", "wrap round-trip mismatch")
+      }
+      return level
+    } catch (e: HardwareKeyException) {
+      deleteKey(alias)
+      throw e
+    } catch (e: Exception) {
+      deleteKey(alias)
+      throw HardwareKeyException("SelfTestFailed", e.message ?: "self-test failed")
+    } finally {
+      NativeCryptoPrimitives.zero(probe)
+      NativeCryptoPrimitives.zero(back)
+    }
+  }
+
   private fun secret(alias: String): SecretKey =
     ks.getKey(alias, null) as? SecretKey ?: throw HardwareKeyException("KeyNotFound", "no wrap key $alias")
 
-  fun wrap(alias: String, plaintext: ByteArray, aad: ByteArray): ByteArray {
+  override fun wrap(alias: String, plaintext: ByteArray, aad: ByteArray): ByteArray {
     val c = Cipher.getInstance("AES/GCM/NoPadding")
     c.init(Cipher.ENCRYPT_MODE, secret(alias))
     c.updateAAD(aad)
@@ -149,15 +168,15 @@ class AndroidHardwareKeyStore(private val context: Context) {
     return byteArrayOf(WRAP_BLOB_VERSION) + iv + ct
   }
 
-  fun unwrap(alias: String, blob: ByteArray, aad: ByteArray): ByteArray {
-    if (blob.size <= 1 + 12 + 16 || blob[0] != WRAP_BLOB_VERSION) {
+  override fun unwrap(alias: String, innerBlob: ByteArray, aad: ByteArray): ByteArray {
+    if (innerBlob.size <= 1 + 12 + 16 || innerBlob[0] != WRAP_BLOB_VERSION) {
       throw HardwareKeyException("InvalidBlob", "bad wrapped blob")
     }
     val c = Cipher.getInstance("AES/GCM/NoPadding")
-    c.init(Cipher.DECRYPT_MODE, secret(alias), GCMParameterSpec(128, blob, 1, 12))
+    c.init(Cipher.DECRYPT_MODE, secret(alias), GCMParameterSpec(128, innerBlob, 1, 12))
     c.updateAAD(aad)
     return try {
-      c.doFinal(blob, 13, blob.size - 13)
+      c.doFinal(innerBlob, 13, innerBlob.size - 13)
     } catch (e: KeyPermanentlyInvalidatedException) {
       throw HardwareKeyException("KeyInvalidated", "key $alias was permanently invalidated (screen lock changed)")
     } catch (e: Exception) {
@@ -165,7 +184,7 @@ class AndroidHardwareKeyStore(private val context: Context) {
     }
   }
 
-  fun hasKey(alias: String): Boolean = ks.containsAlias(alias)
+  override fun hasKey(alias: String): Boolean = ks.containsAlias(alias)
 
   fun securityLevel(alias: String): String? {
     if (!ks.containsAlias(alias)) return null

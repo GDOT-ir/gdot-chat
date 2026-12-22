@@ -62,10 +62,30 @@ export class AccountFlowError extends Error {
 
 /** Unlock the local DB (and KEK-sealed AuthStore) with the existing KEK or a new one. */
 async function openLocalDb(
-  p: { kekManager: IKekManager; db: IDatabase; authStore?: Partial<Pick<AuthStore, "unlock">>; appPin?: string | Uint8Array },
+  p: { kekManager: IKekManager; db: IDatabase; authStore?: Partial<Pick<AuthStore, "unlock" | "unlockWithNativeVault">>; appPin?: string | Uint8Array },
   hadKek: boolean,
 ) {
-  if (typeof p.kekManager.getKeyBytesForDb === "function") {
+  if (typeof p.kekManager.getDbUnlockCredential === "function") {
+    const cred = await p.kekManager.getDbUnlockCredential({ pin: p.appPin });
+    if (cred.kind === "vault") {
+      if (typeof p.db.openWithNativeVault !== "function") {
+        throw new Error("Native key-vault SQLCipher bridge is unavailable in this build");
+      }
+      if (!hadKek) await p.db.deleteDatabase();
+      if (!p.db.isOpen()) await p.db.openWithNativeVault(cred.handle);
+      if (typeof p.authStore?.unlockWithNativeVault === "function") {
+        await p.authStore.unlockWithNativeVault(cred.handle);
+      }
+    } else {
+      try {
+        if (!hadKek) await p.db.deleteDatabase();
+        if (!p.db.isOpen()) await p.db.open(cred.bytes);
+        await p.authStore?.unlock?.(cred.bytes);
+      } finally {
+        cred.bytes.fill(0);
+      }
+    }
+  } else if (typeof p.kekManager.getKeyBytesForDb === "function") {
     const keyBytes = await p.kekManager.getKeyBytesForDb({ pin: p.appPin });
     try {
       // A new KEK cannot open an orphan SQLCipher file from a previous install.
@@ -96,7 +116,7 @@ export type RegisterUserParams = {
   accountsApi: Pick<AccountsApi, "createAccount">;
   crypto: SignalKeyGenerator;
   hardwareKeys: HardwareKeys;
-  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock">>;
+  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock" | "unlockWithNativeVault">>;
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;
@@ -212,7 +232,7 @@ export async function prepareLinkOnThisPhone(params: {
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;
-  authStore?: Partial<Pick<AuthStore, "unlock">>;
+  authStore?: Partial<Pick<AuthStore, "unlock" | "unlockWithNativeVault">>;
   appPin?: string;
   enableBiometric?: boolean;
 }): Promise<void> {
@@ -245,7 +265,7 @@ export async function localChallengeSigner(p: {
 export type SignInOnThisPhoneParams = {
   authApi: Pick<AuthApi, "createChallenge" | "verifyChallenge">;
   hardwareKeys: HardwareKeys;
-  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock">>;
+  authStore: Pick<AuthStore, "setTokens"> & Partial<Pick<AuthStore, "unlock" | "unlockWithNativeVault">>;
   kekManager: IKekManager;
   db: IDatabase;
   identityStore: IIdentityStore;

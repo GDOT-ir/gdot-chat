@@ -76,7 +76,7 @@ public final class KeychainBlobStorage: KeyBlobStorage {
 /// - Wrap: `SecureEnclave.P256.KeyAgreement.PrivateKey`. wrap = ephemeral ECDH with its public
 ///   key → HKDF-SHA256(salt "gdot/hwwrap/v1", info eph||recipient) → AES-256-GCM(aad).
 ///   blob = 0x01 || ephemeral public (65, X9.63) || nonce(12) || ciphertext || tag(16).
-public final class HardwareKeyStore {
+public final class HardwareKeyStore: NativeWrapProvider {
   private static let wrapSalt = Data("gdot/hwwrap/v1".utf8)
 
   private struct Stored: Codable {
@@ -198,6 +198,29 @@ public final class HardwareKeyStore {
     let k = P256.KeyAgreement.PrivateKey()
     try save(alias, Stored(kind: "wrap", level: "SOFTWARE", data: k.rawRepresentation))
     return "SOFTWARE"
+  }
+
+  public func ensureWrapKeyWithSelfTest(_ alias: String) throws -> String {
+    if try hasKey(alias) { return try securityLevel(alias) ?? "SOFTWARE" }
+    let level = try generateWrapKey(alias)
+    var probe = GdotNativeKeyVault.randomBytes(32)
+    let aad = GdotNativeKeyVault.randomBytes(8)
+    var back = Data()
+    defer {
+      GdotNativeKeyVault.zeroData(&probe)
+      GdotNativeKeyVault.zeroData(&back)
+    }
+    do {
+      back = try unwrap(alias, try wrap(alias, probe, aad: aad), aad: aad)
+      guard back == probe else {
+        try? deleteKey(alias)
+        throw HardwareKeyError(code: "SelfTestFailed", message: "wrap round-trip mismatch")
+      }
+      return level
+    } catch {
+      try? deleteKey(alias)
+      throw error
+    }
   }
 
   private func wrapKey(_ alias: String) throws -> Stored {
