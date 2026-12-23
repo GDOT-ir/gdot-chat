@@ -1,0 +1,16 @@
+---
+description: Rules for the .NET 8 backend under server/
+globs: "server/**"
+alwaysApply: false
+---
+
+# GDOT Chat Server Rules
+
+Read [server/AGENTS.md](../../server/AGENTS.md) before making changes under `server/`.
+
+- Enforce `[RequireActiveDevice]` on authenticated endpoints; justify any `[AllowAnonymous]` endpoint so `dotnet-controller-auth-audit` stays green.
+- Keep all `/v1/s2s/*` endpoints behind `S2SAuthFilter`.
+- Use `.AsNoTracking()` on read queries and batched deletes in cleanup/purge workers.
+- Add EF Core migrations in `server/GdotChat.Infrastructure/Persistence/Migrations/` for schema changes.
+- Preserve D-04 S2S relay privacy boundaries (`RelayOuterEnvelope` has no `OriginDomain`/recipient/unpadded size; `Federation:Relay:Enabled` and `AllowRelayTransit` default to `false`).
+- Verify with `dotnet build server/GdotChat.Api/GdotChat.Api.csproj` and `dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj`.

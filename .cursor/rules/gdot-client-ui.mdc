@@ -1,0 +1,14 @@
+---
+description: Rules for Expo Router screens and shared React Native UI components
+globs: "app/**,components/**"
+alwaysApply: false
+---
+
+# GDOT Chat Client UI Rules
+
+Read [app/AGENTS.md](../../app/AGENTS.md) before making changes under `app/` or `components/`.
+
+- Never hardcode `#hex`, `rgb()`, or `rgba()` colors; always use `useColors()` tokens (enforced by `__tests__/ui/theme-cleanup.test.tsx`).
+- Keep 1:1 (`app/ChatRoom.tsx`) and group (`app/GroupRoom.tsx`) UX and security behavior in parity (`__tests__/ui/chat-room-parity.test.tsx`).
+- Keep lock-screen / PIN keypad handling byte-only with zero plaintext PIN logging or caching.
+- Verify with `npm run test:ui`, `npx tsc --noEmit`, and `npx eslint . --quiet`.

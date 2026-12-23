@@ -76,6 +76,17 @@ npm run check:android-abis                                 # verify all 4 Androi
 | [tools/ca/README.md](tools/ca/README.md) | Private certificate authority |
 | [stores/README.md](stores/README.md) | Client state stores |
 
+## Contributing & AI Agent Guides
+
+- **Human contributors:** [CONTRIBUTING.md](CONTRIBUTING.md)
+- **AI coding agents:** [AGENTS.md](AGENTS.md) (universal) and [CLAUDE.md](CLAUDE.md) (Claude Code), plus path-scoped Cursor rules in [.cursor/rules/gdot-core.mdc](.cursor/rules/gdot-core.mdc)
+- **Scoped subsystem guides:**
+  - Backend (`.NET 8`): [server/AGENTS.md](server/AGENTS.md)
+  - Crypto, SQLCipher DB, sync & media: [lib/AGENTS.md](lib/AGENTS.md)
+  - Screens & UI: [app/AGENTS.md](app/AGENTS.md)
+  - Native Android/iOS modules & plugins: [modules/AGENTS.md](modules/AGENTS.md)
+  - Production deployment & ops: [deploy/AGENTS.md](deploy/AGENTS.md)
+
 ## License
 
 GDOT Chat links Signal's `libsignal` (AGPL-3.0-only). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

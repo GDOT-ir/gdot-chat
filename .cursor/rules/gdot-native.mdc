@@ -1,0 +1,13 @@
+---
+description: Rules for native Android/iOS Expo modules, config plugins, and native builds
+globs: "modules/**,plugins/**,ios/**,android/**"
+alwaysApply: false
+---
+
+# GDOT Chat Native Module & Plugin Rules
+
+Read [modules/AGENTS.md](../../modules/AGENTS.md) before making changes under `modules/`, `plugins/`, `ios/`, or `android/`.
+
+- Maintain Android & iOS security parity: SPKI TLS pinning (OkHttp + `GdotPinnedURLProtocol`), `kSecAttrSynchronizable: false` & backup exclusion, screen-capture protection, and 13-method iOS `libsignal` XCFramework bindings.
+- Keep all 4 Android ABIs (`arm64-v8a`, `armeabi-v7a`, `x86`, `x86_64`) supported and `intranet` vs `play` flavors separated.
+- Verify with `npm run check:android-abis`, `npm run security:check`, and the iOS smoke scripts on macOS when touching `gdot-hardware-keys` or `gdot-tls-pinning`.

@@ -1,0 +1,15 @@
+---
+description: Rules for client crypto, identity, SQLCipher DB, sync, media, and stores
+globs: "lib/**,stores/**"
+alwaysApply: false
+---
+
+# GDOT Chat Crypto, DB & Sync Rules
+
+Read [lib/AGENTS.md](../../lib/AGENTS.md) before making changes under `lib/` or `stores/`.
+
+- Use native `libsignal` (PQXDH, Sealed Sender, Sender Keys); never introduce plaintext or legacy fallbacks.
+- Never retain PINs or SQLCipher DB keys as JS strings; use the native DB-key vault and zeroizable `Uint8Array` buffers.
+- Keep SQLCipher (`lib/db/`) as the single source of truth; add sequential migrations after `032` in `lib/db/migrations/`, register in `lib/db/migration-runner.ts`, and add a `*.sqlite.test.ts` test.
+- Preserve media metadata stripping (rotated JPEG, Display P3 ICC/sRGB, MP4 `hdlr`/`stsd`/SEI) and plaintext source scrubbing after `.genc` persist.
+- Verify with `npx vitest run`, `npx tsc --noEmit`, and `npm run security:check`.

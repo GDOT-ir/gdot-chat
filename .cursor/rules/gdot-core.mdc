@@ -1,0 +1,16 @@
+---
+description: Core GDOT Chat security invariants, architecture pointers, and verification commands
+alwaysApply: true
+---
+
+# GDOT Chat Core Rules
+
+Always follow [AGENTS.md](../../AGENTS.md) and the scoped `AGENTS.md` file for whichever subsystem you are editing.
+
+- **Never read, log, or commit secrets:** `.env`, `.env.*`, `*.keystore`, `*.jks`, `*.pfx`, `*.p12`, `*.key`, `*.pem`, `.gdot-release-signing.properties`.
+- **Never weaken E2EE or SQLCipher boundaries:** Keep native `libsignal`, Sealed Sender, Sender Keys, metadata stripping, and SQLCipher single-source-of-truth intact.
+- **No hardcoded UI colors:** Use `useColors()` tokens in `app/` and `components/`.
+- **Generic isolated tests:** Every test must create its own isolated fixtures.
+- **Server test target:** Always run `dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj` (never `.slnx`).
+- **Git safety:** Never `git commit`, `git push`, or alter stashes without explicit permission.
+- **Verify before finishing:** Run `npm run security:check`, relevant test suites (`npx vitest run`, `npm run test:ui`, `dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj`), `npx tsc --noEmit`, and `npx eslint . --quiet`.
