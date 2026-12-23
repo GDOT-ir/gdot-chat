@@ -41,3 +41,15 @@ public class KtWitnessCosignatureConfiguration : IEntityTypeConfiguration<KtWitn
         builder.Property(c => c.Signature).HasMaxLength(64).IsRequired();
     }
 }
+
+public class KtTreeNodeConfiguration : IEntityTypeConfiguration<KtTreeNode>
+{
+    public void Configure(EntityTypeBuilder<KtTreeNode> builder)
+    {
+        builder.ToTable("kt_tree_nodes");
+        builder.HasKey(n => new { n.Level, n.NodeIndex });
+        builder.Property(n => n.Level).ValueGeneratedNever();
+        builder.Property(n => n.NodeIndex).ValueGeneratedNever();
+        builder.Property(n => n.Hash).HasMaxLength(32).IsRequired();
+    }
+}

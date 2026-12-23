@@ -54,4 +54,10 @@ public class KtOptions
 
     /// <summary>Maximum witness cosignature age (seconds) considered fresh.</summary>
     public int WitnessMaxAgeSeconds { get; set; } = 86400;
+
+    /// <summary>
+    /// PERF-11: maximum number of complete internal KT Merkle nodes kept in the in-memory LRU cache
+    /// (public, immutable subtree hashes; ~100 bytes each). 0 disables the cache.
+    /// </summary>
+    public int NodeCacheCapacity { get; set; } = 16_384;
 }

@@ -656,6 +656,24 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("kt_tree_heads", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.KtTreeNode", b =>
+                {
+                    b.Property<int>("Level")
+                        .HasColumnType("integer");
+
+                    b.Property<long>("NodeIndex")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Level", "NodeIndex");
+
+                    b.ToTable("kt_tree_nodes", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.KtWitnessCosignature", b =>
                 {
                     b.Property<long>("TreeSize")
