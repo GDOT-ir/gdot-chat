@@ -161,6 +161,7 @@ public sealed class S2SFederationController : ControllerBase
             return NotFound(new { error = "USER_NOT_FOUND" });
 
         var devices = await _db.Devices
+            .AsNoTracking()
             .Where(d => d.UserId == userId)
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .OrderBy(d => d.CreatedAt)
@@ -246,6 +247,7 @@ public sealed class S2SFederationController : ControllerBase
             return BadRequest(new { error = "CIPHERTEXT_SIZE_INVALID" });
 
         var recipient = await _db.Devices
+            .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .FirstOrDefaultAsync(d => d.Id == request.RecipientDeviceId && d.UserId == request.RecipientUserId, ct);
         if (recipient is null)
@@ -454,15 +456,17 @@ public sealed class S2SFederationController : ControllerBase
 
         var syncedRoutes = 0;
         var localMemberIds = new List<(Guid UserId, string Role)>();
+        // PERF-13: O(1) route lookup instead of a linear scan per member.
+        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
+        foreach (var r in existingRoutes)
+            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
         foreach (var member in request.Members)
         {
             if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
                 return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
 
             var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
-            var existing = existingRoutes.FirstOrDefault(r =>
-                r.RemoteUserId == member.UserId &&
-                string.Equals(r.RemoteServerDomain, memberDomain, StringComparison.Ordinal));
+            routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
 
             if (existing is null)
             {
@@ -699,6 +703,44 @@ public sealed class S2SFederationController : ControllerBase
         var results = new List<S2SGroupMessageResultDto>(request.Envelopes.Count);
         var toNotify = new List<(Guid DeviceId, Guid EnvelopeId)>();
 
+        // PERF-13: the loop used to run up to 2 SELECTs per envelope (idempotency lookup + recipient
+        // device lookup). Precompute both in at most 2 batched queries; these are pure reads, and
+        // nothing is saved until after the loop, so per-item results are identical.
+        static string ScopedKeyFor(string originDomain, Guid gid, string idempotencyKey)
+        {
+            var key = $"{originDomain}:grp:{gid:N}:{idempotencyKey.Trim()}";
+            return key.Length > 128
+                ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant()
+                : key;
+        }
+
+        var scopedKeys = request.Envelopes
+            .Where(e => !string.IsNullOrWhiteSpace(e.IdempotencyKey) && e.IdempotencyKey.Length <= 100)
+            .Select(e => ScopedKeyFor(origin, groupId, e.IdempotencyKey))
+            .Distinct()
+            .ToList();
+        var existingByKey = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        if (scopedKeys.Count > 0)
+        {
+            var existingRows = await _db.MessageEnvelopes
+                .AsNoTracking()
+                .Where(e => e.IdempotencyKey != null && scopedKeys.Contains(e.IdempotencyKey))
+                .Select(e => new { e.Id, e.IdempotencyKey })
+                .ToListAsync(ct);
+            foreach (var row in existingRows)
+                existingByKey.TryAdd(row.IdempotencyKey!, row.Id);
+        }
+
+        var recipientDeviceIds = request.Envelopes.Select(e => e.RecipientDeviceId).Distinct().ToList();
+        var deliverableRecipients = (await _db.Devices
+                .AsNoTracking()
+                .Where(d => recipientDeviceIds.Contains(d.Id))
+                .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+                .Select(d => new { d.Id, d.UserId })
+                .ToListAsync(ct))
+            .Select(d => (d.Id, d.UserId))
+            .ToHashSet();
+
         foreach (var item in request.Envelopes)
         {
             if (string.IsNullOrWhiteSpace(item.IdempotencyKey) || item.IdempotencyKey.Length > 100)
@@ -707,19 +749,11 @@ public sealed class S2SFederationController : ControllerBase
                 continue;
             }
 
-            var scopedKey = $"{origin}:grp:{groupId:N}:{item.IdempotencyKey.Trim()}";
-            if (scopedKey.Length > 128)
-                scopedKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(scopedKey))).ToLowerInvariant();
+            var scopedKey = ScopedKeyFor(origin, groupId, item.IdempotencyKey);
 
-            var existing = await _db.MessageEnvelopes
-                .AsNoTracking()
-                .Where(e => e.IdempotencyKey == scopedKey)
-                .Select(e => new { e.Id })
-                .FirstOrDefaultAsync(ct);
-
-            if (existing is not null)
+            if (existingByKey.TryGetValue(scopedKey, out var existingId))
             {
-                results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, existing.Id, Deduplicated: true));
+                results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, existingId, Deduplicated: true));
                 continue;
             }
 
@@ -740,14 +774,7 @@ public sealed class S2SFederationController : ControllerBase
                 continue;
             }
 
-            var recipient = await _db.Devices
-                .AsNoTracking()
-                .Where(d => d.Id == item.RecipientDeviceId && d.UserId == item.RecipientUserId)
-                .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
-                .Select(d => new { d.Id })
-                .FirstOrDefaultAsync(ct);
-
-            if (recipient is null)
+            if (!deliverableRecipients.Contains((item.RecipientDeviceId, item.RecipientUserId)))
             {
                 results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, "RECIPIENT_DEVICE_NOT_FOUND"));
                 continue;
@@ -763,7 +790,7 @@ public sealed class S2SFederationController : ControllerBase
             {
                 Id = Guid.NewGuid(),
                 SenderDeviceId = null,
-                RecipientDeviceId = recipient.Id,
+                RecipientDeviceId = item.RecipientDeviceId,
                 MessageType = item.Sealed ? 0 : item.MessageType,
                 Sealed = item.Sealed,
                 GroupId = groupExistsLocally ? groupId : null,
@@ -775,7 +802,7 @@ public sealed class S2SFederationController : ControllerBase
             };
 
             _db.MessageEnvelopes.Add(envelope);
-            toNotify.Add((recipient.Id, envelope.Id));
+            toNotify.Add((item.RecipientDeviceId, envelope.Id));
             results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, envelope.Id, Deduplicated: false));
         }
 

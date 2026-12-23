@@ -122,8 +122,9 @@ public sealed class GroupMembershipAuthority
 
         if (op.Op == GroupMembershipCodec.Op.Genesis)
         {
-            foreach (var m in op.Members!)
-                await RequireMikAsync(m.UserId, m.Mik, ct);
+            // PERF-13: one batched query for every member's newest device list instead of one
+            // round-trip per member (up to 256 sequential queries per group creation).
+            await RequireMiksAsync(op.Members!, ct);
         }
         else if (op.SubjectMik is not null && op.SubjectUserId is { } sid)
         {
@@ -143,10 +144,45 @@ public sealed class GroupMembershipAuthority
             throw new InvalidMessageRequestException("Subject identity key does not match the signed statement");
     }
 
+    /// <summary>
+    /// Batched form of <see cref="RequireMikAsync"/> for genesis statements: loads the newest
+    /// <see cref="StoredDeviceList"/> of every distinct member in a single SQL query, then applies
+    /// exactly the same per-member checks, in the same member order, as the sequential version.
+    /// </summary>
+    private async Task RequireMiksAsync(IReadOnlyList<GroupMembershipCodec.MemberPin> members, CancellationToken ct)
+    {
+        if (members.Count == 0) return;
+        var userIds = members.Select(m => m.UserId).Distinct().ToList();
+        var lists = _db.Set<StoredDeviceList>();
+        // "Latest per user" = the row whose Version equals MAX(Version) for that user. Translates to
+        // one SELECT ... WHERE "UserId" IN (...) AND "Version" = (SELECT MAX(...) ...) statement.
+        var latestRows = await lists.AsNoTracking()
+            .Where(x => userIds.Contains(x.UserId)
+                && x.Version == lists.Where(y => y.UserId == x.UserId).Max(y => y.Version))
+            .ToListAsync(ct);
+        var latestByUser = new Dictionary<Guid, StoredDeviceList>(latestRows.Count);
+        foreach (var row in latestRows)
+            latestByUser[row.UserId] = row;
+
+        foreach (var m in members)
+        {
+            if (!latestByUser.TryGetValue(m.UserId, out var row))
+                throw new InvalidMessageRequestException("Subject has no device list");
+            var current = DeviceListCodec.Decode(row.Body).MikPublic;
+            if (!current.AsSpan().SequenceEqual(m.Mik))
+                throw new InvalidMessageRequestException("Subject identity key does not match the signed statement");
+        }
+    }
+
     private async Task SyncMembersAsync(Guid groupId, GroupMembershipChain.State state, DateTimeOffset now, CancellationToken ct)
     {
         var rows = await _db.Set<GroupMember>().Where(m => m.GroupId == groupId).ToListAsync(ct);
+        // PERF-13: O(1) lookups instead of a linear scan of state.Members / rows per iteration.
+        var stateByUser = new Dictionary<Guid, GroupMembershipChain.Member>(state.Members.Count);
+        foreach (var sm in state.Members)
+            stateByUser.TryAdd(sm.UserId, sm); // First(...) semantics: keep the first occurrence
         var known = state.Members.Select(m => m.UserId).ToHashSet();
+        var rowUserIds = rows.Select(r => r.UserId).ToHashSet();
         foreach (var row in rows)
         {
             if (!known.Contains(row.UserId))
@@ -154,7 +190,7 @@ public sealed class GroupMembershipAuthority
                 if (row.LeftAt is null) row.LeftAt = now;
                 continue;
             }
-            var m = state.Members.First(x => x.UserId == row.UserId);
+            var m = stateByUser[row.UserId];
             var role = m.Role == GroupMembershipCodec.Role.Admin ? GroupMemberRole.Admin : GroupMemberRole.Member;
             row.Role = role;
             if (m.Active) row.LeftAt = null;
@@ -162,7 +198,7 @@ public sealed class GroupMembershipAuthority
         }
         foreach (var m in state.Members)
         {
-            if (rows.Any(r => r.UserId == m.UserId)) continue;
+            if (rowUserIds.Contains(m.UserId)) continue;
             var role = m.Role == GroupMembershipCodec.Role.Admin ? GroupMemberRole.Admin : GroupMemberRole.Member;
             _db.Set<GroupMember>().Add(new GroupMember
             {

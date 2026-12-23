@@ -459,6 +459,32 @@ public sealed class FederationProxyController : ControllerBase
         var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
         var remotePeers = new HashSet<string>(StringComparer.Ordinal);
 
+        // PERF-13: O(1) route lookup instead of a linear scan per member.
+        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
+        foreach (var r in existingRoutes)
+            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
+
+        // PERF-13: batch the per-local-member lookups (previously 2 queries per local member).
+        // Domains were already normalized and validated above.
+        var localCandidateIds = request.Members
+            .Where(mm => FederationDomain.TryNormalize(mm.ServerDomain, out var md) && string.Equals(md, ownDomain, StringComparison.Ordinal))
+            .Select(mm => mm.UserId)
+            .Distinct()
+            .ToList();
+        var localUserIds = localCandidateIds.Count == 0
+            ? new HashSet<Guid>()
+            : (await _db.Users.AsNoTracking()
+                .Where(u => localCandidateIds.Contains(u.Id))
+                .Select(u => u.Id)
+                .ToListAsync(ct)).ToHashSet();
+        var localGroupMembers = localUserIds.Count == 0
+            ? new Dictionary<Guid, GroupMember>()
+            : (await _db.GroupMembers
+                .Where(m => m.GroupId == request.GroupId && localCandidateIds.Contains(m.UserId))
+                .ToListAsync(ct))
+                .GroupBy(m => m.UserId)
+                .ToDictionary(g => g.Key, g => g.First());
+
         foreach (var member in request.Members)
         {
             if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
@@ -467,9 +493,7 @@ public sealed class FederationProxyController : ControllerBase
             var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
             normalizedMembers.Add(new FederatedGroupMemberRouteDto(member.UserId, memberDomain, role, member.Active));
 
-            var existing = existingRoutes.FirstOrDefault(r =>
-                r.RemoteUserId == member.UserId &&
-                string.Equals(r.RemoteServerDomain, memberDomain, StringComparison.Ordinal));
+            routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
 
             if (existing is null)
             {
@@ -494,11 +518,9 @@ public sealed class FederationProxyController : ControllerBase
 
             if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
             {
-                var localExists = await _db.Users.AsNoTracking().AnyAsync(u => u.Id == member.UserId, ct);
-                if (localExists)
+                if (localUserIds.Contains(member.UserId))
                 {
-                    var gm = await _db.GroupMembers.FirstOrDefaultAsync(
-                        m => m.GroupId == request.GroupId && m.UserId == member.UserId, ct);
+                    localGroupMembers.TryGetValue(member.UserId, out var gm);
                     var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
                     if (gm is null)
                     {
