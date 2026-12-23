@@ -87,10 +87,77 @@ public sealed class FederationOptions
     public long EffectiveMaxAttachmentProxyBytes =>
         MaxAttachmentProxyBytes > 0 ? MaxAttachmentProxyBytes : DefaultMaxAttachmentProxyBytes;
 
+    /// <summary>D-04 Option A+: destination-encrypted dynamic S2S mesh / relay routing options (OFF by default).</summary>
+    public FederationRelayOptions Relay { get; set; } = new();
+
     public List<FederationPeerConfig> Peers { get; set; } = new();
 
     public string? EffectiveSigningKey =>
         !string.IsNullOrWhiteSpace(SigningPrivateKeyBase64) ? SigningPrivateKeyBase64 : SigningKey;
+}
+
+/// <summary>
+/// D-04 Option A+: configuration for destination-encrypted dynamic S2S mesh / relay routing.
+/// Completely opt-in (<see cref="Enabled"/> defaults to false) with hard bounds on hop count,
+/// rate limits, body size, and black-hole detection.
+/// </summary>
+public sealed class FederationRelayOptions
+{
+    public const int AbsoluteMaxHopsCap = 5;
+
+    public bool Enabled { get; set; } = false;
+
+    /// <summary>
+    /// Optional explicit base64-encoded 32-byte X25519 private key for decrypting inbound relay envelopes.
+    /// When omitted and federation is enabled with an Ed25519 seed, a domain-separated X25519 key is
+    /// derived deterministically via HKDF-SHA256.
+    /// </summary>
+    public string? EncryptionPrivateKeyBase64 { get; set; }
+
+    /// <summary>Optional external file path containing the base64 32-byte X25519 private key.</summary>
+    public string? EncryptionKeyPath { get; set; }
+
+    public int DefaultMaxHops { get; set; } = 3;
+    public int MaxHopsCap { get; set; } = AbsoluteMaxHopsCap;
+    public int GossipIntervalSeconds { get; set; } = 60;
+    public int RouteTtlSeconds { get; set; } = 300;
+    public int EnvelopeTtlSeconds { get; set; } = 3600;
+    public int SeenEntryRetentionHours { get; set; } = 72;
+    public int RelayRateLimitPerMinute { get; set; } = 120;
+    public int RouteRateLimitPerMinute { get; set; } = 30;
+    public int MaxRelayBodyBytes { get; set; } = 1024 * 1024;
+    public int MaxRouteAnnouncementDestinations { get; set; } = 200;
+    public int MaxDisjointFailoverPaths { get; set; } = 2;
+    public int BlackHoleThreshold { get; set; } = 3;
+    public int BlackHoleGraceSeconds { get; set; } = 30;
+    public int RouteCircuitOpenSeconds { get; set; } = 120;
+
+    /// <summary>Optional admin-pinned per-destination backup relay peer overrides (highest routing priority).</summary>
+    public List<StaticRelayRouteConfig> StaticRoutes { get; set; } = new();
+
+    /// <summary>Optional global fallback relay peers when no specific override or dynamic route is available.</summary>
+    public List<string> DefaultRelayPeers { get; set; } = new();
+
+    public int EffectiveMaxHops =>
+        Math.Clamp(Math.Min(Math.Max(1, DefaultMaxHops), Math.Clamp(MaxHopsCap, 1, AbsoluteMaxHopsCap)), 1, AbsoluteMaxHopsCap);
+    public int EffectiveGossipIntervalSeconds => Math.Clamp(GossipIntervalSeconds, 5, 3600);
+    public int EffectiveRouteTtlSeconds => Math.Clamp(RouteTtlSeconds, 30, 3600);
+    public int EffectiveEnvelopeTtlSeconds => Math.Clamp(EnvelopeTtlSeconds, 60, 72 * 3600);
+    public int EffectiveSeenEntryRetentionHours => Math.Clamp(SeenEntryRetentionHours, 1, 168);
+    public int EffectiveRelayRateLimitPerMinute => Math.Max(1, RelayRateLimitPerMinute);
+    public int EffectiveRouteRateLimitPerMinute => Math.Max(1, RouteRateLimitPerMinute);
+    public int EffectiveMaxRelayBodyBytes => Math.Clamp(MaxRelayBodyBytes, 4096, 2 * 1024 * 1024);
+    public int EffectiveMaxRouteAnnouncementDestinations => Math.Clamp(MaxRouteAnnouncementDestinations, 1, 1000);
+    public int EffectiveMaxDisjointFailoverPaths => Math.Clamp(MaxDisjointFailoverPaths, 1, 3);
+    public int EffectiveBlackHoleThreshold => Math.Max(1, BlackHoleThreshold);
+    public int EffectiveBlackHoleGraceSeconds => Math.Max(1, BlackHoleGraceSeconds);
+    public int EffectiveRouteCircuitOpenSeconds => Math.Max(5, RouteCircuitOpenSeconds);
+}
+
+public sealed class StaticRelayRouteConfig
+{
+    public string DestinationDomain { get; set; } = string.Empty;
+    public List<string> RelayPeers { get; set; } = new();
 }
 
 public sealed class FederationPeerConfig
@@ -103,6 +170,9 @@ public sealed class FederationPeerConfig
 
     /// <summary>Alias for <see cref="PublicKeyBase64"/>.</summary>
     public string? SigningPublicKey { get; set; }
+
+    /// <summary>D-04: optional pinned base64-encoded 32-byte X25519 relay encryption public key.</summary>
+    public string? RelayEncryptionPublicKey { get; set; }
 
     public string? KtPublicKey { get; set; }
     public string? SenderCertPublicKey { get; set; }
@@ -117,6 +187,8 @@ public sealed class FederationPeerConfig
     public bool Enabled { get; set; } = true;
     public bool AllowGroups { get; set; } = true;
     public bool AllowMedia { get; set; } = true;
+    /// <summary>D-04: opt-in per-peer permission to send/receive relay transit packets and route gossip.</summary>
+    public bool AllowRelayTransit { get; set; } = false;
     public int? MaxRequestsPerMinute { get; set; }
 
     public string EffectivePublicKeyBase64 =>
@@ -129,7 +201,7 @@ public sealed class FederationPeerConfig
 /// </summary>
 public static partial class FederationDomain
 {
-    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.Compiled)]
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.Compiled)]
     private static partial Regex HostnameRegex();
 
     public static bool TryNormalize(string? raw, out string normalized)

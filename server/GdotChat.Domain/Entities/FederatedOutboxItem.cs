@@ -10,6 +10,14 @@ public class FederatedOutboxItem
     public string TargetServerDomain { get; set; } = null!;
     public string EndpointPath { get; set; } = null!;
     public string PayloadJson { get; set; } = null!;
+    /// <summary>D-04: true when this row carries an already-sealed destination-encrypted relay envelope in transit.</summary>
+    public bool IsRelayEnvelope { get; set; } = false;
+    /// <summary>D-04: opaque relay identifier for replay tracking and signed receipt correlation.</summary>
+    public Guid? RelayId { get; set; }
+    /// <summary>D-04: immediate next-hop relay peer currently selected for forwarding.</summary>
+    public string? NextHopDomain { get; set; }
+    /// <summary>D-04: final destination domain for a relayed envelope (null for direct deliveries).</summary>
+    public string? FinalDestinationDomain { get; set; }
     public int AttemptCount { get; set; }
     public DateTimeOffset NextAttemptAt { get; set; }
     /// <summary>"pending" | "processing" | "delivered" | "dead_letter"</summary>

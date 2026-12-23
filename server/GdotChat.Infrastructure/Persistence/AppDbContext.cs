@@ -30,6 +30,7 @@ public class AppDbContext : DbContext
     public DbSet<FederatedPeer> FederatedPeers => Set<FederatedPeer>();
     public DbSet<FederatedOutboxItem> FederatedOutbox => Set<FederatedOutboxItem>();
     public DbSet<FederatedGroupRoute> FederatedGroupRoutes => Set<FederatedGroupRoute>();
+    public DbSet<RelaySeenEntry> RelaySeenEntries => Set<RelaySeenEntry>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

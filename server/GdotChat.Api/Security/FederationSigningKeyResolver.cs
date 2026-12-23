@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Options;
 
 namespace GdotChat.Api.Security;
@@ -6,7 +7,7 @@ namespace GdotChat.Api.Security;
 public sealed record ResolvedFederationKey(byte[]? Seed, string Source, string? KeyFilePath);
 
 /// <summary>
-/// Resolves the 32-byte Ed25519 S2S request-signing seed.
+/// Resolves the 32-byte Ed25519 S2S request-signing seed and optional X25519 relay encryption key.
 /// Mirrors <see cref="KtSigningKeyResolver"/> / <see cref="SenderCertSigningKeyResolver"/>:
 /// - When <c>Federation:Enabled</c> is false, returns null seed (no key generated).
 /// - Reads <c>Federation:SigningPrivateKeyBase64</c> (or <c>Federation:SigningKey</c>) or <c>Federation:SigningKeyPath</c>.
@@ -22,7 +23,7 @@ public static class FederationSigningKeyResolver
 
         if (!string.IsNullOrWhiteSpace(options.EffectiveSigningKey))
         {
-            var seed = ParseSeed(options.EffectiveSigningKey.Trim(), "Federation:SigningPrivateKeyBase64");
+            var seed = ParseKey32(options.EffectiveSigningKey.Trim(), "Federation:SigningPrivateKeyBase64");
             return new ResolvedFederationKey(seed, "configuration", null);
         }
 
@@ -32,7 +33,7 @@ public static class FederationSigningKeyResolver
             if (!File.Exists(path))
                 throw new InvalidOperationException($"Federation:SigningKeyPath '{path}' does not exist.");
             var text = File.ReadAllText(path).Trim();
-            var seed = ParseSeed(text, $"Federation:SigningKeyPath ({path})");
+            var seed = ParseKey32(text, $"Federation:SigningKeyPath ({path})");
             return new ResolvedFederationKey(seed, "key-file", path);
         }
 
@@ -46,7 +47,36 @@ public static class FederationSigningKeyResolver
             "Federation is enabled but no signing key was provided. Set Federation__SigningPrivateKeyBase64 or Federation__SigningKeyPath outside git.");
     }
 
-    private static byte[] ParseSeed(string base64, string sourceName)
+    public static IFederationRelayEncryptionKey ResolveRelayEncryptionKey(FederationOptions options, byte[]? signingSeed)
+    {
+        if (!options.Enabled)
+            return new DisabledFederationRelayEncryptionKey();
+
+        if (!string.IsNullOrWhiteSpace(options.Relay.EncryptionPrivateKeyBase64))
+        {
+            var raw = ParseKey32(options.Relay.EncryptionPrivateKeyBase64.Trim(), "Federation:Relay:EncryptionPrivateKeyBase64");
+            return new X25519FederationRelayEncryptionKey(raw);
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.Relay.EncryptionKeyPath))
+        {
+            var path = options.Relay.EncryptionKeyPath.Trim();
+            if (!File.Exists(path))
+                throw new InvalidOperationException($"Federation:Relay:EncryptionKeyPath '{path}' does not exist.");
+            var text = File.ReadAllText(path).Trim();
+            var raw = ParseKey32(text, $"Federation:Relay:EncryptionKeyPath ({path})");
+            return new X25519FederationRelayEncryptionKey(raw);
+        }
+
+        if (signingSeed is not null)
+        {
+            return X25519FederationRelayEncryptionKey.FromEd25519Seed(signingSeed);
+        }
+
+        return new DisabledFederationRelayEncryptionKey();
+    }
+
+    private static byte[] ParseKey32(string base64, string sourceName)
     {
         byte[] bytes;
         try
@@ -59,7 +89,7 @@ public static class FederationSigningKeyResolver
         }
 
         if (bytes.Length != 32)
-            throw new InvalidOperationException($"{sourceName} must decode to exactly 32 bytes (Ed25519 seed); got {bytes.Length}.");
+            throw new InvalidOperationException($"{sourceName} must decode to exactly 32 bytes; got {bytes.Length}.");
 
         return bytes;
     }

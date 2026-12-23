@@ -358,10 +358,19 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("FinalDestinationDomain")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<string>("IdempotencyKey")
                         .IsRequired()
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)");
+
+                    b.Property<bool>("IsRelayEnvelope")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<string>("LastError")
                         .HasMaxLength(1024)
@@ -373,9 +382,16 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("NextHopDomain")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
                     b.Property<string>("PayloadJson")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<Guid?>("RelayId")
+                        .HasColumnType("uuid");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -394,6 +410,8 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasIndex("IdempotencyKey")
                         .IsUnique();
 
+                    b.HasIndex("RelayId");
+
                     b.HasIndex("TargetServerDomain");
 
                     b.HasIndex("Status", "CompletedAt");
@@ -410,6 +428,11 @@ namespace GdotChat.Infrastructure.Migrations
                     b.Property<string>("Domain")
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)");
+
+                    b.Property<bool>("AllowRelayTransit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
 
                     b.Property<DateTimeOffset?>("CircuitOpenedUntil")
                         .HasColumnType("timestamp with time zone");
@@ -437,6 +460,10 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.Property<DateTimeOffset?>("LastSuccessAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RelayEncryptionPublicKey")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
 
                     b.Property<string>("ServerId")
                         .HasMaxLength(64)
@@ -907,6 +934,25 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasIndex("TokenHash");
 
                     b.ToTable("refresh_tokens", (string)null);
+                });
+
+            modelBuilder.Entity("GdotChat.Domain.Entities.RelaySeenEntry", b =>
+                {
+                    b.Property<Guid>("RelayId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("SeenAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("RelayId");
+
+                    b.HasIndex("ExpiresAtUtc");
+
+                    b.ToTable("relay_seen_entries", (string)null);
                 });
 
             modelBuilder.Entity("GdotChat.Domain.Entities.SignedPreKey", b =>

@@ -13,7 +13,8 @@ public sealed record FederationServerInfoDto(
     string? LibSignalTrustRootPublicKey,
     IReadOnlyList<FederationWitnessDto> KtWitnesses,
     int KtWitnessQuorum,
-    IReadOnlyList<string> CaPins);
+    IReadOnlyList<string> CaPins,
+    string? RelayEncryptionPublicKey = null);
 
 public sealed record FederationStatusDto(
     bool Enabled,
@@ -163,3 +164,65 @@ public sealed record FederatedGroupServerDeliveryResult(
 public sealed record FederatedGroupSendResponse(
     Guid GroupId,
     IReadOnlyList<FederatedGroupServerDeliveryResult> Deliveries);
+
+// --- D-04 Option A+: Destination-Encrypted Dynamic S2S Mesh / Relay Routing DTOs ---
+
+public sealed record S2SRouteEntryDto(
+    string DestinationDomain,
+    int HopCount,
+    IReadOnlyList<string> PathDomains);
+
+public sealed record S2SRouteAnnouncementRequest(
+    string AnnouncerDomain,
+    DateTimeOffset IssuedAtUtc,
+    DateTimeOffset ExpiresAtUtc,
+    IReadOnlyList<S2SRouteEntryDto> Routes,
+    string SignatureBase64);
+
+public sealed record S2SRouteAnnouncementResponse(
+    int AcceptedRoutes,
+    int RejectedRoutes);
+
+/// <summary>
+/// Outer envelope visible to intermediate relay servers.
+/// Deliberately omits OriginDomain, TargetPath, recipient identifiers, and payload size
+/// (ciphertext is padded to fixed size buckets and authenticated with AAD).
+/// </summary>
+public sealed record RelayOuterEnvelope(
+    Guid RelayId,
+    string DestinationDomain,
+    int HopCount,
+    int MaxHops,
+    IReadOnlyList<string> VisitedDomains,
+    DateTimeOffset ExpiresAtUtc,
+    string EphemeralPublicKeyBase64,
+    string NonceBase64,
+    string CiphertextBase64);
+
+/// <summary>
+/// Inner plaintext envelope encrypted end-to-end to the destination server ONLY.
+/// </summary>
+public sealed record RelayInnerEnvelope(
+    string OriginDomain,
+    string TargetPath,
+    string PayloadJson,
+    DateTimeOffset IssuedAtUtc,
+    string OriginSignatureBase64);
+
+public sealed record RelayReceiptDto(
+    Guid RelayId,
+    string DestinationDomain,
+    DateTimeOffset DeliveredAtUtc,
+    string SignatureBase64);
+
+public sealed record S2SRelayResponse(
+    Guid RelayId,
+    string Status,
+    RelayReceiptDto? Receipt = null,
+    string? NextHopDomain = null,
+    string? Error = null);
+
+public sealed record S2SRelayReceiptResponse(
+    Guid RelayId,
+    bool Accepted,
+    string? Error = null);

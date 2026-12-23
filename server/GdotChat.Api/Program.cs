@@ -81,8 +81,13 @@ builder.Services.AddSingleton(_ => new GdotChat.Application.Federation.PeerCircu
     openDuration: TimeSpan.FromSeconds(Math.Max(5, federationOpts.CircuitBreakerOpenSeconds))));
 builder.Services.AddSingleton<GdotChat.Application.Federation.S2SRequestVerifier>();
 builder.Services.AddScoped<S2SAuthFilter>();
+builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationRelayEncryptionKey>(
+    FederationSigningKeyResolver.ResolveRelayEncryptionKey(federationOpts, federationKey.Seed));
+builder.Services.AddSingleton<GdotChat.Application.Federation.MeshRateLimiters>();
+builder.Services.AddSingleton<GdotChat.Application.Federation.MeshRoutingTable>();
 builder.Services.AddSingleton<GdotChat.Infrastructure.Federation.IFederationHttpClient, GdotChat.Infrastructure.Federation.FederationHttpClient>();
 builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.FederatedOutboxWorker>();
+builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.MeshRouteGossipWorker>();
 
 // Phase 1 identity (always on since the step-11 cutover) + KT signing key (required outside Development/Testing).
 // Test hooks need BOTH the Testing environment and GDOT_TEST_HOOKS=1; config cannot switch them on.

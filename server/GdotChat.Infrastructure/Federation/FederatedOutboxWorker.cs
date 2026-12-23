@@ -1,3 +1,6 @@
+using System.Text.Json;
+using GdotChat.Application.DTOs;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Options;
 using GdotChat.Domain.Entities;
 using GdotChat.Infrastructure.Persistence;
@@ -11,23 +14,19 @@ using Npgsql;
 namespace GdotChat.Infrastructure.Federation;
 
 /// <summary>
-/// Round 9 / PERF-03: background worker that delivers queued <c>federated_outbox</c> items with
-/// exponential backoff and dead-lettering. Complete no-op when <c>Federation:Enabled</c> is false.
-/// <list type="bullet">
-/// <item>Rows are claimed in a short, single-statement transaction using <c>FOR UPDATE SKIP LOCKED</c>
-/// with a per-peer cap, so multiple replicas never double-send and one backed-up peer cannot starve others.</item>
-/// <item>Claimed rows get a <c>LockedUntil</c> lease; rows whose lease expires (crashed replica) are reclaimed.</item>
-/// <item>No DB transaction is held during HTTP I/O. Distinct peers are dispatched in parallel
-/// (bounded), items for the same peer stay FIFO, and each result is persisted immediately.</item>
-/// <item>Delivered / dead-letter rows are purged in bounded batches after <c>OutboxRetentionDays</c>.</item>
-/// </list>
+/// Round 9 / PERF-03 / D-04 Option A+: background worker that delivers queued <c>federated_outbox</c>
+/// items with exponential backoff, dead-lettering, direct-first delivery, destination-encrypted
+/// multi-hop relay failover (with disjoint dual-path + black-hole receipt monitoring), mid-flight
+/// rerouting for transit envelopes, and batched retention purges for outbox + relay replay tables.
 /// </summary>
 public sealed class FederatedOutboxWorker : BackgroundService
 {
-    internal const string StatusPending = "pending";
+    public const string StatusPending = "pending";
     internal const string StatusProcessing = "processing";
     internal const string StatusDelivered = "delivered";
     internal const string StatusDeadLetter = "dead_letter";
+
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private const string ClaimSql = """
         WITH ranked AS (
@@ -131,6 +130,14 @@ public sealed class FederatedOutboxWorker : BackgroundService
         var opts = _options.CurrentValue;
         if (!opts.Enabled) return 0;
 
+        // Sweep expired pending relay receipts before claiming so black-hole routes trip promptly.
+        if (opts.Relay.Enabled)
+        {
+            using var sweepScope = _scopeFactory.CreateScope();
+            var routingTable = sweepScope.ServiceProvider.GetService<MeshRoutingTable>();
+            routingTable?.SweepExpiredReceipts();
+        }
+
         var claimed = await ClaimBatchAsync(opts, ct);
         if (claimed.Count == 0) return 0;
 
@@ -188,6 +195,10 @@ public sealed class FederatedOutboxWorker : BackgroundService
             using var peerScope = _scopeFactory.CreateScope();
             var db = peerScope.ServiceProvider.GetRequiredService<AppDbContext>();
             var httpClient = peerScope.ServiceProvider.GetRequiredService<IFederationHttpClient>();
+            var routingTable = peerScope.ServiceProvider.GetService<MeshRoutingTable>();
+            var signer = peerScope.ServiceProvider.GetService<IFederationSigner>();
+            var peerRegistry = peerScope.ServiceProvider.GetService<IFederationPeerRegistry>();
+            var circuitBreaker = peerScope.ServiceProvider.GetService<PeerCircuitBreaker>();
             var processed = 0;
 
             for (var idx = 0; idx < items.Count; idx++)
@@ -201,7 +212,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 var item = items[idx];
                 try
                 {
-                    await ProcessItemAsync(db, httpClient, item, opts, ct);
+                    await ProcessItemAsync(db, httpClient, routingTable, signer, peerRegistry, circuitBreaker, item, opts, ct);
                     processed++;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -211,7 +222,6 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 }
                 catch (Exception ex)
                 {
-                    // Leave the lease in place; the row is reclaimed after LockedUntil expires.
                     _logger.LogError(ex, "Failed to process federated outbox item {OutboxId} for {Peer}.", item.Id, item.TargetServerDomain);
                 }
             }
@@ -224,9 +234,13 @@ public sealed class FederatedOutboxWorker : BackgroundService
         }
     }
 
-    private static async Task ProcessItemAsync(
+    private async Task ProcessItemAsync(
         AppDbContext db,
         IFederationHttpClient httpClient,
+        MeshRoutingTable? routingTable,
+        IFederationSigner? signer,
+        IFederationPeerRegistry? peerRegistry,
+        PeerCircuitBreaker? circuitBreaker,
         FederatedOutboxItem item,
         FederationOptions opts,
         CancellationToken ct)
@@ -236,6 +250,8 @@ public sealed class FederatedOutboxWorker : BackgroundService
         string? lastError;
         var attempts = item.AttemptCount;
         var nextAttemptAt = item.NextAttemptAt;
+        string? usedNextHop = item.NextHopDomain;
+        Guid? usedRelayId = item.RelayId;
         DateTimeOffset? completedAt = null;
 
         if (item.ExpiresAt <= now)
@@ -244,41 +260,15 @@ public sealed class FederatedOutboxWorker : BackgroundService
             lastError = "Outbox item expired before delivery.";
             completedAt = now;
         }
+        else if (item.IsRelayEnvelope)
+        {
+            (status, lastError, attempts, nextAttemptAt, completedAt, usedNextHop) =
+                await ProcessTransitRelayItemAsync(httpClient, routingTable, peerRegistry, circuitBreaker, item, opts, ct);
+        }
         else
         {
-            var result = await httpClient.SendSignedAsync(
-                item.TargetServerDomain,
-                HttpMethod.Post,
-                item.EndpointPath,
-                item.PayloadJson,
-                item.IdempotencyKey,
-                ct);
-
-            attempts++;
-            now = DateTimeOffset.UtcNow;
-
-            if (result.IsSuccess)
-            {
-                status = StatusDelivered;
-                lastError = null;
-                completedAt = now;
-            }
-            else
-            {
-                var nonRetryable = result.StatusCode is 400 or 401 or 403 or 404 or 422;
-                lastError = Truncate(result.ErrorMessage ?? $"HTTP {result.StatusCode}", 1024);
-                if (nonRetryable || attempts >= Math.Max(1, opts.OutboxMaxAttempts))
-                {
-                    status = StatusDeadLetter;
-                    completedAt = now;
-                }
-                else
-                {
-                    status = StatusPending;
-                    var backoffSec = Math.Min(3600, 5 * (int)Math.Pow(2, Math.Min(attempts - 1, 10)));
-                    nextAttemptAt = now.AddSeconds(backoffSec);
-                }
-            }
+            (status, lastError, attempts, nextAttemptAt, completedAt, usedNextHop, usedRelayId) =
+                await ProcessDirectOrFailoverItemAsync(httpClient, routingTable, signer, peerRegistry, circuitBreaker, item, opts, ct);
         }
 
         // Persist immediately (CancellationToken.None: the HTTP side-effect already happened).
@@ -292,9 +282,266 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 .SetProperty(o => o.LastError, lastError)
                 .SetProperty(o => o.AttemptCount, attempts)
                 .SetProperty(o => o.NextAttemptAt, nextAttemptAt)
+                .SetProperty(o => o.NextHopDomain, usedNextHop)
+                .SetProperty(o => o.RelayId, usedRelayId)
                 .SetProperty(o => o.LockedUntil, (DateTimeOffset?)null)
                 .SetProperty(o => o.CompletedAt, completedAt),
                 CancellationToken.None);
+    }
+
+    private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop, Guid? RelayId)>
+        ProcessDirectOrFailoverItemAsync(
+            IFederationHttpClient httpClient,
+            MeshRoutingTable? routingTable,
+            IFederationSigner? signer,
+            IFederationPeerRegistry? peerRegistry,
+            PeerCircuitBreaker? circuitBreaker,
+            FederatedOutboxItem item,
+            FederationOptions opts,
+            CancellationToken ct)
+    {
+        var attempts = item.AttemptCount;
+        var directBreakerOpen = circuitBreaker?.IsOpen(item.TargetServerDomain) == true;
+        S2SHttpResult? directResult = null;
+
+        if (!directBreakerOpen)
+        {
+            directResult = await httpClient.SendSignedAsync(
+                item.TargetServerDomain,
+                HttpMethod.Post,
+                item.EndpointPath,
+                item.PayloadJson,
+                item.IdempotencyKey,
+                ct);
+
+            attempts++;
+            if (directResult.IsSuccess)
+            {
+                return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, null, item.RelayId);
+            }
+
+            var nonRetryable = directResult.StatusCode is 400 or 401 or 403 or 404 or 422;
+            if (nonRetryable)
+            {
+                var err = Truncate(directResult.ErrorMessage ?? $"HTTP {directResult.StatusCode}", 1024);
+                return (StatusDeadLetter, err, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, null, item.RelayId);
+            }
+        }
+        else
+        {
+            attempts++;
+        }
+
+        // Direct delivery failed (or direct breaker is open). Fail over to destination-encrypted multi-hop relay if enabled!
+        if (opts.Relay.Enabled &&
+            routingTable is not null &&
+            signer is not null &&
+            signer.IsConfigured &&
+            peerRegistry is not null &&
+            RelayEnvelopeCrypto.IsAllowedTargetPath(item.EndpointPath))
+        {
+            var destPeer = peerRegistry.GetEnabledPeer(item.TargetServerDomain);
+            if (destPeer is not null && !string.IsNullOrWhiteSpace(destPeer.RelayEncryptionPublicKey))
+            {
+                var candidates = routingTable.SelectRelayCandidates(
+                    item.TargetServerDomain,
+                    maxCandidates: opts.Relay.EffectiveMaxDisjointFailoverPaths);
+
+                if (candidates.Count > 0)
+                {
+                    var normOrigin = FederationDomain.NormalizeOrThrow(opts.ServerDomain, nameof(opts.ServerDomain));
+                    var normDest = FederationDomain.NormalizeOrThrow(item.TargetServerDomain, nameof(item.TargetServerDomain));
+                    var remainingTtl = item.ExpiresAt - DateTimeOffset.UtcNow;
+                    var effectiveTtl = remainingTtl > TimeSpan.FromMinutes(1)
+                        ? TimeSpan.FromTicks(Math.Min(remainingTtl.Ticks, TimeSpan.FromSeconds(opts.Relay.EffectiveEnvelopeTtlSeconds).Ticks))
+                        : TimeSpan.FromSeconds(opts.Relay.EffectiveEnvelopeTtlSeconds);
+
+                    var relayId = item.RelayId ?? Guid.NewGuid();
+                    var outer = RelayEnvelopeCrypto.Seal(
+                        originSigner: signer,
+                        originDomain: normOrigin,
+                        destinationDomain: normDest,
+                        destinationRelayEncryptionPublicKeyBase64: destPeer.RelayEncryptionPublicKey,
+                        targetPath: item.EndpointPath,
+                        payloadJson: item.PayloadJson,
+                        maxHops: opts.Relay.EffectiveMaxHops,
+                        ttl: effectiveTtl,
+                        relayId: relayId);
+
+                    var outerJson = JsonSerializer.Serialize(outer, JsonOptions);
+
+                    foreach (var nextHop in candidates)
+                    {
+                        var relayResult = await httpClient.SendSignedAsync(
+                            nextHop,
+                            HttpMethod.Post,
+                            "/v1/s2s/relay",
+                            outerJson,
+                            $"relay:{relayId:N}",
+                            ct);
+
+                        if (relayResult.IsSuccess)
+                        {
+                            var receiptVerified = TryVerifyReceiptFromResponse(relayResult.ResponseBody, relayId, normDest, destPeer.EffectivePublicKeyBase64, opts.ClockSkewSeconds);
+                            if (receiptVerified)
+                            {
+                                routingTable.RecordRouteSuccess(normDest, nextHop);
+                            }
+                            else
+                            {
+                                // 202 queued or unreceipted hop acceptance: monitor for signed end-to-end receipt (black-hole breaker).
+                                routingTable.RecordRelayAccepted(normDest, nextHop, relayId);
+                            }
+
+                            _logger.LogInformation(
+                                "Outbox item {OutboxId} for {Dest} handed off via destination-encrypted relay {NextHop} (relayId={RelayId}, receiptVerified={Verified}).",
+                                item.Id, normDest, nextHop, relayId, receiptVerified);
+
+                            return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, nextHop, relayId);
+                        }
+
+                        var hopErr = relayResult.ErrorMessage ?? $"HTTP {relayResult.StatusCode}";
+                        routingTable.RecordRouteFailure(normDest, nextHop, hopErr);
+                        _logger.LogWarning("Relay failover hop {NextHop} for {Dest} failed: {Error}. Trying next disjoint candidate.", nextHop, normDest, hopErr);
+                    }
+                }
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var failureMessage = directResult is not null
+            ? Truncate(directResult.ErrorMessage ?? $"HTTP {directResult.StatusCode}", 1024)
+            : $"Circuit breaker is open for peer '{item.TargetServerDomain}' and no healthy relay path succeeded.";
+
+        if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
+        {
+            return (StatusDeadLetter, failureMessage, attempts, item.NextAttemptAt, now, item.NextHopDomain, item.RelayId);
+        }
+
+        var backoffSec = Math.Min(3600, 5 * (int)Math.Pow(2, Math.Min(attempts - 1, 10)));
+        return (StatusPending, failureMessage, attempts, now.AddSeconds(backoffSec), null, item.NextHopDomain, item.RelayId);
+    }
+
+    private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop)>
+        ProcessTransitRelayItemAsync(
+            IFederationHttpClient httpClient,
+            MeshRoutingTable? routingTable,
+            IFederationPeerRegistry? peerRegistry,
+            PeerCircuitBreaker? circuitBreaker,
+            FederatedOutboxItem item,
+            FederationOptions opts,
+            CancellationToken ct)
+    {
+        var attempts = item.AttemptCount + 1;
+        var now = DateTimeOffset.UtcNow;
+
+        RelayOuterEnvelope? envelope;
+        try
+        {
+            envelope = JsonSerializer.Deserialize<RelayOuterEnvelope>(item.PayloadJson, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            return (StatusDeadLetter, "Malformed queued relay envelope JSON.", attempts, item.NextAttemptAt, now, item.NextHopDomain);
+        }
+
+        if (envelope is null || !FederationDomain.TryNormalize(item.FinalDestinationDomain ?? envelope.DestinationDomain, out var finalDest))
+            return (StatusDeadLetter, "Invalid FinalDestinationDomain on queued relay envelope.", attempts, item.NextAttemptAt, now, item.NextHopDomain);
+
+        var tried = new HashSet<string>(envelope.VisitedDomains, StringComparer.Ordinal);
+        if (FederationDomain.TryNormalize(opts.ServerDomain, out var localDomain))
+            tried.Add(localDomain);
+
+        // Try the originally selected next hop first, then dynamically reroute mid-flight if it fails!
+        var attemptOrder = new List<string>();
+        if (FederationDomain.TryNormalize(item.TargetServerDomain, out var initialNextHop) &&
+            (circuitBreaker is null || !circuitBreaker.IsOpen(initialNextHop)))
+        {
+            attemptOrder.Add(initialNextHop);
+        }
+
+        // If the final destination itself is directly reachable (and hasn't been tried), prefer direct final delivery on reroute.
+        var triedSet = new HashSet<string>(tried, StringComparer.Ordinal);
+        if (initialNextHop is not null) triedSet.Add(initialNextHop);
+
+        if (peerRegistry?.GetEnabledPeer(finalDest) is not null &&
+            !envelope.VisitedDomains.Contains(finalDest, StringComparer.Ordinal) &&
+            !string.Equals(initialNextHop, finalDest, StringComparison.Ordinal) &&
+            (circuitBreaker is null || !circuitBreaker.IsOpen(finalDest)))
+        {
+            attemptOrder.Add(finalDest);
+        }
+
+        if (routingTable is not null)
+        {
+            var alternates = routingTable.SelectRelayCandidates(
+                finalDest,
+                excludeDomains: triedSet,
+                maxCandidates: opts.Relay.EffectiveMaxDisjointFailoverPaths);
+            foreach (var alt in alternates)
+            {
+                if (!attemptOrder.Contains(alt, StringComparer.Ordinal))
+                    attemptOrder.Add(alt);
+            }
+        }
+
+        string? lastError = null;
+        foreach (var nextHop in attemptOrder)
+        {
+            var res = await httpClient.SendSignedAsync(
+                nextHop,
+                HttpMethod.Post,
+                "/v1/s2s/relay",
+                item.PayloadJson,
+                $"relay:{envelope.RelayId:N}:{nextHop}",
+                ct);
+
+            if (res.IsSuccess)
+            {
+                routingTable?.RecordRouteSuccess(finalDest, nextHop);
+                return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, nextHop);
+            }
+
+            lastError = Truncate(res.ErrorMessage ?? $"HTTP {res.StatusCode}", 1024);
+            routingTable?.RecordRouteFailure(finalDest, nextHop, lastError);
+            _logger.LogWarning(
+                "Transit relay {RelayId} toward {Dest} failed via {NextHop}: {Error}. Attempting mid-flight reroute.",
+                envelope.RelayId, finalDest, nextHop, lastError);
+        }
+
+        lastError ??= $"No healthy next hop available to reroute relay {envelope.RelayId} toward {finalDest}.";
+        if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
+            return (StatusDeadLetter, lastError, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, item.NextHopDomain);
+
+        var backoffSec = Math.Min(3600, 5 * (int)Math.Pow(2, Math.Min(attempts - 1, 10)));
+        return (StatusPending, lastError, attempts, DateTimeOffset.UtcNow.AddSeconds(backoffSec), null, item.NextHopDomain);
+    }
+
+    private static bool TryVerifyReceiptFromResponse(
+        string responseBody,
+        Guid expectedRelayId,
+        string expectedDestinationDomain,
+        string destinationSigningPublicKeyBase64,
+        int clockSkewSeconds)
+    {
+        if (string.IsNullOrWhiteSpace(responseBody) || string.IsNullOrWhiteSpace(destinationSigningPublicKeyBase64))
+            return false;
+
+        try
+        {
+            var resp = JsonSerializer.Deserialize<S2SRelayResponse>(responseBody, JsonOptions);
+            if (resp?.Receipt is null) return false;
+            if (resp.Receipt.RelayId != expectedRelayId) return false;
+            if (!FederationDomain.TryNormalize(resp.Receipt.DestinationDomain, out var normDest) ||
+                !string.Equals(normDest, expectedDestinationDomain, StringComparison.Ordinal))
+                return false;
+
+            return RelayEnvelopeCrypto.VerifyReceipt(resp.Receipt, destinationSigningPublicKeyBase64, clockSkewSeconds);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     /// <summary>On graceful shutdown, hand unprocessed claimed rows back as "pending" so they are not stuck until lease expiry.</summary>
@@ -319,14 +566,15 @@ public sealed class FederatedOutboxWorker : BackgroundService
     }
 
     /// <summary>
-    /// Deletes delivered / dead-letter rows older than <c>OutboxRetentionDays</c> in bounded SQL batches
-    /// (no entity hydration). Legacy rows without <c>CompletedAt</c> fall back to <c>CreatedAt</c>.
+    /// Deletes delivered / dead-letter rows older than <c>OutboxRetentionDays</c> AND expired
+    /// <c>relay_seen_entries</c> rows in bounded SQL batches (no entity hydration).
     /// </summary>
     public async Task<int> PurgeCompletedAsync(CancellationToken ct = default)
     {
         var opts = _options.CurrentValue;
         var batchSize = opts.EffectiveOutboxPurgeBatchSize;
         var cutoff = DateTimeOffset.UtcNow.AddDays(-opts.EffectiveOutboxRetentionDays);
+        var now = DateTimeOffset.UtcNow;
         var totalDeleted = 0;
 
         using var scope = _scopeFactory.CreateScope();
@@ -346,8 +594,21 @@ public sealed class FederatedOutboxWorker : BackgroundService
             if (deleted < batchSize) break;
         }
 
-        if (totalDeleted > 0)
-            _logger.LogInformation("Purged {Count} completed federated outbox rows", totalDeleted);
+        var seenDeleted = 0;
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var deleted = await db.RelaySeenEntries
+                .Where(r => r.ExpiresAtUtc < now)
+                .OrderBy(r => r.RelayId)
+                .Take(batchSize)
+                .ExecuteDeleteAsync(ct);
+            seenDeleted += deleted;
+            if (deleted < batchSize) break;
+        }
+
+        if (totalDeleted > 0 || seenDeleted > 0)
+            _logger.LogInformation("Purged {OutboxCount} completed federated outbox rows and {SeenCount} expired relay seen entries", totalDeleted, seenDeleted);
 
         return totalDeleted;
     }

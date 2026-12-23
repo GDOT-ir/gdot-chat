@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using GdotChat.Api.Security;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
@@ -13,6 +14,7 @@ using GdotChat.Application.Services;
 using GdotChat.Application.Transparency;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
+using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -48,6 +50,12 @@ public sealed class S2SFederationController : ControllerBase
     private readonly ISenderCertSigner _senderCertSigner;
     private readonly IdentityClock _identityClock;
     private readonly IAttachmentStorage _attachmentStorage;
+    private readonly IFederationRelayEncryptionKey _relayEncryptionKey;
+    private readonly IFederationPeerRegistry? _peerRegistry;
+    private readonly MeshRoutingTable? _routingTable;
+    private readonly MeshRateLimiters? _meshRateLimiters;
+    private readonly PeerCircuitBreaker? _circuitBreaker;
+    private static readonly JsonSerializerOptions RelayJsonOptions = new(JsonSerializerDefaults.Web);
 
     public S2SFederationController(
         AppDbContext db,
@@ -67,7 +75,12 @@ public sealed class S2SFederationController : ControllerBase
         IKtSigner ktSigner,
         ISenderCertSigner senderCertSigner,
         IAttachmentStorage attachmentStorage,
-        IdentityClock? identityClock = null)
+        IdentityClock? identityClock = null,
+        IFederationRelayEncryptionKey? relayEncryptionKey = null,
+        IFederationPeerRegistry? peerRegistry = null,
+        MeshRoutingTable? routingTable = null,
+        MeshRateLimiters? meshRateLimiters = null,
+        PeerCircuitBreaker? circuitBreaker = null)
     {
         _db = db;
         _userService = userService;
@@ -87,6 +100,11 @@ public sealed class S2SFederationController : ControllerBase
         _senderCertSigner = senderCertSigner;
         _attachmentStorage = attachmentStorage;
         _identityClock = identityClock ?? IdentityClock.System;
+        _relayEncryptionKey = relayEncryptionKey ?? new DisabledFederationRelayEncryptionKey();
+        _peerRegistry = peerRegistry;
+        _routingTable = routingTable;
+        _meshRateLimiters = meshRateLimiters;
+        _circuitBreaker = circuitBreaker;
     }
 
     private string AuthenticatedOrigin =>
@@ -161,11 +179,21 @@ public sealed class S2SFederationController : ControllerBase
     }
 
     [HttpPost("messages")]
-    public async Task<ActionResult<S2SDeliverMessageResponse>> DeliverMessageAsync(
+    public Task<ActionResult<S2SDeliverMessageResponse>> DeliverMessageAsync(
         [FromBody] S2SDeliverMessageRequest request,
+        CancellationToken ct) =>
+        DeliverMessageCoreAsync(
+            AuthenticatedOrigin,
+            request,
+            Request.Headers[S2SHeaders.IdempotencyKey].FirstOrDefault(),
+            ct);
+
+    internal async Task<ActionResult<S2SDeliverMessageResponse>> DeliverMessageCoreAsync(
+        string origin,
+        S2SDeliverMessageRequest request,
+        string? headerIdempotencyKey,
         CancellationToken ct)
     {
-        var origin = AuthenticatedOrigin;
 
         // Verify OriginServerDomain in payload matches authenticated S2S caller (anti-spoofing).
         if (!FederationDomain.TryNormalize(request.OriginServerDomain, out var bodyOrigin) ||
@@ -180,7 +208,7 @@ public sealed class S2SFederationController : ControllerBase
 
         var idempotencyKey = !string.IsNullOrWhiteSpace(request.IdempotencyKey)
             ? request.IdempotencyKey.Trim()
-            : Request.Headers[S2SHeaders.IdempotencyKey].FirstOrDefault()?.Trim();
+            : headerIdempotencyKey?.Trim();
 
         if (string.IsNullOrWhiteSpace(idempotencyKey) || idempotencyKey.Length > 128)
             return BadRequest(new { error = "INVALID_IDEMPOTENCY_KEY" });
@@ -344,17 +372,25 @@ public sealed class S2SFederationController : ControllerBase
     /// membership ops synced from the group's home server.
     /// </summary>
     [HttpPost("groups/{groupId:guid}/sync")]
-    public async Task<ActionResult<S2SGroupSyncResponse>> SyncGroupAsync(
+    public Task<ActionResult<S2SGroupSyncResponse>> SyncGroupAsync(
         Guid groupId,
         [FromBody] S2SGroupSyncRequest request,
         CancellationToken ct)
     {
-        if (request.GroupId != Guid.Empty && request.GroupId != groupId)
-            return BadRequest(new { error = "GROUP_ID_MISMATCH" });
-
         var origin = HttpContext.Items[S2SAuthFilter.OriginDomainItemKey] as string;
         if (string.IsNullOrWhiteSpace(origin))
-            return Unauthorized(new { error = "MISSING_S2S_ORIGIN" });
+            return Task.FromResult<ActionResult<S2SGroupSyncResponse>>(Unauthorized(new { error = "MISSING_S2S_ORIGIN" }));
+        return SyncGroupCoreAsync(origin, groupId, request, ct);
+    }
+
+    internal async Task<ActionResult<S2SGroupSyncResponse>> SyncGroupCoreAsync(
+        string origin,
+        Guid groupId,
+        S2SGroupSyncRequest request,
+        CancellationToken ct)
+    {
+        if (request.GroupId != Guid.Empty && request.GroupId != groupId)
+            return BadRequest(new { error = "GROUP_ID_MISMATCH" });
 
         if (!FederationDomain.TryNormalize(request.HomeServerDomain, out var homeDomain))
             return BadRequest(new { error = "INVALID_HOME_SERVER_DOMAIN" });
@@ -584,14 +620,23 @@ public sealed class S2SFederationController : ControllerBase
     /// and <c>OriginServerDomain</c>, and notifies local recipient devices via SignalR.
     /// </summary>
     [HttpPost("groups/{groupId:guid}/messages")]
-    public async Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesAsync(
+    public Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesAsync(
         Guid groupId,
         [FromBody] S2SGroupMessagesRequest request,
         CancellationToken ct)
     {
         var origin = HttpContext.Items[S2SAuthFilter.OriginDomainItemKey] as string;
         if (string.IsNullOrWhiteSpace(origin))
-            return Unauthorized(new { error = "MISSING_S2S_ORIGIN" });
+            return Task.FromResult<ActionResult<S2SGroupMessagesResponse>>(Unauthorized(new { error = "MISSING_S2S_ORIGIN" }));
+        return DeliverGroupMessagesCoreAsync(origin, groupId, request, ct);
+    }
+
+    internal async Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesCoreAsync(
+        string origin,
+        Guid groupId,
+        S2SGroupMessagesRequest request,
+        CancellationToken ct)
+    {
 
         if (!FederationDomain.TryNormalize(request.OriginServerDomain, out var reqOrigin) ||
             !string.Equals(origin, reqOrigin, StringComparison.Ordinal))
@@ -710,6 +755,376 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SGroupMessagesResponse(groupId, results));
     }
 
+
+    // --- D-04 Option A+: Destination-Encrypted Dynamic S2S Mesh / Relay Endpoints ---
+
+    [HttpPost("routes")]
+    public ActionResult<S2SRouteAnnouncementResponse> ReceiveRouteAnnouncement(
+        [FromBody] S2SRouteAnnouncementRequest request)
+    {
+        var fed = _federation.CurrentValue;
+        if (!fed.Enabled || !fed.Relay.Enabled || _routingTable is null || _peerRegistry is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "RELAY_DISABLED" });
+
+        var sender = AuthenticatedOrigin;
+        var senderPeer = _peerRegistry.GetEnabledPeer(sender);
+        if (senderPeer is null || !senderPeer.AllowRelayTransit)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "RELAY_TRANSIT_FORBIDDEN" });
+
+        if (_meshRateLimiters is not null &&
+            !_meshRateLimiters.Routes.TryAcquire(sender, fed.Relay.EffectiveRouteRateLimitPerMinute))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "ROUTE_RATE_LIMITED" });
+        }
+
+        var merge = _routingTable.MergeAnnouncement(request, sender);
+        if (!merge.Accepted)
+        {
+            return merge.ErrorCode is "RELAY_DISABLED" or "RELAY_TRANSIT_FORBIDDEN" or "ANNOUNCER_MISMATCH" or "INVALID_ROUTE_SIGNATURE"
+                ? StatusCode(StatusCodes.Status403Forbidden, new { error = merge.ErrorCode, message = merge.ErrorMessage })
+                : BadRequest(new { error = merge.ErrorCode, message = merge.ErrorMessage });
+        }
+
+        return Ok(new S2SRouteAnnouncementResponse(merge.AcceptedRoutes, merge.RejectedRoutes));
+    }
+
+    [HttpPost("relay")]
+    public async Task<ActionResult<S2SRelayResponse>> RelayEnvelopeAsync(
+        [FromBody] RelayOuterEnvelope envelope,
+        CancellationToken ct)
+    {
+        var fed = _federation.CurrentValue;
+        if (!fed.Enabled || !fed.Relay.Enabled || _peerRegistry is null || _routingTable is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "RELAY_DISABLED" });
+
+        var sender = AuthenticatedOrigin;
+        var senderPeer = _peerRegistry.GetEnabledPeer(sender);
+        if (senderPeer is null || !senderPeer.AllowRelayTransit)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "RELAY_TRANSIT_FORBIDDEN" });
+
+        var maxRelayBytes = fed.Relay.EffectiveMaxRelayBodyBytes;
+        if (Request.ContentLength is long cl && cl > maxRelayBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "RELAY_BODY_TOO_LARGE", maxBytes = maxRelayBytes });
+        if (Request.Body.CanSeek && Request.Body.Length > maxRelayBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "RELAY_BODY_TOO_LARGE", maxBytes = maxRelayBytes });
+
+        if (_meshRateLimiters is not null &&
+            !_meshRateLimiters.Relay.TryAcquire(sender, fed.Relay.EffectiveRelayRateLimitPerMinute))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "RELAY_RATE_LIMITED" });
+        }
+
+        if (!FederationDomain.TryNormalize(fed.ServerDomain, out var localDomain))
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_LOCAL_DOMAIN" });
+
+        if (envelope.RelayId == Guid.Empty)
+            return BadRequest(new { error = "INVALID_RELAY_ID" });
+
+        if (!FederationDomain.TryNormalize(envelope.DestinationDomain, out var destDomain))
+            return BadRequest(new { error = "INVALID_DESTINATION_DOMAIN" });
+
+        var now = DateTimeOffset.UtcNow;
+        var skew = TimeSpan.FromSeconds(Math.Max(0, fed.ClockSkewSeconds));
+        if (envelope.ExpiresAtUtc.Add(skew) <= now)
+            return BadRequest(new { error = "RELAY_EXPIRED" });
+
+        var effectiveMaxHops = Math.Min(envelope.MaxHops, fed.Relay.EffectiveMaxHops);
+        if (envelope.MaxHops < 1 || envelope.MaxHops > FederationRelayOptions.AbsoluteMaxHopsCap ||
+            envelope.HopCount < 0 || envelope.HopCount > effectiveMaxHops)
+        {
+            return BadRequest(new { error = "RELAY_MAX_HOPS_EXCEEDED" });
+        }
+
+        var normalizedVisited = new List<string>();
+        var visitedSet = new HashSet<string>(StringComparer.Ordinal);
+        if (envelope.VisitedDomains is not null)
+        {
+            foreach (var v in envelope.VisitedDomains)
+            {
+                if (!FederationDomain.TryNormalize(v, out var nv))
+                    return BadRequest(new { error = "INVALID_VISITED_DOMAIN" });
+                if (string.Equals(nv, localDomain, StringComparison.Ordinal))
+                    return Conflict(new { error = "RELAY_LOOP_DETECTED" });
+                if (visitedSet.Add(nv))
+                    normalizedVisited.Add(nv);
+            }
+        }
+
+        if (normalizedVisited.Count > envelope.HopCount)
+            return BadRequest(new { error = "INVALID_HOP_COUNT" });
+
+        var isDestination = string.Equals(destDomain, localDomain, StringComparison.Ordinal);
+
+        // Transit hop: check hop room and route availability BEFORE consuming RelayId in Replay cache
+        // so a valid alternate path can still succeed later if this path hits a dead end.
+        string? selectedNextHop = null;
+        if (!isDestination)
+        {
+            if (envelope.HopCount >= effectiveMaxHops)
+                return BadRequest(new { error = "RELAY_MAX_HOPS_EXCEEDED" });
+
+            var exclude = new HashSet<string>(visitedSet, StringComparer.Ordinal) { localDomain, sender };
+
+            // Prefer direct final hop when destination is an enabled direct peer with closed breaker.
+            if (!exclude.Contains(destDomain) &&
+                _peerRegistry.GetEnabledPeer(destDomain) is not null &&
+                (_circuitBreaker is null || !_circuitBreaker.IsOpen(destDomain)))
+            {
+                selectedNextHop = destDomain;
+            }
+            else
+            {
+                selectedNextHop = _routingTable.SelectRelayCandidates(destDomain, exclude, maxCandidates: 1).FirstOrDefault();
+            }
+
+            if (selectedNextHop is null)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "NO_RELAY_ROUTE" });
+        }
+
+        // Replay deduplication backed by relay_seen_entries (bounded TTL, purged in batches).
+        var alreadySeen = await _db.RelaySeenEntries
+            .AsNoTracking()
+            .AnyAsync(r => r.RelayId == envelope.RelayId, ct);
+        if (alreadySeen)
+            return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
+
+        var maxSeenExpiry = now.AddHours(fed.Relay.EffectiveSeenEntryRetentionHours);
+        var seenExpiry = envelope.ExpiresAtUtc > maxSeenExpiry ? maxSeenExpiry : envelope.ExpiresAtUtc;
+        if (seenExpiry <= now) seenExpiry = now.AddMinutes(5);
+
+        _db.RelaySeenEntries.Add(new RelaySeenEntry
+        {
+            RelayId = envelope.RelayId,
+            SeenAtUtc = now,
+            ExpiresAtUtc = seenExpiry,
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
+        }
+
+        if (!isDestination)
+        {
+            normalizedVisited.Add(localDomain);
+            var forwarded = envelope with
+            {
+                DestinationDomain = destDomain,
+                HopCount = envelope.HopCount + 1,
+                VisitedDomains = normalizedVisited,
+            };
+
+            var outboxKey = $"relay:{envelope.RelayId:N}:{localDomain}";
+            if (outboxKey.Length > 128)
+                outboxKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(outboxKey))).ToLowerInvariant();
+
+            _db.FederatedOutbox.Add(new FederatedOutboxItem
+            {
+                Id = Guid.NewGuid(),
+                IdempotencyKey = outboxKey,
+                TargetServerDomain = selectedNextHop!,
+                NextHopDomain = selectedNextHop!,
+                FinalDestinationDomain = destDomain,
+                IsRelayEnvelope = true,
+                RelayId = envelope.RelayId,
+                EndpointPath = "/v1/s2s/relay",
+                PayloadJson = JsonSerializer.Serialize(forwarded, RelayJsonOptions),
+                AttemptCount = 0,
+                NextAttemptAt = now,
+                Status = FederatedOutboxWorker.StatusPending,
+                CreatedAt = now,
+                ExpiresAt = envelope.ExpiresAtUtc,
+            });
+
+            await _db.SaveChangesAsync(ct);
+
+            return StatusCode(
+                StatusCodes.Status202Accepted,
+                new S2SRelayResponse(envelope.RelayId, "queued", NextHopDomain: selectedNextHop));
+        }
+
+        // Destination hop: decrypt inner payload, verify OriginDomain allow-list & Ed25519 signature.
+        var opened = RelayEnvelopeCrypto.OpenAndVerify(
+            envelope,
+            localDomain,
+            _relayEncryptionKey,
+            originDomain => _peerRegistry.GetEnabledPeer(originDomain)?.EffectivePublicKeyBase64,
+            fed.ClockSkewSeconds,
+            now);
+
+        if (!opened.IsValid || opened.Inner is null)
+            return StatusCode(opened.HttpStatusCode, new { error = opened.ErrorCode, message = opened.ErrorMessage });
+
+        var inner = opened.Inner;
+        var (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, ct);
+        if (dispatchStatus < 200 || dispatchStatus >= 300)
+            return StatusCode(dispatchStatus, new { error = dispatchError ?? "RELAY_INNER_DELIVERY_FAILED" });
+
+        RelayReceiptDto? receipt = null;
+        if (_federationSigner.IsConfigured &&
+            !string.Equals(inner.TargetPath, RelayEnvelopeCrypto.RelayReceiptTargetPath, StringComparison.Ordinal))
+        {
+            receipt = RelayEnvelopeCrypto.SignReceipt(_federationSigner, envelope.RelayId, localDomain, now);
+            await EnqueueReturnReceiptAsync(fed, localDomain, inner.OriginDomain, receipt, sender, ct);
+        }
+
+        return Ok(new S2SRelayResponse(envelope.RelayId, "delivered", Receipt: receipt));
+    }
+
+    [HttpPost("relay/receipt")]
+    public ActionResult<S2SRelayReceiptResponse> ReceiveRelayReceipt(
+        [FromBody] RelayReceiptDto receipt)
+    {
+        var fed = _federation.CurrentValue;
+        if (!fed.Enabled || !fed.Relay.Enabled || _peerRegistry is null || _routingTable is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "RELAY_DISABLED" });
+
+        var (ok, statusCode, errorCode) = HandleRelayReceiptCore(receipt);
+        if (!ok)
+            return StatusCode(statusCode, new S2SRelayReceiptResponse(receipt.RelayId, false, errorCode));
+
+        return Ok(new S2SRelayReceiptResponse(receipt.RelayId, true));
+    }
+
+    private (bool Ok, int StatusCode, string? ErrorCode) HandleRelayReceiptCore(RelayReceiptDto receipt)
+    {
+        if (_peerRegistry is null || _routingTable is null)
+            return (false, StatusCodes.Status403Forbidden, "RELAY_DISABLED");
+
+        if (receipt.RelayId == Guid.Empty)
+            return (false, StatusCodes.Status400BadRequest, "INVALID_RELAY_ID");
+
+        if (!FederationDomain.TryNormalize(receipt.DestinationDomain, out var destDomain))
+            return (false, StatusCodes.Status400BadRequest, "INVALID_DESTINATION_DOMAIN");
+
+        var destPeer = _peerRegistry.GetEnabledPeer(destDomain);
+        if (destPeer is null || string.IsNullOrWhiteSpace(destPeer.EffectivePublicKeyBase64))
+            return (false, StatusCodes.Status403Forbidden, "DESTINATION_NOT_TRUSTED");
+
+        if (!RelayEnvelopeCrypto.VerifyReceipt(receipt, destPeer.EffectivePublicKeyBase64, _federation.CurrentValue.ClockSkewSeconds))
+            return (false, StatusCodes.Status403Forbidden, "INVALID_RECEIPT_SIGNATURE");
+
+        _routingTable.RecordRelayReceipt(receipt.RelayId, destDomain);
+        return (true, StatusCodes.Status200OK, null);
+    }
+
+    private async Task<(int StatusCode, string? Error)> DispatchRelayedInnerAsync(RelayInnerEnvelope inner, CancellationToken ct)
+    {
+        if (string.Equals(inner.TargetPath, "/v1/s2s/messages", StringComparison.Ordinal))
+        {
+            var req = JsonSerializer.Deserialize<S2SDeliverMessageRequest>(inner.PayloadJson, RelayJsonOptions);
+            if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+            var res = await DeliverMessageCoreAsync(inner.OriginDomain, req, req.IdempotencyKey, ct);
+            return ExtractActionStatus(res.Result);
+        }
+
+        if (string.Equals(inner.TargetPath, RelayEnvelopeCrypto.RelayReceiptTargetPath, StringComparison.Ordinal))
+        {
+            var receipt = JsonSerializer.Deserialize<RelayReceiptDto>(inner.PayloadJson, RelayJsonOptions);
+            if (receipt is null) return (StatusCodes.Status400BadRequest, "INVALID_RECEIPT_PAYLOAD");
+            var (ok, statusCode, errorCode) = HandleRelayReceiptCore(receipt);
+            return (statusCode, ok ? null : errorCode);
+        }
+
+        if (inner.TargetPath.StartsWith("/v1/s2s/groups/", StringComparison.Ordinal) &&
+            inner.TargetPath.Length > "/v1/s2s/groups/".Length + 36 &&
+            Guid.TryParseExact(inner.TargetPath.AsSpan("/v1/s2s/groups/".Length, 36), "D", out var groupId))
+        {
+            if (inner.TargetPath.EndsWith("/messages", StringComparison.Ordinal))
+            {
+                var req = JsonSerializer.Deserialize<S2SGroupMessagesRequest>(inner.PayloadJson, RelayJsonOptions);
+                if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+                var res = await DeliverGroupMessagesCoreAsync(inner.OriginDomain, groupId, req, ct);
+                return ExtractActionStatus(res.Result);
+            }
+            if (inner.TargetPath.EndsWith("/sync", StringComparison.Ordinal))
+            {
+                var req = JsonSerializer.Deserialize<S2SGroupSyncRequest>(inner.PayloadJson, RelayJsonOptions);
+                if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+                var res = await SyncGroupCoreAsync(inner.OriginDomain, groupId, req, ct);
+                return ExtractActionStatus(res.Result);
+            }
+        }
+
+        return (StatusCodes.Status403Forbidden, "RELAY_TARGET_PATH_FORBIDDEN");
+    }
+
+    private static (int StatusCode, string? Error) ExtractActionStatus(ActionResult? result)
+    {
+        if (result is ObjectResult obj)
+        {
+            var code = obj.StatusCode ?? StatusCodes.Status200OK;
+            return (code, code >= 400 ? obj.Value?.ToString() : null);
+        }
+        if (result is StatusCodeResult sc)
+            return (sc.StatusCode, sc.StatusCode >= 400 ? $"HTTP {sc.StatusCode}" : null);
+        return (StatusCodes.Status200OK, null);
+    }
+
+    private async Task EnqueueReturnReceiptAsync(
+        FederationOptions fed,
+        string localDomain,
+        string originDomain,
+        RelayReceiptDto receipt,
+        string immediateSender,
+        CancellationToken ct)
+    {
+        if (_peerRegistry is null || _routingTable is null) return;
+        // Single-hop sender already received the signed receipt synchronously in S2SRelayResponse.
+        if (string.Equals(immediateSender, originDomain, StringComparison.Ordinal)) return;
+        var originPeer = _peerRegistry.GetEnabledPeer(originDomain);
+        if (originPeer is null) return;
+
+        var now = DateTimeOffset.UtcNow;
+        var receiptJson = JsonSerializer.Serialize(receipt, RelayJsonOptions);
+        var returnKey = $"relay-rcpt:{receipt.RelayId:N}";
+
+        // When origin has a relay encryption key and we know a transit peer (e.g. the previous hop),
+        // queue a destination-encrypted receipt back through the mesh (no direct leak if origin is firewalled).
+        if (!string.IsNullOrWhiteSpace(originPeer.RelayEncryptionPublicKey))
+        {
+            var nextHop = _peerRegistry.GetEnabledPeer(immediateSender)?.AllowRelayTransit == true
+                ? immediateSender
+                : _routingTable.SelectRelayCandidates(originDomain, maxCandidates: 1).FirstOrDefault();
+
+            if (nextHop is not null)
+            {
+                var sealedReceipt = RelayEnvelopeCrypto.Seal(
+                    originSigner: _federationSigner,
+                    originDomain: localDomain,
+                    destinationDomain: originDomain,
+                    destinationRelayEncryptionPublicKeyBase64: originPeer.RelayEncryptionPublicKey,
+                    targetPath: RelayEnvelopeCrypto.RelayReceiptTargetPath,
+                    payloadJson: receiptJson,
+                    maxHops: fed.Relay.EffectiveMaxHops,
+                    ttl: TimeSpan.FromSeconds(Math.Min(fed.Relay.EffectiveEnvelopeTtlSeconds, 600)));
+
+                _db.FederatedOutbox.Add(new FederatedOutboxItem
+                {
+                    Id = Guid.NewGuid(),
+                    IdempotencyKey = returnKey,
+                    TargetServerDomain = nextHop,
+                    NextHopDomain = nextHop,
+                    FinalDestinationDomain = originDomain,
+                    IsRelayEnvelope = true,
+                    RelayId = sealedReceipt.RelayId,
+                    EndpointPath = "/v1/s2s/relay",
+                    PayloadJson = JsonSerializer.Serialize(sealedReceipt, RelayJsonOptions),
+                    AttemptCount = 0,
+                    NextAttemptAt = now,
+                    Status = FederatedOutboxWorker.StatusPending,
+                    CreatedAt = now,
+                    ExpiresAt = sealedReceipt.ExpiresAtUtc,
+                });
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+    }
+
     private FederationServerInfoDto BuildServerInfo(FederationOptions fed)
     {
         var serverId = ServerInfoController.ResolveServerId(_serverInfo.ServerId, _ktSigner.PublicKey);
@@ -740,6 +1155,7 @@ public sealed class S2SFederationController : ControllerBase
                 : null,
             KtWitnesses: validWitnesses,
             KtWitnessQuorum: witnessQuorum,
-            CaPins: caPins);
+            CaPins: caPins,
+            RelayEncryptionPublicKey: fed.Enabled && _relayEncryptionKey.IsConfigured ? Convert.ToBase64String(_relayEncryptionKey.PublicKey) : null);
     }
 }

@@ -23,6 +23,7 @@ public sealed class WellKnownFederationController : ControllerBase
     private readonly IFederationSigner _federationSigner;
     private readonly IKtSigner _ktSigner;
     private readonly ISenderCertSigner _senderCertSigner;
+    private readonly IFederationRelayEncryptionKey _relayEncryptionKey;
 
     public WellKnownFederationController(
         IOptionsMonitor<FederationOptions> federation,
@@ -31,7 +32,8 @@ public sealed class WellKnownFederationController : ControllerBase
         IOptions<KtOptions> kt,
         IFederationSigner federationSigner,
         IKtSigner ktSigner,
-        ISenderCertSigner senderCertSigner)
+        ISenderCertSigner senderCertSigner,
+        IFederationRelayEncryptionKey? relayEncryptionKey = null)
     {
         _federation = federation;
         _server = server.Value;
@@ -40,6 +42,7 @@ public sealed class WellKnownFederationController : ControllerBase
         _federationSigner = federationSigner;
         _ktSigner = ktSigner;
         _senderCertSigner = senderCertSigner;
+        _relayEncryptionKey = relayEncryptionKey ?? new DisabledFederationRelayEncryptionKey();
     }
 
     [HttpGet(".well-known/gdot-federation")]
@@ -90,6 +93,7 @@ public sealed class WellKnownFederationController : ControllerBase
                 : null,
             KtWitnesses: validWitnesses,
             KtWitnessQuorum: witnessQuorum,
-            CaPins: caPins);
+            CaPins: caPins,
+            RelayEncryptionPublicKey: fed.Enabled && _relayEncryptionKey.IsConfigured ? Convert.ToBase64String(_relayEncryptionKey.PublicKey) : null);
     }
 }
