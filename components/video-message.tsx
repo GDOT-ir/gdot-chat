@@ -266,7 +266,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   overlayContent: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     pointerEvents: "box-none",

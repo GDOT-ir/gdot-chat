@@ -92,7 +92,7 @@ describe("Login chooser", () => {
     mockSignIn.mockResolvedValue(authResult());
     const services = servicesWithKek(true, "pin_biometric");
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, services);
+    await renderWithServices(<LoginScreen />, services);
     await user.press(await screen.findByText("Sign in on this phone"));
     await waitFor(() => {
       expect(mockSignIn).toHaveBeenCalledWith(expect.objectContaining({ kekManager: services.kekManager, appPin: undefined }));
@@ -104,7 +104,7 @@ describe("Login chooser", () => {
   it("PIN-locked phone: hands off to the app-PIN screen (kind signin)", async () => {
     mockSignIn.mockRejectedValue(new AppAuthError("PIN_REQUIRED"));
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, servicesWithKek(true));
+    await renderWithServices(<LoginScreen />, servicesWithKek(true));
     await user.press(await screen.findByText("Sign in on this phone"));
     await waitFor(() => expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/set-app-pin"));
     expect(peekPendingAppPinAuth()).toEqual({ kind: "signin" });
@@ -114,7 +114,7 @@ describe("Login chooser", () => {
     const err = Object.assign(new Error("Your account no longer accepts this phone"), { code: "DEVICE_NOT_ACCEPTED" });
     mockSignIn.mockRejectedValue(err);
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, servicesWithKek(true));
+    await renderWithServices(<LoginScreen />, servicesWithKek(true));
     await user.press(await screen.findByText("Sign in on this phone"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Sign-in failed", err.message));
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/lock");
@@ -122,7 +122,7 @@ describe("Login chooser", () => {
 
   it("no account here: no sign-in button; link opens the link screen; recover opens the recovery-code entry; create account opens register", async () => {
     const user = userEvent.setup();
-    renderWithServices(<LoginScreen />, servicesWithKek(false));
+    await renderWithServices(<LoginScreen />, servicesWithKek(false));
     await screen.findByText("Link to an existing device");
     expect(screen.queryByText("Sign in on this phone")).toBeNull();
     await user.press(screen.getByText("Link to an existing device"));
@@ -139,7 +139,7 @@ describe("Register (username → recovery code → finish)", () => {
   it("asks only for a username, then shows a fresh recovery code", async () => {
     const username = `user_${randomId("u")}`.slice(0, 30);
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
+    await renderWithServices(<RegisterScreen />, mockAppServices());
     expect(screen.queryByPlaceholderText(/password/i)).toBeNull();
     await user.type(screen.getByPlaceholderText("Username"), username);
     await user.press(screen.getByText("Continue"));
@@ -159,7 +159,7 @@ describe("Register (username → recovery code → finish)", () => {
 
   it("rejects an empty username without navigating", async () => {
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
+    await renderWithServices(<RegisterScreen />, mockAppServices());
     await user.press(screen.getByText("Continue"));
     expect(alertSpy).toHaveBeenCalledWith("Choose a username", expect.any(String));
     expect(expoRouter.useRouter().push).not.toHaveBeenCalled();
@@ -169,7 +169,7 @@ describe("Register (username → recovery code → finish)", () => {
     const entropy = generateRecoveryEntropy();
     setPendingRegistration({ username: "taken", deviceName: "Mobile", recoveryEntropy: entropy, codeConfirmed: true });
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, mockAppServices());
+    await renderWithServices(<RegisterScreen />, mockAppServices());
     await user.clear(screen.getByPlaceholderText("Username"));
     await user.type(screen.getByPlaceholderText("Username"), "free_name");
     await user.press(screen.getByText("Continue"));
@@ -186,14 +186,14 @@ describe("Register (username → recovery code → finish)", () => {
     });
     const user = userEvent.setup();
     const services = mockAppServices();
-    const reg = renderWithServices(<RegisterScreen />, services);
+    const reg = await renderWithServices(<RegisterScreen />, services);
     await user.type(screen.getByPlaceholderText("Username"), "flow_user");
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(peekPendingRecoverySetup()).not.toBeNull());
-    reg.unmount();
+    await reg.unmount();
 
     const shown = entropyToWords(peekPendingRecoverySetup()!.entropy);
-    const code = renderWithServices(<RecoveryCodeScreen />, services);
+    const code = await renderWithServices(<RecoveryCodeScreen />, services);
     await user.press(screen.getByText("I wrote it down"));
     for (let i = 1; i <= 24; i++) {
       const field = screen.queryByPlaceholderText(`Word #${i}`);
@@ -201,9 +201,9 @@ describe("Register (username → recovery code → finish)", () => {
     }
     await user.press(screen.getByText("Confirm"));
     expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/finish-registration");
-    code.unmount();
+    await code.unmount();
 
-    renderWithServices(<FinishRegistrationScreen />, services);
+    await renderWithServices(<FinishRegistrationScreen />, services);
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
     const args = mockRegisterUser.mock.calls[0][0];
     expect(args.username).toBe("flow_user");
@@ -221,7 +221,7 @@ describe("Register: username pre-check before the 24 words (round 5)", () => {
     const name = `taken_${randomId("t")}`.slice(0, 28);
     (services.accountsApi.usernameAvailable as jest.Mock).mockResolvedValue({ username: name, available: false, reason: "taken" });
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, services);
+    await renderWithServices(<RegisterScreen />, services);
     await user.type(screen.getByPlaceholderText("Username"), name);
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Username taken", expect.stringContaining(name)));
@@ -235,7 +235,7 @@ describe("Register: username pre-check before the 24 words (round 5)", () => {
     const services = mockAppServices();
     (services.accountsApi.usernameAvailable as jest.Mock).mockRejectedValue(Object.assign(new Error("slow down"), { status: 429 }));
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, services);
+    await renderWithServices(<RegisterScreen />, services);
     await user.type(screen.getByPlaceholderText("Username"), `rl_${randomId("r")}`.slice(0, 20));
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not check the username", expect.stringMatching(/Too many tries/)));
@@ -245,7 +245,7 @@ describe("Register: username pre-check before the 24 words (round 5)", () => {
   it("a free username continues to the recovery code", async () => {
     const services = mockAppServices();
     const user = userEvent.setup();
-    renderWithServices(<RegisterScreen />, services);
+    await renderWithServices(<RegisterScreen />, services);
     await user.type(screen.getByPlaceholderText("Username"), `ok_${randomId("o")}`.slice(0, 20));
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/(auth)/recovery-code"));
@@ -262,7 +262,7 @@ describe("Finish registration", () => {
   it("no strong biometric: hands the registration (with the code) to the app-PIN screen", async () => {
     const { entropy } = pending();
     mockRegisterUser.mockRejectedValue(new AppAuthError("NOT_ENROLLED"));
-    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await renderWithServices(<FinishRegistrationScreen />, mockAppServices());
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/set-app-pin"));
     const handoff = peekPendingAppPinAuth();
     expect(handoff?.kind).toBe("register");
@@ -274,7 +274,7 @@ describe("Finish registration", () => {
     const { entropy } = pending();
     mockRegisterUser.mockRejectedValue(new FakeApiError("Username already taken", 409));
     const user = userEvent.setup();
-    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await renderWithServices(<FinishRegistrationScreen />, mockAppServices());
     await screen.findByText(/That username is taken/);
     await user.press(screen.getByText("Choose another username"));
     expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/register");
@@ -285,7 +285,7 @@ describe("Finish registration", () => {
     pending();
     mockRegisterUser.mockRejectedValueOnce(new Error("Cannot reach API")).mockResolvedValueOnce(authResult());
     const user = userEvent.setup();
-    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await renderWithServices(<FinishRegistrationScreen />, mockAppServices());
     await screen.findByText(/Cannot reach API/);
     await user.press(screen.getByText("Try again"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
@@ -293,7 +293,7 @@ describe("Finish registration", () => {
   });
 
   it("without a registration in progress, goes back to register", async () => {
-    renderWithServices(<FinishRegistrationScreen />, mockAppServices());
+    await renderWithServices(<FinishRegistrationScreen />, mockAppServices());
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/register"));
     expect(mockRegisterUser).not.toHaveBeenCalled();
   });
@@ -303,11 +303,11 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
   async function registerVia(services: ReturnType<typeof servicesWithKek>, toggleOff = false) {
     const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, services);
+    await renderWithServices(<SetAppPinScreen />, services);
     await screen.findByText("Set app PIN");
     if (toggleOff) {
       const sw = await screen.findByTestId("enable-biometric-switch");
-      fireEvent(sw, "valueChange", false);
+      await fireEvent(sw, "valueChange", false);
     }
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
@@ -353,7 +353,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     mockRegisterUser.mockResolvedValue(authResult());
     const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
     await screen.findByText("Set app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
@@ -378,7 +378,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     });
     const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
     await screen.findByText("Set app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
@@ -391,7 +391,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
   it("mismatched PINs never reach registration", async () => {
     setPendingAppPinAuth({ kind: "register", username: "mm", deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
     await screen.findByText("Set app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), `pin_${randomId("a")}`);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), `pin_${randomId("b")}`);
@@ -408,7 +408,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     mockRegisterUser.mockRejectedValue(new FakeApiError("Username already taken", 409));
     const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
     await screen.findByText("Enter app PIN");
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.press(screen.getByText("Unlock"));
@@ -422,7 +422,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     const pin = `pin_${randomId("x")}`;
     const user = userEvent.setup();
     const services = servicesWithKek(true);
-    renderWithServices(<SetAppPinScreen />, services);
+    await renderWithServices(<SetAppPinScreen />, services);
     await screen.findByText("Enter app PIN");
     expect(screen.queryByPlaceholderText(/Confirm app PIN/i)).toBeNull();
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
@@ -438,7 +438,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     setPendingAppPinAuth({ kind: "signin" });
     mockSignIn.mockRejectedValueOnce(new AppAuthError("PIN_INVALID")).mockResolvedValueOnce(authResult());
     const user = userEvent.setup();
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
     await screen.findByText("Enter app PIN");
     const field = screen.getByPlaceholderText(/App PIN \(min/i);
     await user.type(field, `pin_${randomId("x")}`);
@@ -450,7 +450,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
   });
 
   it("without a pending hand-off, goes back to login", async () => {
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login"));
   });
 });

@@ -89,7 +89,7 @@ afterEach(() => jest.restoreAllMocks());
 describe("SyncProvider startup", () => {
   it("starts sync first; the linked-device refresh follows once the UI has settled", async () => {
     const t = build(true);
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.start).toHaveBeenCalledTimes(1));
     expect(t.order[0]).toBe("start");
     await waitFor(() => expect(t.deviceLinkService.refresh).toHaveBeenCalledTimes(1));
@@ -98,7 +98,7 @@ describe("SyncProvider startup", () => {
 
   it("an unreadable identity key keeps sync AND the deferred refresh from ever starting", async () => {
     const t = build(false);
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(t.start).not.toHaveBeenCalled();
     expect(t.deviceLinkService.refresh).not.toHaveBeenCalled();
@@ -106,9 +106,9 @@ describe("SyncProvider startup", () => {
 
   it("locking before the deferred refresh runs cancels it", async () => {
     const t = build(true);
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.start).toHaveBeenCalledTimes(1));
-    fireEvent.press(screen.getByLabelText("relock"));
+    await fireEvent.press(screen.getByLabelText("relock"));
     await waitFor(() => expect(t.stop).toHaveBeenCalled());
     await act(async () => new Promise((r) => setTimeout(r, 50)));
     expect(t.deviceLinkService.refresh).not.toHaveBeenCalled();

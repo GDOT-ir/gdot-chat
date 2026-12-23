@@ -22,12 +22,12 @@ describe("Crash telemetry UI (FEAT-09)", () => {
     useSettingsStore.getState().resetTogglesToDefaults();
   });
 
-  it("AppErrorBoundary catches render errors, records crash, and recovers on Try again", () => {
+  it("AppErrorBoundary catches render errors, records crash, and recovers on Try again", async () => {
     const consoleErrorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
     const onRecordCrash = jest.fn();
 
     let shouldThrow = true;
-    const { rerender } = render(
+    const { rerender } = await render(
       <AppErrorBoundary onRecordCrash={onRecordCrash}>
         <Boom shouldThrow={shouldThrow} />
       </AppErrorBoundary>,
@@ -37,12 +37,12 @@ describe("Crash telemetry UI (FEAT-09)", () => {
     expect(onRecordCrash).toHaveBeenCalledTimes(1);
 
     shouldThrow = false;
-    rerender(
+    await rerender(
       <AppErrorBoundary onRecordCrash={onRecordCrash}>
         <Boom shouldThrow={shouldThrow} />
       </AppErrorBoundary>,
     );
-    fireEvent.press(screen.getByTestId("app-error-boundary-retry"));
+    await fireEvent.press(screen.getByTestId("app-error-boundary-retry"));
 
     expect(screen.getByTestId("recovered-child")).toBeTruthy();
     consoleErrorSpy.mockRestore();
@@ -73,7 +73,7 @@ describe("Crash telemetry UI (FEAT-09)", () => {
       exportCrashReportsJson: jest.fn(async () => JSON.stringify({ count: reports.length, reports })),
     };
 
-    render(<CrashReportsCard reporter={fakeReporter} />);
+    await render(<CrashReportsCard reporter={fakeReporter} />);
 
     await waitFor(() => {
       expect(screen.getByTestId("settings-crash-count").props.children).toBe("1 saved crash");
@@ -84,28 +84,28 @@ describe("Crash telemetry UI (FEAT-09)", () => {
     expect(screen.queryByTestId("settings-crash-dsn-input")).toBeNull();
 
     // Enable opt-in crash telemetry
-    fireEvent(toggle, "valueChange", true);
+    await fireEvent(toggle, "valueChange", true);
     expect(useSettingsStore.getState().toggles[CRASH_TELEMETRY_TOGGLE_ID]).toBe(true);
     expect(screen.getByTestId("settings-crash-dsn-input")).toBeTruthy();
 
     // Save valid self-hosted GlitchTip DSN
-    fireEvent.changeText(
+    await fireEvent.changeText(
       screen.getByTestId("settings-crash-dsn-input"),
       "https://mykey@crash.example.com/3",
     );
-    fireEvent.press(screen.getByTestId("settings-crash-dsn-save"));
+    await fireEvent.press(screen.getByTestId("settings-crash-dsn-save"));
     expect(useSettingsStore.getState().crashTelemetryDsn).toBe(
       "https://mykey@crash.example.com/3",
     );
 
     // Export crash log
-    fireEvent.press(screen.getByTestId("settings-crash-export-btn"));
+    await fireEvent.press(screen.getByTestId("settings-crash-export-btn"));
     await waitFor(() => {
       expect(shareSpy).toHaveBeenCalledTimes(1);
     });
 
     // Clear crash log
-    fireEvent.press(screen.getByTestId("settings-crash-clear-btn"));
+    await fireEvent.press(screen.getByTestId("settings-crash-clear-btn"));
     await waitFor(() => {
       expect(fakeReporter.clearCrashReports).toHaveBeenCalledTimes(1);
       expect(screen.getByTestId("settings-crash-count").props.children).toBe("0 saved crashes");

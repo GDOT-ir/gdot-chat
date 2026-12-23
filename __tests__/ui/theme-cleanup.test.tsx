@@ -24,33 +24,33 @@ describe("theme cleanup UI behavior (N4-03, N4-05)", () => {
     useThemeStore.setState({ themeId: "smashPulse", mode: "light", ready: true });
   });
 
-  it("renders and toggles Collapsible using useColors() without ThemePaletteProvider", () => {
-    render(
+  it("renders and toggles Collapsible using useColors() without ThemePaletteProvider", async () => {
+    await render(
       <Collapsible title="Theme details">
         <ThemedText>Hidden body</ThemedText>
       </Collapsible>,
     );
 
     expect(screen.queryByText("Hidden body")).toBeNull();
-    fireEvent.press(screen.getByText("Theme details"));
+    await fireEvent.press(screen.getByText("Theme details"));
     expect(screen.getByText("Hidden body")).toBeTruthy();
   });
 
-  it("calls SystemUI.mockSetBackgroundColorAsync on mount and whenever theme or mode changes", () => {
-    render(<SystemBackgroundHarness />);
+  it("calls SystemUI.mockSetBackgroundColorAsync on mount and whenever theme or mode changes", async () => {
+    await render(<SystemBackgroundHarness />);
 
     expect(mockSetBackgroundColorAsync).toHaveBeenCalledWith(
       resolveThemeColors("smashPulse", "light").background,
     );
 
-    act(() => {
+    await act(() => {
       useThemeStore.setState({ mode: "dark" });
     });
     expect(mockSetBackgroundColorAsync).toHaveBeenCalledWith(
       resolveThemeColors("smashPulse", "dark").background,
     );
 
-    act(() => {
+    await act(() => {
       useThemeStore.setState({ themeId: "aurora", mode: "dark" });
     });
     expect(mockSetBackgroundColorAsync).toHaveBeenCalledWith(

@@ -48,7 +48,7 @@ describe("CreateGroupScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<CreateGroupScreen />, services);
+    await renderWithServices(<CreateGroupScreen />, services);
 
     await user.type(screen.getByTestId("create-group-name"), "Trip");
     await user.type(

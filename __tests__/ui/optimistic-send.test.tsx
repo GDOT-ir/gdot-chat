@@ -111,7 +111,7 @@ describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
     const messageStore = new MemoryMessageStore();
     const sync = fakeSync(messageStore);
     const user = userEvent.setup();
-    renderWithServices(<Screen />, services(id, sync, messageStore));
+    await renderWithServices(<Screen />, services(id, sync, messageStore));
     await waitFor(() => expect(screen.getByTestId(input)).toBeTruthy());
 
     const text = `fast_${randomId("t")}`;
@@ -135,7 +135,7 @@ describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
     const messageStore = new MemoryMessageStore();
     const sync = fakeSync(messageStore);
     const user = userEvent.setup();
-    renderWithServices(<Screen />, services(id, sync, messageStore));
+    await renderWithServices(<Screen />, services(id, sync, messageStore));
     await waitFor(() => expect(screen.getByTestId(input)).toBeTruthy());
 
     const texts = [0, 1, 2].map((i) => `rapid${i}_${randomId("t")}`);
@@ -163,7 +163,7 @@ describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
     const messageStore = new MemoryMessageStore();
     const sync = fakeSync(messageStore, { failNotQueued: true });
     const user = userEvent.setup();
-    renderWithServices(<Screen />, services(id, sync, messageStore));
+    await renderWithServices(<Screen />, services(id, sync, messageStore));
     await waitFor(() => expect(screen.getByTestId(input)).toBeTruthy());
     const text = `keep_${randomId("t")}`;
     await user.type(screen.getByTestId(input), text);
@@ -177,7 +177,7 @@ describe.each(rooms)("$name optimistic send", ({ Screen, input, kind }) => {
     expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Incoming" });
     const messageStore = new MemoryMessageStore();
     const sync = fakeSync(messageStore);
-    renderWithServices(<Screen />, services(id, sync, messageStore));
+    await renderWithServices(<Screen />, services(id, sync, messageStore));
     await waitFor(() => expect(screen.getByTestId(input)).toBeTruthy());
     const text = `incoming_${randomId("t")}`;
     await act(async () => {
@@ -232,14 +232,14 @@ describe("composer draft isolation", () => {
       return useDraftHasText(draft) ? <Text testID="iso-has-text">has text</Text> : null;
     }
 
-    renderWithServices(<FakeScreen />, svc);
+    await renderWithServices(<FakeScreen />, svc);
     await waitFor(() => expect(draftStore.get).toHaveBeenCalled());
     const screenBefore = screenRenders.n;
     const inputBefore = inputRenders.n;
 
     const word = "hello world";
     for (let i = 1; i <= word.length; i++) {
-      fireEvent.changeText(screen.getByTestId("iso-input"), word.slice(0, i));
+      await fireEvent.changeText(screen.getByTestId("iso-input"), word.slice(0, i));
     }
     expect(screen.getByTestId("iso-input").props.value).toBe(word);
     expect(screen.getByTestId("iso-has-text")).toBeTruthy();
@@ -249,7 +249,7 @@ describe("composer draft isolation", () => {
     expect(inputRenders.n - inputBefore).toBeLessThanOrEqual(2);
 
     const flipped = screenRenders.n;
-    fireEvent.changeText(screen.getByTestId("iso-input"), "");
+    await fireEvent.changeText(screen.getByTestId("iso-input"), "");
     expect(screenRenders.n - flipped).toBe(0);
     expect(screen.queryByTestId("iso-has-text")).toBeNull();
     expect(screen.getByTestId("iso-input").props.value).toBe("");

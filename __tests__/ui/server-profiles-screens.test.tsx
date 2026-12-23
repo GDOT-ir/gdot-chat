@@ -82,13 +82,13 @@ describe("Round 4 UI — ServersScreen and ServerTrustGate", () => {
     const p2 = makeProfile({ id: "p_work01", displayName: "Work Intranet", baseUrl: "https://work.local", accountCreated: false });
     mockProfilesService.list.mockResolvedValue({ activeId: "default", profiles: [p1, p2] });
 
-    const { getByTestId, getByText } = render(<ServersScreen />);
+    const { getByTestId, getByText } = await render(<ServersScreen />);
     await waitFor(() => expect(getByTestId("server-row-default")).toBeTruthy());
     expect(getByText("Main Gdot")).toBeTruthy();
     expect(getByText("Work Intranet")).toBeTruthy();
     expect(getByTestId("server-switch-p_work01")).toBeTruthy();
 
-    fireEvent.press(getByTestId("servers-add"));
+    await fireEvent.press(getByTestId("servers-add"));
     expect(mockPush).toHaveBeenCalledWith("/server-add");
   });
 
@@ -113,14 +113,14 @@ describe("Round 4 UI — ServersScreen and ServerTrustGate", () => {
     });
     mockProfilesService.confirmActivePin.mockResolvedValue(undefined);
 
-    const { getByTestId, getByText } = render(
+    const { getByTestId, getByText } = await render(
       <ServerTrustGate />,
     );
 
     expect(getByText("Confirm your server")).toBeTruthy();
-    fireEvent.press(getByTestId("trust-gate-probe"));
+    await fireEvent.press(getByTestId("trust-gate-probe"));
     await waitFor(() => expect(getByTestId("trust-gate-confirm")).toBeTruthy());
-    fireEvent.press(getByTestId("trust-gate-confirm"));
+    await fireEvent.press(getByTestId("trust-gate-confirm"));
     await waitFor(() => expect(mockProfilesService.confirmActivePin).toHaveBeenCalledWith(PIN_A, "anchor"));
   });
 
@@ -130,7 +130,7 @@ describe("Round 4 UI — ServersScreen and ServerTrustGate", () => {
       mismatch: { host: "chat.gdot.example", seenPins: [PIN_B], at: Date.now(), reason: "pin_mismatch" },
     });
 
-    const { getByTestId, queryByText } = render(
+    const { getByTestId, queryByText } = await render(
       <ServerTrustGate />,
     );
 

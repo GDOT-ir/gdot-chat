@@ -13,12 +13,12 @@ describe("SecurePinKeypad (SEC-09 Phase 2)", () => {
       captured = Array.from(bytes);
     });
     const user = userEvent.setup();
-    const view = renderWithServices(
+    const view = await renderWithServices(
       <SecurePinKeypad minLength={8} onSubmit={onSubmit} bufferRef={bufRef} />,
     );
 
     // Zero TextInput rendered so OS keyboard / IME never receives PIN digits.
-    expect(view.UNSAFE_queryAllByType(TextInput)).toHaveLength(0);
+    expect(view.container.queryAll((i) => i.type === "TextInput")).toHaveLength(0);
 
     const digits = [1, 2, 3, 4, 5, 6, 7, 8];
     for (const d of digits) {
@@ -43,7 +43,7 @@ describe("SecurePinKeypad (SEC-09 Phase 2)", () => {
     const onSubmit = jest.fn();
     const onTooShort = jest.fn();
     const user = userEvent.setup();
-    renderWithServices(
+    await renderWithServices(
       <SecurePinKeypad minLength={8} onSubmit={onSubmit} onTooShort={onTooShort} bufferRef={bufRef} />,
     );
 
@@ -67,7 +67,7 @@ describe("SecurePinKeypad (SEC-09 Phase 2)", () => {
   it("zeroes internal buffer on unmount", async () => {
     const bufRef: React.MutableRefObject<Uint8Array | null> = { current: null };
     const user = userEvent.setup();
-    const view = renderWithServices(
+    const view = await renderWithServices(
       <SecurePinKeypad minLength={8} onSubmit={jest.fn()} bufferRef={bufRef} />,
     );
 
@@ -76,14 +76,14 @@ describe("SecurePinKeypad (SEC-09 Phase 2)", () => {
     expect(bufRef.current![0]).toBe(0x34);
     expect(bufRef.current![1]).toBe(0x32);
 
-    view.unmount();
+    await view.unmount();
     expect(Array.from(bufRef.current!).every((b) => b === 0)).toBe(true);
   });
 
   it("renders optional biometric shortcut button when configured", async () => {
     const onBio = jest.fn();
     const user = userEvent.setup();
-    renderWithServices(
+    await renderWithServices(
       <SecurePinKeypad
         minLength={8}
         onSubmit={jest.fn()}

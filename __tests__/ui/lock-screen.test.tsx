@@ -80,7 +80,7 @@ describe("LockScreen PIN unlock", () => {
       } as never,
     });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
@@ -127,7 +127,7 @@ describe("LockScreen PIN unlock", () => {
       } as never,
     });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
@@ -168,7 +168,7 @@ describe("LockScreen PIN unlock", () => {
       } as never,
     });
 
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => {
       expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(mockUnlock).toHaveBeenCalledWith(undefined);
@@ -206,14 +206,14 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
 
   it("auto fingerprint unlock runs only once under double mount (same lockEpoch)", async () => {
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
-    const first = renderWithServices(<LockScreen />, services);
+    const first = await renderWithServices(<LockScreen />, services);
     await waitFor(() => {
       expect(mockUnlock).toHaveBeenCalledTimes(1);
       expect(mockUnlock).toHaveBeenCalledWith(undefined);
     });
-    first.unmount();
+    await first.unmount();
     // Strict Mode-style remount with the same lockEpoch must not unlock again.
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => {
       expect(screen.getByText("Locked")).toBeTruthy();
     });
@@ -231,7 +231,7 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
     });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
       expect(screen.getByTestId("biometric-unlock-button")).toBeTruthy();
@@ -247,7 +247,7 @@ describe("LockScreen PIN + fingerprint shortcut", () => {
 
   it("PIN-only lock has no fingerprint button and never auto-prompts", async () => {
     const services = mockAppServices({ kekManager: kekMock("pin") as never });
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy());
     expect(screen.queryByTestId("biometric-unlock-button")).toBeNull();
     expect(mockUnlock).not.toHaveBeenCalled();
@@ -264,7 +264,7 @@ describe("LockScreen SEC-09 hardening (PIN-required & passphrase toggle)", () =>
 
   it("warm session with cached passphrase auto-unlocks directly without a legacy Set-PIN screen", async () => {
     const kek = kekMock("pin", { cached: true });
-    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
+    await renderWithServices(<LockScreen />, mockAppServices({ kekManager: kek as never }));
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledWith(undefined));
     expect(screen.queryByText("Set your app PIN")).toBeNull();
   });
@@ -277,7 +277,7 @@ describe("LockScreen SEC-09 hardening (PIN-required & passphrase toggle)", () =>
     });
     const pin = `pin_${randomId("clr")}`;
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, mockAppServices({ kekManager: kekMock("pin") as never }));
+    await renderWithServices(<LockScreen />, mockAppServices({ kekManager: kekMock("pin") as never }));
     await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await waitFor(() => expect(screen.getByTestId("lock-pin-input")).toBeTruthy());
     await user.type(screen.getByTestId("lock-pin-input"), pin);
@@ -308,7 +308,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
       .mockResolvedValueOnce({ ok: true });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalled();
@@ -328,7 +328,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
       .mockResolvedValueOnce({ ok: true });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
 
@@ -355,7 +355,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
       });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
     expect(alertSpy).not.toHaveBeenCalled();
@@ -388,7 +388,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
       });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith(
@@ -423,7 +423,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
       });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith(
@@ -449,7 +449,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
     };
     mockUnlock.mockResolvedValueOnce({ ok: false, code: "STRONG_BIOMETRIC_REQUIRED" });
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => {
       expect(alertSpy).toHaveBeenCalledWith(
@@ -470,7 +470,7 @@ describe("LockScreen biometric unlock flows & guards (N4-23)", () => {
 
     const services = mockAppServices({ kekManager: kekMock("pin_biometric") as never });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
 
     await waitFor(() => expect(mockUnlock).toHaveBeenCalledTimes(1));
 

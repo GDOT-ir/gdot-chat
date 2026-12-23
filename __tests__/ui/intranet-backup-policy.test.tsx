@@ -63,30 +63,30 @@ describe("Settings & Backup Intranet local-only backup toggle", () => {
     const services = mockAppServices({ backupService, backupDestinationPolicy } as never);
 
     // 1) Render Settings and turn ON Local-only backups (Intranet mode).
-    const settingsView = renderWithServices(<SettingsScreen />, services);
+    const settingsView = await renderWithServices(<SettingsScreen />, services);
     const toggle = screen.getByTestId("settings-toggle-" + INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID);
     expect(toggle.props.value).toBe(false);
 
-    fireEvent(toggle, "valueChange", true);
+    await fireEvent(toggle, "valueChange", true);
     expect(useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)).toBe(true);
     expect(backupDestinationPolicy.allowedDestinations()).toEqual(["local_save"]);
-    settingsView.unmount();
+    await settingsView.unmount();
 
     // 2) Render BackupScreen with an isolated saved backup fixture; Share must be hidden and notice shown.
     const fileId = randomId("backup");
     mockSavedFiles.push({ uri: "file:///local/" + fileId + ".gdotbackup", name: fileId + ".gdotbackup", size: 2048 });
-    const backupView = renderWithServices(<BackupScreen />, services);
+    const backupView = await renderWithServices(<BackupScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId("backup-saved-row")).toBeTruthy();
     });
     expect(screen.getByTestId("backup-local-only-notice")).toHaveTextContent(INTRANET_LOCAL_ONLY_REASON);
     expect(screen.queryByTestId("backup-saved-share")).toBeNull();
-    backupView.unmount();
+    await backupView.unmount();
 
     // 3) Turn OFF Local-only backups and verify Share is allowed again.
     useSettingsStore.getState().setToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, false);
-    renderWithServices(<BackupScreen />, services);
+    await renderWithServices(<BackupScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("backup-saved-share")).toBeTruthy();
     });

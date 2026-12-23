@@ -47,7 +47,7 @@ describe("SafetyNumberScreen (MIK)", () => {
       contactTrust.statuses.set(peerUserId, { ...contactTrust.statuses.get(peerUserId)!, verified: true });
     });
     const user = userEvent.setup();
-    renderWithServices(<SafetyNumberScreen />, services);
+    await renderWithServices(<SafetyNumberScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("safety-number-code").props.children).toBe(sn.match(/\d{5}/g)!.join(" ")));
     expect(screen.getByTestId("safety-verified-state").props.children).toBe("Not verified");
@@ -66,13 +66,13 @@ describe("SafetyNumberScreen (MIK)", () => {
     identityAlerts.raise({ kind: "contact_device_added", key: `${peerUserId}:2`, userId: peerUserId, version: 2, detail: "" });
     contactTrust.statuses.set(peerUserId, { ...contactTrust.statuses.get(peerUserId)!, unseenAlerts: identityAlerts.unseenFor(peerUserId) });
     const user = userEvent.setup();
-    renderWithServices(<SafetyNumberScreen />, services);
+    await renderWithServices(<SafetyNumberScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("safety-alerts")).toBeTruthy());
     expect(screen.getByText(/New device \(list v2\)/)).toBeTruthy();
     expect(screen.getByTestId("safety-device-count").props.children.join("")).toMatch(/1 device gets your messages\. 1 new device is waiting for your approval\./);
     expect(screen.getByTestId("safety-strict-switch").props.value).toBe(true);
-    fireEvent(screen.getByTestId("safety-strict-switch"), "valueChange", false);
+    await fireEvent(screen.getByTestId("safety-strict-switch"), "valueChange", false);
     await waitFor(() => expect(contactTrust.setStrict).toHaveBeenCalledWith(peerUserId, false));
     await waitFor(() => expect(screen.getByTestId("safety-acknowledge").props.accessibilityState?.disabled).toBe(false));
     await user.press(screen.getByText("Approve new devices"));
@@ -84,7 +84,7 @@ describe("SafetyNumberScreen (MIK)", () => {
     expoRouter.useLocalSearchParams.mockReturnValue({ peerUserId });
     const { services, contactTrust } = safetyServices(peerUserId, { mikChanged: true, deviceCount: 0 });
     const user = userEvent.setup();
-    renderWithServices(<SafetyNumberScreen />, services);
+    await renderWithServices(<SafetyNumberScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
     expect(screen.queryByTestId("safety-strict-switch")).toBeNull();
@@ -103,7 +103,7 @@ describe("SafetyNumberScreen (MIK)", () => {
     const { services, contactTrust } = safetyServices(peerUserId);
     contactTrust.markVerified.mockRejectedValue(new Error("This device can't verify contacts yet."));
     const user = userEvent.setup();
-    renderWithServices(<SafetyNumberScreen />, services);
+    await renderWithServices(<SafetyNumberScreen />, services);
     await waitFor(() => expect(screen.getByTestId("safety-mark-verified").props.accessibilityState?.disabled).toBe(false));
     await user.press(screen.getByTestId("safety-mark-verified"));
     await waitFor(() => expect(screen.getByTestId("safety-error").props.children).toBe("This device can't verify contacts yet."));
@@ -115,10 +115,10 @@ describe("SafetyNumberScreen (MIK)", () => {
 
     // 1) uskStale = false -> no stale note
     const normal = safetyServices(peerUserId);
-    const { unmount } = renderWithServices(<SafetyNumberScreen />, normal.services);
+    const { unmount } = await renderWithServices(<SafetyNumberScreen />, normal.services);
     await waitFor(() => expect(screen.getByTestId("safety-verified-state")).toBeTruthy());
     expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull();
-    unmount();
+    await unmount();
 
     // 2) uskStale = true -> note is shown
     const staleLink = mockDeviceLinkService({ uskStale: true });
@@ -129,15 +129,15 @@ describe("SafetyNumberScreen (MIK)", () => {
       identityAlerts: mockIdentityAlerts() as never,
       deviceLinkService: staleLink as never,
     });
-    const staleRender = renderWithServices(<SafetyNumberScreen />, staleServices);
+    const staleRender = await renderWithServices(<SafetyNumberScreen />, staleServices);
     await waitFor(() => expect(screen.getByTestId("safety-stale-usk-note")).toBeTruthy());
 
     // Reactive store update: once uskStale clears, note disappears
-    act(() => {
+    await act(() => {
       staleLink.store.setState({ uskStale: false });
     });
     await waitFor(() => expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull());
-    staleRender.unmount();
+    await staleRender.unmount();
 
     // 3) uskStale = true + mikChanged = true -> note is hidden while MIK-changed warning is shown
     const mikChangedTrust = mockContactTrust();
@@ -147,7 +147,7 @@ describe("SafetyNumberScreen (MIK)", () => {
       identityAlerts: mockIdentityAlerts() as never,
       deviceLinkService: mockDeviceLinkService({ uskStale: true }) as never,
     });
-    renderWithServices(<SafetyNumberScreen />, mikChangedServices);
+    await renderWithServices(<SafetyNumberScreen />, mikChangedServices);
     await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
     expect(screen.queryByTestId("safety-stale-usk-note")).toBeNull();
   });
@@ -158,10 +158,10 @@ describe("SafetyNumberScreen (MIK)", () => {
 
     // 1) Empty history shows empty note
     const empty = safetyServices(peerUserId);
-    const firstRender = renderWithServices(<SafetyNumberScreen />, empty.services);
+    const firstRender = await renderWithServices(<SafetyNumberScreen />, empty.services);
     await waitFor(() => expect(screen.getByTestId("contact-policy-history-empty")).toBeTruthy());
     expect(screen.getByText("No rule changes recorded.")).toBeTruthy();
-    firstRender.unmount();
+    await firstRender.unmount();
 
     // 2) Populated history shows Stricter/Looser entries with generic Device / Recovery code signers
     const entries: PolicyHistoryEntry[] = [
@@ -200,18 +200,18 @@ describe("SafetyNumberScreen (MIK)", () => {
         policyHistoryFor: jest.fn(async () => entries),
       } as never,
     });
-    const secondRender = renderWithServices(<SafetyNumberScreen />, populatedServices);
+    const secondRender = await renderWithServices(<SafetyNumberScreen />, populatedServices);
     await waitFor(() => expect(screen.getByTestId("contact-policy-history-item-4")).toBeTruthy());
     expect(screen.getByTestId("contact-policy-history-item-3")).toBeTruthy();
     expect(screen.getByText("Looser")).toBeTruthy();
     expect(screen.getByText("Stricter")).toBeTruthy();
     expect(screen.getByText("Signed with Recovery code")).toBeTruthy();
     expect(screen.getByText("Signed by Device")).toBeTruthy();
-    secondRender.unmount();
+    await secondRender.unmount();
 
     // 3) Hidden while MIK-changed warning is shown
     const mikChanged = safetyServices(peerUserId, { mikChanged: true, deviceCount: 0 });
-    renderWithServices(<SafetyNumberScreen />, mikChanged.services);
+    await renderWithServices(<SafetyNumberScreen />, mikChanged.services);
     await waitFor(() => expect(screen.getByTestId("safety-mik-changed")).toBeTruthy());
     expect(screen.queryByTestId("contact-policy-history-section")).toBeNull();
   });
@@ -271,17 +271,17 @@ describe("identity banners", () => {
     const contactTrust = mockContactTrust();
     contactTrust.status.mockImplementation(async (u: string) => trustStatus(u, { unseenAlerts: identityAlerts.unseenFor(u) }));
     contactTrust.acknowledge.mockImplementation(async (u: string) => void identityAlerts.markSeenFor(u));
-    renderWithServices(<ChatRoomScreen />, roomServices({ peerUserId, chatId, contactTrust, identityAlerts }));
+    await renderWithServices(<ChatRoomScreen />, roomServices({ peerUserId, chatId, contactTrust, identityAlerts }));
     await waitFor(() => expect(contactTrust.status).toHaveBeenCalledWith(peerUserId));
     expect(screen.queryByTestId("identity-alert-banner")).toBeNull();
 
-    act(() => {
+    await act(() => {
       identityAlerts.raise({ kind: "contact_device_added", key: `${peerUserId}:2`, userId: peerUserId, detail: "" });
     });
     await waitFor(() => expect(screen.getByText(/Bob added a new device\./)).toBeTruthy());
-    fireEvent.press(screen.getByTestId("identity-alert-review"));
+    await fireEvent.press(screen.getByTestId("identity-alert-review"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith(expect.objectContaining({ pathname: "/safety-number", params: expect.objectContaining({ peerUserId }) }));
-    fireEvent.press(screen.getByTestId("identity-alert-dismiss"));
+    await fireEvent.press(screen.getByTestId("identity-alert-dismiss"));
     await waitFor(() => expect(screen.queryByTestId("identity-alert-banner")).toBeNull());
     expect(contactTrust.acknowledge).toHaveBeenCalledWith(peerUserId);
   });
@@ -292,7 +292,7 @@ describe("identity banners", () => {
     expoRouter.useLocalSearchParams.mockReturnValue({ id: chatId, name: "Bob" });
     const contactTrust = mockContactTrust();
     contactTrust.statuses.set(peerUserId, trustStatus(peerUserId, { mikChanged: true }));
-    renderWithServices(<ChatRoomScreen />, roomServices({ peerUserId, chatId, contactTrust, identityAlerts: mockIdentityAlerts() }));
+    await renderWithServices(<ChatRoomScreen />, roomServices({ peerUserId, chatId, contactTrust, identityAlerts: mockIdentityAlerts() }));
     await waitFor(() => expect(screen.getByText(/Bob's identity changed\. Sending is blocked/)).toBeTruthy());
     expect(screen.queryByTestId("identity-alert-dismiss")).toBeNull();
     expect(screen.getByText("Check safety number")).toBeTruthy();
@@ -305,27 +305,27 @@ describe("identity banners", () => {
     expoRouter.useLocalSearchParams.mockReturnValue({ id: groupId, name: "G" });
     const identityAlerts = mockIdentityAlerts();
     const contactTrust = mockContactTrust();
-    renderWithServices(<GroupRoomScreen />, roomServices({ peerUserId: carol.userId, chatId: groupId, contactTrust, identityAlerts, members: [carol, dave] }));
+    await renderWithServices(<GroupRoomScreen />, roomServices({ peerUserId: carol.userId, chatId: groupId, contactTrust, identityAlerts, members: [carol, dave] }));
     await waitFor(() => expect(screen.getByTestId("group-composer-input")).toBeTruthy());
     expect(screen.queryByTestId("group-identity-alert-banner")).toBeNull();
 
-    act(() => {
+    await act(() => {
       identityAlerts.raise({ kind: "contact_device_added", key: `${carol.userId}:2`, userId: carol.userId, detail: "" });
     });
     await waitFor(() => expect(screen.getByText(/carol added a new device\./)).toBeTruthy());
-    act(() => {
+    await act(() => {
       identityAlerts.raise({ kind: "contact_mik_changed", key: `${dave.userId}:m`, userId: dave.userId, detail: "" });
     });
     await waitFor(() => expect(screen.getByText(/dave's identity changed\. They won't get your group messages/)).toBeTruthy());
     expect(screen.getByText(/1 more member also changed/)).toBeTruthy();
-    fireEvent.press(screen.getByTestId("identity-alert-review"));
+    await fireEvent.press(screen.getByTestId("identity-alert-review"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith({ pathname: "/safety-number", params: { peerUserId: dave.userId } });
 
-    act(() => {
+    await act(() => {
       identityAlerts.markSeenFor(dave.userId);
     });
     await waitFor(() => expect(screen.getByTestId("identity-alert-dismiss")).toBeTruthy());
-    fireEvent.press(screen.getByTestId("identity-alert-dismiss"));
+    await fireEvent.press(screen.getByTestId("identity-alert-dismiss"));
     await waitFor(() => expect(contactTrust.acknowledge).toHaveBeenCalledWith(carol.userId));
   });
 });

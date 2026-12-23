@@ -54,7 +54,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Run AI security diff review (no-op if no provider configured)
         run: node scripts/ai-pr-security-review.mjs

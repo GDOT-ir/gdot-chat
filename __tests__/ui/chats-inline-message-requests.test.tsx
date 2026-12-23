@@ -73,7 +73,7 @@ describe("ChatsScreen inline message requests (Style 1)", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatsScreen />, services);
+    await renderWithServices(<ChatsScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText(reqName)).toBeTruthy();
@@ -115,7 +115,7 @@ describe("ChatsScreen inline message requests (Style 1)", () => {
         updatedAt: 7000,
       },
     ];
-    act(() => {
+    await act(() => {
       for (const l of listeners) l();
     });
     await waitFor(() => expect(screen.getByText(liveName)).toBeTruthy());

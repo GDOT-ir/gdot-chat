@@ -118,17 +118,17 @@ function setup(opts: { svc?: ReturnType<typeof mockBackupService>; allowed?: ("s
   return { services, backupService, backupDestinationPolicy };
 }
 
-function pressAlertButton(text: string) {
+async function pressAlertButton(text: string) {
   const buttons = alertSpy.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[] | undefined;
   const b = buttons?.find((x) => x.text === text);
   if (!b?.onPress) throw new Error("no alert button " + text);
-  act(() => b.onPress!());
+  await act(() => b.onPress!());
 }
 
 async function fillCreateForm(user: ReturnType<typeof userEvent.setup>, pass: string, confirm = pass) {
-  fireEvent.changeText(screen.getByTestId("backup-pin"), "4826");
-  fireEvent.changeText(screen.getByTestId("backup-pass"), pass);
-  fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), confirm);
+  await fireEvent.changeText(screen.getByTestId("backup-pin"), "4826");
+  await fireEvent.changeText(screen.getByTestId("backup-pass"), pass);
+  await fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), confirm);
   void user;
 }
 
@@ -156,14 +156,14 @@ describe("Settings card and backup hub", () => {
   it("the card shows 'no backup yet' or the last backup time and opens the hub", async () => {
     const a = setup();
     const user = userEvent.setup();
-    const view = renderWithServices(<BackupCard />, a.services);
+    const view = await renderWithServices(<BackupCard />, a.services);
     await waitFor(() => expect(screen.getByTestId("settings-backup-last")).toHaveTextContent(/No backup yet/));
     await user.press(screen.getByTestId("settings-backup-card"));
     expect(router.push).toHaveBeenLastCalledWith("/backup");
-    view.unmount();
+    await view.unmount();
     const b = setup();
     b.backupService.status.mockResolvedValue({ lastBackupAt: Date.UTC(2026, 10, 3), lastBackupBytes: 5 * 1024 * 1024 });
-    renderWithServices(<BackupCard />, b.services);
+    await renderWithServices(<BackupCard />, b.services);
     await waitFor(() => expect(screen.getByTestId("settings-backup-last")).toHaveTextContent(/Last backup:/));
   });
 
@@ -172,7 +172,7 @@ describe("Settings card and backup hub", () => {
     mockFiles.saved = [{ uri: "file://saved/" + name, name, size: 3 * 1024 * 1024 }];
     const { services } = setup();
     const user = userEvent.setup();
-    renderWithServices(<BackupScreen />, services);
+    await renderWithServices(<BackupScreen />, services);
     await waitFor(() => expect(screen.getAllByTestId("backup-saved-row")).toHaveLength(1));
     expect(screen.getByText(name)).toBeTruthy();
     expect(screen.getByText("3.0 MB")).toBeTruthy();
@@ -183,7 +183,7 @@ describe("Settings card and backup hub", () => {
     await user.press(screen.getByTestId("backup-saved-share"));
     await waitFor(() => expect(mockFiles.shared).toEqual(["file://saved/" + name]));
     await user.press(screen.getByTestId("backup-saved-delete"));
-    pressAlertButton("Delete");
+    await pressAlertButton("Delete");
     await waitFor(() => expect(screen.queryByTestId("backup-saved-row")).toBeNull());
     expect(mockFiles.deleted).toEqual(["file://saved/" + name]);
   });
@@ -191,7 +191,7 @@ describe("Settings card and backup hub", () => {
   it("a destination policy without sharing hides the Share button", async () => {
     mockFiles.saved = [{ uri: "file://saved/" + randomId("x"), name: randomId("n") + ".gdotbk", size: 2048 }];
     const { services } = setup({ allowed: ["local_save"] });
-    renderWithServices(<BackupScreen />, services);
+    await renderWithServices(<BackupScreen />, services);
     await waitFor(() => expect(screen.getByTestId("backup-saved-row")).toBeTruthy());
     expect(screen.queryByTestId("backup-saved-share")).toBeNull();
   });
@@ -201,19 +201,19 @@ describe("Create a backup", () => {
   it("weak or mismatched passphrases keep the button disabled; the PIN is refused as a passphrase", async () => {
     const { services } = setup();
     const user = userEvent.setup();
-    renderWithServices(<BackupCreateScreen />, services);
+    await renderWithServices(<BackupCreateScreen />, services);
     await fillCreateForm(user, "short");
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     expect(screen.getByTestId("backup-strength")).toHaveTextContent(/Weak/);
     expect(screen.getByTestId("backup-start")).toBeDisabled();
-    fireEvent.changeText(screen.getByTestId("backup-pin"), "482648264826");
-    fireEvent.changeText(screen.getByTestId("backup-pass"), "482648264826");
-    fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), "482648264826");
+    await fireEvent.changeText(screen.getByTestId("backup-pin"), "482648264826");
+    await fireEvent.changeText(screen.getByTestId("backup-pass"), "482648264826");
+    await fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), "482648264826");
     expect(screen.getByTestId("backup-strength")).toHaveTextContent(/Weak/);
     expect(screen.getByTestId("backup-start")).toBeDisabled();
     const good = generateBackupPassphrase();
-    fireEvent.changeText(screen.getByTestId("backup-pass"), good);
-    fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), good + "x");
+    await fireEvent.changeText(screen.getByTestId("backup-pass"), good);
+    await fireEvent.changeText(screen.getByTestId("backup-pass-confirm"), good + "x");
     expect(screen.getByTestId("backup-mismatch")).toBeTruthy();
   });
 
@@ -222,14 +222,14 @@ describe("Create a backup", () => {
     const done = deferred<unknown>();
     backupService.create.mockReturnValue(done.promise);
     const user = userEvent.setup();
-    renderWithServices(<BackupCreateScreen />, services);
-    fireEvent.changeText(screen.getByTestId("backup-pin"), "1357");
+    await renderWithServices(<BackupCreateScreen />, services);
+    await fireEvent.changeText(screen.getByTestId("backup-pin"), "1357");
     await user.press(screen.getByTestId("backup-generate"));
     const words = screen.getByTestId("backup-generated");
     expect(words).toBeTruthy();
     expect(screen.getByTestId("backup-strength")).toHaveTextContent(/Strong/);
     expect(screen.getByTestId("backup-start")).toBeDisabled();
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     await user.press(screen.getByTestId("backup-media-previews"));
     expect(screen.getByTestId("backup-start")).toBeEnabled();
     await user.press(screen.getByTestId("backup-start"));
@@ -245,14 +245,14 @@ describe("Create a backup", () => {
   it("a fair passphrase needs 'use anyway'", async () => {
     const { services } = setup();
     const user = userEvent.setup();
-    renderWithServices(<BackupCreateScreen />, services);
+    await renderWithServices(<BackupCreateScreen />, services);
     // Three distinct dictionary words: about 50 bits → fair.
     const fair = "orbit pancake velvet";
     await fillCreateForm(user, fair);
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     expect(screen.getByTestId("backup-strength")).toHaveTextContent(/Fair/);
     expect(screen.getByTestId("backup-start")).toBeDisabled();
-    fireEvent(screen.getByTestId("backup-accept-fair"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-accept-fair"), "valueChange", true);
     expect(screen.getByTestId("backup-start")).toBeEnabled();
   });
 
@@ -268,15 +268,15 @@ describe("Create a backup", () => {
       done.reject(backupError("CANCELLED"));
     });
     const user = userEvent.setup();
-    renderWithServices(<BackupCreateScreen />, services);
+    await renderWithServices(<BackupCreateScreen />, services);
     await fillCreateForm(user, generateBackupPassphrase());
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     await user.press(screen.getByTestId("backup-start"));
     await waitFor(() => expect(screen.getByText(/Writing backup… 42 messages · 2.0 MB/)).toBeTruthy());
     await waitFor(() => expect(mockKeepAwake.activateKeepAwakeAsync).toHaveBeenCalledWith("gdot-backup"));
     expect(mockNav.prevented).toBe(true);
-    act(() => mockNav.cb!());
-    pressAlertButton("Cancel backup");
+    await act(() => mockNav.cb!());
+    await pressAlertButton("Cancel backup");
     expect(backupService.cancel).toHaveBeenCalled();
     await waitFor(() => expect(screen.getByTestId("backup-create-form")).toBeTruthy());
     expect(mockNav.prevented).toBe(false);
@@ -288,9 +288,9 @@ describe("Create a backup", () => {
     const { services, backupService } = setup();
     backupService.create.mockRejectedValue(new Error("AUTH_FAILED"));
     const user = userEvent.setup();
-    renderWithServices(<BackupCreateScreen />, services);
+    await renderWithServices(<BackupCreateScreen />, services);
     await fillCreateForm(user, generateBackupPassphrase());
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     await user.press(screen.getByTestId("backup-start"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Backup not made", "Wrong PIN."));
     expect(screen.getByTestId("backup-create-form")).toBeTruthy();
@@ -301,29 +301,29 @@ describe("Create a backup", () => {
     const a = setup();
     a.backupService.create.mockResolvedValue({ uri, name: "x.gdotbk", bytes: 4096, counts: { messages: 9, media: 2, contacts: 3 } });
     const user = userEvent.setup();
-    const view = renderWithServices(<BackupCreateScreen />, a.services);
+    const view = await renderWithServices(<BackupCreateScreen />, a.services);
     await fillCreateForm(user, generateBackupPassphrase());
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     await user.press(screen.getByTestId("backup-start"));
     await waitFor(() => expect(screen.getByTestId("backup-create-summary")).toHaveTextContent("9 messages, 2 media files, 3 contacts · 4 KB"));
     await user.press(screen.getByTestId("backup-dest-share"));
     await waitFor(() => expect(mockFiles.shared).toEqual([uri]));
-    view.unmount();
+    await view.unmount();
     await waitFor(() => expect(mockFiles.deleted).toEqual([uri]));
 
     const uri2 = "tmp://" + randomId("u");
     const b = setup({ allowed: ["local_save"] });
     b.backupService.create.mockResolvedValue({ uri: uri2, name: "y.gdotbk", bytes: 10, counts: { messages: 1, media: 0, contacts: 0 } });
-    const view2 = renderWithServices(<BackupCreateScreen />, b.services);
+    const view2 = await renderWithServices(<BackupCreateScreen />, b.services);
     await fillCreateForm(user, generateBackupPassphrase());
-    fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
+    await fireEvent(screen.getByTestId("backup-understood"), "valueChange", true);
     await user.press(screen.getByTestId("backup-start"));
     await waitFor(() => expect(screen.getByTestId("backup-dest-local")).toBeTruthy());
     expect(screen.queryByTestId("backup-dest-share")).toBeNull();
     await user.press(screen.getByTestId("backup-dest-local"));
     await waitFor(() => expect(screen.getByTestId("backup-dest-done")).toHaveTextContent("Kept in this app."));
     expect(mockFiles.kept).toEqual([uri2]);
-    view2.unmount();
+    await view2.unmount();
     await act(async () => undefined);
     expect(mockFiles.deleted).toEqual([uri]);
   });
@@ -333,16 +333,16 @@ describe("Restore from a backup", () => {
   it("after recovery (fresh) settings are on by default and Skip goes to the chats", async () => {
     const { services } = setup({ params: { fresh: "1" } });
     const user = userEvent.setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     expect(screen.getByText("Restore your chats?")).toBeTruthy();
     expect(screen.getByTestId("backup-restore-settings").props.value).toBe(true);
     await user.press(screen.getByTestId("backup-restore-skip"));
     expect(router.replace).toHaveBeenLastCalledWith("/(tabs)/chats");
   });
 
-  it("on an existing phone settings are off by default and there is no Skip", () => {
+  it("on an existing phone settings are off by default and there is no Skip", async () => {
     const { services } = setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     expect(screen.getByTestId("backup-restore-settings").props.value).toBe(false);
     expect(screen.queryByTestId("backup-restore-skip")).toBeNull();
   });
@@ -356,12 +356,12 @@ describe("Restore from a backup", () => {
       return report({ verifyAgain: ["u1", "u2"], identityConflicts: ["u3"], membershipsSkipped: ["g1"], merged: 2 });
     });
     const user = userEvent.setup();
-    const view = renderWithServices(<BackupRestoreScreen />, services);
+    const view = await renderWithServices(<BackupRestoreScreen />, services);
     await user.press(screen.getByTestId("backup-restore-pick"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-chosen")).toHaveTextContent(new RegExp(picked.name + " · made ")));
     expect(screen.getByTestId("backup-restore-start")).toBeDisabled();
-    fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "2468");
-    fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "some long passphrase");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "2468");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "some long passphrase");
     await user.press(screen.getByTestId("backup-restore-start"));
     expect(backupService.restore).toHaveBeenCalledWith({ pin: "2468", passphrase: "some long passphrase", uri: picked.uri, restoreSettings: true, freshInstall: true });
     await waitFor(() => expect(screen.getByTestId("backup-report-counts")).toHaveTextContent("12 messages in 4 chats · 3 media files · 2 contacts"));
@@ -370,7 +370,7 @@ describe("Restore from a backup", () => {
     expect(screen.getByTestId("backup-report-groups-skipped")).toBeTruthy();
     await user.press(screen.getByTestId("backup-restore-done"));
     expect(router.replace).toHaveBeenLastCalledWith("/(tabs)/chats");
-    view.unmount();
+    await view.unmount();
     await waitFor(() => expect(mockFiles.deleted).toEqual([picked.uri]));
   });
 
@@ -380,17 +380,17 @@ describe("Restore from a backup", () => {
     const { services, backupService } = setup();
     backupService.restore.mockResolvedValue(report());
     const user = userEvent.setup();
-    const view = renderWithServices(<BackupRestoreScreen />, services);
+    const view = await renderWithServices(<BackupRestoreScreen />, services);
     await waitFor(() => expect(screen.getByTestId("backup-restore-saved")).toBeTruthy());
     await user.press(screen.getByTestId("backup-restore-saved"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-chosen")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
-    fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
     await user.press(screen.getByTestId("backup-restore-start"));
     expect(backupService.restore.mock.calls[0]![0]).toMatchObject({ uri: s.uri, restoreSettings: false, freshInstall: false });
     await user.press(await screen.findByTestId("backup-restore-done"));
     expect(router.back).toHaveBeenCalled();
-    view.unmount();
+    await view.unmount();
     await act(async () => undefined);
     expect(mockFiles.deleted).toEqual([]);
   });
@@ -400,7 +400,7 @@ describe("Restore from a backup", () => {
     const svc = mockBackupService({ peek: jest.fn(async () => Promise.reject(backupError("NOT_A_BACKUP"))) });
     const { services } = setup({ svc });
     const user = userEvent.setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     await user.press(screen.getByTestId("backup-restore-pick"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-error")).toHaveTextContent("This is not a gdot backup file."));
     expect(screen.queryByTestId("backup-restore-chosen")).toBeNull();
@@ -416,11 +416,11 @@ describe("Restore from a backup", () => {
     const { services, backupService } = setup();
     backupService.restore.mockRejectedValue(backupError(code));
     const user = userEvent.setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     await user.press(await screen.findByTestId("backup-restore-saved"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-chosen")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
-    fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
     await user.press(screen.getByTestId("backup-restore-start"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-error")).toHaveTextContent(text));
   });
@@ -431,11 +431,11 @@ describe("Restore from a backup", () => {
     backupService.restore.mockRejectedValue(backupError("WRONG_PASSPHRASE"));
     backupService.retryAt.mockResolvedValueOnce(null).mockResolvedValue(Date.now() + 30_000);
     const user = userEvent.setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     await user.press(await screen.findByTestId("backup-restore-saved"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-chosen")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
-    fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "wrong " + randomId("p"));
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "wrong " + randomId("p"));
     await user.press(screen.getByTestId("backup-restore-start"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-error")).toHaveTextContent("Wrong passphrase, or the file was changed."));
     expect(screen.getByTestId("backup-restore-wait")).toHaveTextContent(/Try again in (29|30) s/);
@@ -455,11 +455,11 @@ describe("Restore from a backup", () => {
       done.reject(backupError("CANCELLED"));
     });
     const user = userEvent.setup();
-    renderWithServices(<BackupRestoreScreen />, services);
+    await renderWithServices(<BackupRestoreScreen />, services);
     await user.press(await screen.findByTestId("backup-restore-saved"));
     await waitFor(() => expect(screen.getByTestId("backup-restore-chosen")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
-    fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
+    await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "pw " + randomId("p"));
     await user.press(screen.getByTestId("backup-restore-start"));
     await waitFor(() => expect(screen.getByText("Restoring… 7 messages")).toBeTruthy());
     await waitFor(() => expect(mockKeepAwake.activateKeepAwakeAsync).toHaveBeenCalledWith("gdot-restore"));

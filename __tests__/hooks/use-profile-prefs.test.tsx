@@ -26,11 +26,11 @@ it("loads the stored profile while the DB is open and clears it from memory when
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <AppServicesProvider value={services}>{children}</AppServicesProvider>
   );
-  const { result, rerender } = renderHook(() => useProfilePrefs(), { wrapper });
+  const { result, rerender } = await renderHook(() => useProfilePrefs(), { wrapper });
   await waitFor(() => expect(result.current.bio).toBe(bio));
 
   mockLock.dbReady = false;
-  rerender({});
+  await rerender({});
   expect(result.current.bio).toBe("");
   expect(result.current.phoneE164).toBe("");
   expect(result.current.birthday).toBe("");

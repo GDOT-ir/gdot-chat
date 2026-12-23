@@ -47,12 +47,12 @@ describe("useConversations: live refresh", () => {
       conversationStore: store,
       syncService: { onMessagesChanged: (l: (ids: readonly string[] | null) => void) => bus.subscribe(l) },
     });
-    const { result, unmount } = renderHook(() => useConversations());
+    const { result, unmount } = await renderHook(() => useConversations());
     await waitFor(() => expect(result.current.conversations[0]?.unreadCount).toBe(3));
     const before = listAll.mock.calls.length;
 
     await store.upsert({ ...c, unreadCount: 0 });
-    act(() => {
+    await act(() => {
       for (let i = 0; i < 5; i++) bus.emit(c.id);
     });
     await act(async () => {
@@ -60,7 +60,7 @@ describe("useConversations: live refresh", () => {
     });
     await waitFor(() => expect(result.current.conversations[0]?.unreadCount).toBe(0));
     expect(listAll.mock.calls.length - before).toBe(1);
-    unmount();
+    await unmount();
     expect(bus.listenerCount()).toBe(0);
   });
 
@@ -68,7 +68,7 @@ describe("useConversations: live refresh", () => {
     const store = new MemoryConversationStore();
     await store.upsert(chat(1));
     (useAppServices as jest.Mock).mockReturnValue({ conversationStore: store });
-    const { result } = renderHook(() => useConversations());
+    const { result } = await renderHook(() => useConversations());
     await waitFor(() => expect(result.current.conversations).toHaveLength(1));
   });
 });

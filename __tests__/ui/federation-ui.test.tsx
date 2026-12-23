@@ -12,11 +12,11 @@ jest.mock("expo-router", () => ({
 }));
 
 describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)", () => {
-  it("renders null for local chats and renders @domain + M=0 warning for remote chats", () => {
-    const local = render(<FederatedDomainBadge serverDomain={null} />);
+  it("renders null for local chats and renders @domain + M=0 warning for remote chats", async () => {
+    const local = await render(<FederatedDomainBadge serverDomain={null} />);
     expect(local.queryByTestId("federated-domain-badge")).toBeNull();
 
-    const remoteVerified = render(
+    const remoteVerified = await render(
       <FederatedDomainBadge
         serverDomain="Server-B.Example"
         unwitnessedWarning={false}
@@ -26,7 +26,7 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
     expect(remoteVerified.getByText("@server-b.example")).toBeTruthy();
     expect(remoteVerified.queryByTestId("federated-unwitnessed-warning")).toBeNull();
 
-    const remoteGroupUnwitnessed = render(
+    const remoteGroupUnwitnessed = await render(
       <FederatedDomainBadge
         serverDomain="group-home.lan"
         unwitnessedWarning
@@ -39,8 +39,8 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
     expect(remoteGroupUnwitnessed.getByText("No KT witnesses (M=0)")).toBeTruthy();
   });
 
-  it("renders FederationStatusCard in disabled and enabled states with allow-listed peers and pinned keys", () => {
-    const disabledView = render(
+  it("renders FederationStatusCard in disabled and enabled states with allow-listed peers and pinned keys", async () => {
+    const disabledView = await render(
       <FederationStatusCard
         statusOverride={{ enabled: false, serverDomain: "", peers: [] }}
         pinnedOverride={[]}
@@ -49,7 +49,7 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
     expect(disabledView.getByText("Server Federation")).toBeTruthy();
     expect(disabledView.getByText("Disabled")).toBeTruthy();
 
-    const enabledView = render(
+    const enabledView = await render(
       <FederationStatusCard
         statusOverride={{
           enabled: true,
@@ -121,14 +121,14 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
       },
     } as never;
 
-    const screen = render(
+    const screen = await render(
       <AppServicesProvider value={mockServices}>
         <AddContactScreen />
       </AppServicesProvider>,
     );
 
     const input = screen.getByPlaceholderText("Username or user@server-domain");
-    fireEvent.changeText(input, "bob@server-b.example");
+    await fireEvent.changeText(input, "bob@server-b.example");
 
     await waitFor(
       () => {

@@ -44,7 +44,7 @@ describe("ChatsScreen group list pagination", () => {
       } as never,
     });
 
-    renderWithServices(<ChatsScreen />, services);
+    await renderWithServices(<ChatsScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText(`Group ${g1.slice(0, 8)}`)).toBeTruthy();
@@ -52,10 +52,9 @@ describe("ChatsScreen group list pagination", () => {
     expect(listMine).toHaveBeenCalledWith({ limit: 50 });
 
     // FlatList in the tree — fire onEndReached on the list.
-    const list = screen.UNSAFE_getByType(
-      require("react-native").FlatList,
-    );
-    fireEvent(list, "onEndReached");
+    const list = screen.container.queryAll((i) => typeof i.props?.onEndReached === "function")[0];
+    expect(list).toBeTruthy();
+    await fireEvent(list, "onEndReached");
 
     await waitFor(() => {
       expect(listMine).toHaveBeenCalledWith({

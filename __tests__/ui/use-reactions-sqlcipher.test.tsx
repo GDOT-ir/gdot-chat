@@ -60,7 +60,7 @@ describe("N4-12: useReactions reads and writes directly from SQLCipher (no Zusta
       <AppServicesProvider value={services}>{children}</AppServicesProvider>
     );
 
-    const { result, rerender } = renderHook(
+    const { result, rerender } = await renderHook(
       ({ conversationId, groupId }: { conversationId: string | undefined; groupId?: string }) =>
         useReactions({ conversationId, groupId }),
       { initialProps: { conversationId: convA, groupId: undefined as string | undefined }, wrapper },
@@ -112,7 +112,7 @@ describe("N4-12: useReactions reads and writes directly from SQLCipher (no Zusta
     });
 
     // Switching to a group conversation clears convA state and passes groupId on send.
-    rerender({ conversationId: convB, groupId: convB });
+    await rerender({ conversationId: convB, groupId: convB });
     await waitFor(() => {
       expect(result.current.reactionsByMessageId[msgA]).toBeUndefined();
       expect(result.current.reactionsByMessageId[msgB]).toEqual([

@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { useRef } from "react";
+import { useRef, type ComponentRef } from "react";
 import { Pressable, StyleSheet, View, type ViewStyle } from "react-native";
 
 import { BubbleMetaRow } from "@/components/reactions/bubble-meta-row";
@@ -48,7 +48,7 @@ export function TextMessageBubble({
   onLongPress,
   onReactionPress,
 }: TextMessageBubbleProps) {
-  const wrapRef = useRef<View>(null);
+  const wrapRef = useRef<ComponentRef<typeof View>>(null);
 
   return (
     <View

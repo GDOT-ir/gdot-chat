@@ -64,7 +64,7 @@ describe("ci.yml jobs", () => {
 
   it("client-checks runs type-check, lint, vitest and jest on Node 20", () => {
     const job = wf.jobs["client-checks"]!;
-    expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 20, cache: "npm" });
+    expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 22, cache: "npm" });
     const runs = runsOf(job);
     for (const cmd of ["npm ci", "npx tsc --noEmit", "npm run lint", "npm test", "npm run test:ui"]) {
       expect(runs).toContain(cmd);
@@ -83,7 +83,7 @@ describe("ci.yml jobs", () => {
 
   it("server-e2e lets the E2E harness start its own API and Postgres", () => {
     const job = wf.jobs["server-e2e"]!;
-    expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 20 });
+    expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 22 });
     expect(usesOf(job, "actions/setup-dotnet")?.with).toMatchObject({ "dotnet-version": "11.0.x" });
     expect(runsOf(job)).toContain("npm run test:server-e2e");
     // Setting this would skip global-setup's throwaway Postgres/API startup.

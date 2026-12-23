@@ -467,7 +467,7 @@ const styles = StyleSheet.create({
     elevation: 4,
   },
   iconLayer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
   },

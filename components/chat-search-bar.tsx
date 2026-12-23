@@ -181,7 +181,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   neonClip: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 999,
     overflow: "hidden",
   },

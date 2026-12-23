@@ -52,7 +52,7 @@ async function choosePin(pin: string, confirm = true) {
 describe("After recovery: offer to restore a backup", () => {
   it("recovering the account opens the restore screen in fresh mode", async () => {
     setPendingAppPinAuth({ kind: "recover", recoveryEntropy: crypto.getRandomValues(new Uint8Array(32)), passphrase: "", deviceName: "Phone " + randomId("d") });
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
     await waitFor(() => expect(screen.getByPlaceholderText("Confirm app PIN")).toBeTruthy());
     await choosePin("73915284");
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/backup-restore?fresh=1"));
@@ -62,14 +62,14 @@ describe("After recovery: offer to restore a backup", () => {
 
   it("registering a new account and signing in still go to /lock", async () => {
     setPendingAppPinAuth({ kind: "register", username: randomId("u"), deviceName: "Phone", recoveryEntropy: crypto.getRandomValues(new Uint8Array(32)) });
-    const a = renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
+    const a = await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
     await waitFor(() => expect(screen.getByPlaceholderText("Confirm app PIN")).toBeTruthy());
     await choosePin("48264826");
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
-    a.unmount();
+    await a.unmount();
     expoRouter.useRouter().replace.mockClear();
     setPendingAppPinAuth({ kind: "signin" });
-    renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
+    await renderWithServices(<SetAppPinScreen />, servicesWithKek(true));
     await waitFor(() => expect(screen.getByText("Unlock")).toBeTruthy());
     await choosePin("48264826", false);
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));

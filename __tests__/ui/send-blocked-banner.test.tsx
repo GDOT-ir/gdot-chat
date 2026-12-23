@@ -28,19 +28,19 @@ const failure = (code: HardwareFailure["code"]): HardwareFailure =>
   ({ code, operation: "audit", alias: `a-${Math.random()}`, backend: "software", message: "m", at: Date.now() }) as HardwareFailure;
 
 describe("SendBlockedBanner", () => {
-  it("hidden without a source, without failures, and for other hardware problems", () => {
-    render(<SendBlockedBanner source={null} />);
+  it("hidden without a source, without failures, and for other hardware problems", async () => {
+    await render(<SendBlockedBanner source={null} />);
     expect(screen.queryByTestId("send-blocked-banner")).toBeNull();
     const src = fakeSource([failure("KEY_INVALIDATED")]);
-    render(<SendBlockedBanner source={src} />);
+    await render(<SendBlockedBanner source={src} />);
     expect(screen.queryByTestId("send-blocked-banner")).toBeNull();
   });
 
-  it("shown for SOFTWARE_FALLBACK, also when it is reported after mounting", () => {
+  it("shown for SOFTWARE_FALLBACK, also when it is reported after mounting", async () => {
     const src = fakeSource();
-    render(<SendBlockedBanner source={src} />);
+    await render(<SendBlockedBanner source={src} />);
     expect(screen.queryByTestId("send-blocked-banner")).toBeNull();
-    act(() => src.report(failure("SOFTWARE_FALLBACK")));
+    await act(() => src.report(failure("SOFTWARE_FALLBACK")));
     expect(screen.getByTestId("send-blocked-banner")).toBeTruthy();
     expect(screen.getByText(/Sending is turned off on this phone/)).toBeTruthy();
   });

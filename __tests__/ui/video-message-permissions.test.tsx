@@ -54,7 +54,7 @@ const exemption = jest.requireMock("@/lib/session/external-activity-lock-exempti
 
 async function ensure(): Promise<boolean> {
   const ref = createRef<VideoMessageHandle>();
-  render(<VideoMessage ref={ref} active={false} />);
+  await render(<VideoMessage ref={ref} active={false} />);
   let ok = false;
   await act(async () => {
     ok = await ref.current!.ensurePermissions();

@@ -14,10 +14,12 @@ import { useColors, useLegacyColors } from "@/stores/theme-store";
 
 const { Navigator } = createMaterialTopTabNavigator();
 
+// expo-router@58 vendors its own react-navigation NavigationState (with routeKeySeq);
+// cast the state generic so @react-navigation/material-top-tabs stays type-compatible.
 const MaterialTopTabs = withLayoutContext<
   MaterialTopTabNavigationOptions,
   typeof Navigator,
-  TabNavigationState<ParamListBase>,
+  any,
   MaterialTopTabNavigationEventMap
 >(Navigator);
 

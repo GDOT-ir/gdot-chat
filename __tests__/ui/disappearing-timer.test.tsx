@@ -80,14 +80,14 @@ async function rig(opts: { myRole?: "admin" | "member" } = {}) {
 describe("Disappearing messages chip and sheet", () => {
   it("1:1: shows Off, the sheet explains the limits, choosing 1 day sets it and the chip follows", async () => {
     const r = await rig();
-    renderWithServices(<DisappearingTimerBar conversationId={r.chatId} isGroup={false} testIDPrefix="chat" />, r.services);
+    await renderWithServices(<DisappearingTimerBar conversationId={r.chatId} isGroup={false} testIDPrefix="chat" />, r.services);
     await waitFor(() => expect(screen.getByText("⏱ Off")).toBeTruthy());
-    fireEvent.press(screen.getByTestId("chat-timer-chip"));
+    await fireEvent.press(screen.getByTestId("chat-timer-chip"));
     expect(screen.getByTestId("chat-timer-sheet")).toBeTruthy();
     expect(screen.getByText(/does not stop the people you talk to/)).toBeTruthy();
     expect(screen.queryByTestId("chat-timer-admin-only")).toBeNull();
     await act(async () => {
-      fireEvent.press(screen.getByTestId(`chat-timer-option-${DAY}`));
+      await fireEvent.press(screen.getByTestId(`chat-timer-option-${DAY}`));
     });
     await waitFor(() => expect(screen.getByText(/Disappearing messages$/)).toBeTruthy());
     expect((await r.disappearing.getTimer(r.chatId))?.ttlSec).toBe(DAY);
@@ -97,12 +97,12 @@ describe("Disappearing messages chip and sheet", () => {
 
   it("group admin: same sheet, change goes to the group", async () => {
     const r = await rig({ myRole: "admin" });
-    renderWithServices(<DisappearingTimerBar conversationId={r.groupId} isGroup testIDPrefix="group" />, r.services);
+    await renderWithServices(<DisappearingTimerBar conversationId={r.groupId} isGroup testIDPrefix="group" />, r.services);
     await waitFor(() => expect(screen.getByText("⏱ Off")).toBeTruthy());
-    fireEvent.press(screen.getByTestId("group-timer-chip"));
+    await fireEvent.press(screen.getByTestId("group-timer-chip"));
     await waitFor(() => expect(screen.queryByTestId("group-timer-admin-only")).toBeNull());
     await act(async () => {
-      fireEvent.press(screen.getByTestId(`group-timer-option-${HOUR}`));
+      await fireEvent.press(screen.getByTestId(`group-timer-option-${HOUR}`));
     });
     await waitFor(async () => expect((await r.disappearing.getTimer(r.groupId))?.ttlSec).toBe(HOUR));
     expect(r.sentGroup).toHaveLength(1);
@@ -110,13 +110,13 @@ describe("Disappearing messages chip and sheet", () => {
 
   it("group member (not admin): read-only, pressing an option changes nothing", async () => {
     const r = await rig({ myRole: "member" });
-    renderWithServices(<DisappearingTimerBar conversationId={r.groupId} isGroup testIDPrefix="group" />, r.services);
-    fireEvent.press(await screen.findByTestId("group-timer-chip"));
+    await renderWithServices(<DisappearingTimerBar conversationId={r.groupId} isGroup testIDPrefix="group" />, r.services);
+    await fireEvent.press(await screen.findByTestId("group-timer-chip"));
     expect(await screen.findByTestId("group-timer-admin-only")).toBeTruthy();
     const option = screen.getByTestId(`group-timer-option-${DAY}`);
     expect(option.props.accessibilityState).toMatchObject({ disabled: true });
     await act(async () => {
-      fireEvent.press(option);
+      await fireEvent.press(option);
     });
     expect(await r.disappearing.getTimer(r.groupId)).toBeNull();
     expect(r.sentGroup).toHaveLength(0);
@@ -124,7 +124,7 @@ describe("Disappearing messages chip and sheet", () => {
 
   it("a change made elsewhere (another device / the contact) updates the chip without reopening", async () => {
     const r = await rig();
-    renderWithServices(<DisappearingTimerBar conversationId={r.chatId} isGroup={false} testIDPrefix="chat" />, r.services);
+    await renderWithServices(<DisappearingTimerBar conversationId={r.chatId} isGroup={false} testIDPrefix="chat" />, r.services);
     await waitFor(() => expect(screen.getByText("⏱ Off")).toBeTruthy());
     await act(async () => {
       await r.disappearing.setConversationTimer(r.chatId, 7 * DAY);
@@ -133,8 +133,8 @@ describe("Disappearing messages chip and sheet", () => {
     expect(screen.getByTestId("chat-timer-chip").props.accessibilityLabel).toMatch(/Disappearing messages: /);
   });
 
-  it("renders without the service (older builds / locked) as nothing", () => {
-    renderWithServices(
+  it("renders without the service (older builds / locked) as nothing", async () => {
+    await renderWithServices(
       <DisappearingTimerBar conversationId={randomId("c")} isGroup={false} testIDPrefix="chat" />,
       mockAppServices({ disappearing: undefined } as never),
     );
@@ -143,10 +143,10 @@ describe("Disappearing messages chip and sheet", () => {
 });
 
 describe("System line", () => {
-  it("renders a centered system line instead of a bubble", () => {
+  it("renders a centered system line instead of a bubble", async () => {
     const id = randomId("sys");
     const text = `You set messages to disappear after 1 day ${randomId("t")}`;
-    renderWithServices(
+    await renderWithServices(
       <ChatMessageRow
         item={{ id, chatId: randomId("c"), sender: "system", time: "12:00", kind: "text", text, system: true } as never}
         currentUserId={randomId("u")}
@@ -190,7 +190,7 @@ describe("Chat list and expiry", () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <AppServicesProvider value={r.services}>{children}</AppServicesProvider>
     );
-    const { result } = renderHook(() => useConversationMessages(r.chatId), { wrapper });
+    const { result } = await renderHook(() => useConversationMessages(r.chatId), { wrapper });
     await waitFor(() => expect(result.current.messages.map((m) => m.id).sort()).toEqual([keep.id, gone.id].sort()));
     await waitFor(() => expect(markDisplayed).toHaveBeenCalledWith([gone.id]));
 

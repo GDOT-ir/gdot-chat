@@ -4,6 +4,8 @@ process.env.EXPO_PUBLIC_API_URL =
 
 module.exports = {
   preset: "jest-expo",
+  resolver: "react-native-reanimated/jest/resolver.js",
+  setupFiles: ["<rootDir>/node_modules/react-native-gesture-handler/jestSetup.js"],
   testMatch: ["**/__tests__/ui/**/*.test.tsx", "**/__tests__/hooks/**/*.test.tsx"],
   setupFilesAfterEnv: ["<rootDir>/__tests__/ui/setup.ts"],
   moduleNameMapper: {
@@ -21,4 +23,3 @@ module.exports = {
     "/node_modules/react-native-reanimated/plugin/",
   ],
 };
-

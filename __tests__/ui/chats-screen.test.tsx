@@ -30,7 +30,7 @@ describe("ChatsScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatsScreen />, services);
+    await renderWithServices(<ChatsScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText(peer)).toBeTruthy();
@@ -74,7 +74,7 @@ describe("ChatsScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatsScreen />, services);
+    await renderWithServices(<ChatsScreen />, services);
     await waitFor(() => expect(screen.getByText(keep)).toBeTruthy());
 
     const search = screen.getByPlaceholderText(/search/i);

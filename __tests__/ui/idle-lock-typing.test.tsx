@@ -1,3 +1,4 @@
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 /**
  * Phase 2 round 5 (typing fix) UI: the REAL AppLockProvider around the REAL ChatRoom and
  * GroupRoom. Typing in the composer is activity for the idle lock (the soft keyboard is not a
@@ -103,13 +104,13 @@ async function openRoom(room: (typeof rooms)[number]) {
   expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Room" });
   const { s, store } = services(id);
   let api!: Api;
-  render(
-    <AppServicesProvider value={s}>
+  await render(
+    <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={s}>
       <AppLockProvider>
         <Grab onApi={(a) => void (api = a)} />
         <room.Screen />
       </AppLockProvider>
-    </AppServicesProvider>,
+    </AppServicesProvider></GestureHandlerRootView>,
   );
   await waitFor(() => expect(api).toBeTruthy());
   await act(async () => {
@@ -121,19 +122,19 @@ async function openRoom(room: (typeof rooms)[number]) {
   return { store };
 }
 
-const pass = (ms: number) => act(async () => void jest.advanceTimersByTime(ms));
+const pass = async (ms: number) => await act(async () => void jest.advanceTimersByTime(ms));
 
 describe.each(rooms)("idle lock and typing in the $name composer", (room) => {
   it("typing keeps the idle lock away; it still locks after real idle time", async () => {
     const { store } = await openRoom(room);
     // 100 s idle, then type; another 100 s (200 s since unlock, > 120 s idle limit).
     await pass(100_000);
-    fireEvent.changeText(screen.getByTestId(room.input), `hello ${randomId("t")}`);
+    await fireEvent.changeText(screen.getByTestId(room.input), `hello ${randomId("t")}`);
     await pass(100_000);
     expect(store.isUnlocked).toBe(true);
     // Keep typing: each throttled report pushes the lock out again.
     for (let i = 0; i < 4; i++) {
-      fireEvent.changeText(screen.getByTestId(room.input), `more ${i}`);
+      await fireEvent.changeText(screen.getByTestId(room.input), `more ${i}`);
       await pass(60_000);
     }
     expect(store.isUnlocked).toBe(true);
@@ -158,9 +159,9 @@ describe.each(rooms)("idle lock and typing in the $name composer", (room) => {
     await pass(USER_ACTIVITY_THROTTLE_MS);
     await pass(100_000);
     const input = screen.getByTestId(room.input);
-    fireEvent.changeText(input, "a"); // reported: activity at t=100s+5s
+    await fireEvent.changeText(input, "a"); // reported: activity at t=100s+5s
     await pass(USER_ACTIVITY_THROTTLE_MS - 1_000);
-    fireEvent.changeText(screen.getByTestId(room.input), "ab"); // inside the window: not reported
+    await fireEvent.changeText(screen.getByTestId(room.input), "ab"); // inside the window: not reported
     await waitFor(() => expect(screen.getByTestId(room.input).props.value).toBe("ab"));
     // Lock lands IDLE_MS after the FIRST keystroke, not the second.
     await pass(IDLE_MS - (USER_ACTIVITY_THROTTLE_MS - 1_000) - 500);

@@ -239,8 +239,8 @@ describe("P2-21 Option 1 + 2A (SEC-09 Phase 2)", () => {
     savedP.fill(0);
   });
 
-  it("patches/expo-sqlite+16.0.10.patch exists and contains Android, iOS, and JS/TS native key bridge", () => {
-    const patchPath = path.resolve(process.cwd(), "patches/expo-sqlite+16.0.10.patch");
+  it("patches/expo-sqlite+58.0.20.patch exists and contains Android, iOS, and JS/TS native key bridge", () => {
+    const patchPath = path.resolve(process.cwd(), "patches/expo-sqlite+58.0.20.patch");
     expect(fs.existsSync(patchPath)).toBe(true);
     const content = fs.readFileSync(patchPath, "utf8");
     expect(content).toContain("exsqlite3_key_v2");

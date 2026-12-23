@@ -81,13 +81,13 @@ describe("SyncProvider start/stop around lock", () => {
       } as never,
     });
 
-    renderWithServices(<Harness services={services} />, services);
+    await renderWithServices(<Harness services={services} />, services);
 
     await waitFor(() => {
       expect(start).toHaveBeenCalledTimes(1);
     });
 
-    fireEvent.press(screen.getByLabelText("relock"));
+    await fireEvent.press(screen.getByLabelText("relock"));
 
     await waitFor(() => {
       expect(stop).toHaveBeenCalled();
@@ -95,7 +95,7 @@ describe("SyncProvider start/stop around lock", () => {
     const stopsAfterLock = stop.mock.calls.length;
     const startsAfterLock = start.mock.calls.length;
 
-    fireEvent.press(screen.getByLabelText("reunlock"));
+    await fireEvent.press(screen.getByLabelText("reunlock"));
 
     await waitFor(() => {
       expect(start.mock.calls.length).toBe(startsAfterLock + 1);

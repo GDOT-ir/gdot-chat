@@ -1,3 +1,4 @@
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import React from "react";
 import { render, type RenderOptions } from "@testing-library/react-native";
 
@@ -327,7 +328,7 @@ export function renderWithServices(
   options?: RenderOptions,
 ) {
   return render(
-    <AppServicesProvider value={services}>{ui}</AppServicesProvider>,
+    <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={services}>{ui}</AppServicesProvider></GestureHandlerRootView>,
     options,
   );
 }

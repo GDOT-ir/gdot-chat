@@ -43,15 +43,15 @@ describe("KtWitnessCard (Round 6 Part 6b)", () => {
       configuredCount: 2,
       newestCosignedAt: 1_700_000_000_000,
     };
-    const { getByTestId, queryByTestId } = render(<KtWitnessCard />);
+    const { getByTestId, queryByTestId } = await render(<KtWitnessCard />);
     expect(getByTestId("settings-kt-witness-status").props.children).toContain("Verified by 2 of 2 witnesses");
     expect(queryByTestId("settings-kt-witness-warning")).toBeNull();
 
-    fireEvent.press(getByTestId("settings-kt-witness-refresh"));
+    await fireEvent.press(getByTestId("settings-kt-witness-refresh"));
     await waitFor(() => expect(mockRefreshHead).toHaveBeenCalledTimes(1));
   });
 
-  it("renders explicit M = 0 intranet mode clearly", () => {
+  it("renders explicit M = 0 intranet mode clearly", async () => {
     mockStatus = {
       state: "no_witnesses",
       validCount: 0,
@@ -60,12 +60,12 @@ describe("KtWitnessCard (Round 6 Part 6b)", () => {
       configuredCount: 0,
       newestCosignedAt: null,
     };
-    const { getByTestId, queryByTestId } = render(<KtWitnessCard />);
+    const { getByTestId, queryByTestId } = await render(<KtWitnessCard />);
     expect(getByTestId("settings-kt-witness-status").props.children).toContain("no independent witnesses");
     expect(queryByTestId("settings-kt-witness-warning")).toBeNull();
   });
 
-  it("shows quorum failure warning banner when witnesses fail to confirm", () => {
+  it("shows quorum failure warning banner when witnesses fail to confirm", async () => {
     mockStatus = {
       state: "quorum_failed",
       validCount: 0,
@@ -74,7 +74,7 @@ describe("KtWitnessCard (Round 6 Part 6b)", () => {
       configuredCount: 2,
       newestCosignedAt: null,
     };
-    const { getByTestId } = render(<KtWitnessCard />);
+    const { getByTestId } = await render(<KtWitnessCard />);
     expect(getByTestId("settings-kt-witness-status").props.children).toContain("Key log not confirmed by witnesses");
     expect(getByTestId("settings-kt-witness-warning").props.children).toContain("adding new contacts");
   });
@@ -91,16 +91,16 @@ describe("KtWitnessCard (Round 6 Part 6b)", () => {
     const onConfirm = jest.fn();
     const onDismiss = jest.fn();
     const change = { witnesses: [{ id: "w1", publicKey: "pk1" }, { id: "w2", publicKey: "pk2" }], quorum: 2 };
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <KtWitnessCard pendingChange={change} onConfirmChange={onConfirm} onDismissChange={onDismiss} />,
     );
     expect(getByTestId("settings-kt-witness-change-box")).toBeTruthy();
 
-    fireEvent.press(getByTestId("settings-kt-witness-confirm-change"));
+    await fireEvent.press(getByTestId("settings-kt-witness-confirm-change"));
     await waitFor(() => expect(onConfirm).toHaveBeenCalledWith(change));
 
     await waitFor(() => expect(getByTestId("settings-kt-witness-dismiss-change").props.accessibilityState?.disabled).not.toBe(true));
-    fireEvent.press(getByTestId("settings-kt-witness-dismiss-change"));
+    await fireEvent.press(getByTestId("settings-kt-witness-dismiss-change"));
     await waitFor(() => expect(onDismiss).toHaveBeenCalledTimes(1));
   });
 });

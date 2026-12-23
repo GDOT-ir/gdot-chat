@@ -25,15 +25,15 @@ describe("SealedSenderCard", () => {
   });
 
   it("renders active status and switches policy from contacts to anyone", async () => {
-    const { getByTestId } = render(<SealedSenderCard />);
+    const { getByTestId } = await render(<SealedSenderCard />);
     expect(getByTestId("settings-sealed-sender-status").props.children).toContain("Active");
-    fireEvent.press(getByTestId("settings-sealed-policy-anyone"));
+    await fireEvent.press(getByTestId("settings-sealed-policy-anyone"));
     await waitFor(() => expect(mockService.setPolicy).toHaveBeenCalledWith("anyone"));
   });
 
   it("rotates delivery access key and shows confirmation notice", async () => {
-    const { getByTestId } = render(<SealedSenderCard />);
-    fireEvent.press(getByTestId("settings-sealed-rotate-key"));
+    const { getByTestId } = await render(<SealedSenderCard />);
+    await fireEvent.press(getByTestId("settings-sealed-rotate-key"));
     await waitFor(() => expect(mockService.rotateDeliveryAccessKey).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(getByTestId("settings-sealed-notice").props.children).toContain("rotated"));
   });

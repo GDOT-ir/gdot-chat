@@ -13,7 +13,7 @@ describe("ChatMessageRow memo", () => {
     ).toBe(Symbol.for("react.memo"));
   });
 
-  it("only the active row receives isActive=true (prop isolation)", () => {
+  it("only the active row receives isActive=true (prop isolation)", async () => {
     const a = randomId("msg");
     const b = randomId("msg");
     const shared = {
@@ -31,7 +31,7 @@ describe("ChatMessageRow memo", () => {
       onDeactivatePlayback: jest.fn(),
       onDownloadMedia: jest.fn(),
     };
-    renderWithServices(
+    await renderWithServices(
       <>
         <ChatMessageRow
           item={{ ...shared, id: a, text: `A_${a}` }}

@@ -55,8 +55,8 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-const send = (state: string) =>
-  act(async () => {
+const send = async (state: string) =>
+  await act(async () => {
     try {
       appStateHandler.current(state);
     } catch (e) {
@@ -83,7 +83,7 @@ async function mount() {
     syncService: { start: jest.fn(), stop: jest.fn(async () => undefined) } as never,
   });
   let api!: Api;
-  const ui = render(
+  const ui = await render(
     <AppServicesProvider value={services}>
       <AppLockProvider>
         <Probe onReady={(a) => void (api = a)} />
@@ -222,7 +222,7 @@ describe("real AppLockProvider: privacy cover and settings", () => {
   it("Settings card: timeout and idle chips and the two switches change and save the settings", async () => {
     const store = new AppLockStore();
     const services = mockAppServices({ appLockStore: store as never });
-    render(
+    await render(
       <AppServicesProvider value={services}>
         <AppLockProvider>
           <AppLockCard />
@@ -232,10 +232,10 @@ describe("real AppLockProvider: privacy cover and settings", () => {
     expect((await screen.findByTestId("auto-lock-timeout-0")).props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByTestId("auto-lock-idle-0").props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.queryByTestId("auto-lock-timeout-3600000")).toBeNull(); // no "never"
-    fireEvent.press(screen.getByTestId("auto-lock-timeout-300000"));
-    fireEvent.press(screen.getByTestId("auto-lock-idle-120000"));
-    fireEvent(screen.getByTestId("privacy-switcher-switch"), "valueChange", false);
-    fireEvent(screen.getByTestId("privacy-screenshots-switch"), "valueChange", false);
+    await fireEvent.press(screen.getByTestId("auto-lock-timeout-300000"));
+    await fireEvent.press(screen.getByTestId("auto-lock-idle-120000"));
+    await fireEvent(screen.getByTestId("privacy-switcher-switch"), "valueChange", false);
+    await fireEvent(screen.getByTestId("privacy-screenshots-switch"), "valueChange", false);
     await waitFor(async () =>
       expect(await loadLockPrefs(defaultLockPrefs("android"))).toEqual({ timeoutMs: 300_000, idleMs: 120_000, hideInSwitcher: false, screenSecurity: false }),
     );
@@ -258,7 +258,7 @@ describe("real AppLockProvider: the app's own system prompt (external-activity e
     expect(wrapped.store.isUnlocked).toBe(true);
     expect(wrapped.api.isUnlocked).toBe(true);
     expect(wrapped.store.isSuppressingBackgroundLock()).toBe(false); // separate from the counter
-    act(() => wrapped.store.lock()); // ends the exemption's timers
+    await act(() => wrapped.store.lock()); // ends the exemption's timers
   });
 
   it("the unwrapped round trip locks (the original bug)", async () => {
@@ -289,7 +289,7 @@ describe("real AppLockProvider: the app's own system prompt (external-activity e
       });
     });
     expect(within.store.isUnlocked).toBe(true);
-    act(() => within.store.lock());
+    await act(() => within.store.lock());
 
     const late = await unlockedApp();
     await act(async () => {
@@ -331,11 +331,11 @@ describe("real AppLockProvider: the app's own system prompt (external-activity e
 
   it("the biometric-style suppression counter keeps working next to it", async () => {
     const m = await unlockedApp();
-    act(() => m.api.beginSuppressBackgroundLock());
+    await act(() => m.api.beginSuppressBackgroundLock());
     await send("background");
     await send("active");
     expect(m.store.isUnlocked).toBe(true);
-    act(() => m.api.endSuppressBackgroundLock());
+    await act(() => m.api.endSuppressBackgroundLock());
     await send("background");
     expect(m.store.isUnlocked).toBe(false);
   });

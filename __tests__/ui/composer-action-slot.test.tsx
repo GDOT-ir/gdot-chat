@@ -66,28 +66,28 @@ function Slot(props: Partial<React.ComponentProps<typeof ComposerActionSlot>> & 
 }
 
 describe("ComposerActionSlot", () => {
-  it("flips Record → Send → Record as the draft goes non-blank / blank (whitespace does not count)", () => {
+  it("flips Record → Send → Record as the draft goes non-blank / blank (whitespace does not count)", async () => {
     const d = fakeDraft();
-    render(<Slot draft={d.handle} />);
+    await render(<Slot draft={d.handle} />);
     expect(screen.getByTestId("slot-record")).toBeTruthy();
     expect(screen.queryByTestId("slot-send")).toBeNull();
 
-    act(() => d.put("   "));
+    await act(() => d.put("   "));
     expect(screen.getByTestId("slot-record")).toBeTruthy();
 
-    act(() => d.put(" hi "));
+    await act(() => d.put(" hi "));
     expect(screen.getByTestId("slot-send")).toBeTruthy();
     expect(screen.queryByTestId("slot-record")).toBeNull();
 
-    act(() => d.put(""));
+    await act(() => d.put(""));
     expect(screen.getByTestId("slot-record")).toBeTruthy();
     expect(screen.queryByTestId("slot-send")).toBeNull();
   });
 
-  it("re-renders only on the empty ⇄ non-empty flip, never per keystroke", () => {
+  it("re-renders only on the empty ⇄ non-empty flip, never per keystroke", async () => {
     const d = fakeDraft();
     let sendRenders = 0;
-    render(
+    await render(
       <Slot
         draft={d.handle}
         renderSendButton={() => {
@@ -96,48 +96,48 @@ describe("ComposerActionSlot", () => {
         }}
       />,
     );
-    act(() => d.put("h"));
+    await act(() => d.put("h"));
     const afterFlip = sendRenders;
     expect(afterFlip).toBeGreaterThan(0);
-    for (const t of ["he", "hel", "hell", "hello"]) act(() => d.put(t));
+    for (const t of ["he", "hel", "hell", "hello"]) await act(() => d.put(t));
     expect(sendRenders).toBe(afterFlip);
   });
 
-  it("shows the one-time hint only while empty, not recording, not blocked and not yet seen", () => {
+  it("shows the one-time hint only while empty, not recording, not blocked and not yet seen", async () => {
     const d = fakeDraft();
-    const { rerender } = render(<Slot draft={d.handle} recordHintSeen={false} />);
+    const { rerender } = await render(<Slot draft={d.handle} recordHintSeen={false} />);
     expect(screen.getByText(RECORD_HINT_TEXT)).toBeTruthy();
 
-    act(() => d.put("x"));
+    await act(() => d.put("x"));
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
-    act(() => d.put(""));
+    await act(() => d.put(""));
     expect(screen.getByText(RECORD_HINT_TEXT)).toBeTruthy();
 
-    rerender(<Slot draft={d.handle} recordHintSeen={false} recordingLive />);
+    await rerender(<Slot draft={d.handle} recordHintSeen={false} recordingLive />);
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
-    rerender(<Slot draft={d.handle} recordHintSeen={false} sendBlockMessage="blocked" />);
+    await rerender(<Slot draft={d.handle} recordHintSeen={false} sendBlockMessage="blocked" />);
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
-    rerender(<Slot draft={d.handle} recordHintSeen />);
+    await rerender(<Slot draft={d.handle} recordHintSeen />);
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
   });
 
-  it("blocked and not recording: the (disabled) send button stands in for record; a live recording keeps its controls", () => {
+  it("blocked and not recording: the (disabled) send button stands in for record; a live recording keeps its controls", async () => {
     const d = fakeDraft();
-    const { rerender } = render(<Slot draft={d.handle} sendBlockMessage="Blocked: identity changed" />);
+    const { rerender } = await render(<Slot draft={d.handle} sendBlockMessage="Blocked: identity changed" />);
     expect(screen.getByTestId("slot-send")).toBeTruthy();
     expect(screen.queryByTestId("slot-record")).toBeNull();
 
-    rerender(<Slot draft={d.handle} sendBlockMessage="Blocked: identity changed" recordingLive />);
+    await rerender(<Slot draft={d.handle} sendBlockMessage="Blocked: identity changed" recordingLive />);
     expect(screen.getByTestId("slot-record")).toBeTruthy();
     expect(screen.queryByTestId("slot-send")).toBeNull();
 
     // Text wins over a live recording flag, exactly like the old screen-level `isSendOnly`.
-    act(() => d.put("typed"));
+    await act(() => d.put("typed"));
     expect(screen.getByTestId("slot-send")).toBeTruthy();
   });
 
-  it("picks up text the draft already holds at mount", () => {
-    render(<Slot draft={fakeDraft("restored draft").handle} />);
+  it("picks up text the draft already holds at mount", async () => {
+    await render(<Slot draft={fakeDraft("restored draft").handle} />);
     expect(screen.getByTestId("slot-send")).toBeTruthy();
   });
 });
@@ -145,22 +145,22 @@ describe("ComposerActionSlot", () => {
 describe("ComposerSendButton", () => {
   beforeEach(() => mockCrossfade.mockClear());
 
-  it("is a plain icon button: no DualIconCrossfade, testID / accessibility / press preserved", () => {
+  it("is a plain icon button: no DualIconCrossfade, testID / accessibility / press preserved", async () => {
     const onPress = jest.fn();
     const testID = randomId("send");
-    render(<ComposerSendButton onPress={onPress} color="#123456" iconColor="#ffffff" testID={testID} />);
+    await render(<ComposerSendButton onPress={onPress} color="#123456" iconColor="#ffffff" testID={testID} />);
     const button = screen.getByTestId(testID);
     expect(button.props.accessibilityRole).toBe("button");
     expect(button.props.accessibilityLabel).toBe("Send message");
     expect(button.props.accessibilityState).toEqual({ disabled: false });
     expect(mockCrossfade).not.toHaveBeenCalled();
-    fireEvent.press(button);
+    await fireEvent.press(button);
     expect(onPress).toHaveBeenCalledTimes(1);
   });
 
-  it("disabled: greyed out, ignores taps and tells screen readers why", () => {
+  it("disabled: greyed out, ignores taps and tells screen readers why", async () => {
     const onPress = jest.fn();
-    render(
+    await render(
       <ComposerSendButton onPress={onPress} color="#123456" iconColor="#ffffff" disabled disabledReason="Reason X" testID="dis-send" />,
     );
     const button = screen.getByTestId("dis-send");
@@ -168,7 +168,7 @@ describe("ComposerSendButton", () => {
     expect(button.props.accessibilityState).toEqual({ disabled: true });
     const flat = ([] as object[]).concat(button.props.style).flat(3).filter(Boolean) as { opacity?: number }[];
     expect(flat.some((s) => s.opacity === COMPOSER_SEND_DISABLED_OPACITY)).toBe(true);
-    fireEvent.press(button);
+    await fireEvent.press(button);
     expect(onPress).not.toHaveBeenCalled();
     expect(mockCrossfade).not.toHaveBeenCalled();
   });
@@ -211,7 +211,7 @@ describe.each(rooms)("$name: Record ⇄ Send does not re-render the screen", ({ 
   it("typing the first character, then clearing, flips the button without a single screen render", async () => {
     const id = randomId("room");
     expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Room" });
-    renderWithServices(<Screen />, roomServices(id, isGroup));
+    await renderWithServices(<Screen />, roomServices(id, isGroup));
     await screen.findByTestId(input);
     expect(screen.queryByTestId(send)).toBeNull();
     await act(async () => undefined);
@@ -219,10 +219,10 @@ describe.each(rooms)("$name: Record ⇄ Send does not re-render the screen", ({ 
     // The screen reads its route params on every render: that is the render counter.
     const before = expoRouter.useLocalSearchParams.mock.calls.length;
     // changeText only (no focus / blur events: focus state is the screen's own, unrelated state).
-    fireEvent.changeText(screen.getByTestId(input), "h");
+    await fireEvent.changeText(screen.getByTestId(input), "h");
     await waitFor(() => expect(screen.getByTestId(send)).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId(input), "hey");
-    fireEvent.changeText(screen.getByTestId(input), "");
+    await fireEvent.changeText(screen.getByTestId(input), "hey");
+    await fireEvent.changeText(screen.getByTestId(input), "");
     await waitFor(() => expect(screen.queryByTestId(send)).toBeNull());
     expect(expoRouter.useLocalSearchParams.mock.calls.length - before).toBe(0);
   });

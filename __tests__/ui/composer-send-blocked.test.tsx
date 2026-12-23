@@ -42,7 +42,7 @@ function fakeHardware(initial: HardwareFailure["code"][] = []) {
 
 type Room = "chat" | "group";
 
-function setup(room: Room, opts: { hardware?: ReturnType<typeof fakeHardware>; trust?: Partial<ContactTrustStatus> } = {}) {
+async function setup(room: Room, opts: { hardware?: ReturnType<typeof fakeHardware>; trust?: Partial<ContactTrustStatus> } = {}) {
   const roomId = randomId(room === "chat" ? "cid" : "gid");
   const peerUserId = randomId("peer");
   const draftText = `draft-${randomId("t")}`;
@@ -110,75 +110,75 @@ function setup(room: Room, opts: { hardware?: ReturnType<typeof fakeHardware>; t
     contactTrust: mockContactTrust(statuses) as never,
   });
   expoRouter.useLocalSearchParams.mockReturnValue({ id: roomId, name: "Room", ...(room === "chat" ? { peerUserId } : {}) });
-  renderWithServices(room === "chat" ? <ChatRoomScreen /> : <GroupRoomScreen />, services);
+  await renderWithServices(room === "chat" ? <ChatRoomScreen /> : <GroupRoomScreen />, services);
   const inputId = room === "chat" ? "chat-composer-input" : "group-composer-input";
   const sendId = room === "chat" ? "chat-composer-send" : "group-composer-send-button";
   const sent = () => (room === "chat" ? syncService.sendOutgoing : syncService.sendGroupOutgoing);
   return { hardware, draftText, messageText, inputId, sendId, sent, syncService };
 }
 
-async function draftLoaded(s: ReturnType<typeof setup>) {
+async function draftLoaded(s: Awaited<ReturnType<typeof setup>>) {
   await waitFor(() => expect(screen.getByTestId(s.inputId).props.value).toBe(s.draftText));
 }
 
 beforeEach(() => {
   resetAppGateForTests();
   // Long-press measures the bubble to anchor the reaction picker.
-  jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (this: View, cb: (x: number, y: number, w: number, h: number) => void) {
-    cb(12, 80, 160, 40);
+  jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (cb: unknown) {
+    (cb as (x: number, y: number, w: number, h: number) => void)(12, 80, 160, 40);
   });
 });
 afterEach(() => resetAppGateForTests());
 
 describe.each<Room>(["chat", "group"])("%s room composer when sending is blocked", (room) => {
   it("software-key fallback: send button greyed out + disabled, banner explains, taps send nothing", async () => {
-    const s = setup(room, { hardware: fakeHardware(["SOFTWARE_FALLBACK"]) });
+    const s = await setup(room, { hardware: fakeHardware(["SOFTWARE_FALLBACK"]) });
     await draftLoaded(s);
     const btn = screen.getByTestId(s.sendId);
     expect(btn.props.accessibilityState).toMatchObject({ disabled: true });
     // GC-15: the attachment button is blocked too (nothing can be picked or sent).
     const attach = screen.getByTestId(room === "chat" ? "chat-composer-attach" : "group-composer-attach");
     expect(attach.props.accessibilityState).toMatchObject({ disabled: true });
-    fireEvent.press(attach);
+    await fireEvent.press(attach);
     expect(screen.queryByTestId(room === "chat" ? "chat-attach-gallery" : "group-attach-gallery")).toBeNull();
     expect(btn.props.accessibilityHint).toBe(COMPOSER_BLOCK_MESSAGES.software_fallback);
     expect(screen.getByTestId("send-blocked-banner")).toBeTruthy();
-    fireEvent.press(btn);
+    await fireEvent.press(btn);
     await act(async () => undefined);
     expect(s.sent()).not.toHaveBeenCalled();
   });
 
   it("fallback reported after the room opened disables the button live", async () => {
-    const s = setup(room);
+    const s = await setup(room);
     await draftLoaded(s);
     expect(screen.getByTestId(s.sendId).props.accessibilityState).toMatchObject({ disabled: false });
-    act(() => s.hardware.report("SOFTWARE_FALLBACK"));
+    await act(() => s.hardware.report("SOFTWARE_FALLBACK"));
     await waitFor(() => expect(screen.getByTestId(s.sendId).props.accessibilityState).toMatchObject({ disabled: true }));
   });
 
   it("reactions are refused too: the picker closes and nothing is sent", async () => {
-    const s = setup(room, { hardware: fakeHardware(["SOFTWARE_FALLBACK"]) });
+    const s = await setup(room, { hardware: fakeHardware(["SOFTWARE_FALLBACK"]) });
     await waitFor(() => expect(screen.getByText(s.messageText)).toBeTruthy());
-    fireEvent(screen.getByText(s.messageText), "onLongPress");
+    await fireEvent(screen.getByText(s.messageText), "onLongPress");
     await waitFor(() => expect(screen.getByText("👍")).toBeTruthy());
-    fireEvent.press(screen.getByText("👍"));
+    await fireEvent.press(screen.getByText("👍"));
     await act(async () => undefined);
     expect(s.syncService.sendReaction).not.toHaveBeenCalled();
     expect(screen.queryByText("👍")).toBeNull();
   });
 
   it("other hardware problems do not block; the send goes through", async () => {
-    const s = setup(room, { hardware: fakeHardware(["KEY_INVALIDATED"]) });
+    const s = await setup(room, { hardware: fakeHardware(["KEY_INVALIDATED"]) });
     await draftLoaded(s);
     expect(screen.queryByTestId("send-blocked-banner")).toBeNull();
-    fireEvent.press(screen.getByTestId(s.sendId));
+    await fireEvent.press(screen.getByTestId(s.sendId));
     await waitFor(() => expect(s.sent()).toHaveBeenCalledTimes(1));
   });
 
   it("app gate (426 mid-session) disables the button", async () => {
-    const s = setup(room);
+    const s = await setup(room);
     await draftLoaded(s);
-    act(() => markUpgradeRequired(JSON.stringify({ error: "UPGRADE_REQUIRED", minVersion: `${10 + Math.floor(Math.random() * 80)}.0.0` })));
+    await act(() => markUpgradeRequired(JSON.stringify({ error: "UPGRADE_REQUIRED", minVersion: `${10 + Math.floor(Math.random() * 80)}.0.0` })));
     await waitFor(() => expect(screen.getByTestId(s.sendId).props.accessibilityState).toMatchObject({ disabled: true }));
     expect(screen.getByTestId(s.sendId).props.accessibilityHint).toBe(COMPOSER_BLOCK_MESSAGES.upgrade_required);
   });
@@ -186,17 +186,17 @@ describe.each<Room>(["chat", "group"])("%s room composer when sending is blocked
 
 describe("contact identity blocks (1:1 only — group parity: a changed member is skipped, not blocking)", () => {
   it.each(["identity_changed", "mik_changed"] as const)("1:1: %s disables send", async (reason) => {
-    const s = setup("chat", { trust: reason === "mik_changed" ? { mikChanged: true, sendBlocked: "mik_changed" } : { sendBlocked: reason } });
+    const s = await setup("chat", { trust: reason === "mik_changed" ? { mikChanged: true, sendBlocked: "mik_changed" } : { sendBlocked: reason } });
     await draftLoaded(s);
     await waitFor(() => expect(screen.getByTestId(s.sendId).props.accessibilityState).toMatchObject({ disabled: true }));
     expect(screen.getByTestId(s.sendId).props.accessibilityHint).toBe(COMPOSER_BLOCK_MESSAGES[reason]);
-    fireEvent.press(screen.getByTestId(s.sendId));
+    await fireEvent.press(screen.getByTestId(s.sendId));
     await act(async () => undefined);
     expect(s.sent()).not.toHaveBeenCalled();
   });
 
   it("1:1: a missing verified list does not grey out the composer", async () => {
-    const s = setup("chat", { trust: { sendBlocked: "no_verified_list" } });
+    const s = await setup("chat", { trust: { sendBlocked: "no_verified_list" } });
     await draftLoaded(s);
     expect(screen.getByTestId(s.sendId).props.accessibilityState).toMatchObject({ disabled: false });
   });

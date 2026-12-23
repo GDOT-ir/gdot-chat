@@ -46,7 +46,7 @@ describe("useGroups", () => {
         nextCursor: null,
       });
 
-    const { result } = renderHook(() => useGroups());
+    const { result } = await renderHook(() => useGroups());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.groups.map((g) => g.id)).toEqual(["g1"]);
     expect(result.current.hasMore).toBe(true);

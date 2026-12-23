@@ -51,11 +51,11 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
     expect(deliveryTransportBadgeLabel(undefined)).toBe("");
   });
 
-  it("shows 'Mesh' badge in both 1:1 and group ChatMessageRow and hides it for server messages", () => {
+  it("shows 'Mesh' badge in both 1:1 and group ChatMessageRow and hides it for server messages", async () => {
     const noop = jest.fn();
 
     // 1:1 message delivered over mesh
-    const direct = render(
+    const direct = await render(
       <ChatMessageRow
         item={makeMsg({ id: "direct-mesh", deliveryTransport: "mesh" })}
         currentUserId="me"
@@ -70,7 +70,7 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
     expect(direct.getByTestId("mesh-delivery-badge-direct-mesh").props.children).toBe("Mesh");
 
     // Group message delivered over mesh (with sender header & group footer)
-    const group = render(
+    const group = await render(
       <ChatMessageRow
         item={makeMsg({
           id: "group-mesh",
@@ -92,7 +92,7 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
     expect(group.getByTestId("mesh-delivery-badge-group-mesh").props.children).toBe("Mesh");
 
     // Server message has no Mesh badge
-    const server = render(
+    const server = await render(
       <ChatMessageRow
         item={makeMsg({ id: "direct-server", deliveryTransport: "server" })}
         currentUserId="me"
@@ -107,13 +107,13 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
     expect(server.queryByTestId("mesh-delivery-badge-direct-server")).toBeNull();
   });
 
-  it("shows MeshOfflineBanner only when Mesh is enabled and active", () => {
+  it("shows MeshOfflineBanner only when Mesh is enabled and active", async () => {
     mockMeshSnap = {
       ...mockMeshSnap,
       settings: { ...DEFAULT_MESH_SETTINGS, enabled: false },
       active: false,
     };
-    const hidden = render(<MeshOfflineBanner />);
+    const hidden = await render(<MeshOfflineBanner />);
     expect(hidden.queryByTestId("mesh-offline-banner")).toBeNull();
 
     mockMeshSnap = {
@@ -122,7 +122,7 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
       active: true,
       peers: [{ peerId: "p1", transports: ["lan"], lastSeenAt: Date.now() }],
     };
-    const shown = render(<MeshOfflineBanner />);
+    const shown = await render(<MeshOfflineBanner />);
     expect(shown.getByTestId("mesh-offline-banner")).toBeTruthy();
   });
 });

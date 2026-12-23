@@ -73,11 +73,8 @@ function baseVoiceMocks(groupId: string) {
 
 describe("GroupRoomScreen", () => {
   beforeEach(() => {
-    jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (
-      this: View,
-      cb: (x: number, y: number, w: number, h: number) => void,
-    ) {
-      cb(12, 80, 160, 40);
+    jest.spyOn(View.prototype, "measureInWindow").mockImplementation(function (cb: unknown) {
+      (cb as (x: number, y: number, w: number, h: number) => void)(12, 80, 160, 40);
     });
   });
 
@@ -140,7 +137,7 @@ describe("GroupRoomScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId("group-composer-input")).toBeTruthy();
@@ -168,13 +165,13 @@ describe("GroupRoomScreen", () => {
     });
     const { services } = baseVoiceMocks(groupId);
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("group-voice-controls")).toBeTruthy();
     });
     // GC-15: the empty composer starts on video; switching goes to voice.
     expect(screen.queryByTestId("group-composer-send")).toBeNull();
-    fireEvent(screen.getByLabelText("Hold to record video message"), "accessibilityAction", {
+    await fireEvent(screen.getByLabelText("Hold to record video message"), "accessibilityAction", {
       nativeEvent: { actionName: "activate" },
     });
     await waitFor(() => {
@@ -242,7 +239,7 @@ describe("GroupRoomScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId(`group-receipt-${msgId}`)).toBeTruthy();
@@ -265,18 +262,18 @@ describe("GroupRoomScreen", () => {
     const { services, sendReaction, msgId, envelopeId, userId } =
       baseVoiceMocks(groupId);
 
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText("hello-group")).toBeTruthy();
     });
 
-    fireEvent(screen.getByText("hello-group"), "onLongPress");
+    await fireEvent(screen.getByText("hello-group"), "onLongPress");
 
     await waitFor(() => {
       expect(screen.getByText("👍")).toBeTruthy();
     });
-    fireEvent.press(screen.getByText("👍"));
+    await fireEvent.press(screen.getByText("👍"));
 
     await waitFor(() => {
       expect(sendReaction).toHaveBeenCalledWith(
@@ -315,7 +312,7 @@ describe("GroupRoomScreen", () => {
     rs.apply.mockResolvedValue([]);
 
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText("❤️")).toBeTruthy();
@@ -343,7 +340,7 @@ describe("GroupRoomScreen", () => {
       name: "Limit",
     });
     const { services } = baseVoiceMocks(groupId);
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("group-composer-input")).toBeTruthy();
     });
@@ -364,7 +361,7 @@ describe("GroupRoomScreen", () => {
     (services.syncService as unknown as { sendGroupOutgoing: jest.Mock }).sendGroupOutgoing =
       sendGroupOutgoing;
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("group-composer-input")).toBeTruthy();
     });
@@ -445,7 +442,7 @@ describe("GroupRoomScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId(`media-transfer-${msgId}`)).toBeTruthy();
     });

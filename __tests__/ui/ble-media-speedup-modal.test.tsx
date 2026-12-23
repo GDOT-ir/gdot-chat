@@ -8,8 +8,8 @@ jest.mock("@/hooks/use-color-scheme", () => ({
 }));
 
 describe("BleMediaSpeedupModal", () => {
-  it("renders nothing when visible is false", () => {
-    const { queryByTestId } = render(
+  it("renders nothing when visible is false", async () => {
+    const { queryByTestId } = await render(
       <BleMediaSpeedupModal
         visible={false}
         onPairAndUpgrade={jest.fn()}
@@ -19,10 +19,10 @@ describe("BleMediaSpeedupModal", () => {
     expect(queryByTestId("ble-speedup-modal")).toBeNull();
   });
 
-  it("triggers onPairAndUpgrade when 'Pair for faster transfer' is tapped", () => {
+  it("triggers onPairAndUpgrade when 'Pair for faster transfer' is tapped", async () => {
     const onPair = jest.fn();
     const onContinue = jest.fn();
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <BleMediaSpeedupModal
         visible
         peerLabel="Peer-42"
@@ -32,15 +32,15 @@ describe("BleMediaSpeedupModal", () => {
     );
 
     expect(getByTestId("ble-speedup-modal")).toBeTruthy();
-    fireEvent.press(getByTestId("ble-speedup-pair-btn"));
+    await fireEvent.press(getByTestId("ble-speedup-pair-btn"));
     expect(onPair).toHaveBeenCalledTimes(1);
     expect(onContinue).not.toHaveBeenCalled();
   });
 
-  it("triggers onContinueBle when 'Continue over BLE' is tapped", () => {
+  it("triggers onContinueBle when 'Continue over BLE' is tapped", async () => {
     const onPair = jest.fn();
     const onContinue = jest.fn();
-    const { getByTestId } = render(
+    const { getByTestId } = await render(
       <BleMediaSpeedupModal
         visible
         onPairAndUpgrade={onPair}
@@ -48,7 +48,7 @@ describe("BleMediaSpeedupModal", () => {
       />,
     );
 
-    fireEvent.press(getByTestId("ble-speedup-continue-btn"));
+    await fireEvent.press(getByTestId("ble-speedup-continue-btn"));
     expect(onContinue).toHaveBeenCalledTimes(1);
     expect(onPair).not.toHaveBeenCalled();
   });

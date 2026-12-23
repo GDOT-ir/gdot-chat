@@ -81,22 +81,22 @@ function touch(dx: number, dy: number, t: number) {
 const VOICE = "Hold to record voice message";
 const VIDEO = "Hold to record video message";
 
-function switchMode(label: string) {
-  fireEvent(screen.getByLabelText(label), "accessibilityAction", { nativeEvent: { actionName: "activate" } });
+async function switchMode(label: string) {
+  await fireEvent(screen.getByLabelText(label), "accessibilityAction", { nativeEvent: { actionName: "activate" } });
 }
 
 describe.each(rooms)("$name: Telegram-style composer", ({ Screen, isGroup, prefix, input, send }) => {
-  function mount() {
+  async function mount() {
     const id = randomId("room");
     expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Room" });
     const s = services(id, isGroup);
-    const view = renderWithServices(<Screen />, s.svc);
+    const view = await renderWithServices(<Screen />, s.svc);
     return { ...s, view, id };
   }
 
   it("empty box: attach + video record button (default) and the one-time hint; text: Send; no old send-mode button", async () => {
     expect(DEFAULT_RECORD_MODE).toBe("video");
-    mount();
+    await mount();
     await screen.findByTestId(input);
     expect(screen.getByLabelText(VIDEO)).toBeTruthy();
     expect(screen.getByTestId(`${prefix}-composer-attach`)).toBeTruthy();
@@ -116,27 +116,27 @@ describe.each(rooms)("$name: Telegram-style composer", ({ Screen, isGroup, prefi
   });
 
   it("a tap switches video ⇄ voice; the choice is remembered after a remount; the hint is gone for good", async () => {
-    const first = mount();
+    const first = await mount();
     await screen.findByTestId(input);
-    switchMode(VIDEO);
+    await switchMode(VIDEO);
     await waitFor(() => expect(screen.getByLabelText(VOICE)).toBeTruthy());
     expect(useInputStore.getState().recordMode).toBe("voice");
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
-    first.view.unmount();
+    await first.view.unmount();
 
-    mount();
+    await mount();
     await screen.findByTestId(input);
     expect(screen.getByLabelText(VOICE)).toBeTruthy();
     expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull();
-    switchMode(VOICE);
+    await switchMode(VOICE);
     await waitFor(() => expect(screen.getByLabelText(VIDEO)).toBeTruthy());
     expect(useInputStore.getState().recordMode).toBe("video");
   });
 
   it("tapping the hint dismisses it", async () => {
-    mount();
+    await mount();
     await screen.findByTestId(input);
-    fireEvent.press(screen.getByTestId(`${prefix}-record-hint`));
+    await fireEvent.press(screen.getByTestId(`${prefix}-record-hint`));
     await waitFor(() => expect(screen.queryByText(RECORD_HINT_TEXT)).toBeNull());
     expect(useInputStore.getState().recordHintSeen).toBe(true);
     expect(useInputStore.getState().recordMode).toBe("video");
@@ -144,13 +144,13 @@ describe.each(rooms)("$name: Telegram-style composer", ({ Screen, isGroup, prefi
 
   async function startVoiceHold() {
     useInputStore.setState({ recordMode: "voice", recordHintSeen: true });
-    const m = mount();
+    const m = await mount();
     await screen.findByTestId(input);
     const recorder = audio.useAudioRecorder();
     recorder.record.mockClear();
     recorder.stop.mockClear();
     const mic = screen.getByLabelText(VOICE);
-    fireEvent(mic, "responderGrant", touch(0, 0, 2));
+    await fireEvent(mic, "responderGrant", touch(0, 0, 2));
     await waitFor(() => expect(recorder.record).toHaveBeenCalled());
     // The attach button steps aside while recording.
     await waitFor(() => expect(screen.queryByTestId(`${prefix}-composer-attach`)).toBeNull());
@@ -163,9 +163,9 @@ describe.each(rooms)("$name: Telegram-style composer", ({ Screen, isGroup, prefi
 
   it("slide left cancels: the recording is thrown away and nothing is sent", async () => {
     const { mic, recorder, mediaSend } = await startVoiceHold();
-    fireEvent(mic, "responderMove", touch(-140, 0, 10));
+    await fireEvent(mic, "responderMove", touch(-140, 0, 10));
     await act(async () => {
-      fireEvent(mic, "responderRelease", touch(-140, 0, 12));
+      await fireEvent(mic, "responderRelease", touch(-140, 0, 12));
     });
     await waitFor(() => expect(recorder.stop).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByTestId(`${prefix}-composer-attach`)).toBeTruthy());
@@ -174,23 +174,23 @@ describe.each(rooms)("$name: Telegram-style composer", ({ Screen, isGroup, prefi
 
   it("a normal release (no slide) sends the recording — the control for the cancel test", async () => {
     const { mic, mediaSend } = await startVoiceHold();
-    fireEvent(mic, "responderMove", touch(-10, -5, 10));
+    await fireEvent(mic, "responderMove", touch(-10, -5, 10));
     await act(async () => {
-      fireEvent(mic, "responderRelease", touch(-10, -5, 12));
+      await fireEvent(mic, "responderRelease", touch(-10, -5, 12));
     });
     await waitFor(() => expect(mediaSend).toHaveBeenCalledTimes(1));
   });
 
   it("slide up locks: releasing keeps recording; Send recording sends it", async () => {
     const { mic, recorder, mediaSend } = await startVoiceHold();
-    fireEvent(mic, "responderMove", touch(0, -120, 10));
+    await fireEvent(mic, "responderMove", touch(0, -120, 10));
     await act(async () => {
-      fireEvent(mic, "responderRelease", touch(0, -120, 12));
+      await fireEvent(mic, "responderRelease", touch(0, -120, 12));
     });
     const sendRecording = await screen.findByLabelText("Send recording");
     expect(recorder.stop).not.toHaveBeenCalled();
     expect(mediaSend).not.toHaveBeenCalled();
-    fireEvent.press(sendRecording);
+    await fireEvent.press(sendRecording);
     await waitFor(() => expect(mediaSend).toHaveBeenCalled());
     const media = (mediaSend.mock.calls[0] as unknown[])[1] as { kind: string };
     expect(media.kind).toBe("voice");

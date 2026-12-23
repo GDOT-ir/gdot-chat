@@ -123,7 +123,7 @@ describe.each([
   it("marks only shown incoming messages read; lists our synced messages; synced voice shows the download card", async () => {
     const f = fixture(isGroup);
     expoRouter.useLocalSearchParams.mockReturnValue({ id: f.chatId, name: "Room" });
-    renderWithServices(isGroup ? <GroupRoomScreen /> : <ChatRoomScreen />, f.services);
+    await renderWithServices(isGroup ? <GroupRoomScreen /> : <ChatRoomScreen />, f.services);
 
     await waitFor(() => expect(screen.getByText(f.ownText.plaintext)).toBeTruthy());
     expect(screen.getByText(f.incoming.plaintext)).toBeTruthy();

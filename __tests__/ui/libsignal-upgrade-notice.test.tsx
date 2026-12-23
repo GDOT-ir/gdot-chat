@@ -16,7 +16,7 @@ describe("LibSignalUpgradeNoticeCard (0.4.0 one-time notice)", () => {
     });
     await cutover.runIfNeeded();
 
-    const { getByTestId, getByText, queryByTestId } = render(
+    const { getByTestId, getByText, queryByTestId } = await render(
       <LibSignalUpgradeNoticeCard cutover={cutover} />,
     );
 
@@ -24,7 +24,7 @@ describe("LibSignalUpgradeNoticeCard (0.4.0 one-time notice)", () => {
     expect(getByText(/post-quantum libsignal/i)).toBeTruthy();
     expect(getByText(/safety numbers did not change/i)).toBeTruthy();
 
-    fireEvent.press(getByTestId("libsignal-upgrade-notice-dismiss"));
+    await fireEvent.press(getByTestId("libsignal-upgrade-notice-dismiss"));
     await waitFor(() => {
       expect(queryByTestId("libsignal-upgrade-notice")).toBeNull();
     });
@@ -41,7 +41,7 @@ describe("LibSignalUpgradeNoticeCard (0.4.0 one-time notice)", () => {
     });
     await cutover.runIfNeeded();
 
-    const { queryByTestId } = render(<LibSignalUpgradeNoticeCard cutover={cutover} />);
+    const { queryByTestId } = await render(<LibSignalUpgradeNoticeCard cutover={cutover} />);
     expect(queryByTestId("libsignal-upgrade-notice")).toBeNull();
   });
 });

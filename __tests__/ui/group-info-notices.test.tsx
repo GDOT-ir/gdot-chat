@@ -22,13 +22,13 @@ const member = (username: string, role = "member") => ({
   leftAt: null,
 });
 
-function render(opts: { members: ReturnType<typeof member>[]; groupsApi?: Record<string, unknown>; rows?: unknown[] }) {
+async function render(opts: { members: ReturnType<typeof member>[]; groupsApi?: Record<string, unknown>; rows?: unknown[] }) {
   const groupId = randomId("g");
   expoRouter.useLocalSearchParams.mockReturnValue({ id: groupId, name: "Trip" });
   expoRouter.useRouter().replace.mockClear();
   const sendGroupControl = jest.fn(async () => undefined);
   const listMembers = jest.fn(async () => opts.members);
-  renderWithServices(
+  await renderWithServices(
     <GroupInfoScreen />,
     mockAppServices({
       groupsApi: { listMembers, ...opts.groupsApi } as never,
@@ -45,9 +45,9 @@ describe("group info notices", () => {
     const bob = member("bobby");
     const order: string[] = [];
     const removeMember = jest.fn(async () => void order.push("server"));
-    const t = render({ members: [member("admin", "admin"), bob], groupsApi: { removeMember } });
+    const t = await render({ members: [member("admin", "admin"), bob], groupsApi: { removeMember } });
     t.sendGroupControl.mockImplementation(async () => void order.push("notice"));
-    fireEvent.press(await screen.findByTestId("remove-member-bobby"));
+    await fireEvent.press(await screen.findByTestId("remove-member-bobby"));
     await waitFor(() => expect(t.sendGroupControl).toHaveBeenCalledWith(t.groupId, "removed", { subjectUserId: bob.userId }));
     expect(removeMember).toHaveBeenCalledWith(t.groupId, bob.userId);
     expect(order).toEqual(["server", "notice"]);
@@ -57,16 +57,16 @@ describe("group info notices", () => {
     const removeMember = jest.fn(async () => {
       throw new Error("Removal failed: try again later");
     });
-    const t = render({ members: [member("admin", "admin"), member("bobby")], groupsApi: { removeMember } });
-    fireEvent.press(await screen.findByTestId("remove-member-bobby"));
+    const t = await render({ members: [member("admin", "admin"), member("bobby")], groupsApi: { removeMember } });
+    await fireEvent.press(await screen.findByTestId("remove-member-bobby"));
     expect(await screen.findByText(/Removal failed/)).toBeTruthy();
     expect(t.sendGroupControl).not.toHaveBeenCalled();
   });
 
   it("leaving sends no notice of our own (members write it from the signed leave) and closes the screen", async () => {
     const leave = jest.fn(async () => undefined);
-    const t = render({ members: [member("me")], groupsApi: { leave } });
-    fireEvent.press(await screen.findByTestId("leave-group"));
+    const t = await render({ members: [member("me")], groupsApi: { leave } });
+    await fireEvent.press(await screen.findByTestId("leave-group"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats"));
     expect(leave).toHaveBeenCalledWith(t.groupId);
     expect(t.sendGroupControl).not.toHaveBeenCalled();
@@ -76,8 +76,8 @@ describe("group info notices", () => {
     const leave = jest.fn(async () => {
       throw new Error("Network error while leaving");
     });
-    const t = render({ members: [member("me")], groupsApi: { leave } });
-    fireEvent.press(await screen.findByTestId("leave-group"));
+    const t = await render({ members: [member("me")], groupsApi: { leave } });
+    await fireEvent.press(await screen.findByTestId("leave-group"));
     expect(await screen.findByText(/Network error while leaving/)).toBeTruthy();
     expect(t.sendGroupControl).not.toHaveBeenCalled();
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalled();
@@ -86,7 +86,7 @@ describe("group info notices", () => {
   it("marks a member whose identity key changed as paused until checked", async () => {
     const ok = member("olga", "admin");
     const changed = member("mani");
-    render({
+    await render({
       members: [ok, changed],
       rows: [
         { groupId: "x", userId: ok.userId, username: "olga", role: "admin", joinedAt: 1, leftAt: null, authState: "member" },

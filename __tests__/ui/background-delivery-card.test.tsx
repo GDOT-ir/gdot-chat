@@ -51,22 +51,22 @@ describe("BackgroundDeliveryCard UI", () => {
     const pushController = makeFakePushController();
     const services = mockAppServices({ pushController });
 
-    renderWithServices(<BackgroundDeliveryCard />, services);
+    await renderWithServices(<BackgroundDeliveryCard />, services);
 
     expect(screen.getByTestId("settings-background-delivery-card")).toBeTruthy();
     expect(screen.getByTestId("settings-battery-guidance")).toBeTruthy();
 
-    fireEvent.press(screen.getByTestId("bg-mode-direct"));
+    await fireEvent.press(screen.getByTestId("bg-mode-direct"));
     await waitFor(() => {
       expect(pushController.setMode).toHaveBeenCalledWith("direct");
     });
 
-    fireEvent.press(screen.getByTestId("bg-mode-off"));
+    await fireEvent.press(screen.getByTestId("bg-mode-off"));
     await waitFor(() => {
       expect(pushController.setMode).toHaveBeenCalledWith("off");
     });
 
-    fireEvent.press(screen.getByTestId("settings-battery-exempt-btn"));
+    await fireEvent.press(screen.getByTestId("settings-battery-exempt-btn"));
     await waitFor(() => {
       expect(pushController.requestBatteryExemption).toHaveBeenCalledTimes(1);
     });

@@ -70,21 +70,21 @@ describe("UpdateCard & AppGate 426 self-update UI", () => {
     const updateService = makeFakeUpdateService();
     const services = mockAppServices({ updateService });
 
-    renderWithServices(<UpdateCard />, services);
+    await renderWithServices(<UpdateCard />, services);
 
     expect(screen.getByTestId("settings-update-card")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("settings-update-action"));
+    await fireEvent.press(screen.getByTestId("settings-update-action"));
 
     await waitFor(() => {
       expect(screen.getByTestId("settings-update-status").props.children).toContain("v0.4.0");
     });
 
-    fireEvent.press(screen.getByTestId("settings-update-action"));
+    await fireEvent.press(screen.getByTestId("settings-update-action"));
     await waitFor(() => {
       expect(screen.getByTestId("settings-update-status").props.children).toContain("ready to install");
     });
 
-    fireEvent.press(screen.getByTestId("settings-update-action"));
+    await fireEvent.press(screen.getByTestId("settings-update-action"));
     await waitFor(() => {
       expect(updateService.installDownloadedUpdate).toHaveBeenCalledTimes(1);
     });
@@ -95,7 +95,7 @@ describe("UpdateCard & AppGate 426 self-update UI", () => {
     const services = mockAppServices({ updateService });
     markUpgradeRequired(JSON.stringify({ minVersion: "0.4.0" }));
 
-    renderWithServices(
+    await renderWithServices(
       <AppGate ktPublicKeyBase64="dGVzdA==" isDev={false}>
         <></>
       </AppGate>,
@@ -103,7 +103,7 @@ describe("UpdateCard & AppGate 426 self-update UI", () => {
     );
 
     expect(screen.getByTestId("app-gate-upgrade")).toBeTruthy();
-    fireEvent.press(screen.getByTestId("app-gate-update-btn"));
+    await fireEvent.press(screen.getByTestId("app-gate-update-btn"));
 
     await waitFor(() => {
       expect(updateService.checkForUpdate).toHaveBeenCalledTimes(1);

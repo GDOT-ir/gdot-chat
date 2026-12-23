@@ -56,9 +56,9 @@ const msg = (row: LocalAttachment, over: Partial<Message> = {}): Message =>
     ...over,
   }) as Message;
 
-function renderRow(item: Message, services: ReturnType<typeof mockAppServices>) {
+async function renderRow(item: Message, services: ReturnType<typeof mockAppServices>) {
   const onDownloadMedia = jest.fn();
-  renderWithServices(
+  await renderWithServices(
     <ChatMessageRow
       item={item}
       currentUserId={randomId("u")}
@@ -82,31 +82,31 @@ describe.each([
   it.each(["peer", "me"] as const)("photo (%s): says 'No longer available', no download on tap, nothing decrypted", async (sender) => {
     const row = attachment({ kind: "image", thumbnail: new Uint8Array([4, 5]) });
     const services = rig([row]);
-    const onDownload = renderRow(msg(row, { sender, ...(group as Partial<Message>) }), services);
+    const onDownload = await renderRow(msg(row, { sender, ...(group as Partial<Message>) }), services);
     expect(await screen.findByTestId("image-bubble-unavailable-" + row.messageId)).toBeTruthy();
     expect(screen.getByText("No longer available")).toBeTruthy();
     expect(screen.queryByTestId("image-bubble-download-" + row.messageId)).toBeNull();
-    fireEvent.press(screen.getByTestId("image-bubble-" + row.messageId));
+    await fireEvent.press(screen.getByTestId("image-bubble-" + row.messageId));
     expect(onDownload).not.toHaveBeenCalled();
     expect(services.mediaVault.readPlaintext).not.toHaveBeenCalled();
   });
 
   it("file: says 'No longer available', tap does not download or open", async () => {
     const row = attachment({ kind: "file", mimeType: "application/pdf", fileName: "report.pdf" });
-    const onDownload = renderRow(msg(row, group as Partial<Message>), rig([row]));
+    const onDownload = await renderRow(msg(row, group as Partial<Message>), rig([row]));
     expect(await screen.findByText(/No longer available/)).toBeTruthy();
     expect(screen.getByTestId("file-bubble-" + row.messageId).props.accessibilityLabel).toMatch(/No longer available$/);
-    fireEvent.press(screen.getByTestId("file-bubble-" + row.messageId));
+    await fireEvent.press(screen.getByTestId("file-bubble-" + row.messageId));
     expect(onDownload).not.toHaveBeenCalled();
   });
 
   it.each(["voice", "video"] as const)("%s: says 'No longer available', tapping does not try to download", async (kind) => {
     const row = attachment({ kind, mimeType: kind === "voice" ? "audio/mp4" : "video/mp4" });
-    const onDownload = renderRow(msg(row, group as Partial<Message>), rig([row]));
+    const onDownload = await renderRow(msg(row, group as Partial<Message>), rig([row]));
     const card = await screen.findByTestId("media-transfer-" + row.messageId);
     expect(screen.getByText("No longer available")).toBeTruthy();
     expect(screen.queryByText(/tap to download|retry/i)).toBeNull();
-    fireEvent.press(card);
+    await fireEvent.press(card);
     expect(onDownload).not.toHaveBeenCalled();
   });
 });

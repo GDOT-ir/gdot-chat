@@ -86,11 +86,11 @@ const H48 = 48 * 3600_000;
 let alertSpy: jest.SpyInstance;
 
 /** Press the named button of the last Alert.alert call. */
-function pressAlertButton(text: string) {
+async function pressAlertButton(text: string) {
   const buttons = alertSpy.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[] | undefined;
   const b = buttons?.find((x) => x.text === text);
   if (!b?.onPress) throw new Error(`no alert button ${text}`);
-  act(() => b.onPress!());
+  await act(() => b.onPress!());
 }
 
 function started() {
@@ -116,7 +116,7 @@ describe("Link this phone (new phone)", () => {
     const s = started();
     mockFlows.startLinkWithServices.mockResolvedValue(s);
     const user = userEvent.setup();
-    renderWithServices(<LinkDeviceScreen />, services);
+    await renderWithServices(<LinkDeviceScreen />, services);
     const pin = `pin-${randomId().slice(0, 6)}`;
     await user.type(screen.getByPlaceholderText(/App PIN \(min/), pin);
     await user.type(screen.getByPlaceholderText("Confirm app PIN"), pin);
@@ -126,7 +126,7 @@ describe("Link this phone (new phone)", () => {
 
   it("requires a matching PIN before anything is created", async () => {
     const user = userEvent.setup();
-    renderWithServices(<LinkDeviceScreen />);
+    await renderWithServices(<LinkDeviceScreen />);
     await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
     await user.type(screen.getByPlaceholderText("Confirm app PIN"), "abcd9999");
     await user.press(screen.getByText("Show link code"));
@@ -215,7 +215,7 @@ describe("Link this phone (new phone)", () => {
     mockFlows.startLinkWithServices.mockResolvedValue(s);
     mockFlows.pollLinkWithServices.mockResolvedValue({ status: "waiting" });
     const user = userEvent.setup();
-    renderWithServices(<LinkDeviceScreen />, services);
+    await renderWithServices(<LinkDeviceScreen />, services);
     const sw = await screen.findByTestId("link-enable-biometric-switch");
     expect(sw.props.value).toBe(true);
     await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
@@ -233,7 +233,7 @@ describe("Link a new device (existing phone)", () => {
     const sc = scanned();
     mockLinking.inspectLink.mockResolvedValue(sc);
     const user = userEvent.setup();
-    renderWithServices(<LinkApproveScreen />, services);
+    await renderWithServices(<LinkApproveScreen />, services);
     await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
     await user.press(screen.getByText("Continue"));
     expect(await screen.findByTestId("approve-safety-code")).toBeTruthy();
@@ -262,7 +262,7 @@ describe("Link a new device (existing phone)", () => {
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
     expect(mockLinking.approveLinkWithMik).not.toHaveBeenCalled();
     const entropy = generateRecoveryEntropy();
-    fireEvent.changeText(screen.getByTestId("link-recovery-words"), entropyToWords(entropy).join(" "));
+    await fireEvent.changeText(screen.getByTestId("link-recovery-words"), entropyToWords(entropy).join(" "));
     await user.press(screen.getByTestId("link-approve-button"));
     await waitFor(() => expect(mockLinking.approveLinkWithMik).toHaveBeenCalledWith({ deps: "approver" }, sc, expect.objectContaining({ passphrase: "" })));
     const passed = mockLinking.approveLinkWithMik.mock.calls[0][2].entropy as Uint8Array;
@@ -281,7 +281,7 @@ describe("Link a new device (existing phone)", () => {
   it("a code whose keys do not match is refused", async () => {
     mockLinking.inspectLink.mockRejectedValue(new DeviceLinkError("FINGERPRINT_MISMATCH", "Do not link."));
     const user = userEvent.setup();
-    renderWithServices(<LinkApproveScreen />);
+    await renderWithServices(<LinkApproveScreen />);
     await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:x");
     await user.press(screen.getByText("Continue"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Can't link", "Do not link."));
@@ -306,12 +306,12 @@ describe("Your devices", () => {
   }
 
   describe("app versions (P2-07)", () => {
-    it("shows each device's version and flags an older active device", () => {
+    it("shows each device's version and flags an older active device", async () => {
       const me = dev({ isThisDevice: true, name: "My phone", appVersion: CLIENT_VERSION });
       const old = dev({ name: "Old tablet", appVersion: "0.3.9" });
       const current = dev({ name: "Laptop", appVersion: CLIENT_VERSION });
       const { services } = servicesWith({ thisDevice: me, devices: [me, old, current] });
-      renderWithServices(<DevicesScreen />, services);
+      await renderWithServices(<DevicesScreen />, services);
       expect(screen.getByTestId(`device-version-${old.deviceId}`)).toHaveTextContent("v0.3.9");
       expect(screen.getByTestId(`device-version-${me.deviceId}`)).toHaveTextContent(`v${CLIENT_VERSION}`);
       expect(screen.getByTestId(`device-outdated-${old.deviceId}`)).toHaveTextContent("Update needed");
@@ -321,23 +321,23 @@ describe("Your devices", () => {
       expect(screen.getByTestId("devices-outdated-notice")).toHaveTextContent(/Keep all your devices on the latest app/);
     });
 
-    it("counts several outdated devices", () => {
+    it("counts several outdated devices", async () => {
       const me = dev({ isThisDevice: true, appVersion: CLIENT_VERSION });
       const a = dev({ appVersion: "0.1.0" });
       const b = dev({ appVersion: "0.3.0-beta.2" });
       const { services } = servicesWith({ thisDevice: me, devices: [me, a, b] });
-      renderWithServices(<DevicesScreen />, services);
+      await renderWithServices(<DevicesScreen />, services);
       expect(screen.getByTestId("devices-outdated-notice")).toHaveTextContent(/2 devices need an update/);
     });
 
-    it("hides the warning when every device is current, unknown, newer or still pending", () => {
+    it("hides the warning when every device is current, unknown, newer or still pending", async () => {
       const me = dev({ isThisDevice: true, appVersion: "0.0.1" });
       const unknown = dev({ appVersion: null });
       const newer = dev({ appVersion: "99.0.0" });
       const junk = dev({ appVersion: "garbage" });
       const pending = dev({ state: "PENDING", activatesAt: Date.now() + 3600_000, appVersion: "0.1.0" });
       const { services } = servicesWith({ thisDevice: me, devices: [me, unknown, newer, junk, pending] });
-      renderWithServices(<DevicesScreen />, services);
+      await renderWithServices(<DevicesScreen />, services);
       expect(screen.queryByTestId("devices-outdated-notice")).toBeNull();
       expect(screen.queryByText("Update needed")).toBeNull();
       expect(screen.queryByTestId(`device-version-${unknown.deviceId}`)).toBeNull();
@@ -351,12 +351,12 @@ describe("Your devices", () => {
     const { services, deviceLinkService } = servicesWith({ thisDevice: me, devices: [me, tab], pendingOthers: [tab] });
     mockLinking.vetoDevice.mockResolvedValue({});
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByText("My phone · this phone")).toBeTruthy();
     expect(screen.getByText(/Pending · active in 5 h/)).toBeTruthy();
     expect(deviceLinkService.refresh).toHaveBeenCalled();
     await user.press(screen.getByTestId(`veto-${tab.deviceId}`));
-    pressAlertButton("Cancel device");
+    await pressAlertButton("Cancel device");
     await waitFor(() => expect(mockLinking.vetoDevice).toHaveBeenCalledWith({ deps: "approver", submit: services.accountsApi }, tab.deviceId));
   });
 
@@ -366,7 +366,7 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockFlows.revokeDeviceFromServices.mockClear();
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.queryByTestId(`remove-${me.deviceId}`)).toBeNull();
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     // Round 8: the dialog says the account's signing key is replaced too.
@@ -375,7 +375,7 @@ describe("Your devices", () => {
     await user.press(screen.getByTestId("remove-confirm"));
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
     const words = entropyToWords(generateRecoveryEntropy()).join(" ");
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
     await user.press(screen.getByTestId("remove-confirm"));
     // The app flow (link-flows revokeDeviceFromServices) rotates the USK and pushes it to our devices.
     await waitFor(() =>
@@ -390,9 +390,9 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockFlows.revokeDeviceFromServices.mockRejectedValueOnce(new Error("Network down"));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await user.press(screen.getByTestId("remove-confirm"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not remove", expect.stringMatching(/Network down/)));
     expect(screen.getByTestId("remove-confirm")).toBeTruthy();
@@ -402,11 +402,11 @@ describe("Your devices", () => {
     const me = dev({ isThisDevice: true, name: null });
     const other = dev({ name: null });
     const { services, deviceLinkService } = servicesWith({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true });
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getAllByText(/Device \(name hidden until synced\)/)).toHaveLength(2);
     expect(screen.queryByText(/hidden until active/)).toBeNull();
     const named = [{ ...me, name: "My phone" }, { ...other, name: "Laptop" }];
-    act(() => deviceLinkService.store.setState({ devices: named, thisDevice: named[0]!, hasUsk: true, uskStale: false }));
+    await act(() => deviceLinkService.store.setState({ devices: named, thisDevice: named[0]!, hasUsk: true, uskStale: false }));
     expect(screen.getByText("My phone · this phone")).toBeTruthy();
     expect(screen.getByText("Laptop")).toBeTruthy();
     expect(screen.queryByText(/hidden until synced/)).toBeNull();
@@ -418,7 +418,7 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockRotate.mockResolvedValue({ version: 3, sessions: 1, senderKeys: 0 });
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getAllByTestId("rotate-key")).toHaveLength(1);
     await user.press(screen.getByTestId("rotate-key"));
     expect(screen.getByText("Rotate this phone's key?")).toBeTruthy();
@@ -426,7 +426,7 @@ describe("Your devices", () => {
     await user.press(screen.getByTestId("rotate-confirm"));
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
     expect(mockRotate).not.toHaveBeenCalled();
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await user.press(screen.getByTestId("rotate-confirm"));
     await waitFor(() => expect(mockRotate).toHaveBeenCalledWith(services, expect.objectContaining({ passphrase: "" })));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Key rotated", expect.stringMatching(/accept the new safety number/)));
@@ -440,9 +440,9 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me] });
     mockRotate.mockRejectedValue(new Error("This recovery code does not belong to this account."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByTestId("rotate-key"));
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await user.press(screen.getByTestId("rotate-confirm"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rotate the key", "This recovery code does not belong to this account."));
     expect(screen.getByTestId("rotate-confirm")).toBeTruthy();
@@ -454,7 +454,7 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockFlows.rotateUskFromServices.mockResolvedValue({});
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByTestId("devices-rotate-usk"));
     expect(screen.getByText("Rotate account key (USK)?")).toBeTruthy();
     expect(screen.getByText(/24-word recovery code itself does not change/)).toBeTruthy();
@@ -464,8 +464,8 @@ describe("Your devices", () => {
     expect(mockFlows.rotateUskFromServices).not.toHaveBeenCalled();
 
     const words = entropyToWords(generateRecoveryEntropy()).join(" ");
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
-    fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "my-pass");
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), words);
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "my-pass");
     await user.press(screen.getByTestId("rotate-usk-confirm"));
     await waitFor(() => expect(mockFlows.rotateUskFromServices).toHaveBeenCalledWith(services, expect.objectContaining({ passphrase: "my-pass" })));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Account key rotated", expect.stringMatching(/recovery code did not change/)));
@@ -483,10 +483,10 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me] });
     mockFlows.rotateUskFromServices.mockRejectedValueOnce(new Error("Wrong recovery code."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByTestId("devices-rotate-usk"));
-    fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
-    fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "secret");
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "secret");
     await user.press(screen.getByTestId("rotate-usk-confirm"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rotate account key", "Wrong recovery code."));
     expect(screen.getByTestId("rotate-usk-confirm")).toBeTruthy();
@@ -504,10 +504,10 @@ describe("Your devices", () => {
     mockLinking.checkCosignRequest.mockResolvedValue({ checked: true });
     mockLinking.cosignLink.mockResolvedValue({});
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByText("Review"));
     await waitFor(() => expect(mockLinking.checkCosignRequest).toHaveBeenCalledWith({ deps: "approver" }, req));
-    pressAlertButton("Approve");
+    await pressAlertButton("Approve");
     await waitFor(() => expect(mockLinking.cosignLink).toHaveBeenCalledWith({ deps: "approver" }, { checked: true }));
   });
 
@@ -516,17 +516,17 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me], cosignRequests: [{ linkId: "x" } as never] });
     mockLinking.checkCosignRequest.mockRejectedValue(new Error("The request changes other devices."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     await user.press(screen.getByText("Review"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Don't approve", "The request changes other devices."));
     expect(mockLinking.cosignLink).not.toHaveBeenCalled();
   });
 
-  it("this phone pending: notice shown, no veto/link buttons", () => {
+  it("this phone pending: notice shown, no veto/link buttons", async () => {
     const me = dev({ isThisDevice: true, state: "PENDING", activatesAt: Date.now() + H48 });
     const other = dev({ state: "PENDING", activatesAt: Date.now() + H48 });
     const { services } = servicesWith({ thisDevice: me, devices: [me, other], pendingOthers: [other] });
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByTestId("devices-this-pending")).toBeTruthy();
     expect(screen.queryByTestId(`veto-${other.deviceId}`)).toBeNull();
     expect(screen.queryByTestId("devices-link-new")).toBeNull();
@@ -550,15 +550,15 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const me = dev({ isThisDevice: true });
     const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }) } as never);
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByText("Device approval rules · two devices to add · two devices to remove")).toBeTruthy();
     await user.press(screen.getByTestId("devices-policy"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/device-policy");
   });
 
-  it("Devices shows the default wait when nothing was changed", () => {
+  it("Devices shows the default wait when nothing was changed", async () => {
     const me = dev({ isThisDevice: true });
-    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me] }) } as never));
+    await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me] }) } as never));
     expect(screen.getByText("Device approval rules · 48 h wait")).toBeTruthy();
   });
 
@@ -569,7 +569,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const user = userEvent.setup();
     const third = dev({ name: "Laptop" });
     const on = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, third], policy: { ...STRICT, addMode: "pending" } }), removalCosignService: removal } as never);
-    renderWithServices(<DevicesScreen />, on);
+    await renderWithServices(<DevicesScreen />, on);
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     await user.press(screen.getByTestId("remove-with-devices"));
     await waitFor(() => expect(removal.request).toHaveBeenCalledWith(other.deviceId));
@@ -583,7 +583,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const waiting = dev({ name: "New", state: "PENDING", activatesAt: Date.now() + H48 });
     const user = userEvent.setup();
     const off = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, waiting] }) } as never);
-    renderWithServices(<DevicesScreen />, off);
+    await renderWithServices(<DevicesScreen />, off);
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     expect(screen.queryByTestId("remove-with-devices")).toBeNull();
   });
@@ -594,7 +594,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const removal = mockRemovalCosignService();
     removal.request.mockRejectedValueOnce(new Error("You need a third active device to remove this one without the recovery code."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, dev({ name: "Laptop" })], policy: STRICT }), removalCosignService: removal } as never));
+    await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other, dev({ name: "Laptop" })], policy: STRICT }), removalCosignService: removal } as never));
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     await user.press(screen.getByTestId("remove-with-devices"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not ask", expect.stringMatching(/third active device/)));
@@ -608,7 +608,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const third = dev({ name: "Laptop", endorserDeviceId: me.deviceId } as never);
       const removal = mockRemovalCosignService();
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, third], policy: STRICT }), removalCosignService: removal } as never));
+      await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, third], policy: STRICT }), removalCosignService: removal } as never));
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
       expect(screen.getByTestId("remove-with-devices-usk-note")).toBeTruthy();
@@ -623,7 +623,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const waiting = dev({ name: "New", state: "PENDING", activatesAt: Date.now() + H48 });
       const removal = mockRemovalCosignService();
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, waiting], policy: STRICT }), removalCosignService: removal } as never));
+      await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, waiting], policy: STRICT }), removalCosignService: removal } as never));
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices")).toBeNull();
       expect(screen.getByTestId("remove-with-devices-blocked")).toBeTruthy();
@@ -639,7 +639,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const child = dev({ name: "Laptop", endorserDeviceId: target.deviceId } as never);
       const removal = mockRemovalCosignService();
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, child], policy: STRICT }), removalCosignService: removal } as never));
+      await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target, child], policy: STRICT }), removalCosignService: removal } as never));
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices")).toBeNull();
       expect(screen.getByText(/approved another device that is still in your list/)).toBeTruthy();
@@ -651,7 +651,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const me = dev({ isThisDevice: true });
       const target = dev({ name: "Old tablet" });
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target] }) } as never));
+      await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, target] }) } as never));
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices")).toBeNull();
       expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
@@ -659,19 +659,19 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
   });
 
   describe("device renaming and stale-USK warning (P2-08)", () => {
-    it("shows Rename button when hasUsk is true and hides it when hasUsk is false (stale USK)", () => {
+    it("shows Rename button when hasUsk is true and hides it when hasUsk is false (stale USK)", async () => {
       const me = dev({ isThisDevice: true, name: "My Phone" });
       const other = dev({ name: "Tablet" });
 
-      const { unmount } = renderWithServices(
+      const { unmount } = await renderWithServices(
         <DevicesScreen />,
         mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never),
       );
       expect(screen.getByTestId(`rename-${me.deviceId}`)).toBeTruthy();
       expect(screen.getByTestId(`rename-${other.deviceId}`)).toBeTruthy();
-      unmount();
+      await unmount();
 
-      renderWithServices(
+      await renderWithServices(
         <DevicesScreen />,
         mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never),
       );
@@ -685,7 +685,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const dls = mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false });
       const services = mockAppServices({ deviceLinkService: dls } as never);
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, services);
+      await renderWithServices(<DevicesScreen />, services);
 
       await user.press(screen.getByTestId(`rename-${other.deviceId}`));
       expect(screen.getByTestId("rename-device-modal")).toBeTruthy();
@@ -693,13 +693,13 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       expect(input.props.value).toBe("Old Tablet");
 
       // Blank input shows validation alert and does not submit.
-      fireEvent.changeText(input, "   ");
+      await fireEvent.changeText(input, "   ");
       await user.press(screen.getByTestId("rename-device-confirm"));
       expect(alertSpy).toHaveBeenCalledWith("Device name", "Enter a device name.");
       expect(mockFlows.renameDeviceFromServices).not.toHaveBeenCalled();
 
       // Valid trimmed name submits, refreshes device list, and closes modal.
-      fireEvent.changeText(input, "  Work Tablet  ");
+      await fireEvent.changeText(input, "  Work Tablet  ");
       await user.press(screen.getByTestId("rename-device-confirm"));
       await waitFor(() => expect(mockFlows.renameDeviceFromServices).toHaveBeenCalledWith(services, other.deviceId, "Work Tablet"));
       expect(dls.refresh).toHaveBeenCalled();
@@ -712,11 +712,11 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       mockFlows.renameDeviceFromServices.mockRejectedValueOnce(new Error("This phone does not hold your account's current key yet."));
       const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never);
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, services);
+      await renderWithServices(<DevicesScreen />, services);
 
       await user.press(screen.getByTestId(`rename-${other.deviceId}`));
       expect(screen.getByTestId("rename-device-input").props.value).toBe("");
-      fireEvent.changeText(screen.getByTestId("rename-device-input"), "Restored Tablet");
+      await fireEvent.changeText(screen.getByTestId("rename-device-input"), "Restored Tablet");
       await user.press(screen.getByTestId("rename-device-confirm"));
       await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rename", "This phone does not hold your account's current key yet."));
       expect(screen.getByTestId("rename-device-modal")).toBeTruthy();
@@ -726,7 +726,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const me = dev({ isThisDevice: true, name: null });
       const other = dev({ name: null });
       const user = userEvent.setup();
-      const { unmount } = renderWithServices(
+      const { unmount } = await renderWithServices(
         <DevicesScreen />,
         mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never),
       );
@@ -744,10 +744,10 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       // Identity-key rotation modal does NOT clear names, so no warning.
       await user.press(screen.getByTestId("rotate-key"));
       expect(screen.queryByTestId("stale-usk-names-warning")).toBeNull();
-      unmount();
+      await unmount();
 
       // When USK is current (uskStale: false), no warning is shown.
-      renderWithServices(
+      await renderWithServices(
         <DevicesScreen />,
         mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never),
       );
@@ -762,15 +762,15 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const incoming = { requestId: randomId("r"), targetDeviceId: other.deviceId, firstDeviceId: randomId("d"), receivedAt: Date.now() };
     const removal = mockRemovalCosignService([incoming]);
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: STRICT }), removalCosignService: removal } as never));
+    await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], policy: STRICT }), removalCosignService: removal } as never));
     expect(screen.getByTestId("removal-request-0")).toBeTruthy();
     await user.press(screen.getByTestId("removal-review-0"));
     expect(alertSpy).toHaveBeenLastCalledWith("Remove “Old tablet”?", expect.stringMatching(/Only approve if you started this/), expect.any(Array));
-    pressAlertButton("Not now");
+    await pressAlertButton("Not now");
     expect(removal.dismiss).toHaveBeenCalledWith(incoming.requestId);
     expect(removal.approve).not.toHaveBeenCalled();
     await user.press(screen.getByTestId("removal-review-0"));
-    pressAlertButton("Approve removal");
+    await pressAlertButton("Approve removal");
     await waitFor(() => expect(removal.approve).toHaveBeenCalledWith(incoming.requestId));
   });
 
@@ -780,9 +780,9 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const removal = mockRemovalCosignService([incoming]);
     removal.approve.mockRejectedValueOnce(new Error("This request expired. Ask again from the other device."));
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }), removalCosignService: removal } as never));
+    await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }), removalCosignService: removal } as never));
     await user.press(screen.getByTestId("removal-review-0"));
-    pressAlertButton("Approve removal");
+    await pressAlertButton("Approve removal");
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not remove", expect.stringMatching(/expired/)));
   });
 
@@ -792,7 +792,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const sc = { qr: { linkId: randomId("l"), name: "Pixel 9" }, safetyCode: "8765 4321", keys: {}, session: {} };
     mockLinking.inspectLink.mockResolvedValue(sc);
     const user = userEvent.setup();
-    renderWithServices(<LinkApproveScreen />, services);
+    await renderWithServices(<LinkApproveScreen />, services);
     await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
     await user.press(screen.getByText("Continue"));
     expect(await screen.findByTestId("approve-safety-code")).toBeTruthy();
@@ -807,7 +807,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
     const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ policy: { pendingWindowHours: 72, addMode: "pending", removeByDevices: "off" } }) } as never);
     mockLinking.inspectLink.mockResolvedValue({ qr: { linkId: randomId("l"), name: "Pixel 9" }, safetyCode: "1111 2222", keys: {}, session: {} });
     const user = userEvent.setup();
-    renderWithServices(<LinkApproveScreen />, services);
+    await renderWithServices(<LinkApproveScreen />, services);
     await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
     await user.press(screen.getByText("Continue"));
     expect(await screen.findByText(/Add with 72-hour wait \(recommended\)/)).toBeTruthy();
@@ -831,10 +831,10 @@ describe("Chats banner", () => {
     const me = d({ isThisDevice: true });
     const svc = mockDeviceLinkService({ thisDevice: me, pendingOthers: [d({ state: "PENDING" })] });
     const user = userEvent.setup();
-    renderWithServices(<DevicePendingBanner />, mockAppServices({ deviceLinkService: svc } as never));
+    await renderWithServices(<DevicePendingBanner />, mockAppServices({ deviceLinkService: svc } as never));
     await user.press(screen.getByTestId("device-pending-banner"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
-    act(() => svc.store.setState({ pendingOthers: [] }));
+    await act(() => svc.store.setState({ pendingOthers: [] }));
     expect(screen.queryByTestId("device-pending-banner")).toBeNull();
   });
 });
@@ -858,20 +858,20 @@ describe("RemovalCosignBanner (P2-13)", () => {
     const user = userEvent.setup();
 
     // Gracefully hidden when removalCosignService is undefined in a partial mock.
-    const { unmount } = renderWithServices(
+    const { unmount } = await renderWithServices(
       <RemovalCosignBanner />,
       mockAppServices({ removalCosignService: undefined } as never),
     );
     expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
-    unmount();
+    await unmount();
 
-    renderWithServices(
+    await renderWithServices(
       <RemovalCosignBanner />,
       mockAppServices({ removalCosignService: { store: removalStore } } as never),
     );
     expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
 
-    act(() =>
+    await act(() =>
       removalStore.setState({
         incoming: [{ requestId: "r1", targetDeviceId: "d3", firstDeviceId: "d1", receivedAt: Date.now() }],
       }),
@@ -879,7 +879,7 @@ describe("RemovalCosignBanner (P2-13)", () => {
     await user.press(screen.getByTestId("removal-cosign-banner"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
 
-    act(() => removalStore.setState({ incoming: [] }));
+    await act(() => removalStore.setState({ incoming: [] }));
     expect(screen.queryByTestId("removal-cosign-banner")).toBeNull();
   });
 });
@@ -891,16 +891,16 @@ describe("Settings app-lock card", () => {
     kek.canUseBiometric.mockResolvedValue(true);
     kek.getLockMode.mockResolvedValue("pin");
     const user = userEvent.setup();
-    renderWithServices(<AppLockCard />, services);
+    await renderWithServices(<AppLockCard />, services);
     expect((await screen.findByTestId("app-lock-pin-state")).props.children).toBe("On (required)");
     const sw = await screen.findByTestId("app-lock-biometric-switch");
     expect(sw.props.value).toBe(false);
     kek.getLockMode.mockResolvedValue("pin_biometric");
-    fireEvent(sw, "valueChange", true);
+    await fireEvent(sw, "valueChange", true);
     await waitFor(() => expect(kek.enableBiometric).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.getByTestId("app-lock-biometric-switch").props.value).toBe(true));
     kek.getLockMode.mockResolvedValue("pin");
-    fireEvent(screen.getByTestId("app-lock-biometric-switch"), "valueChange", false);
+    await fireEvent(screen.getByTestId("app-lock-biometric-switch"), "valueChange", false);
     await waitFor(() => expect(kek.disableBiometric).toHaveBeenCalledTimes(1));
     await user.press(screen.getByTestId("settings-devices-row"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/devices");
@@ -910,7 +910,7 @@ describe("Settings app-lock card", () => {
 
   it("no fingerprint hardware: no switch; an enable failure is shown", async () => {
     const services = mockAppServices();
-    renderWithServices(<AppLockCard />, services);
+    await renderWithServices(<AppLockCard />, services);
     await screen.findByTestId("app-lock-pin-state");
     expect(screen.queryByTestId("app-lock-biometric-switch")).toBeNull();
 
@@ -918,9 +918,9 @@ describe("Settings app-lock card", () => {
     const kek = s2.kekManager as unknown as Record<string, jest.Mock>;
     kek.canUseBiometric.mockResolvedValue(true);
     kek.enableBiometric.mockRejectedValue(new Error("Fingerprint not enrolled"));
-    renderWithServices(<AppLockCard />, s2);
+    await renderWithServices(<AppLockCard />, s2);
     const sws = await screen.findAllByTestId("app-lock-biometric-switch");
-    fireEvent(sws.at(-1)!, "valueChange", true);
+    await fireEvent(sws.at(-1)!, "valueChange", true);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Fingerprint", "Fingerprint not enrolled"));
   });
 });

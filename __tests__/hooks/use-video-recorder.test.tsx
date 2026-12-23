@@ -55,7 +55,7 @@ describe("useVideoRecorder (hook-level)", () => {
     });
   });
 
-  function mountHook(opts?: {
+  async function mountHook(opts?: {
     conversationId?: string;
     minDurationMs?: number;
     maxDurationMs?: number;
@@ -64,7 +64,7 @@ describe("useVideoRecorder (hook-level)", () => {
   }) {
     const onMaxDuration = opts?.onMaxDuration ?? jest.fn();
     const onError = opts?.onError ?? jest.fn();
-    const harness = renderHook(() =>
+    const harness = await renderHook(() =>
       useVideoRecorder({
         conversationId: opts?.conversationId ?? "conv_hook",
         minDurationMs: opts?.minDurationMs ?? 1000,
@@ -80,7 +80,7 @@ describe("useVideoRecorder (hook-level)", () => {
   }
 
   it("start sets session/recording and updates recording-store", async () => {
-    const { result, unmount } = mountHook();
+    const { result, unmount } = await mountHook();
     const cam = mockCamera();
     result.current!.videoRef.current = cam;
 
@@ -96,27 +96,27 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(useRecordingStore.getState().recordingChatId).toBe("conv_hook");
     expect(useRecordingStore.getState().recordingLocked).toBe(false);
     expect(cam.started).toBe(true);
-    unmount();
+    await unmount();
   });
 
   it("lock sets isLocked and recording-store lock flag", async () => {
-    const { result, unmount } = mountHook();
+    const { result, unmount } = await mountHook();
     result.current!.videoRef.current = mockCamera();
 
     await act(async () => {
       await result.current!.start();
     });
-    act(() => {
+    await act(() => {
       result.current!.lock();
     });
 
     expect(result.current!.isLocked).toBe(true);
     expect(useRecordingStore.getState().recordingLocked).toBe(true);
-    unmount();
+    await unmount();
   });
 
   it("finish returns file when above min duration and clears store", async () => {
-    const { result, unmount } = mountHook({ minDurationMs: 500 });
+    const { result, unmount } = await mountHook({ minDurationMs: 500 });
     result.current!.videoRef.current = mockCamera({
       uri: "file:///finished.mp4",
     });
@@ -135,11 +135,11 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(result.current!.isRecording).toBe(false);
     expect(result.current!.sessionActive).toBe(false);
     expect(useRecordingStore.getState().recordingChatId).toBeNull();
-    unmount();
+    await unmount();
   });
 
   it("finish returns null when recording is too short", async () => {
-    const { result, unmount } = mountHook({ minDurationMs: 1000 });
+    const { result, unmount } = await mountHook({ minDurationMs: 1000 });
     result.current!.videoRef.current = mockCamera();
 
     await act(async () => {
@@ -154,11 +154,11 @@ describe("useVideoRecorder (hook-level)", () => {
 
     expect(finished).toBeNull();
     expect(result.current!.isRecording).toBe(false);
-    unmount();
+    await unmount();
   });
 
   it("discard cancels recording and clears store", async () => {
-    const { result, unmount } = mountHook();
+    const { result, unmount } = await mountHook();
     const cam = mockCamera();
     result.current!.videoRef.current = cam;
 
@@ -174,12 +174,12 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(result.current!.isLocked).toBe(false);
     expect(cam.started).toBe(false);
     expect(useRecordingStore.getState().recordingChatId).toBeNull();
-    unmount();
+    await unmount();
   });
 
   it("max duration auto-stops and invokes onMaxDuration", async () => {
     const onMaxDuration = jest.fn();
-    const { result, unmount } = mountHook({
+    const { result, unmount } = await mountHook({
       minDurationMs: 100,
       maxDurationMs: 1_000,
       onMaxDuration,
@@ -204,12 +204,12 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(result.current!.isRecording).toBe(false);
     expect(result.current!.sessionActive).toBe(false);
     expect(useRecordingStore.getState().recordingChatId).toBeNull();
-    unmount();
+    await unmount();
   });
 
   it("permission denied surfaces onError and does not start store", async () => {
     const onError = jest.fn();
-    const { result, unmount } = mountHook({ onError });
+    const { result, unmount } = await mountHook({ onError });
     result.current!.videoRef.current = mockCamera({ permitted: false });
 
     let ok = true;
@@ -224,12 +224,12 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(result.current!.isRecording).toBe(false);
     expect(result.current!.sessionActive).toBe(false);
     expect(useRecordingStore.getState().recordingChatId).toBeNull();
-    unmount();
+    await unmount();
   });
 
   it("camera start failure surfaces onError", async () => {
     const onError = jest.fn();
-    const { result, unmount } = mountHook({ onError });
+    const { result, unmount } = await mountHook({ onError });
     result.current!.videoRef.current = mockCamera({ failStart: true });
 
     let ok = true;
@@ -240,7 +240,7 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(ok).toBe(false);
     expect(onError).toHaveBeenCalledWith("Could not start the camera.");
     expect(useRecordingStore.getState().recordingChatId).toBeNull();
-    unmount();
+    await unmount();
   });
 
   it("web platform rejects start with onError", async () => {
@@ -249,7 +249,7 @@ describe("useVideoRecorder (hook-level)", () => {
       get: () => "web",
     });
     const onError = jest.fn();
-    const { result, unmount } = mountHook({ onError });
+    const { result, unmount } = await mountHook({ onError });
     result.current!.videoRef.current = mockCamera();
 
     let ok = true;
@@ -261,11 +261,11 @@ describe("useVideoRecorder (hook-level)", () => {
     expect(onError).toHaveBeenCalledWith(
       "Video messages are not available on web.",
     );
-    unmount();
+    await unmount();
   });
 
   it("tick updates recording-store elapsed while recording", async () => {
-    const { result, unmount } = mountHook();
+    const { result, unmount } = await mountHook();
     result.current!.videoRef.current = mockCamera();
 
     await act(async () => {
@@ -279,6 +279,6 @@ describe("useVideoRecorder (hook-level)", () => {
 
     expect(useRecordingStore.getState().recordingElapsedMs).toBe(400);
     expect(result.current!.elapsedMs).toBe(400);
-    unmount();
+    await unmount();
   });
 });

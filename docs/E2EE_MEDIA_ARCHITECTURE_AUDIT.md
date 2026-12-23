@@ -17,7 +17,7 @@ No code was modified during the audit. No packages were installed. No services w
 | Area | Paths |
 |---|---|
 | **Backend** | `server/GdotChat.Api` (ASP.NET Core 8 host), `server/GdotChat.Application`, `server/GdotChat.Domain`, `server/GdotChat.Infrastructure`, `server/GdotChat.Tests`. Solution: `server/GdotChat.slnx`. |
-| **Frontend / mobile** | Expo 54 / React Native 0.81 app at repo root (`app/`, `components/`, `lib/`, `stores/`, `hooks/`). Package name in `package.json` is `gdot-chat` (renamed from the `smash` prototype name). |
+| **Frontend / mobile** | Expo 58 / React Native 0.88 app at repo root (`app/`, `components/`, `lib/`, `stores/`, `hooks/`). Package name in `package.json` is `gdot-chat` (renamed from the `smash` prototype name). |
 | **Shared libraries** | No shared .NET/JS package. Client types are duplicated in `lib/api/api-types.ts`. Native Signal module: `modules/gdot-libsignal/` (the old `modules/libsignal/` stub was removed). |
 | **Database / migrations** | Server: EF Core + Npgsql, `server/GdotChat.Infrastructure/Migrations/`. Client: SQLCipher via `expo-sqlite` (`useSQLCipher: true` in `app.json`), migrations in `lib/db/migrations/`. |
 | **Docker** | Only `server/docker-compose.yml` (Postgres 16). **No Dockerfiles, no API container, no reverse proxy.** |

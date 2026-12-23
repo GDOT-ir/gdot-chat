@@ -9,13 +9,15 @@
  * white in night mode even when the app draws its light theme. Defaults sit underneath the
  * caller's style and props, so an explicit color from a screen still wins.
  */
-import React, { forwardRef } from "react";
+import React, { forwardRef, type ComponentRef } from "react";
 import { StyleSheet, TextInput as RNTextInput, type TextInputProps } from "react-native";
 
 import { reportUserActivity } from "@/lib/session/user-activity";
 import { useColors } from "@/stores/theme-store";
 
-export const TextInput = forwardRef<RNTextInput, TextInputProps>(function ActivityTextInput(
+type RNTextInputRef = ComponentRef<typeof RNTextInput>;
+
+export const TextInput = forwardRef<RNTextInputRef, TextInputProps>(function ActivityTextInput(
   { onChangeText, style, placeholderTextColor, selectionColor, cursorColor, ...rest },
   ref,
 ) {
@@ -38,4 +40,4 @@ export const TextInput = forwardRef<RNTextInput, TextInputProps>(function Activi
   );
 });
 // eslint-disable-next-line @typescript-eslint/no-redeclare
-export type TextInput = RNTextInput;
+export type TextInput = RNTextInputRef;

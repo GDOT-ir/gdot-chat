@@ -55,7 +55,7 @@ describe("lock screen: wrong-PIN limit", () => {
     );
     mockUnlock.mockResolvedValue({ ok: true });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     expect((await screen.findByTestId("pin-lockout-countdown")).props.children).toMatch(/Try again in 2s/);
     expect(screen.getByTestId("pin-attempts-left").props.children).toMatch(/5 attempts left/);
     await user.press(screen.getByTestId("lock-toggle-input-mode"));
@@ -81,7 +81,7 @@ describe("lock screen: wrong-PIN limit", () => {
     );
     mockUnlock.mockResolvedValue({ ok: false, code: "AUTH_FAILED" });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await screen.findByPlaceholderText(/App PIN/i);
     expect(screen.queryByTestId("pin-attempts-left")).toBeNull();
@@ -94,7 +94,7 @@ describe("lock screen: wrong-PIN limit", () => {
     const { services } = pinServices({ failedCount: 9, limit: 10, attemptsLeft: 1, waitMs: 0 });
     mockUnlock.mockResolvedValue({ ok: false, code: "ATTEMPTS_EXHAUSTED" });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await user.type(await screen.findByPlaceholderText(/App PIN/i), `pin_${randomId("y")}`);
     await user.press(screen.getByTestId("pin-unlock-button"));
@@ -109,7 +109,7 @@ describe("Settings: erase after N wrong PINs", () => {
     const kek = services.kekManager as unknown as Record<string, jest.Mock>;
     kek.getPinAttemptLimit.mockResolvedValueOnce(10).mockResolvedValue(5);
     const user = userEvent.setup();
-    renderWithServices(<AppLockCard />, services);
+    await renderWithServices(<AppLockCard />, services);
     expect((await screen.findByTestId("app-lock-limit-10")).props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByTestId("app-lock-limit-note").props.children).toMatch(/After 10 wrong app PINs/);
     expect(screen.queryByTestId("app-lock-limit-off")).toBeNull();
@@ -124,7 +124,7 @@ describe("Settings: erase after N wrong PINs", () => {
     kek.getPinAttemptLimit.mockResolvedValue(20);
     kek.setPinAttemptLimit.mockRejectedValue(new Error("Unlock the app first."));
     const user = userEvent.setup();
-    renderWithServices(<AppLockCard />, services);
+    await renderWithServices(<AppLockCard />, services);
     await user.press(await screen.findByTestId("app-lock-limit-5"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Wrong-PIN limit", "Unlock the app first."));
     expect(screen.getByTestId("app-lock-limit-20").props.accessibilityState).toMatchObject({ selected: true });

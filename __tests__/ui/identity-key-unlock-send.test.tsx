@@ -1,3 +1,4 @@
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 /**
  * GC-17 end to end in the UI: the REAL AppLockProvider + SyncProvider + ChatRoom / GroupRoom over a
  * REAL SQLite database (system sqlite3 CLI) with the real IdentityStore / CryptoKeyStore /
@@ -244,8 +245,8 @@ afterEach(async () => {
       } as never,
     });
     let api!: Api;
-    render(
-      <AppServicesProvider value={services}>
+    await render(
+      <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={services}>
         <AppLockProvider>
           <SyncProvider>
             <Probe onReady={(a) => void (api = a)} />
@@ -254,7 +255,7 @@ afterEach(async () => {
             </WhenUnlocked>
           </SyncProvider>
         </AppLockProvider>
-      </AppServicesProvider>,
+      </AppServicesProvider></GestureHandlerRootView>,
     );
     await waitFor(() => expect(api).toBeTruthy());
     const unlock = async () => {

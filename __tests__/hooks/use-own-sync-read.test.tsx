@@ -61,7 +61,7 @@ describe.each([["1:1 chat (ChatRoom)"], ["group chat (GroupRoom)"]])("%s: readin
     await s.messageStore.insert(row(cid, { direction: "outgoing", status: "sent" }));
     await s.messageStore.insert(row(cid, { kind: "system" }));
 
-    const { result, rerender } = renderHook(() => useConversationMessages(cid));
+    const { result, rerender } = await renderHook(() => useConversationMessages(cid));
     await waitFor(() => expect(s.markMessagesRead).toHaveBeenCalledTimes(1));
     const [chatId, marked] = s.markMessagesRead.mock.calls[0]!;
     expect(chatId).toBe(cid);
@@ -69,7 +69,7 @@ describe.each([["1:1 chat (ChatRoom)"], ["group chat (GroupRoom)"]])("%s: readin
     // The sync service also starts the disappearing clocks; the hook does not do it twice.
     expect(s.markDisplayed).not.toHaveBeenCalled();
 
-    rerender({});
+    await rerender({});
     await result.current.reload();
     expect(s.markMessagesRead).toHaveBeenCalledTimes(1);
   });
@@ -79,7 +79,7 @@ describe.each([["1:1 chat (ChatRoom)"], ["group chat (GroupRoom)"]])("%s: readin
     const cid = uid("chat");
     const m = row(cid);
     await s.messageStore.insert(m);
-    renderHook(() => useConversationMessages(cid));
+    await renderHook(() => useConversationMessages(cid));
     await waitFor(() => expect(s.markDisplayed).toHaveBeenCalledWith([m.id]));
   });
 });

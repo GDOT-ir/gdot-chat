@@ -43,17 +43,17 @@ const me = (state: "ACTIVE" | "PENDING" = "ACTIVE") => ({
   isThisDevice: true,
 });
 
-function render(policy: DevicePolicy = DEFAULT_POLICY, thisDevice = me(), policyHistory: PolicyHistoryEntry[] = []) {
+async function render(policy: DevicePolicy = DEFAULT_POLICY, thisDevice = me(), policyHistory: PolicyHistoryEntry[] = []) {
   const deviceLinkService = mockDeviceLinkService({ thisDevice, devices: [thisDevice], policy, policyHistory });
   const services = mockAppServices({ deviceLinkService } as never);
   const user = userEvent.setup();
-  renderWithServices(<DevicePolicyScreen />, services);
+  await renderWithServices(<DevicePolicyScreen />, services);
   return { services, deviceLinkService, user };
 }
 
 describe("Device approval rules screen", () => {
   it("shows the current rules and keeps Save off until something changes", async () => {
-    render({ pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" });
+    await render({ pendingWindowHours: 72, addMode: "cosign", removeByDevices: "off" });
     expect(screen.getByTestId("policy-window-72").props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId("policy-add-cosign").props.value).toBe(true);
     expect(screen.getByTestId("policy-remove-cosign").props.value).toBe(false);
@@ -62,9 +62,9 @@ describe("Device approval rules screen", () => {
   });
 
   it("stricter rules (longer wait, two devices to add) are saved from this phone, no recovery words", async () => {
-    const { services, user } = render();
+    const { services, user } = await render();
     await user.press(screen.getByTestId("policy-window-168"));
-    fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", true);
+    await fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", true);
     expect(screen.queryByTestId("policy-needs-recovery")).toBeNull();
     await user.press(screen.getByTestId("policy-save"));
     await waitFor(() =>
@@ -76,38 +76,38 @@ describe("Device approval rules screen", () => {
   });
 
   it.each([
-    ["a shorter wait", { ...DEFAULT_POLICY, pendingWindowHours: 72 }, () => fireEvent.press(screen.getByTestId("policy-window-24"))],
-    ["waiting-time adds again", { ...DEFAULT_POLICY, addMode: "cosign" as const }, () => fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", false)],
-    ["removal by two devices", DEFAULT_POLICY, () => fireEvent(screen.getByTestId("policy-remove-cosign"), "valueChange", true)],
+    ["a shorter wait", { ...DEFAULT_POLICY, pendingWindowHours: 72 }, async () => await fireEvent.press(screen.getByTestId("policy-window-24"))],
+    ["waiting-time adds again", { ...DEFAULT_POLICY, addMode: "cosign" as const }, async () => await fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", false)],
+    ["removal by two devices", DEFAULT_POLICY, async () => await fireEvent(screen.getByTestId("policy-remove-cosign"), "valueChange", true)],
   ])("%s needs the recovery words: checked before anything is signed", async (_n, start, change) => {
-    const { services, user } = render(start);
-    act(() => change());
+    const { services, user } = await render(start);
+    await act(() => change());
     expect(screen.getByTestId("policy-needs-recovery")).toBeTruthy();
     await user.press(screen.getByTestId("policy-save"));
     // No words yet → refused locally.
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
     expect(mockFlows.changePolicyFromServices).not.toHaveBeenCalled();
-    fireEvent.changeText(screen.getByTestId("policy-recovery-words"), "not twenty four words");
+    await fireEvent.changeText(screen.getByTestId("policy-recovery-words"), "not twenty four words");
     await user.press(screen.getByTestId("policy-save"));
     expect(mockFlows.changePolicyFromServices).not.toHaveBeenCalled();
-    fireEvent.changeText(screen.getByTestId("policy-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
-    fireEvent.changeText(screen.getByTestId("policy-recovery-passphrase"), "pp");
+    await fireEvent.changeText(screen.getByTestId("policy-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
+    await fireEvent.changeText(screen.getByTestId("policy-recovery-passphrase"), "pp");
     await user.press(screen.getByTestId("policy-save"));
     await waitFor(() => expect(mockFlows.changePolicyFromServices).toHaveBeenCalledWith(services, expect.any(Object), expect.objectContaining({ passphrase: "pp" })));
     expect(mockFlows.strengthenPolicyFromServices).not.toHaveBeenCalled();
     expect(expoRouter.useRouter().back).toHaveBeenCalled();
   });
 
-  it("a mix of stricter and looser needs the recovery words (looser wins)", () => {
-    render({ ...DEFAULT_POLICY, addMode: "cosign" });
-    fireEvent.press(screen.getByTestId("policy-window-168"));
-    fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", false);
+  it("a mix of stricter and looser needs the recovery words (looser wins)", async () => {
+    await render({ ...DEFAULT_POLICY, addMode: "cosign" });
+    await fireEvent.press(screen.getByTestId("policy-window-168"));
+    await fireEvent(screen.getByTestId("policy-add-cosign"), "valueChange", false);
     expect(screen.getByTestId("policy-needs-recovery")).toBeTruthy();
   });
 
   it("a failed save shows the reason and stays on the screen", async () => {
     mockFlows.strengthenPolicyFromServices.mockRejectedValueOnce(new Error("Network down"));
-    const { user } = render();
+    const { user } = await render();
     await user.press(screen.getByTestId("policy-window-120"));
     await user.press(screen.getByTestId("policy-save"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not save", "Network down"));
@@ -115,26 +115,26 @@ describe("Device approval rules screen", () => {
   });
 
   it("a phone that is still waiting to become active can only change rules with the recovery code", async () => {
-    const { user } = render(DEFAULT_POLICY, me("PENDING"));
+    const { user } = await render(DEFAULT_POLICY, me("PENDING"));
     await user.press(screen.getByTestId("policy-window-168"));
     await user.press(screen.getByTestId("policy-save"));
     expect(mockFlows.strengthenPolicyFromServices).not.toHaveBeenCalled();
   });
 
-  it("follows the account's rules when they change underneath (another device changed them)", () => {
-    const { deviceLinkService } = render();
-    act(() => deviceLinkService.store.setState({ policy: { pendingWindowHours: 120, addMode: "cosign", removeByDevices: "cosign" } }));
+  it("follows the account's rules when they change underneath (another device changed them)", async () => {
+    const { deviceLinkService } = await render();
+    await act(() => deviceLinkService.store.setState({ policy: { pendingWindowHours: 120, addMode: "cosign", removeByDevices: "cosign" } }));
     expect(screen.getByTestId("policy-window-120").props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId("policy-add-cosign").props.value).toBe(true);
     expect(screen.getByTestId("policy-remove-cosign").props.value).toBe(true);
   });
 
-  it("P2-14: shows empty rule-change history state on default rules, and renders Stricter/Looser entries with diffs and signers", () => {
-    const empty = render();
+  it("P2-14: shows empty rule-change history state on default rules, and renders Stricter/Looser entries with diffs and signers", async () => {
+    const empty = await render();
     expect(screen.getByTestId("policy-history-section")).toBeTruthy();
     expect(screen.getByTestId("policy-history-empty")).toBeTruthy();
     expect(screen.getByText(/No rule changes yet/)).toBeTruthy();
-    act(() => {
+    await act(() => {
       empty.deviceLinkService.store.setState({
         policyHistory: [
         {

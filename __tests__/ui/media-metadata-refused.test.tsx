@@ -82,7 +82,7 @@ describe.each([
       const id = randomId(groupCall ? "gid" : "cid");
       expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Peer" });
       const s = services(id);
-      renderWithServices(<Screen />, s.services);
+      await renderWithServices(<Screen />, s.services);
       await waitFor(() => expect(screen.getByTestId(input)).toBeTruthy());
       const uri = `file:///rec/${randomId("r")}`;
       await act(async () => {

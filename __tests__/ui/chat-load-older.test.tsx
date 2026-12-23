@@ -61,13 +61,13 @@ describe("load older on start reached", () => {
       } as never,
     });
 
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
     await waitFor(() => {
       expect(listByConversation).toHaveBeenCalled();
       expect(screen.getByTestId("chat-message-list")).toBeTruthy();
     });
 
-    fireEvent(screen.getByTestId("chat-message-list"), "onStartReached");
+    await fireEvent(screen.getByTestId("chat-message-list"), "onStartReached");
     await waitFor(() => {
       const olderCall = listByConversation.mock.calls.find(
         (c: unknown[]) => typeof c[2] === "number",
@@ -104,11 +104,11 @@ describe("load older on start reached", () => {
       } as never,
     });
 
-    renderWithServices(<GroupRoomScreen />, services);
+    await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("group-message-list")).toBeTruthy();
     });
-    fireEvent(screen.getByTestId("group-message-list"), "onStartReached");
+    await fireEvent(screen.getByTestId("group-message-list"), "onStartReached");
     await waitFor(() => {
       const olderCall = listByConversation.mock.calls.find(
         (c: unknown[]) => typeof c[2] === "number",

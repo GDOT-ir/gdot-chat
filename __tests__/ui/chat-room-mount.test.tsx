@@ -110,7 +110,7 @@ describe("ChatRoom mount & lifecycle edge cases (N4-23)", () => {
       peerUsername: peerName,
     }));
 
-    renderWithServices(
+    await renderWithServices(
       <ChatRoomScreen />,
       makeRoomServices({ listByConversation, getById }),
     );
@@ -134,7 +134,7 @@ describe("ChatRoom mount & lifecycle edge cases (N4-23)", () => {
     });
 
     const getById = jest.fn(async () => null);
-    renderWithServices(<ChatRoomScreen />, makeRoomServices({ getById }));
+    await renderWithServices(<ChatRoomScreen />, makeRoomServices({ getById }));
 
     await waitFor(() => {
       expect(screen.getByTestId("chat-composer-input")).toBeTruthy();
@@ -165,7 +165,7 @@ describe("ChatRoom mount & lifecycle edge cases (N4-23)", () => {
     const draftDef = deferred<string>();
     const identityDef = deferred<{ userId: string; deviceId: string }>();
 
-    const view = renderWithServices(
+    const view = await renderWithServices(
       <ChatRoomScreen />,
       makeRoomServices({
         listByConversation: jest.fn(() => messagesDef.promise),
@@ -176,7 +176,7 @@ describe("ChatRoom mount & lifecycle edge cases (N4-23)", () => {
     );
 
     // Unmount immediately before any async lookup settles.
-    view.unmount();
+    await view.unmount();
 
     // Resolve every in-flight promise after unmount and flush microtasks.
     await act(async () => {
@@ -217,7 +217,7 @@ describe("GroupRoom mount & lifecycle edge cases (N4-23)", () => {
     const listByConversation = jest.fn(async () => []);
     const getGroup = jest.fn(async () => ({ id: groupId, name: groupName }));
 
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       makeRoomServices({ listByConversation, getGroup }),
     );
@@ -243,7 +243,7 @@ describe("GroupRoom mount & lifecycle edge cases (N4-23)", () => {
     const getGroup = jest.fn(async () => null);
     const listMembers = jest.fn(async () => []);
 
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       makeRoomServices({ getGroup, listMembers }),
     );
@@ -273,7 +273,7 @@ describe("GroupRoom mount & lifecycle edge cases (N4-23)", () => {
     const draftDef = deferred<string>();
     const identityDef = deferred<{ userId: string; deviceId: string }>();
 
-    const view = renderWithServices(
+    const view = await renderWithServices(
       <GroupRoomScreen />,
       makeRoomServices({
         listByConversation: jest.fn(() => messagesDef.promise),
@@ -285,7 +285,7 @@ describe("GroupRoom mount & lifecycle edge cases (N4-23)", () => {
     );
 
     // Unmount immediately before any async lookup settles.
-    view.unmount();
+    await view.unmount();
 
     // Resolve every in-flight promise after unmount and flush microtasks.
     await act(async () => {

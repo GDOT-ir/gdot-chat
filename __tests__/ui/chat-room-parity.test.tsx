@@ -1,3 +1,4 @@
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import React from "react";
 import { Platform, StyleSheet } from "react-native";
 import { screen, waitFor } from "@testing-library/react-native";
@@ -86,7 +87,7 @@ describe("composer draft restore", () => {
       id: groupId,
       name: "Draft Group",
     });
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       servicesWithDraft(groupId, draftText),
     );
@@ -104,7 +105,7 @@ describe("composer draft restore", () => {
       id: chatId,
       name: "Peer",
     });
-    renderWithServices(
+    await renderWithServices(
       <ChatRoomScreen />,
       servicesWithDraft(chatId, draftText),
     );
@@ -156,7 +157,7 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
         mockKeyboardOffset.fn.mockReturnValue(offset);
         const id = randomId(kind);
         expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "KAV" });
-        renderWithServices(<Screen />, servicesWithDraft(id, ""));
+        await renderWithServices(<Screen />, servicesWithDraft(id, ""));
         await waitFor(() => {
           expect(screen.getByTestId(testID).props.keyboardVerticalOffset).toBe(
             offset,
@@ -197,26 +198,26 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
       keyboardTestState.isVisible = false;
       expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Inset" });
       const services = servicesWithDraft(id, "");
-      const view = renderWithServices(<Screen />, services);
+      const view = await renderWithServices(<Screen />, services);
       await waitFor(() => {
         expect(bottomPadding(insetID)).toBe(bottom);
       });
 
       keyboardTestState.isVisible = true;
-      view.rerender(
-        <AppServicesProvider value={services}>
+      await view.rerender(
+        <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={services}>
           <Screen />
-        </AppServicesProvider>,
+        </AppServicesProvider></GestureHandlerRootView>,
       );
       await waitFor(() => {
         expect(bottomPadding(insetID)).toBe(0);
       });
 
       keyboardTestState.isVisible = false;
-      view.rerender(
-        <AppServicesProvider value={services}>
+      await view.rerender(
+        <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={services}>
           <Screen />
-        </AppServicesProvider>,
+        </AppServicesProvider></GestureHandlerRootView>,
       );
       await waitFor(() => {
         expect(bottomPadding(insetID)).toBe(bottom);
@@ -278,7 +279,7 @@ describe("swipe-back roots", () => {
       id: groupId,
       name: "Swipe",
     });
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       servicesWithDraft(groupId, ""),
     );
@@ -293,7 +294,7 @@ describe("swipe-back roots", () => {
       id: chatId,
       name: "Swipe",
     });
-    renderWithServices(
+    await renderWithServices(
       <ChatRoomScreen />,
       servicesWithDraft(chatId, ""),
     );

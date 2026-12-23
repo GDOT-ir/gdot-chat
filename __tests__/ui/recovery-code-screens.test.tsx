@@ -38,7 +38,7 @@ describe("RecoveryCodeSetup (show + confirm 3 words)", () => {
     const onConfirmed = jest.fn();
     const blocker = jest.fn();
     const user = userEvent.setup();
-    const view = render(
+    const view = await render(
       <RecoveryCodeSetup words={words} onConfirmed={onConfirmed} setScreenCaptureBlocked={blocker} pickPositions={() => positions} />,
     );
     expect(blocker).toHaveBeenLastCalledWith(true);
@@ -52,7 +52,7 @@ describe("RecoveryCodeSetup (show + confirm 3 words)", () => {
     await user.press(screen.getByText("Confirm"));
     expect(onConfirmed).toHaveBeenCalledTimes(1);
 
-    view.unmount();
+    await view.unmount();
     expect(blocker).toHaveBeenLastCalledWith(false);
   });
 
@@ -61,7 +61,7 @@ describe("RecoveryCodeSetup (show + confirm 3 words)", () => {
     const positions = [2, 11, 23];
     const onConfirmed = jest.fn();
     const user = userEvent.setup();
-    render(<RecoveryCodeSetup words={words} onConfirmed={onConfirmed} pickPositions={() => positions} />);
+    await render(<RecoveryCodeSetup words={words} onConfirmed={onConfirmed} pickPositions={() => positions} />);
 
     await user.press(screen.getByText("I wrote it down"));
     await user.type(screen.getByPlaceholderText("Word #3"), words[2]!);
@@ -75,10 +75,10 @@ describe("RecoveryCodeSetup (show + confirm 3 words)", () => {
     expect(screen.getByTestId("recovery-word-12")).toHaveTextContent(`12. ${words[11]}`);
   });
 
-  it("lists backup shares when given", () => {
+  it("lists backup shares when given", async () => {
     const { words } = freshCode();
     const shares = [`gdot-s1-2-7-abcdef01 ${words.join(" ")}`, `gdot-s1-2-9-abcdef01 ${words.join(" ")}`];
-    render(<RecoveryCodeSetup words={words} shareTexts={shares} onConfirmed={jest.fn()} />);
+    await render(<RecoveryCodeSetup words={words} shareTexts={shares} onConfirmed={jest.fn()} />);
     expect(screen.getByTestId("recovery-share-1")).toHaveTextContent(shares[0]!);
     expect(screen.getByTestId("recovery-share-2")).toHaveTextContent(shares[1]!);
   });
@@ -100,7 +100,7 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
     const passphrase = `pw ${Math.random()}`;
     const onRestore = jest.fn();
     const user = userEvent.setup();
-    render(<RecoveryCodeEntry onRestore={onRestore} />);
+    await render(<RecoveryCodeEntry onRestore={onRestore} />);
 
     const typed = words.map((w, i) => `${i + 1}. ${i % 2 ? w : w.slice(0, 4)}`).join(" ");
     await user.type(screen.getByPlaceholderText("Recovery code (24 words)"), typed);
@@ -114,7 +114,7 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
 
   it("autocompletes the word being typed", async () => {
     const user = userEvent.setup();
-    render(<RecoveryCodeEntry onRestore={jest.fn()} />);
+    await render(<RecoveryCodeEntry onRestore={jest.fn()} />);
     const input = screen.getByPlaceholderText("Recovery code (24 words)");
     await user.type(input, "abando");
     await user.press(screen.getByText("abandon"));
@@ -125,7 +125,7 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
     const { words } = freshCode();
     const onRestore = jest.fn();
     const user = userEvent.setup();
-    render(<RecoveryCodeEntry onRestore={onRestore} />);
+    await render(<RecoveryCodeEntry onRestore={onRestore} />);
     const input = screen.getByPlaceholderText("Recovery code (24 words)");
 
     await user.type(input, words.slice(0, 23).join(" "));
@@ -156,7 +156,7 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
     const shares = (await splitRecoveryEntropy(entropy)).map(formatShare);
     const onRestore = jest.fn();
     const user = userEvent.setup();
-    render(<RecoveryCodeEntry onRestore={onRestore} />);
+    await render(<RecoveryCodeEntry onRestore={onRestore} />);
     await user.press(screen.getByText("Backup shares"));
 
     await user.type(screen.getByPlaceholderText("Share 1"), shares[2]!);
@@ -187,7 +187,7 @@ describe("recovery-code routes", () => {
     const passphrase = `pp-${Math.random().toString(36).slice(2)}`;
     expoRouter.useLocalSearchParams.mockReturnValue({ mode: "recover" });
     const user = userEvent.setup();
-    render(<EnterRecoveryCodeScreen />);
+    await render(<EnterRecoveryCodeScreen />);
     expect(mockCapture).toHaveBeenLastCalledWith(true);
     await user.type(screen.getByPlaceholderText("Recovery code (24 words)"), words.join(" "));
     const pp = screen.queryByPlaceholderText(/passphrase/i);
@@ -203,9 +203,9 @@ describe("recovery-code routes", () => {
     expoRouter.useLocalSearchParams.mockReturnValue({});
   });
 
-  it("the setup screen without a pending code goes back to login", () => {
+  it("the setup screen without a pending code goes back to login", async () => {
     const RecoveryCodeScreen = require("@/app/(auth)/recovery-code").default;
-    render(<RecoveryCodeScreen />);
+    await render(<RecoveryCodeScreen />);
     expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login");
     expect(screen.queryByTestId("recovery-word-1")).toBeNull();
   });
@@ -220,7 +220,7 @@ describe("recovery-code routes", () => {
     const next = pendingMod.peekPendingRecoverySetup().next;
     const user = userEvent.setup();
 
-    const setup = render(<RecoveryCodeScreen />);
+    const setup = await render(<RecoveryCodeScreen />);
     expect(mockCapture).toHaveBeenLastCalledWith(true);
     expect(screen.getByTestId("recovery-word-1")).toHaveTextContent(`1. ${words[0]}`);
     await user.press(screen.getByText("I wrote it down"));
@@ -232,11 +232,11 @@ describe("recovery-code routes", () => {
     expect(expoRouter.useRouter().replace).toHaveBeenCalledWith(next);
     expect(pendingMod.peekPendingRecoverySetup()).toBeNull();
     expect(held.every((b: number) => b === 0)).toBe(true); // entropy zeroised after confirm
-    setup.unmount();
+    await setup.unmount();
     expect(mockCapture).toHaveBeenLastCalledWith(false);
 
     expoRouter.useLocalSearchParams.mockReturnValueOnce({ next: "/after-restore" }).mockReturnValue({ next: "/after-restore" });
-    render(<EnterRecoveryCodeScreen />);
+    await render(<EnterRecoveryCodeScreen />);
     await user.type(screen.getByPlaceholderText("Recovery code (24 words)"), words.join(" "));
     await user.press(screen.getByText("Restore"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/after-restore"));

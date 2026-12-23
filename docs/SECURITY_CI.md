@@ -47,7 +47,7 @@ node scripts/security-check.mjs --json          # machine-readable JSON output
 ## Baseline Dependency Audit Status (December 2026)
 
 - **`.NET` NuGet (`server/GdotChat.*.csproj`):** **0 vulnerable packages** across all four projects (`GdotChat.Api`, `GdotChat.Application`, `GdotChat.Infrastructure`, `GdotChat.Domain`). CI fails hard on any vulnerable package. *(Note: the workflow queries each `.csproj` individually because `dotnet list <solution>.slnx package --vulnerable` throws an XML error in .NET SDK 8.0.428.)*
-- **`npm audit --omit=dev`:** Baseline reports **31 transitive advisories (10 moderate, 21 high, 0 critical)** tied mainly to Expo SDK 54 packages (`expo-*`, `tar`, `image-size`, `domutils`, `css-select`, `plist`, `simple-plist`, `xcode`) whose automated fixes require breaking major upgrades (e.g., Expo 58 / `react-native-svg@10`). CI therefore:
+- **`npm audit --omit=dev`:** Post-Expo-SDK-58 baseline reports **39 transitive advisories (24 moderate, 15 high, 0 critical)** (down from 21 high on Expo SDK 54; zero critical). CI therefore:
   - **Fails hard** on any **critical** production vulnerability.
   - **Reports a summary + warning** for the existing high/moderate baseline without blocking unrelated PRs.
   - Once the Expo SDK upgrade is scheduled, switch `dependency-audit` in `.github/workflows/security.yml` to fail on `high` as well.

@@ -19,7 +19,7 @@ function phone(level: "SE" | "STRONGBOX" | "TEE" = "STRONGBOX") {
 describe("HardwareKeyWarning", () => {
   it("shows nothing while the hardware works", async () => {
     const { hk } = phone();
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     await act(async () => {
       await hk.createSigningKey(DSK_ALIAS);
     });
@@ -29,7 +29,7 @@ describe("HardwareKeyWarning", () => {
   it("warns clearly when native key creation fails, and no software key is made", async () => {
     const { hk, native, software } = phone();
     native.failAlways("generateWrapKey");
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     await act(async () => {
       await expect(hk.wrap(IDENTITY_WRAP_ALIAS, new Uint8Array(32), new Uint8Array(1))).rejects.toMatchObject({
         code: "HARDWARE_FAILED",
@@ -45,7 +45,7 @@ describe("HardwareKeyWarning", () => {
     const { hk, native } = phone("SE");
     native.failNext("generateSigningKey");
     await expect(hk.createSigningKey(DSK_ALIAS)).rejects.toMatchObject({ code: "HARDWARE_FAILED" });
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     expect(screen.getByTestId("hardware-key-warning")).toBeTruthy();
 
     await userEvent.setup().press(screen.getByTestId("hardware-key-warning-dismiss"));
@@ -63,8 +63,8 @@ describe("HardwareKeyWarning", () => {
 
   it("stops listening after unmount", async () => {
     const { hk, native } = phone();
-    const view = render(<HardwareKeyWarning source={hk} />);
-    view.unmount();
+    const view = await render(<HardwareKeyWarning source={hk} />);
+    await view.unmount();
     native.failNext("generateSigningKey");
     await expect(hk.createSigningKey(DSK_ALIAS)).rejects.toMatchObject({ code: "HARDWARE_FAILED" });
     // No state update on an unmounted component (would log an act/unmounted warning) and no throw.
@@ -88,7 +88,7 @@ describe("HardwareKeyWarning — round 3 warnings", () => {
   it("(6) a hardware key reset by a screen-lock change gets its own, clear warning", async () => {
     const { hk, native } = phone("SE");
     await hk.createSigningKey(DSK_ALIAS);
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     native.invalidate(DSK_ALIAS);
     await act(async () => {
       await expect(hk.sign(DSK_ALIAS, new Uint8Array(8))).rejects.toMatchObject({ code: "KEY_INVALIDATED" });
@@ -103,7 +103,7 @@ describe("HardwareKeyWarning — round 3 warnings", () => {
     const { hk, native } = phone("STRONGBOX");
     const aad = new Uint8Array([1]);
     const blob = await hk.wrap(IDENTITY_WRAP_ALIAS, new Uint8Array(32), aad);
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     native.invalidate(IDENTITY_WRAP_ALIAS);
     await act(async () => {
       await expect(hk.unwrap(IDENTITY_WRAP_ALIAS, blob, aad)).rejects.toMatchObject({ code: "KEY_INVALIDATED" });
@@ -115,7 +115,7 @@ describe("HardwareKeyWarning — round 3 warnings", () => {
     const storage = new MemorySecretStorage();
     await new HardwareKeys({ native: null, software: new SoftwareKeyBackend(storage) }).createSigningKey(DSK_ALIAS);
     const hk = new HardwareKeys({ native: new MemoryNativeKeyBackend("TEE"), software: new SoftwareKeyBackend(storage) });
-    render(<HardwareKeyWarning source={hk} />);
+    await render(<HardwareKeyWarning source={hk} />);
     await act(async () => {
       expect(await hk.auditSoftwareFallback()).toEqual([DSK_ALIAS]);
     });

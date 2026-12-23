@@ -76,7 +76,7 @@ function inputColors(node: InputNode) {
   };
 }
 function allInputs(): InputNode[] {
-  return screen.UNSAFE_getAllByType(RNTextInput);
+  return screen.container.queryAll((i) => i.type === "TextInput") as unknown as InputNode[];
 }
 
 afterEach(() => {
@@ -91,10 +91,10 @@ describe("theme fixtures", () => {
 });
 
 describe("ActivityTextInput theme defaults", () => {
-  it.each(THEME_CASES)("%s: default color/placeholder/cursor come from the theme", (_n, themeId, mode) => {
+  it.each(THEME_CASES)("%s: default color/placeholder/cursor come from the theme", async (_n, themeId, mode) => {
     setTheme(themeId, mode);
     const c = resolveThemeColors(themeId, mode);
-    renderWithServices(<TextInput testID="i" placeholder="p" />);
+    await renderWithServices(<TextInput testID="i" placeholder="p" />);
     const got = inputColors(screen.getByTestId("i"));
     expect(got.color).toBe(c.text);
     expect(got.placeholder).toBe(c.textMuted);
@@ -103,10 +103,10 @@ describe("ActivityTextInput theme defaults", () => {
     expect(node.props.selectionColor).toBe(c.tint);
   });
 
-  it.each(THEME_CASES)("%s: an explicit caller color and placeholder win", (_n, themeId, mode) => {
+  it.each(THEME_CASES)("%s: an explicit caller color and placeholder win", async (_n, themeId, mode) => {
     setTheme(themeId, mode);
     const explicit = `#${randomId("").replace(/[^0-9a-f]/g, "0").slice(-6).padEnd(6, "1")}`;
-    renderWithServices(
+    await renderWithServices(
       <>
         <TextInput testID="style" style={[{ fontSize: 12 }, { color: explicit }]} placeholderTextColor={explicit} />
         <TextInput testID="cursor" cursorColor={explicit} selectionColor={explicit} />
@@ -118,11 +118,11 @@ describe("ActivityTextInput theme defaults", () => {
     expect(screen.getByTestId("cursor").props.selectionColor).toBe(explicit);
   });
 
-  it("re-renders with the new theme when the theme changes", () => {
+  it("re-renders with the new theme when the theme changes", async () => {
     setTheme("smashPulse", "light");
-    renderWithServices(<TextInput testID="i" />);
+    await renderWithServices(<TextInput testID="i" />);
     expect(inputColors(screen.getByTestId("i")).color).toBe(resolveThemeColors("smashPulse", "light").text);
-    act(() => setTheme("smashPulse", "dark"));
+    await act(() => setTheme("smashPulse", "dark"));
     expect(inputColors(screen.getByTestId("i")).color).toBe(resolveThemeColors("smashPulse", "dark").text);
   });
 
@@ -218,21 +218,21 @@ const SCREENS: ScreenCase[] = [
   {
     name: "Create account (register) username",
     show: async () => {
-      renderWithServices(<RegisterScreen />);
+      await renderWithServices(<RegisterScreen />);
       return 1;
     },
   },
   {
     name: "Link this phone (link-device) PIN + confirm",
     show: async () => {
-      renderWithServices(<LinkDeviceScreen />);
+      await renderWithServices(<LinkDeviceScreen />);
       return 2;
     },
   },
   {
     name: "Set app PIN",
     show: async () => {
-      renderWithServices(<SetAppPinScreen />);
+      await renderWithServices(<SetAppPinScreen />);
       return 1;
     },
   },
@@ -250,7 +250,7 @@ const SCREENS: ScreenCase[] = [
         } as never,
       });
       const user = userEvent.setup();
-      renderWithServices(<LockScreen />, services);
+      await renderWithServices(<LockScreen />, services);
       await user.press(await screen.findByTestId("lock-toggle-input-mode"));
       await screen.findByPlaceholderText(/App PIN/i);
       return 1;
@@ -262,7 +262,7 @@ const SCREENS: ScreenCase[] = [
       const words = entropyToWords(generateRecoveryEntropy());
       const positions = randomWordPositions(24);
       const user = userEvent.setup();
-      renderWithServices(
+      await renderWithServices(
         <RecoveryCodeSetup words={words} onConfirmed={jest.fn()} setScreenCaptureBlocked={jest.fn()} pickPositions={() => positions} />,
       );
       await user.press(screen.getByText("I wrote it down"));
@@ -272,7 +272,7 @@ const SCREENS: ScreenCase[] = [
   {
     name: "Recovery code entry (words + passphrase)",
     show: async () => {
-      renderWithServices(<RecoveryCodeEntry onRestore={jest.fn()} />);
+      await renderWithServices(<RecoveryCodeEntry onRestore={jest.fn()} />);
       return 2;
     },
   },
@@ -280,7 +280,7 @@ const SCREENS: ScreenCase[] = [
     name: "Recovery code entry (shares + passphrase)",
     show: async () => {
       const user = userEvent.setup();
-      renderWithServices(<RecoveryCodeEntry onRestore={jest.fn()} />);
+      await renderWithServices(<RecoveryCodeEntry onRestore={jest.fn()} />);
       await user.press(screen.getByText(/shares/i));
       return 3;
     },
@@ -292,7 +292,7 @@ const SCREENS: ScreenCase[] = [
       const other = dev({ name: "Old phone" });
       const deviceLinkService = mockDeviceLinkService({ thisDevice: me, devices: [me, other] } as never);
       const user = userEvent.setup();
-      renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService } as never));
+      await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService } as never));
       await user.press(await screen.findByTestId(`remove-${other.deviceId}`));
       expect(screen.getByTestId("remove-recovery-words")).toBeTruthy();
       return 2;
@@ -303,8 +303,8 @@ const SCREENS: ScreenCase[] = [
     show: async () => {
       const me = dev({ isThisDevice: true });
       const deviceLinkService = mockDeviceLinkService({ thisDevice: me, devices: [me], policy: DEFAULT_POLICY } as never);
-      renderWithServices(<DevicePolicyScreen />, mockAppServices({ deviceLinkService } as never));
-      act(() => fireEvent(screen.getByTestId("policy-remove-cosign"), "valueChange", true));
+      await renderWithServices(<DevicePolicyScreen />, mockAppServices({ deviceLinkService } as never));
+      await act(async () => await fireEvent(screen.getByTestId("policy-remove-cosign"), "valueChange", true));
       expect(screen.getByTestId("policy-recovery-words")).toBeTruthy();
       return 2;
     },
@@ -312,7 +312,7 @@ const SCREENS: ScreenCase[] = [
   {
     name: "Link a new device (paste link text)",
     show: async () => {
-      renderWithServices(<LinkApproveScreen />);
+      await renderWithServices(<LinkApproveScreen />);
       expect(screen.getByTestId("link-manual-input")).toBeTruthy();
       return 1;
     },
@@ -322,7 +322,7 @@ const SCREENS: ScreenCase[] = [
     show: async () => {
       mockLinking.inspectLink.mockResolvedValue({ qr: { linkId: randomId("l"), name: "Pixel" }, safetyCode: "1234 5678", keys: {}, session: {} });
       const user = userEvent.setup();
-      renderWithServices(<LinkApproveScreen />);
+      await renderWithServices(<LinkApproveScreen />);
       await user.type(screen.getByTestId("link-manual-input"), "gdot-link:v1:abc");
       await user.press(screen.getByText("Continue"));
       await screen.findByTestId("approve-safety-code");

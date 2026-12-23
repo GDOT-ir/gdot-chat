@@ -16,7 +16,7 @@
  * copyright holder or timestamp), so modern phone photos keep their colours. An sRGB profile, an
  * unknown/other profile or a malformed, oversized or zip-bomb profile is dropped (untagged = sRGB).
  * Photos in other wide-gamut spaces (Adobe RGB, ProPhoto, BT.2020...) are converted to sRGB pixels
- * natively when they are re-encoded (patches/expo-image-manipulator+14.0.8.patch). The audit only
+ * natively when they are re-encoded (patches/expo-image-manipulator+58.0.16.patch). The audit only
  * accepts an ICC profile that equals the canonical one byte-for-byte (PNG: the exact canonical
  * iCCP chunk data, never together with sRGB/cICP).
  *

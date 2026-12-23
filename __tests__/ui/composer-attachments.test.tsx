@@ -105,7 +105,7 @@ describe.each(rooms)("$name: attachments", ({ Screen, isGroup, prefix, input }) 
     const id = randomId("room");
     expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Room" });
     const s = services(id, isGroup);
-    renderWithServices(<Screen />, s.svc);
+    await renderWithServices(<Screen />, s.svc);
     await screen.findByTestId(input);
     /** [target id, media input] of the one send, whichever room. */
     const sent = () => {
@@ -116,20 +116,20 @@ describe.each(rooms)("$name: attachments", ({ Screen, isGroup, prefix, input }) 
   }
 
   async function choose(source: "gallery" | "camera" | "file") {
-    fireEvent.press(screen.getByTestId(`${prefix}-composer-attach`));
+    await fireEvent.press(screen.getByTestId(`${prefix}-composer-attach`));
     const option = await screen.findByTestId(`${prefix}-attach-${source}`);
     await act(async () => {
-      fireEvent.press(option);
+      await fireEvent.press(option);
     });
   }
 
   it("the menu offers Gallery, Camera and File; Cancel closes it without opening anything", async () => {
     await mount();
-    fireEvent.press(screen.getByTestId(`${prefix}-composer-attach`));
+    await fireEvent.press(screen.getByTestId(`${prefix}-composer-attach`));
     expect(await screen.findByLabelText("Gallery")).toBeTruthy();
     expect(screen.getByLabelText("Camera")).toBeTruthy();
     expect(screen.getByLabelText("File")).toBeTruthy();
-    fireEvent.press(screen.getByTestId(`${prefix}-attach-cancel`));
+    await fireEvent.press(screen.getByTestId(`${prefix}-attach-cancel`));
     await waitFor(() => expect(screen.queryByTestId(`${prefix}-attach-gallery`)).toBeNull());
     expect(mockExempt.calls).toEqual([]);
   });

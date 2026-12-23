@@ -30,7 +30,7 @@ describe("SEC-04 sign-out confirmation", () => {
     const onCancel = jest.fn();
     const onConfirm = jest.fn();
     const user = userEvent.setup();
-    render(<SignOutConfirmModal visible onCancel={onCancel} onConfirm={onConfirm} />);
+    await render(<SignOutConfirmModal visible onCancel={onCancel} onConfirm={onConfirm} />);
 
     expect(screen.getByText(/All messages on this phone will be deleted/)).toBeTruthy();
     await user.press(screen.getByLabelText("Cancel"));
@@ -42,14 +42,14 @@ describe("SEC-04 sign-out confirmation", () => {
   it("buttons are disabled while the wipe runs", async () => {
     const onConfirm = jest.fn();
     const user = userEvent.setup();
-    render(<SignOutConfirmModal visible busy onCancel={jest.fn()} onConfirm={onConfirm} />);
+    await render(<SignOutConfirmModal visible busy onCancel={jest.fn()} onConfirm={onConfirm} />);
     await user.press(screen.getByLabelText("Delete and log out"));
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
   it("Settings: Log out opens the warning; Cancel does not sign out", async () => {
     const user = userEvent.setup();
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
     expect(screen.queryByText(/All messages on this phone will be deleted/)).toBeNull();
 
     await user.press(screen.getByLabelText("Log out"));
@@ -60,7 +60,7 @@ describe("SEC-04 sign-out confirmation", () => {
 
   it("Settings: confirming runs the destructive sign-out exactly once", async () => {
     const user = userEvent.setup();
-    render(<SettingsScreen />);
+    await render(<SettingsScreen />);
     await user.press(screen.getByLabelText("Log out"));
     await user.press(screen.getByLabelText("Delete and log out"));
     await waitFor(() => expect(mockSignOut).toHaveBeenCalledTimes(1));

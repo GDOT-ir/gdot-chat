@@ -95,14 +95,14 @@ const setUpAgainCalls = () => expoRouter.router.replace.mock.calls.filter(([r]) 
 describe("SyncProvider identity self-check (GC-17)", () => {
   it("healthy phone (identity + key): sync starts, no redirect", async () => {
     const t = servicesWith({ local: identity(), key: async () => new Uint8Array(32).fill(7) });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.start).toHaveBeenCalledTimes(1));
     expect(setUpAgainCalls()).toBe(0);
   });
 
   it("not registered yet (no identity row): sync starts as before, the key is not even read", async () => {
     const t = servicesWith({ local: null, key: async () => null });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.start).toHaveBeenCalledTimes(1));
     expect(t.getIdentityPrivateKey).not.toHaveBeenCalled();
     expect(setUpAgainCalls()).toBe(0);
@@ -110,12 +110,12 @@ describe("SyncProvider identity self-check (GC-17)", () => {
 
   it("NULL identity key: set-up-again screen, sync (pre-key replenish) never starts, re-checked on every unlock", async () => {
     const t = servicesWith({ local: identity(), key: async () => null });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(setUpAgainCalls()).toBe(1));
     expect(t.start).not.toHaveBeenCalled();
 
-    fireEvent.press(screen.getByLabelText("relock"));
-    fireEvent.press(screen.getByLabelText("reunlock"));
+    await fireEvent.press(screen.getByLabelText("relock"));
+    await fireEvent.press(screen.getByLabelText("reunlock"));
     await waitFor(() => expect(setUpAgainCalls()).toBe(2));
     expect(t.getIdentityPrivateKey).toHaveBeenCalledTimes(2);
     expect(t.start).not.toHaveBeenCalled();
@@ -130,7 +130,7 @@ describe("SyncProvider identity self-check (GC-17)", () => {
         throw new IdentityKeyUnavailableError("KEY_INVALIDATED");
       },
     });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(setUpAgainCalls()).toBe(1));
     expect(t.start).not.toHaveBeenCalled();
   });
@@ -142,7 +142,7 @@ describe("SyncProvider identity self-check (GC-17)", () => {
         throw new DbLockedError();
       },
     });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.getIdentityPrivateKey).toHaveBeenCalled());
     await act(async () => undefined);
     expect(t.start).not.toHaveBeenCalled();
@@ -152,9 +152,9 @@ describe("SyncProvider identity self-check (GC-17)", () => {
   it("a lock while the check is running: the late healthy result does not start sync", async () => {
     let release!: (k: Uint8Array) => void;
     const t = servicesWith({ local: identity(), key: () => new Promise<Uint8Array>((r) => (release = r)) });
-    renderWithServices(<Harness />, t.services);
+    await renderWithServices(<Harness />, t.services);
     await waitFor(() => expect(t.getIdentityPrivateKey).toHaveBeenCalled());
-    fireEvent.press(screen.getByLabelText("relock"));
+    await fireEvent.press(screen.getByLabelText("relock"));
     await act(async () => release(new Uint8Array(32).fill(1)));
     expect(t.start).not.toHaveBeenCalled();
     expect(t.stop).not.toHaveBeenCalled();
@@ -165,7 +165,7 @@ describe("Set-up-again screen (GC-17)", () => {
   it("explains the problem and only signs out after the destructive-logout confirmation", async () => {
     mockSignOut.mockResolvedValue({ server: "revoked", failures: [] });
     const user = userEvent.setup();
-    render(<SetUpAgainScreen />);
+    await render(<SetUpAgainScreen />);
     expect(screen.getByText(SET_UP_AGAIN_TITLE)).toBeTruthy();
     expect(screen.getByText(/encryption key is missing/)).toBeTruthy();
 
@@ -184,7 +184,7 @@ describe("Set-up-again screen (GC-17)", () => {
     const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
     try {
       const user = userEvent.setup();
-      render(<SetUpAgainScreen />);
+      await render(<SetUpAgainScreen />);
       await user.press(screen.getByLabelText("Erase and set up again"));
       await user.press(screen.getByLabelText("Delete and log out"));
       await waitFor(() => expect(alert).toHaveBeenCalledWith("Log out", "Could not sign out. Try again."));

@@ -1,3 +1,4 @@
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 /**
  * GC-16 at the UI level: the REAL AppLockProvider over the REAL SqlCipherDatabase (expo-sqlite is a
  * fake native layer). Two overlapping unlocks open the database once, and a dead native handle
@@ -92,12 +93,12 @@ describe("real AppLockProvider + SqlCipherDatabase: concurrent unlocks (GC-16)",
       syncService: { start: jest.fn(), stop: jest.fn(async () => undefined) } as never,
     });
     let api!: Api;
-    render(
-      <AppServicesProvider value={services}>
+    await render(
+      <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={services}>
         <AppLockProvider>
           <Probe onReady={(a) => void (api = a)} />
         </AppLockProvider>
-      </AppServicesProvider>,
+      </AppServicesProvider></GestureHandlerRootView>,
     );
     await waitFor(() => expect(api).toBeTruthy());
 
@@ -189,13 +190,13 @@ describe.each(rooms)("$name: dead DB handle during a send (GC-16)", ({ Screen, s
     });
     const svc = services(id, { appLockStore: store, kekManager: kek, db }, send);
     let api!: Api;
-    render(
-      <AppServicesProvider value={svc}>
+    await render(
+      <GestureHandlerRootView style={{ flex: 1 }}><AppServicesProvider value={svc}>
         <AppLockProvider>
           <Probe onReady={(a) => void (api = a)} />
           <Screen />
         </AppLockProvider>
-      </AppServicesProvider>,
+      </AppServicesProvider></GestureHandlerRootView>,
     );
     await waitFor(() => expect(api).toBeTruthy());
     await act(async () => {

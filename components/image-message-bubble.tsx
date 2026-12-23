@@ -195,7 +195,7 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     justifyContent: "center",
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.overlaySubtle,

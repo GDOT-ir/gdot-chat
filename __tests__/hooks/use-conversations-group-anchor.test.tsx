@@ -44,7 +44,7 @@ describe("useConversations: group anchors are hidden", () => {
     for (const c of [bob, carol, anchor]) await store.upsert(c);
     (useAppServices as jest.Mock).mockReturnValue({ conversationStore: store });
 
-    const { result } = renderHook(() => useConversations());
+    const { result } = await renderHook(() => useConversations());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.conversations.map((c) => c.id).sort()).toEqual([bob.id, carol.id].sort());
   });
@@ -56,7 +56,7 @@ describe("useConversations: group anchors are hidden", () => {
       await store.upsert(row({ id: g, peerUserId: "group:" + g, peerUsername: "group", peerDeviceId: "group" }));
     }
     (useAppServices as jest.Mock).mockReturnValue({ conversationStore: store });
-    const { result } = renderHook(() => useConversations());
+    const { result } = await renderHook(() => useConversations());
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.conversations).toEqual([]);
   });

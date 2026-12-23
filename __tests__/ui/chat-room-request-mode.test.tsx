@@ -100,7 +100,7 @@ describe("ChatRoomScreen request mode (N4-13 / FEAT-07)", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByTestId("chat-request-privacy-card")).toBeTruthy();
@@ -144,7 +144,7 @@ describe("ChatRoomScreen request mode (N4-13 / FEAT-07)", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("chat-request-reject-button")).toBeTruthy());
     await user.press(screen.getByTestId("chat-request-reject-button"));
@@ -184,7 +184,7 @@ describe("ChatRoomScreen request mode (N4-13 / FEAT-07)", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("chat-request-block-button")).toBeTruthy());
     await user.press(screen.getByTestId("chat-request-block-button"));

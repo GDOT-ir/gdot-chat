@@ -132,7 +132,7 @@ async function expectRegistrationReachedFreshDb(p: ReturnType<typeof phone>) {
 describe("Erase and set up again (setup-again screen) → register", () => {
   async function eraseFromScreen() {
     const user = userEvent.setup();
-    renderWithServices(<SetUpAgainScreen />, mockCurrent.services as never);
+    await renderWithServices(<SetUpAgainScreen />, mockCurrent.services as never);
     await user.press(screen.getByLabelText("Erase and set up again"));
     await user.press(screen.getByLabelText("Delete and log out"));
     await waitFor(() => expect(screen.getByLabelText("Erase and set up again")).toBeTruthy());

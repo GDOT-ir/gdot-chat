@@ -65,11 +65,11 @@ const expoRouter = jest.requireMock("expo-router") as {
 const router = expoRouter.useRouter();
 let alertSpy: jest.SpyInstance;
 
-function pressAlertButton(text: string) {
+async function pressAlertButton(text: string) {
   const buttons = alertSpy.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[] | undefined;
   const b = buttons?.find((x) => x.text === text);
   if (!b?.onPress) throw new Error("no alert button " + text);
-  act(() => b.onPress!());
+  await act(() => b.onPress!());
 }
 
 function dev(over: Partial<OwnDeviceView> = {}): OwnDeviceView {
@@ -106,7 +106,7 @@ describe("Devices: chat history entry points", () => {
     const pending = dev({ name: "Pending one", state: "PENDING", activatesAt: Date.now() + 3600_000 });
     const { services } = setup({ others: [other, pending] });
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.queryByTestId("history-send-" + pending.deviceId)).toBeNull();
     await user.press(screen.getByTestId("history-send-" + other.deviceId));
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/history-transfer", params: { mode: "send", device: other.deviceId } });
@@ -114,16 +114,16 @@ describe("Devices: chat history entry points", () => {
     expect(router.push).toHaveBeenLastCalledWith({ pathname: "/history-transfer", params: { mode: "receive" } });
   });
 
-  it("no entry points while this phone is pending or when it is the only active device", () => {
+  it("no entry points while this phone is pending or when it is the only active device", async () => {
     const me = dev({ isThisDevice: true, state: "PENDING", activatesAt: Date.now() + 3600_000 });
     const other = dev();
     const a = setup({ me, others: [other] });
-    const view = renderWithServices(<DevicesScreen />, a.services);
+    const view = await renderWithServices(<DevicesScreen />, a.services);
     expect(screen.queryByTestId("devices-history-receive")).toBeNull();
     expect(screen.queryByTestId("history-send-" + other.deviceId)).toBeNull();
-    view.unmount();
+    await view.unmount();
     const b = setup({ others: [dev({ state: "PENDING", activatesAt: Date.now() + 3600_000 })] });
-    renderWithServices(<DevicesScreen />, b.services);
+    await renderWithServices(<DevicesScreen />, b.services);
     expect(screen.queryByTestId("devices-history-receive")).toBeNull();
   });
 
@@ -131,7 +131,7 @@ describe("Devices: chat history entry points", () => {
     const other = dev();
     const { services } = setup({ others: [other], history: { phase: "sending", role: "source", peerDeviceId: other.deviceId } });
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByText("Copying chats to your other phone…")).toBeTruthy();
     expect(screen.getByTestId("history-send-" + other.deviceId)).toBeDisabled();
     await user.press(screen.getByTestId("devices-history-open"));
@@ -141,7 +141,7 @@ describe("Devices: chat history entry points", () => {
   it("a paused transfer can be continued or stopped (after confirming) from Devices", async () => {
     const { services, historyTransfer } = setup({ history: { phase: "paused", role: "target" } });
     const user = userEvent.setup();
-    renderWithServices(<DevicesScreen />, services);
+    await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByText("Copying chats is paused")).toBeTruthy();
     await user.press(screen.getByTestId("devices-history-resume"));
     expect(historyTransfer.resume).toHaveBeenCalledTimes(1);
@@ -161,10 +161,10 @@ describe("new phone: show the QR, then receive", () => {
       return qrText;
     });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     await waitFor(() => expect(screen.getByTestId("history-qr")).toBeTruthy());
     expect(historyTransfer.startReceive).toHaveBeenCalledTimes(1);
-    expect(screen.UNSAFE_getByType("QRCode" as never).props.value).toBe(qrText);
+    expect(screen.container.queryAll((i) => i.type === "QRCode")[0]?.props.value).toBe(qrText);
     expect(screen.getByTestId("history-qr-expiry").props.children).toMatch(/works once and expires in (10:00|9:5\d)/);
     await user.press(screen.getByTestId("history-close"));
     expect(historyTransfer.stopReceive).toHaveBeenCalled();
@@ -178,23 +178,23 @@ describe("new phone: show the QR, then receive", () => {
       return "gdot-hist:v1:x";
     });
     historyTransfer.stopReceive.mockImplementation(() => historyTransfer.ui.setState({ phase: "idle", qrText: null }));
-    const view = renderWithServices(<HistoryTransferScreen />, services);
+    const view = await renderWithServices(<HistoryTransferScreen />, services);
     await waitFor(() => expect(screen.getByTestId("history-qr")).toBeTruthy());
-    view.unmount();
+    await view.unmount();
     expect(historyTransfer.stopReceive).toHaveBeenCalledTimes(1);
   });
 
   it("shows why it cannot start (e.g. no other active device)", async () => {
     const { services, historyTransfer } = setup({ params: { mode: "receive" } });
     historyTransfer.startReceive.mockRejectedValue(new Error("You have no other active device to copy chats from."));
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     await waitFor(() => expect(screen.getByTestId("history-error").props.children).toBe("You have no other active device to copy chats from."));
   });
 
   it("an expired QR offers a new one", async () => {
     const { services, historyTransfer } = setup({ params: { mode: "receive" }, history: { phase: "showing_qr", role: "target", qrText: "gdot-hist:v1:old", qrExpiresAt: Date.now() - 1 } });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(screen.queryByTestId("history-qr")).toBeNull();
     await user.press(screen.getByTestId("history-new-qr"));
     expect(historyTransfer.stopReceive).toHaveBeenCalled();
@@ -205,11 +205,11 @@ describe("new phone: show the QR, then receive", () => {
     const other = dev({ name: "Old phone" });
     const { services, historyTransfer } = setup({ others: [other], params: { mode: "receive" }, history: { phase: "receiving", role: "target", peerDeviceId: other.deviceId, messages: 120, bytes: 3 * 1024 * 1024, estimateBytes: 6 * 1024 * 1024 } });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(historyTransfer.startReceive).not.toHaveBeenCalled();
     expect(screen.getByText("Copying your chats from Old phone")).toBeTruthy();
     expect(screen.getByTestId("history-progress-text").props.children).toBe("Received 120 messages · 3.0 MB of about 6.0 MB");
-    act(() => historyTransfer.ui.setState({ phase: "done", messages: 240 }));
+    await act(() => historyTransfer.ui.setState({ phase: "done", messages: 240 }));
     expect(screen.getByTestId("history-done")).toBeTruthy();
     await user.press(screen.getByTestId("history-close"));
     expect(historyTransfer.dismiss).toHaveBeenCalled();
@@ -219,7 +219,7 @@ describe("new phone: show the QR, then receive", () => {
   it("stopping on the new phone asks first, then cancels", async () => {
     const { services, historyTransfer } = setup({ params: { mode: "receive" }, history: { phase: "receiving", role: "target" } });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     await user.press(screen.getByTestId("history-cancel"));
     expect(alertSpy.mock.calls.at(-1)?.[0]).toBe("Stop copying chats?");
     expect((alertSpy.mock.calls.at(-1)?.[2] as { text: string }[]).map((b) => b.text)).toEqual(["Keep going", "Stop"]);
@@ -235,10 +235,10 @@ describe("old phone: scan, choose media, PIN, send", () => {
     const { services, historyTransfer } = setup({ others: [target], params: { mode: "send", device: target.deviceId } });
     historyTransfer.inspectQr.mockResolvedValue({ transferId: randomId("t"), deviceId: target.deviceId });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(screen.getByText("Scan the code on New tablet")).toBeTruthy();
     expect(screen.getByTestId("history-manual-continue")).toBeDisabled();
-    fireEvent.changeText(screen.getByTestId("history-manual-input"), "  gdot-hist:v1:abc  ");
+    await fireEvent.changeText(screen.getByTestId("history-manual-input"), "  gdot-hist:v1:abc  ");
     await user.press(screen.getByTestId("history-manual-continue"));
     await waitFor(() => expect(screen.getByText("Copy all your chats to “New tablet”?")).toBeTruthy());
     expect(historyTransfer.inspectQr).toHaveBeenCalledWith("gdot-hist:v1:abc");
@@ -246,7 +246,7 @@ describe("old phone: scan, choose media, PIN, send", () => {
     await user.press(screen.getByTestId("history-media-recent"));
     expect(screen.getByTestId("history-media-recent").props.accessibilityState).toEqual({ selected: true });
     expect(screen.getByTestId("history-send")).toBeDisabled();
-    fireEvent.changeText(screen.getByTestId("history-pin"), "4826");
+    await fireEvent.changeText(screen.getByTestId("history-pin"), "4826");
     await user.press(screen.getByTestId("history-send"));
     await waitFor(() => expect(historyTransfer.approveSend).toHaveBeenCalledWith({ pin: "4826", mediaMode: "recent" }));
   });
@@ -256,13 +256,13 @@ describe("old phone: scan, choose media, PIN, send", () => {
     const { services, historyTransfer } = setup({ others: [target], params: { mode: "send", device: target.deviceId } });
     historyTransfer.inspectQr.mockResolvedValue({ transferId: randomId("t"), deviceId: target.deviceId });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     await act(async () => {
       screen.getByTestId("history-camera").props.onBarcodeScanned({ data: "gdot-hist:v1:cam" });
     });
     await waitFor(() => expect(screen.getByTestId("history-pin")).toBeTruthy());
     await user.press(screen.getByTestId("history-media-previews"));
-    fireEvent.changeText(screen.getByTestId("history-pin"), "135790");
+    await fireEvent.changeText(screen.getByTestId("history-pin"), "135790");
     await user.press(screen.getByTestId("history-send"));
     await waitFor(() => expect(historyTransfer.approveSend).toHaveBeenCalledWith({ pin: "135790", mediaMode: "previews" }));
   });
@@ -272,8 +272,8 @@ describe("old phone: scan, choose media, PIN, send", () => {
     const { services, historyTransfer } = setup({ others: [chosen, dev()], params: { mode: "send", device: chosen.deviceId } });
     historyTransfer.inspectQr.mockResolvedValue({ transferId: randomId("t"), deviceId: randomId("other") });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
-    fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:zzz");
+    await renderWithServices(<HistoryTransferScreen />, services);
+    await fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:zzz");
     await user.press(screen.getByTestId("history-manual-continue"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Can't use this code", "This QR code is from a different device, not “Chosen”."));
     expect(historyTransfer.discardScan).toHaveBeenCalled();
@@ -284,8 +284,8 @@ describe("old phone: scan, choose media, PIN, send", () => {
     const { services, historyTransfer } = setup({ params: { mode: "send" } });
     historyTransfer.inspectQr.mockRejectedValue(new Error("That device is not an active device of your account."));
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
-    fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:bad");
+    await renderWithServices(<HistoryTransferScreen />, services);
+    await fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:bad");
     await user.press(screen.getByTestId("history-manual-continue"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Can't use this code", "That device is not an active device of your account."));
   });
@@ -296,15 +296,15 @@ describe("old phone: scan, choose media, PIN, send", () => {
     historyTransfer.inspectQr.mockResolvedValue({ transferId: randomId("t"), deviceId: target.deviceId });
     historyTransfer.approveSend.mockRejectedValue(new Error("AUTH_FAILED"));
     const user = userEvent.setup();
-    const view = renderWithServices(<HistoryTransferScreen />, services);
-    fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:x");
+    const view = await renderWithServices(<HistoryTransferScreen />, services);
+    await fireEvent.changeText(screen.getByTestId("history-manual-input"), "gdot-hist:v1:x");
     await user.press(screen.getByTestId("history-manual-continue"));
     await waitFor(() => expect(screen.getByTestId("history-pin")).toBeTruthy());
-    fireEvent.changeText(screen.getByTestId("history-pin"), "0000");
+    await fireEvent.changeText(screen.getByTestId("history-pin"), "0000");
     await user.press(screen.getByTestId("history-send"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not start", "Wrong PIN."));
     expect(screen.getByTestId("history-pin").props.value).toBe("");
-    view.unmount();
+    await view.unmount();
     expect(historyTransfer.discardScan).toHaveBeenCalled();
   });
 
@@ -312,14 +312,14 @@ describe("old phone: scan, choose media, PIN, send", () => {
     const target = dev({ name: "Tablet" });
     const { services, historyTransfer } = setup({ others: [target], params: { mode: "send" }, history: { phase: "waiting", role: "source", peerDeviceId: target.deviceId } });
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(screen.getByText("Waiting for Tablet")).toBeTruthy();
-    act(() => historyTransfer.ui.setState({ phase: "sending", messages: 10, bytes: 2048 }));
+    await act(() => historyTransfer.ui.setState({ phase: "sending", messages: 10, bytes: 2048 }));
     expect(screen.getByTestId("history-progress-text").props.children).toBe("Sent 10 messages · 2 KB");
-    act(() => historyTransfer.ui.setState({ phase: "paused", error: "The other phone stopped answering." }));
+    await act(() => historyTransfer.ui.setState({ phase: "paused", error: "The other phone stopped answering." }));
     await user.press(screen.getByTestId("history-resume"));
     expect(historyTransfer.resume).toHaveBeenCalledTimes(1);
-    act(() => historyTransfer.ui.setState({ phase: "failed", error: "Not enough free space on the new phone." }));
+    await act(() => historyTransfer.ui.setState({ phase: "failed", error: "Not enough free space on the new phone." }));
     expect(screen.getByText("Copying failed")).toBeTruthy();
     expect(screen.getByText("Not enough free space on the new phone.")).toBeTruthy();
     expect(screen.queryByTestId("history-cancel")).toBeNull();
@@ -336,43 +336,43 @@ describe("helpers", () => {
 });
 
 describe("keep the screen on while copying (follow-up)", () => {
-  const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))));
+  const flush = async () => await act(async () => void (await new Promise((r) => setTimeout(r, 0))));
 
   it("on while running and focused; off when paused, done, failed or cancelled; on again after Continue", async () => {
     const { services, historyTransfer } = setup({ params: { mode: "receive" }, history: { phase: "receiving", role: "target" } });
-    const view = renderWithServices(<HistoryTransferScreen />, services);
+    const view = await renderWithServices(<HistoryTransferScreen />, services);
     await flush();
     expect(mockKeepAwake.activateKeepAwakeAsync).toHaveBeenCalledTimes(1);
     for (const phase of ["paused", "done", "failed", "cancelled"] as const) {
-      act(() => historyTransfer.ui.setState({ phase: "receiving" }));
+      await act(() => historyTransfer.ui.setState({ phase: "receiving" }));
       await flush();
       mockKeepAwake.deactivateKeepAwake.mockClear();
-      act(() => historyTransfer.ui.setState({ phase }));
+      await act(() => historyTransfer.ui.setState({ phase }));
       await flush();
       expect(mockKeepAwake.deactivateKeepAwake).toHaveBeenCalled();
       if (phase === "paused") {
         mockKeepAwake.activateKeepAwakeAsync.mockClear();
-        act(() => historyTransfer.ui.setState({ phase: "receiving" }));
+        await act(() => historyTransfer.ui.setState({ phase: "receiving" }));
         await flush();
         expect(mockKeepAwake.activateKeepAwakeAsync).toHaveBeenCalledTimes(1);
       }
     }
-    view.unmount();
+    await view.unmount();
   });
 
   it("never on while the QR is shown or nothing runs; released when the screen unmounts", async () => {
     const a = setup({ params: { mode: "receive" }, history: { phase: "showing_qr", role: "target", qrText: "gdot-hist:v1:q", qrExpiresAt: Date.now() + 60_000 } });
-    const v1 = renderWithServices(<HistoryTransferScreen />, a.services);
+    const v1 = await renderWithServices(<HistoryTransferScreen />, a.services);
     await flush();
     expect(mockKeepAwake.activateKeepAwakeAsync).not.toHaveBeenCalled();
-    v1.unmount();
+    await v1.unmount();
 
     const b = setup({ params: { mode: "send" }, history: { phase: "sending", role: "source" } });
-    const v2 = renderWithServices(<HistoryTransferScreen />, b.services);
+    const v2 = await renderWithServices(<HistoryTransferScreen />, b.services);
     await flush();
     expect(mockKeepAwake.activateKeepAwakeAsync).toHaveBeenCalledTimes(1);
     mockKeepAwake.deactivateKeepAwake.mockClear();
-    v2.unmount();
+    await v2.unmount();
     await flush();
     expect(mockKeepAwake.deactivateKeepAwake).toHaveBeenCalled();
   });
@@ -380,7 +380,7 @@ describe("keep the screen on while copying (follow-up)", () => {
   it("the progress screen shows only progress, never chat content", async () => {
     const secret = "secret chat text " + randomId("m");
     const { services } = setup({ params: { mode: "receive" }, history: { phase: "receiving", role: "target", messages: 3, bytes: 4096 } });
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(screen.getByTestId("history-progress")).toBeTruthy();
     expect(screen.queryByText(secret)).toBeNull();
     expect(screen.getByTestId("history-progress-text").props.children).toBe("Received 3 messages · 4 KB");
@@ -388,8 +388,8 @@ describe("keep the screen on while copying (follow-up)", () => {
 });
 
 describe("leaving the progress screen while copying needs the app PIN (follow-up)", () => {
-  const leave = () =>
-    act(() => {
+  const leave = async () =>
+    await act(() => {
       mockNav.cb!({ data: { action: { type: "GO_BACK" } } });
     });
 
@@ -404,19 +404,19 @@ describe("leaving the progress screen while copying needs the app PIN (follow-up
     const { services } = setup({ params: { mode: "send" }, history: { phase: "sending", role: "source" } });
     const confirm = withPin(services, "7391");
     const user = userEvent.setup();
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     expect(mockNav.prevented).toBe(true);
-    leave();
+    await leave();
     expect(screen.getByTestId("history-leave-dialog")).toBeTruthy();
     expect(mockNav.dispatch).not.toHaveBeenCalled();
 
-    fireEvent.changeText(screen.getByTestId("history-leave-pin"), "0000");
+    await fireEvent.changeText(screen.getByTestId("history-leave-pin"), "0000");
     await user.press(screen.getByTestId("history-leave-confirm"));
     await waitFor(() => expect(screen.getByTestId("history-leave-error")).toBeTruthy());
     expect(mockNav.dispatch).not.toHaveBeenCalled();
     expect(screen.getByTestId("history-leave-pin").props.value).toBe("");
 
-    fireEvent.changeText(screen.getByTestId("history-leave-pin"), "7391");
+    await fireEvent.changeText(screen.getByTestId("history-leave-pin"), "7391");
     await user.press(screen.getByTestId("history-leave-confirm"));
     await waitFor(() => expect(mockNav.dispatch).toHaveBeenCalledWith({ type: "GO_BACK" }));
     expect(confirm).toHaveBeenLastCalledWith("7391");
@@ -428,25 +428,25 @@ describe("leaving the progress screen while copying needs the app PIN (follow-up
   it("'Stay' closes the prompt and stays; paused or finished transfers leave without a PIN", async () => {
     const a = setup({ params: { mode: "receive" }, history: { phase: "receiving", role: "target" } });
     const user = userEvent.setup();
-    const v = renderWithServices(<HistoryTransferScreen />, a.services);
-    leave();
+    const v = await renderWithServices(<HistoryTransferScreen />, a.services);
+    await leave();
     await user.press(screen.getByTestId("history-leave-stay"));
     expect(screen.queryByTestId("history-leave-dialog")).toBeNull();
     expect(mockNav.dispatch).not.toHaveBeenCalled();
-    v.unmount();
+    await v.unmount();
     for (const phase of ["paused", "done", "failed", "cancelled"] as const) {
       const b = setup({ params: { mode: "receive" }, history: { phase, role: "target" } });
-      const w = renderWithServices(<HistoryTransferScreen />, b.services);
+      const w = await renderWithServices(<HistoryTransferScreen />, b.services);
       expect(mockNav.prevented).toBe(false);
-      w.unmount();
+      await w.unmount();
     }
   });
 
-  it("the app lock is never held up: while the app is locking the screen is left without asking", () => {
+  it("the app lock is never held up: while the app is locking the screen is left without asking", async () => {
     const { services } = setup({ params: { mode: "send" }, history: { phase: "sending", role: "source" } });
-    renderWithServices(<HistoryTransferScreen />, services);
+    await renderWithServices(<HistoryTransferScreen />, services);
     mockLock.unlocked = false;
-    leave();
+    await leave();
     expect(mockNav.dispatch).toHaveBeenCalledWith({ type: "GO_BACK" });
     expect(screen.queryByTestId("history-leave-dialog")).toBeNull();
   });

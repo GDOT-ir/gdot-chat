@@ -35,7 +35,7 @@ beforeEach(() => {
 describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
   it.each(["text", "image", "voice", "video", "file"] as const)(
     "renders read double-tick and Mesh badge on outgoing %s bubble",
-    (kind) => {
+    async (kind) => {
       const msg = makeMsg({
         kind,
         text: kind === "text" ? "hello" : undefined,
@@ -45,7 +45,7 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
         deliveryStatus: "read",
         deliveryTransport: "mesh",
       });
-      render(
+      await render(
         <ChatMessageRow
           item={msg}
           currentUserId="me"
@@ -62,10 +62,10 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
     },
   );
 
-  it("renders pending clock and failed marker distinctly", () => {
+  it("renders pending clock and failed marker distinctly", async () => {
     const pending = makeMsg({ kind: "image", attachmentId: randomId("att"), deliveryStatus: "uploading", time: "10:00" });
     const failed = makeMsg({ kind: "file", attachmentId: randomId("att"), fileName: "a.pdf", deliveryStatus: "failed", time: "10:01" });
-    render(
+    await render(
       <>
         <ChatMessageRow item={pending} currentUserId="me" isActive={false} onLongPress={noop} onReactionPress={noop} onActivatePlayback={noop} onDeactivatePlayback={noop} onDownloadMedia={noop} />
         <ChatMessageRow item={failed} currentUserId="me" isActive={false} onLongPress={noop} onReactionPress={noop} onActivatePlayback={noop} onDeactivatePlayback={noop} onDownloadMedia={noop} />
@@ -75,9 +75,9 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
     expect(screen.getByTestId("delivery-tick-failed")).toBeTruthy();
   });
 
-  it("hides seen highlight when showReadReceipts is false (mutual privacy)", () => {
+  it("hides seen highlight when showReadReceipts is false (mutual privacy)", async () => {
     const msg = makeMsg({ kind: "text" as const, deliveryStatus: "read", time: "11:11" });
-    render(
+    await render(
       <ChatMessageRow
         item={msg}
         currentUserId="me"
@@ -96,17 +96,17 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
 });
 
 describe("ReadReceiptsCard in Settings (N4-14)", () => {
-  it("defaults on and toggles READ_RECEIPTS_TOGGLE_ID in settings store", () => {
-    render(<ReadReceiptsCard />);
+  it("defaults on and toggles READ_RECEIPTS_TOGGLE_ID in settings store", async () => {
+    await render(<ReadReceiptsCard />);
     const sw = screen.getByTestId("settings-read-receipts-switch");
     expect(sw.props.value).toBe(true);
     expect(useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID)).toBe(true);
 
-    fireEvent(sw, "valueChange", false);
+    await fireEvent(sw, "valueChange", false);
     expect(useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID)).toBe(false);
     expect(screen.getByTestId("settings-read-receipts-subtitle").props.children).toContain("Off.");
 
-    fireEvent(sw, "valueChange", true);
+    await fireEvent(sw, "valueChange", true);
     expect(useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID)).toBe(true);
   });
 });
@@ -145,7 +145,7 @@ describe("ChatRoom 1:1 read receipt sending (N4-14)", () => {
     ]);
     services.syncService.sendDirectReadReceipts = sendDirectReadReceipts;
 
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
     await waitFor(() =>
       expect(sendDirectReadReceipts).toHaveBeenCalledWith(chatId, [incomingClientId]),
     );
@@ -184,7 +184,7 @@ describe("ChatRoom 1:1 read receipt sending (N4-14)", () => {
     ]);
     services.syncService.sendDirectReadReceipts = sendDirectReadReceipts;
 
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
     await waitFor(() => expect(screen.getByText("hey there")).toBeTruthy());
     expect(sendDirectReadReceipts).not.toHaveBeenCalled();
   });
@@ -221,7 +221,7 @@ describe("ChatRoom 1:1 read receipt sending (N4-14)", () => {
       },
     ]);
 
-    renderWithServices(<ChatRoomScreen />, services);
+    await renderWithServices(<ChatRoomScreen />, services);
     await waitFor(() => expect(screen.getByTestId("chat-request-accept-button")).toBeTruthy());
     expect(sendDirectReadReceipts).not.toHaveBeenCalled();
   });

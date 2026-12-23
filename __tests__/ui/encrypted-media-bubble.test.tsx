@@ -69,8 +69,8 @@ const {
 } = require("@/components/voice-message-bubble") as typeof import("@/components/voice-message-bubble");
 
 describe("encrypted media bubbles (mocked native module)", () => {
-  it("renders EncryptedVideo for encrypted video attachment", () => {
-    const { getByTestId } = render(
+  it("renders EncryptedVideo for encrypted video attachment", async () => {
+    const { getByTestId } = await render(
       <VideoMessageBubble
         encrypted
         attachmentId="att-vid-1"
@@ -83,8 +83,8 @@ describe("encrypted media bubbles (mocked native module)", () => {
     expect(getByTestId("encrypted-video-att-vid-1")).toBeTruthy();
   });
 
-  it("renders encrypted voice controls without plaintext uri", () => {
-    const { getByLabelText } = render(
+  it("renders encrypted voice controls without plaintext uri", async () => {
+    const { getByLabelText } = await render(
       <VoiceMessageBubble
         encrypted
         attachmentId="att-voice-1"

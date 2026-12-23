@@ -994,7 +994,8 @@ export default function ChatRoomScreen() {
         <View style={styles.gestureFill} testID="chat-swipe-root">
           <ScreenTopAccent />
           <KeyboardAvoidingView
-            ref={keyboardOffset.ref}
+            // react-native-keyboard-controller@1.22.7 types ref as Ref<typeof View> under RN 0.88.
+            ref={keyboardOffset.ref as never}
             onLayout={keyboardOffset.onLayout}
             testID="chat-keyboard-avoid"
             style={styles.keyboardRoot}
@@ -1495,7 +1496,7 @@ const styles = StyleSheet.create({
     marginRight: 52,
   },
   neonClip: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     borderRadius: 20,
     overflow: "hidden",
     zIndex: 1,

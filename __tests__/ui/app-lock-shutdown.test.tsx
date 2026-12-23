@@ -84,7 +84,7 @@ describe("AppLockProvider lock shutdown vs in-flight sync", () => {
     });
 
     let lockApi: ReturnType<typeof useAppLock> | null = null;
-    render(
+    await render(
       <AppServicesProvider value={services}>
         <AppLockProvider>
           <Probe

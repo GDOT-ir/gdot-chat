@@ -34,7 +34,7 @@ describe("BlockedUsersScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<BlockedUsersScreen />, services);
+    await renderWithServices(<BlockedUsersScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText(username)).toBeTruthy();

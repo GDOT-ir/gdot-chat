@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useState, type ComponentRef } from "react";
 import { Platform, type View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -34,7 +34,7 @@ export function computeKeyboardVerticalOffset(
 }
 
 export function useKeyboardVerticalOffset() {
-  const ref = useRef<View>(null);
+  const ref = useRef<ComponentRef<typeof View>>(null);
   const [measuredTop, setMeasuredTop] = useState(0);
   const insets = useSafeAreaInsets();
 

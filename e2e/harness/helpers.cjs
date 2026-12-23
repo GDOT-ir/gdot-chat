@@ -130,7 +130,7 @@ async function dismissDevMenuIfPresent(timeoutMs = 35000) {
       await element(by.text("Close")).tap();
       await sleep(500);
     } catch {}
-    // Expo SDK 54 dev-menu onboarding sheet lives in a Compose overlay inside MainActivity:
+    // Expo SDK 58 dev-menu onboarding sheet lives in a Compose overlay inside MainActivity:
     // send at most ONE Back (KEYCODE_BACK = 4) after 7s so we dismiss the overlay without ever exiting MainActivity.
     if (Date.now() > until - timeoutMs + 7000 && pressedBack < 1) {
       try {

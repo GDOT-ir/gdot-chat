@@ -47,7 +47,7 @@ describe("lock screen: hardware-bound DB key states", () => {
   it("fingerprint shortcut reset: alert, then PIN only (no fingerprint button)", async () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "BIOMETRIC_RESET" });
     const { services } = servicesWithMode("pin_biometric", "pin");
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringMatching(/^(Face ID|Touch ID|Fingerprint|Biometrics) shortcut reset$/), expect.stringContaining("app PIN")));
     await waitFor(() => expect(screen.queryByTestId("biometric-unlock-button")).toBeNull());
     expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
@@ -56,7 +56,7 @@ describe("lock screen: hardware-bound DB key states", () => {
   it("old fingerprint copy: asks for the PIN once to finish the upgrade", async () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "PIN_UPGRADE_REQUIRED" });
     const { services } = servicesWithMode("pin_biometric");
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Enter your app PIN", expect.stringContaining("security upgrade")));
     expect(screen.getByTestId("secure-pin-keypad")).toBeTruthy();
   });
@@ -64,7 +64,7 @@ describe("lock screen: hardware-bound DB key states", () => {
   it("this phone's secure key is gone: a clear message, no crash", async () => {
     mockUnlock.mockResolvedValue({ ok: false, code: "DEVICE_KEY_GONE" });
     const { services } = servicesWithMode("pin_biometric");
-    renderWithServices(<LockScreen />, services);
+    await renderWithServices(<LockScreen />, services);
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("This phone's secure key is gone", expect.stringContaining("recovery code")));
     expect(screen.getByText("Locked")).toBeTruthy();
   });
@@ -74,12 +74,12 @@ describe("Settings app-lock card: protection of the local key", () => {
   it("software-only phone shows the weaker-protection note; a hardware phone does not", async () => {
     const soft = mockAppServices();
     (soft.kekManager as unknown as Record<string, jest.Mock>).getLocalKeyProtection.mockResolvedValue("software");
-    const { unmount } = renderWithServices(<AppLockCard />, soft);
+    const { unmount } = await renderWithServices(<AppLockCard />, soft);
     expect(await screen.findByTestId("app-lock-weak-protection")).toBeTruthy();
-    unmount();
+    await unmount();
 
     const hard = mockAppServices();
-    renderWithServices(<AppLockCard />, hard);
+    await renderWithServices(<AppLockCard />, hard);
     await screen.findByTestId("app-lock-pin-state");
     await waitFor(() => expect((hard.kekManager as unknown as Record<string, jest.Mock>).getLocalKeyProtection).toHaveBeenCalled());
     expect(screen.queryByTestId("app-lock-weak-protection")).toBeNull();

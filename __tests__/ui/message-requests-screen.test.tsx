@@ -131,7 +131,7 @@ describe("MessageRequestsScreen", () => {
     });
 
     const user = userEvent.setup();
-    renderWithServices(<MessageRequestsScreen />, services);
+    await renderWithServices(<MessageRequestsScreen />, services);
 
     await waitFor(() => {
       expect(screen.getByText(acceptName)).toBeTruthy();
@@ -190,7 +190,7 @@ describe("MessageRequestsScreen", () => {
         updatedAt: 5000,
       },
     ];
-    act(() => notify());
+    await act(() => notify());
     await waitFor(() => expect(screen.getByText(liveName)).toBeTruthy());
   });
 });

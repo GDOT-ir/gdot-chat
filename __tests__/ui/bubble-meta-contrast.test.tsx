@@ -310,7 +310,7 @@ function timeNode(time: string) {
 describe.each(VARIANTS)("ChatMessageRow meta color (%s)", (variant) => {
   const senderName = `Alice_${randomId("n")}`;
 
-  it.each(THEME_CASES)("%s: incoming and outgoing text bubbles use the computed meta colors", (_n, themeId, mode) => {
+  it.each(THEME_CASES)("%s: incoming and outgoing text bubbles use the computed meta colors", async (_n, themeId, mode) => {
     setTheme(themeId, mode);
     const expected = computeBubbleMetaColors(resolveThemeColors(themeId, mode));
     const incoming = makeMessage({ sender: "peer", time: "09:01" });
@@ -320,7 +320,7 @@ describe.each(VARIANTS)("ChatMessageRow meta color (%s)", (variant) => {
       time: "09:02",
       deliveryStatus: "delivered",
     });
-    renderRows([incoming, outgoing], variant, senderName);
+    await renderRows([incoming, outgoing], variant, senderName);
     expect(colorOf(timeNode("09:01"))).toBe(expected.received);
     // The group header (sender name) is present only in the group variant, so both code paths run.
     if (variant === "group") expect(screen.getByTestId(`sender-${incoming.id}`)).toBeTruthy();
@@ -329,12 +329,12 @@ describe.each(VARIANTS)("ChatMessageRow meta color (%s)", (variant) => {
     expect(screen.getByText("09:02 ✓✓")).toBeTruthy();
   });
 
-  it.each(THEME_CASES)("%s: voice/video timestamps (both directions) use the media meta color", (_n, themeId, mode) => {
+  it.each(THEME_CASES)("%s: voice/video timestamps (both directions) use the media meta color", async (_n, themeId, mode) => {
     setTheme(themeId, mode);
     const expected = computeBubbleMetaColors(resolveThemeColors(themeId, mode));
     const voiceMine = makeMessage({ sender: "me", isMine: true, kind: "voice", time: "10:01", durationMs: 3000, transferState: "pending", attachmentId: randomId("att") });
     const videoPeer = makeMessage({ sender: "peer", kind: "video", time: "10:02", durationMs: 4000, transferState: "pending", attachmentId: randomId("att") });
-    renderRows([voiceMine, videoPeer], variant, senderName);
+    await renderRows([voiceMine, videoPeer], variant, senderName);
     expect(colorOf(screen.getByText("10:01"))).toBe(expected.media);
     expect(colorOf(screen.getByText("10:02"))).toBe(expected.media);
   });

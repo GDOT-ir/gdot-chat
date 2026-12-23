@@ -55,7 +55,7 @@ describe("lock screen: duress PIN", () => {
     const { s } = services();
     mockUnlock.mockResolvedValue({ ok: false, code: "SILENT_WIPE" });
     const user = userEvent.setup();
-    renderWithServices(<LockScreen />, s);
+    await renderWithServices(<LockScreen />, s);
     await user.press(await screen.findByTestId("lock-toggle-input-mode"));
     await user.type(await screen.findByPlaceholderText(/App PIN/i), pinOf("duress"));
     await user.press(screen.getByTestId("pin-unlock-button"));
@@ -69,7 +69,7 @@ describe("Settings: duress PIN", () => {
   it("the Settings card links to the duress PIN screen (only with an app PIN)", async () => {
     const { s } = services();
     const user = userEvent.setup();
-    renderWithServices(<AppLockCard />, s);
+    await renderWithServices(<AppLockCard />, s);
     await user.press(await screen.findByTestId("settings-duress-row"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/duress-pin");
   });
@@ -77,7 +77,7 @@ describe("Settings: duress PIN", () => {
   it("saves with the real PIN; explains the consequences; never shows on/off", async () => {
     const { s, kek } = services();
     const user = userEvent.setup();
-    renderWithServices(<DuressPinScreen />, s);
+    await renderWithServices(<DuressPinScreen />, s);
     expect(await screen.findByTestId("duress-consequences")).toBeTruthy();
     expect(screen.queryByText(/\b(On|Off)\b/)).toBeNull();
     expect(screen.queryByTestId("duress-fingerprint-warning")).toBeNull();
@@ -94,7 +94,7 @@ describe("Settings: duress PIN", () => {
   it("refuses a duress PIN equal to the app PIN or not confirmed, without calling KekManager", async () => {
     const { s, kek } = services();
     const user = userEvent.setup();
-    renderWithServices(<DuressPinScreen />, s);
+    await renderWithServices(<DuressPinScreen />, s);
     const app = pinOf("same");
     await user.type(await screen.findByTestId("duress-app-pin"), app);
     await user.type(screen.getByTestId("duress-new-pin"), app);
@@ -114,7 +114,7 @@ describe("Settings: duress PIN", () => {
     const { s, kek } = services();
     kek.setDuressPin.mockRejectedValueOnce(new AppAuthError("AUTH_FAILED"));
     const user = userEvent.setup();
-    renderWithServices(<DuressPinScreen />, s);
+    await renderWithServices(<DuressPinScreen />, s);
     const app = pinOf("app");
     const d = pinOf("duress");
     await user.type(await screen.findByTestId("duress-app-pin"), app);
@@ -130,7 +130,7 @@ describe("Settings: duress PIN", () => {
     const { s, kek } = services();
     kek.removeDuressPin.mockRejectedValueOnce(new AppAuthError("SILENT_WIPE"));
     const user = userEvent.setup();
-    renderWithServices(<DuressPinScreen />, s);
+    await renderWithServices(<DuressPinScreen />, s);
     await user.type(await screen.findByTestId("duress-app-pin"), pinOf("duress"));
     await user.press(screen.getByTestId("duress-remove"));
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(auth)/login"));
@@ -139,7 +139,7 @@ describe("Settings: duress PIN", () => {
 
   it("warns that the fingerprint shortcut skips the duress PIN", async () => {
     const { s } = services("pin_biometric");
-    renderWithServices(<DuressPinScreen />, s);
+    await renderWithServices(<DuressPinScreen />, s);
     expect(await screen.findByTestId("duress-fingerprint-warning")).toBeTruthy();
   });
 });

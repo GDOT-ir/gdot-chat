@@ -34,7 +34,7 @@ describe("group member verification", () => {
       [fresh.userId, trustStatus(fresh.userId, { verified: false })],
       [changed.userId, trustStatus(changed.userId, { mikChanged: true, verified: false })],
     ]);
-    renderWithServices(
+    await renderWithServices(
       <GroupInfoScreen />,
       mockAppServices({
         groupsApi: { listMembers: jest.fn(async () => [verified, fresh, changed]) } as never,
@@ -44,7 +44,7 @@ describe("group member verification", () => {
     expect(await screen.findByTestId("member-verify-vera")).toHaveTextContent("Verified");
     expect(screen.getByTestId("member-verify-nina")).toHaveTextContent("Not verified");
     expect(screen.getByTestId("member-verify-cyrus")).toHaveTextContent("Key changed");
-    fireEvent.press(screen.getByTestId("member-safety-nina"));
+    await fireEvent.press(screen.getByTestId("member-safety-nina"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith({ pathname: "/safety-number", params: { peerUserId: fresh.userId } });
   });
 
@@ -53,7 +53,7 @@ describe("group member verification", () => {
     const ok = { userId: randomId("ok"), username: "olga", role: "admin", joinedAt: new Date().toISOString(), leftAt: null };
     const ghost = { userId: randomId("gh"), username: "ghosty", role: "member", joinedAt: new Date().toISOString(), leftAt: null };
     expoRouter.useLocalSearchParams.mockReturnValue({ id: groupId, name: "Trip" });
-    renderWithServices(
+    await renderWithServices(
       <GroupInfoScreen />,
       mockAppServices({
         groupsApi: { listMembers: jest.fn(async () => [ok, ghost]) } as never,
@@ -81,7 +81,7 @@ describe("group member verification", () => {
     const leave = jest.fn(async () => {
       throw new Error("This group's members are not confirmed yet. An admin has to confirm them first.");
     });
-    renderWithServices(
+    await renderWithServices(
       <GroupInfoScreen />,
       mockAppServices({
         groupsApi: { listMembers: jest.fn(async () => [me]), leave } as never,
@@ -90,7 +90,7 @@ describe("group member verification", () => {
         syncService: { sendGroupControl: jest.fn(async () => undefined) } as never,
       }),
     );
-    fireEvent.press(await screen.findByTestId("leave-group"));
+    await fireEvent.press(await screen.findByTestId("leave-group"));
     expect(await screen.findByText(/not confirmed yet/)).toBeTruthy();
     expect(leave).toHaveBeenCalledWith(groupId);
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalled();
@@ -105,7 +105,7 @@ describe("group member verification", () => {
       { userId: randomId("ok"), username: "oli", role: "member", joinedAt: new Date().toISOString(), leftAt: null },
       { userId: randomId("new"), username: "ghost", role: "member", joinedAt: new Date().toISOString(), leftAt: null },
     ];
-    renderWithServices(
+    await renderWithServices(
       <GroupMembershipConfirmScreen />,
       mockAppServices({
         groupsApi: { listMembers: jest.fn(async () => members) } as never,
@@ -126,7 +126,7 @@ describe("group member verification", () => {
   it("shows an unauthorized-member warning and not the sender's text", async () => {
     const groupId = randomId("g");
     expoRouter.useLocalSearchParams.mockReturnValue({ id: groupId, name: "Trip" });
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       mockAppServices({
         messageStore: {
@@ -171,7 +171,7 @@ describe("group member verification", () => {
     const alerts = mockIdentityAlerts();
     alerts.raise({ kind: "contact_identity_key_changed", userId: memberId, key: "k1", detail: "rotated" });
     const insertSystemNotice = jest.fn(async (_groupId: string, text: string, _key: string) => undefined);
-    renderWithServices(
+    await renderWithServices(
       <GroupRoomScreen />,
       mockAppServices({
         identityAlerts: alerts,

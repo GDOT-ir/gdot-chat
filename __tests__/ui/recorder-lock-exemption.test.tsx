@@ -87,12 +87,12 @@ const rooms = [
 async function holdMic() {
   const user = userEvent.setup();
   // GC-15: the empty composer starts on video; switch to voice (the button's "activate" action).
-  fireEvent(await screen.findByLabelText("Hold to record video message"), "accessibilityAction", {
+  await fireEvent(await screen.findByLabelText("Hold to record video message"), "accessibilityAction", {
     nativeEvent: { actionName: "activate" },
   });
   const mic = await screen.findByLabelText("Hold to record voice message");
   const touch = { identifier: 1, pageX: 10, pageY: 10, locationX: 10, locationY: 10, timestamp: 1, target: 1, touches: [], changedTouches: [] };
-  fireEvent(mic, "responderGrant", { nativeEvent: touch, touchHistory: { touchBank: [], indexOfSingleActiveTouch: -1, mostRecentTimeStamp: 0, numberActiveTouches: 0 } });
+  await fireEvent(mic, "responderGrant", { nativeEvent: touch, touchHistory: { touchBank: [], indexOfSingleActiveTouch: -1, mostRecentTimeStamp: 0, numberActiveTouches: 0 } });
 }
 
 describe.each(rooms)("$name: voice record permission and the app-lock exemption", ({ Screen, services, input }) => {
@@ -102,10 +102,10 @@ describe.each(rooms)("$name: voice record permission and the app-lock exemption"
     exemption.withExternalActivityLockExemption.mockClear();
   });
 
-  function mountRoom() {
+  async function mountRoom() {
     const id = randomId("room");
     expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Room" });
-    renderWithServices(<Screen />, services(id));
+    await renderWithServices(<Screen />, services(id));
     return screen.findByTestId(input);
   }
 

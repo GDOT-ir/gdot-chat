@@ -346,13 +346,13 @@ describe("WebP colour profiles", () => {
 
 describe("native patches", () => {
   it("expo-sqlite and expo-image-manipulator patches exist and contain only source changes", () => {
-    for (const name of ["expo-sqlite+16.0.10.patch", "expo-image-manipulator+14.0.8.patch"]) {
+    for (const name of ["expo-sqlite+58.0.20.patch", "expo-image-manipulator+58.0.16.patch"]) {
       const p = join(process.cwd(), "patches", name);
       expect(existsSync(p)).toBe(true);
       const text = readFileSync(p, "utf8");
       expect(text).not.toMatch(/\/android\/build\/|\/\.gradle\/|\/\.cxx\/|\/ios\/build\//);
     }
-    const im = readFileSync(join(process.cwd(), "patches", "expo-image-manipulator+14.0.8.patch"), "utf8");
+    const im = readFileSync(join(process.cwd(), "patches", "expo-image-manipulator+58.0.16.patch"), "utf8");
     expect(im).toContain("ColorSpace.Named.DISPLAY_P3");
     expect(im).toContain("CGColorSpace.displayP3");
   });

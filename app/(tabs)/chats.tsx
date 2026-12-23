@@ -185,7 +185,7 @@ export default function ChatsScreen() {
                 <View style={styles.loadingWrap}>
                   <ActivityIndicator color={colors.tint} />
                 </View>
-              ) : null
+              ) : undefined
             }
             renderItem={({ item, index }) => (
               <ScalePressable

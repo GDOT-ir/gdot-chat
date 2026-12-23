@@ -96,7 +96,7 @@ describe("useConversationMessages: attachments follow their stored record", () =
       await messageStore.insert(f.message);
       await attachmentStore.upsert(f.attachment);
 
-      const { result } = renderHook(() => useConversationMessages(f.conversationId));
+      const { result } = await renderHook(() => useConversationMessages(f.conversationId));
       await waitFor(() => expect(result.current.attachments[f.attachmentId]).toBeDefined());
 
       // Still uploading: the plaintext recording is what the bubble would play.
@@ -165,7 +165,7 @@ describe("useConversationMessages: attachments follow their stored record", () =
     });
     const get = jest.spyOn(attachmentStore, "get");
 
-    const { result } = renderHook(() => useConversationMessages(f.conversationId));
+    const { result } = await renderHook(() => useConversationMessages(f.conversationId));
     await waitFor(() =>
       expect(result.current.attachments[f.attachmentId]?.nativePlaybackReady).toBe(true),
     );
@@ -226,7 +226,7 @@ describe("useConversationMessages: live message-change events", () => {
     async () => {
       const { store, bus } = setup();
       const cid = uid("chat");
-      const { result, unmount } = renderHook(() => useConversationMessages(cid));
+      const { result, unmount } = await renderHook(() => useConversationMessages(cid));
       await waitFor(() => expect(result.current.messages).toEqual([]));
       expect(bus.listenerCount()).toBe(1);
 
@@ -238,7 +238,7 @@ describe("useConversationMessages: live message-change events", () => {
       });
       await waitFor(() => expect(result.current.messages.map((m) => m.plaintext)).toEqual(["live-1"]));
       expect(MESSAGE_CHANGE_COALESCE_MS).toBeLessThan(MESSAGE_REFRESH_FALLBACK_MS);
-      unmount();
+      await unmount();
       expect(bus.listenerCount()).toBe(0);
     },
   );
@@ -248,7 +248,7 @@ describe("useConversationMessages: live message-change events", () => {
     const cid = uid("chat");
     const other = uid("other");
     const list = jest.spyOn(raw, "listByConversation");
-    const { result } = renderHook(() => useConversationMessages(cid));
+    const { result } = await renderHook(() => useConversationMessages(cid));
     await waitFor(() => expect(result.current.messages).toEqual([]));
     const baseline = list.mock.calls.filter((c) => c[0] === cid).length;
 
@@ -271,7 +271,7 @@ describe("useConversationMessages: live message-change events", () => {
     const { store, bus } = setup();
     const cid = uid("chat");
     await store.insert(textRow(cid, "steady", 1));
-    const { result } = renderHook(() => useConversationMessages(cid));
+    const { result } = await renderHook(() => useConversationMessages(cid));
     await waitFor(() => expect(result.current.messages).toHaveLength(1));
     const before = result.current.messages;
     await act(async () => {
@@ -291,7 +291,7 @@ describe("useConversationMessages: live message-change events", () => {
     const b = { ...textRow(cid, "b", 2), direction: "outgoing" as const, status: "pending" as const };
     await store.insert(a);
     await store.insert(b);
-    const { result } = renderHook(() => useConversationMessages(cid));
+    const { result } = await renderHook(() => useConversationMessages(cid));
     await waitFor(() => expect(result.current.messages).toHaveLength(2));
     const [beforeA, beforeB] = result.current.messages;
     await act(async () => {

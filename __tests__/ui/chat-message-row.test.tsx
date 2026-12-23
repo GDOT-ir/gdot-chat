@@ -5,11 +5,11 @@ import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { randomId, renderWithServices } from "./helpers";
 
 describe("ChatMessageRow", () => {
-  it("invokes onDownloadMedia when transfer card is pressed", () => {
+  it("invokes onDownloadMedia when transfer card is pressed", async () => {
     const msgId = randomId("msg");
     const attId = randomId("att");
     const onDownloadMedia = jest.fn();
-    renderWithServices(
+    await renderWithServices(
       <ChatMessageRow
         item={{
           id: msgId,
@@ -30,13 +30,13 @@ describe("ChatMessageRow", () => {
         onDownloadMedia={onDownloadMedia}
       />,
     );
-    fireEvent.press(screen.getByTestId(`media-transfer-${msgId}`));
+    await fireEvent.press(screen.getByTestId(`media-transfer-${msgId}`));
     expect(onDownloadMedia).toHaveBeenCalledWith(attId);
   });
 
-  it("renders text bubble content", () => {
+  it("renders text bubble content", async () => {
     const text = `hello_${randomId("t")}`;
-    renderWithServices(
+    await renderWithServices(
       <ChatMessageRow
         item={{
           id: randomId("msg"),

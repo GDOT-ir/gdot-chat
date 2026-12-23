@@ -57,23 +57,23 @@ describe("MeshCard", () => {
   });
 
   it("starts OFF by default and gates enabling behind the radio-visibility warning", async () => {
-    const { getByTestId, queryByTestId } = render(<MeshCard />);
+    const { getByTestId, queryByTestId } = await render(<MeshCard />);
     expect(getByTestId("settings-mesh-status").props.children).toContain("Off");
     expect(queryByTestId("settings-mesh-warning")).toBeNull();
 
     // Tapping master switch shows warning, does NOT enable immediately
-    fireEvent.press(getByTestId("settings-mesh-master-toggle"));
+    await fireEvent.press(getByTestId("settings-mesh-master-toggle"));
     expect(getByTestId("settings-mesh-warning")).toBeTruthy();
     expect(mockMeshService.updateSettings).not.toHaveBeenCalled();
 
     // Cancel keeps it OFF
-    fireEvent.press(getByTestId("settings-mesh-warning-cancel"));
+    await fireEvent.press(getByTestId("settings-mesh-warning-cancel"));
     expect(queryByTestId("settings-mesh-warning")).toBeNull();
     expect(mockMeshService.updateSettings).not.toHaveBeenCalled();
 
     // Confirm enables Mesh
-    fireEvent.press(getByTestId("settings-mesh-master-toggle"));
-    fireEvent.press(getByTestId("settings-mesh-warning-confirm"));
+    await fireEvent.press(getByTestId("settings-mesh-master-toggle"));
+    await fireEvent.press(getByTestId("settings-mesh-warning-confirm"));
     await waitFor(() =>
       expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ enabled: true }),
     );
@@ -81,21 +81,21 @@ describe("MeshCard", () => {
 
   it("toggles mode, independent transports, relay media cap (including Unlimited), and opens Diagnostics", async () => {
     currentSettings = { ...DEFAULT_MESH_SETTINGS, enabled: true };
-    const { getByTestId } = render(<MeshCard />);
+    const { getByTestId } = await render(<MeshCard />);
 
-    fireEvent.press(getByTestId("settings-mesh-mode-always_on"));
+    await fireEvent.press(getByTestId("settings-mesh-mode-always_on"));
     await waitFor(() =>
       expect(getByTestId("settings-mesh-mode-always_on").props.accessibilityState.selected).toBe(true),
     );
     expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ mode: "always_on" });
 
-    fireEvent.press(getByTestId("settings-mesh-transport-ble"));
+    await fireEvent.press(getByTestId("settings-mesh-transport-ble"));
     await waitFor(() =>
       expect(getByTestId("settings-mesh-transport-ble").props.accessibilityState.checked).toBe(false),
     );
     expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ enableBle: false });
 
-    fireEvent.press(getByTestId("settings-mesh-transport-multipeer"));
+    await fireEvent.press(getByTestId("settings-mesh-transport-multipeer"));
     await waitFor(() =>
       expect(
         getByTestId("settings-mesh-transport-multipeer").props.accessibilityState.checked,
@@ -103,19 +103,19 @@ describe("MeshCard", () => {
     );
     expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ enableMultipeer: false });
 
-    fireEvent.press(getByTestId("settings-mesh-transport-lan"));
+    await fireEvent.press(getByTestId("settings-mesh-transport-lan"));
     await waitFor(() =>
       expect(getByTestId("settings-mesh-transport-lan").props.accessibilityState.checked).toBe(false),
     );
     expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ enableLanHotspot: false });
 
-    fireEvent.press(getByTestId("settings-mesh-cap-unlimited"));
+    await fireEvent.press(getByTestId("settings-mesh-cap-unlimited"));
     await waitFor(() =>
       expect(getByTestId("settings-mesh-cap-unlimited").props.accessibilityState.selected).toBe(true),
     );
     expect(mockMeshService.updateSettings).toHaveBeenCalledWith({ relayMediaMaxBytes: 0 });
 
-    fireEvent.press(getByTestId("settings-mesh-open-diagnostics"));
+    await fireEvent.press(getByTestId("settings-mesh-open-diagnostics"));
     expect(mockPush).toHaveBeenCalledWith("/mesh-diagnostics");
   });
 });
