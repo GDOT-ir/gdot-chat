@@ -38,6 +38,7 @@ BASE_NAME="gdot-minio-${MINIO_BUCKET}-${STAMP}.tar.gz"
 TMP_TAR="$(mktemp)"
 trap 'rm -f "$TMP_TAR"' EXIT
 
+# The 'minio' service runs rustfs/rustfs (Alpine-based, includes busybox tar) owned by uid 10001.
 echo "[backup-minio] Archiving bucket '${MINIO_BUCKET}' from minio container..."
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T minio   tar -czf - -C /data "$MINIO_BUCKET" > "$TMP_TAR"
 

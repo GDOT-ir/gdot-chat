@@ -63,9 +63,26 @@ export default function MeshDiagnosticsScreen() {
 
   useEffect(() => {
     if (!meshRelayService) return;
-    void refresh();
+    let alive = true;
+    void (async () => {
+      const [c, st] = await Promise.all([
+        meshRelayService.getCapabilities().catch(() => null),
+        meshRelayService.getStats().catch(() => null),
+      ]);
+      await meshRelayService.refreshPeers().catch(() => undefined);
+      if (!alive) return;
+      if (c) setCaps(c);
+      if (st) setStats(st);
+      setSnap(meshRelayService.getSnapshot());
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [meshRelayService]);
+  useEffect(() => {
+    if (!meshRelayService) return;
     return meshRelayService.subscribe(setSnap);
-  }, [meshRelayService, refresh]);
+  }, [meshRelayService]);
 
   const handleDiscoverable = async () => {
     if (!meshRelayService) return;

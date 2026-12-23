@@ -40,12 +40,29 @@ export function DisappearingTimerBar({
   }, [disappearing, conversationId, isGroup]);
 
   useEffect(() => {
-    void load();
-    if (!disappearing) return;
-    return disappearing.onChange((ids) => {
-      if (ids.includes(conversationId)) void load();
+    if (!disappearing || !conversationId) return;
+    let alive = true;
+    const fetchTimer = async () => {
+      try {
+        const nextState = await disappearing.getTimer(conversationId);
+        const nextCan = await disappearing.canChangeTimer(conversationId, isGroup);
+        if (alive) {
+          setState(nextState);
+          setCanChange(nextCan);
+        }
+      } catch {
+        /* locked */
+      }
+    };
+    void fetchTimer();
+    const unsub = disappearing.onChange((ids) => {
+      if (ids.includes(conversationId)) void fetchTimer();
     });
-  }, [load, disappearing, conversationId]);
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [disappearing, conversationId, isGroup]);
 
   if (!disappearing) return null;
   const ttl = state?.ttlSec ?? 0;

@@ -64,9 +64,28 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
   }, [conversationId, reactionStore, updateAll]);
 
   useEffect(() => {
-    updateAll({});
-    void hydrateFromDb();
-  }, [hydrateFromDb, updateAll]);
+    let cancelled = false;
+    const seq = ++hydrateSeqRef.current;
+    if (!conversationId) {
+      Promise.resolve().then(() => {
+        if (!cancelled && seq === hydrateSeqRef.current) updateAll({});
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+    void reactionStore.listForConversation(conversationId).then((map) => {
+      if (cancelled || seq !== hydrateSeqRef.current) return;
+      const record: Record<string, Reaction[]> = {};
+      for (const [messageId, reactions] of map) {
+        record[messageId] = reactions;
+      }
+      updateAll(record);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, reactionStore, updateAll]);
 
   useEffect(() => {
     if (!conversationId) return;

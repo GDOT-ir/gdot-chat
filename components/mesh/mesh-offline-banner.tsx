@@ -18,10 +18,13 @@ export function MeshOfflineBanner() {
   const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
     meshRelayService ? meshRelayService.getSnapshot() : null,
   );
-
+  const [prevMeshService, setPrevMeshService] = useState(meshRelayService);
+  if (meshRelayService !== prevMeshService) {
+    setPrevMeshService(meshRelayService);
+    setSnap(meshRelayService ? meshRelayService.getSnapshot() : null);
+  }
   useEffect(() => {
     if (!meshRelayService) return;
-    setSnap(meshRelayService.getSnapshot());
     return meshRelayService.subscribe(setSnap);
   }, [meshRelayService]);
 

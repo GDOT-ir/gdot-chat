@@ -2,7 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
+  useRef, useLayoutEffect,
   useState,
   type RefObject,
 } from "react";
@@ -63,24 +63,24 @@ export function useVideoRecorder(
   } = options;
 
   const videoRef = useRef<VideoMessageHandle | null>(null);
-  const sessionRef = useRef<VideoCaptureSession | null>(null);
-  if (!sessionRef.current) {
-    sessionRef.current = new VideoCaptureSession(clock, minDurationMs);
-  }
+  const [session] = useState(() => new VideoCaptureSession(clock, minDurationMs));
+  const sessionRef = useRef<VideoCaptureSession>(session);
 
   const [sessionActive, setSessionActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
-  const [tick, setTick] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
 
   const onMaxDurationRef = useRef(onMaxDuration);
-  onMaxDurationRef.current = onMaxDuration;
   const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
   const delayRef = useRef(delay);
-  delayRef.current = delay;
   const mountDelayRef = useRef(mountDelayMs);
-  mountDelayRef.current = mountDelayMs;
+  useLayoutEffect(() => {
+    onMaxDurationRef.current = onMaxDuration;
+    onErrorRef.current = onError;
+    delayRef.current = delay;
+    mountDelayRef.current = mountDelayMs;
+  }, [onMaxDuration, onError, delay, mountDelayMs]);
 
   const adapter = useMemo(
     () => ({
@@ -95,19 +95,12 @@ export function useVideoRecorder(
     [],
   );
 
-  const elapsedMs = useMemo(() => {
-    void tick;
-    return sessionRef.current?.elapsedMs ?? 0;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- isRecording forces a re-read when recording starts / stops
-  }, [tick, isRecording]);
-
   useEffect(() => {
     if (!isRecording) return;
     const id = setInterval(() => {
-      setTick((n) => n + 1);
-      useRecordingStore
-        .getState()
-        .updateRecordingTime(sessionRef.current?.elapsedMs ?? 0);
+      const next = sessionRef.current.elapsedMs;
+      setElapsedMs(next);
+      useRecordingStore.getState().updateRecordingTime(next);
     }, 200);
     return () => clearInterval(id);
   }, [isRecording]);
@@ -156,13 +149,15 @@ export function useVideoRecorder(
       if (res.error !== "cancelled") onErrorRef.current?.(res.error);
       return false;
     }
+    setElapsedMs(0);
     setIsRecording(true);
     useRecordingStore.getState().startRecording(conversationId);
     return true;
   }, [adapter, conversationId]);
 
   const finish = useCallback(async () => {
-    const result = await sessionRef.current!.finish(adapter);
+    const result = await sessionRef.current.finish(adapter);
+    setElapsedMs(0);
     setIsRecording(false);
     setIsLocked(false);
     setSessionActive(false);
@@ -171,7 +166,8 @@ export function useVideoRecorder(
   }, [adapter]);
 
   const discard = useCallback(async () => {
-    await sessionRef.current!.discard(adapter);
+    await sessionRef.current.discard(adapter);
+    setElapsedMs(0);
     setIsRecording(false);
     setIsLocked(false);
     setSessionActive(false);

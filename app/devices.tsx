@@ -47,7 +47,7 @@ export default function DevicesScreen() {
   const state = useStore(svc.store);
   const removalSvc = services.removalCosignService;
   const removalRequests = useStore(removalSvc.store, (s) => s.incoming);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<OwnDeviceView | null>(null);
   const [rotating, setRotating] = useState(false);

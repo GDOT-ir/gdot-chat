@@ -4,7 +4,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
-  useRef,
+  useRef, useLayoutEffect,
   useState,
 } from "react";
 import { AppState, type AppStateStatus, Keyboard, Platform, View } from "react-native";
@@ -64,16 +64,15 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const [lockPrefs, setLockPrefsState] = useState<LockPrefs>(() => defaultLockPrefs(Platform.OS));
   const lockPrefsRef = useRef(lockPrefs);
   const [covered, setCovered] = useState(false);
-  const controllerRef = useRef<AutoLockController | null>(null);
-  if (!controllerRef.current) {
-    controllerRef.current = new AutoLockController({
-      clock: appLockoutClock,
-      lock: () => appLockStore.lock(),
-      isUnlocked: () => appLockStore.isUnlocked,
-      isSuppressed: () => appLockStore.isSuppressingBackgroundLock(),
-    });
-  }
-  const controller = controllerRef.current;
+  const [controller] = useState(
+    () =>
+      new AutoLockController({
+        clock: appLockoutClock,
+        lock: () => appLockStore.lock(),
+        isUnlocked: () => appLockStore.isUnlocked,
+        isSuppressed: () => appLockStore.isSuppressingBackgroundLock(),
+      }),
+  );
 
   // The app's own system prompts (permission dialogs, pickers) may use the bounded exemption.
   useEffect(() => {
@@ -82,8 +81,10 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   }, [controller]);
   const pathnameRef = useRef(pathname);
   const routerRef = useRef(router);
-  pathnameRef.current = pathname;
-  routerRef.current = router;
+  useLayoutEffect(() => {
+    pathnameRef.current = pathname;
+    routerRef.current = router;
+  }, [pathname, router]);
 
   useEffect(() => {
     void ensureSignalInitialized();

@@ -12,13 +12,13 @@ The production stack (`deploy/docker-compose.prod.yml`) runs on an internal Dock
   - `caddy` (`caddy:2-alpine`) — Automatic HTTPS/TLS, security headers, WebSocket proxying for `/hubs/messages` and `/hubs/notify`, routes `/health` and `/ready`, and blocks external access to `/metrics` (`404`).
   - `api` (built from `server/GdotChat.Api/Dockerfile`) — Non-root .NET 11 API with read-only root filesystem, structured JSON logs, `/health`, `/ready`, and internal-only `/metrics`.
   - `postgres` (`postgres:18-alpine`) — Accounts, devices, prekeys, and Key Transparency log. Internal network only.
-  - `minio` (`minio/minio`) — Encrypted attachment storage with no exposed console port. Internal network only.
+  - `minio` (`rustfs/rustfs:1.1.0`) — Apache-2.0 S3-compatible attachment storage (drop-in replacement for archived `minio/minio`) with console disabled in production. Internal network only.
 - **Optional `scale` profile:**
-  - `redis` (`redis:7-alpine`) — Password-protected SignalR backplane for horizontal API scaling.
+  - `redis` (`redis:8.6.10-alpine`) — Password-protected SignalR backplane for horizontal API scaling.
 - **Optional `observability` profile:**
-  - `prometheus` (bound to `127.0.0.1:9090`) — Scrapes `http://api:8080/metrics` every 15s (zero per-user PII labels).
-  - `grafana` (bound to `127.0.0.1:3000`) — Pre-provisioned with the Prometheus datasource and the **GDOT Chat — Production Ops** dashboard.
-  - `glitchtip-web` & `glitchtip-worker` (bound to `127.0.0.1:8000`) — Self-hosted, open-source Sentry-compatible crash server for opt-in, PII-scrubbed mobile crash reports.
+  - `prometheus` (`prom/prometheus:v3.17.0`, bound to `127.0.0.1:9090`) — Scrapes `http://api:8080/metrics` every 15s (zero per-user PII labels).
+  - `grafana` (`grafana/grafana:13.3.4`, bound to `127.0.0.1:3000`) — Pre-provisioned with the Prometheus datasource and the **GDOT Chat — Production Ops** dashboard.
+  - `glitchtip-web` (`glitchtip/glitchtip:7.0.3`, bound to `127.0.0.1:8000`) — Single-process (HTTP + task worker + scheduler) self-hosted Sentry-compatible crash server for opt-in, PII-scrubbed mobile crash reports.
 
 ---
 

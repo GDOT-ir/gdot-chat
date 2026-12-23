@@ -7,7 +7,7 @@
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -26,24 +26,24 @@ export default function SafetyNumberScreen() {
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
   const { contactTrust, syncService, deviceLinkService, peerDirectory } = useAppServices();
   const { status, reload } = useContactTrust(peerUserId);
-  const [uskStale, setUskStale] = useState(() => deviceLinkService?.store?.getState().uskStale ?? false);
-  const [policyHistory, setPolicyHistory] = useState<PolicyHistoryEntry[]>([]);
+  const uskStale = useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => {
+        const store = deviceLinkService?.store;
+        return store ? store.subscribe(onChange) : () => {};
+      },
+      [deviceLinkService],
+    ),
+    () => deviceLinkService?.store?.getState().uskStale ?? false,
+    () => false,
+  );
+  const [fetchedPolicyHistory, setPolicyHistory] = useState<PolicyHistoryEntry[]>([]);
+  const policyHistory = peerUserId && peerDirectory?.policyHistoryFor !== undefined ? fetchedPolicyHistory : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const store = deviceLinkService?.store;
-    if (!store) {
-      setUskStale(false);
-      return;
-    }
-    setUskStale(store.getState().uskStale);
-    return store.subscribe((s) => setUskStale(s.uskStale));
-  }, [deviceLinkService]);
-
-  useEffect(() => {
     if (!peerUserId || !peerDirectory?.policyHistoryFor) {
-      setPolicyHistory([]);
       return;
     }
     let cancelled = false;

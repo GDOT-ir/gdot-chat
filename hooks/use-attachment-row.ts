@@ -39,10 +39,7 @@ export function useAttachmentRow(
   const [row, setRow] = useState<LocalAttachment | null>(null);
 
   useEffect(() => {
-    if (!attachmentId || !dbReady) {
-      setRow(null);
-      return;
-    }
+    if (!attachmentId || !dbReady) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const load = async () => {
@@ -64,5 +61,5 @@ export function useAttachmentRow(
     };
   }, [attachmentId, attachmentStore, dbReady, stateHint]);
 
-  return row;
+  return attachmentId && dbReady ? row : null;
 }

@@ -88,10 +88,7 @@ export function ImageMessageBubble({
   const rowKey = row ? `${row.attachmentId}:${row.localUri ?? ""}:${row.atRestEncrypted ? 1 : 0}` : "";
 
   useEffect(() => {
-    if (!row || !ready) {
-      setFullUri(null);
-      return;
-    }
+    if (!row || !ready) return;
     let cancelled = false;
     (async () => {
       try {
@@ -113,26 +110,20 @@ export function ImageMessageBubble({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rowKey, ready, isMine, mediaVault]);
 
-  // Row gone (app locked or the message disappeared): drop the decrypted photo.
-  useEffect(() => {
-    if (!row) {
-      setFullUri(null);
-      setViewerOpen(false);
-    }
-  }, [row]);
-
+  const activeFullUri = row && ready ? fullUri : null;
+  const activeViewerOpen = row ? viewerOpen : false;
   const transferring = isTransferring(row ?? (state ? { transferState: state as LocalAttachment["transferState"] } : null));
   const progress = transferProgress(row);
   const needsDownload =
     !isMine && !!attachmentId && (state === "pending" || state === "failed" || state === "download_failed");
-  const shown = fullUri ?? thumbUri;
+  const shown = activeFullUri ?? thumbUri;
 
   const onPress = () => {
     if (needsDownload && attachmentId) {
       onDownload(attachmentId);
       return;
     }
-    if (fullUri) setViewerOpen(true);
+    if (activeFullUri) setViewerOpen(true);
   };
 
   return (
@@ -151,8 +142,8 @@ export function ImageMessageBubble({
             source={{ uri: shown }}
             style={StyleSheet.absoluteFill}
             resizeMode="cover"
-            blurRadius={fullUri ? 0 : 6}
-            testID={fullUri ? `image-bubble-full-${messageId}` : `image-bubble-thumb-${messageId}`}
+            blurRadius={activeFullUri ? 0 : 6}
+            testID={activeFullUri ? `image-bubble-full-${messageId}` : `image-bubble-thumb-${messageId}`}
           />
         ) : (
           <Ionicons name="image-outline" size={40} color={colors.textMuted} />
@@ -178,7 +169,7 @@ export function ImageMessageBubble({
         ) : null}
       </Pressable>
       <ImageViewerModal
-        uri={viewerOpen ? fullUri : null}
+        uri={activeViewerOpen ? activeFullUri : null}
         title={fileName}
         onClose={() => setViewerOpen(false)}
         testID={`image-viewer-${messageId}`}

@@ -43,8 +43,8 @@ describe.skipIf(!hasCompose)("SEC-09: docker compose with and without secrets", 
     expect(r.status).toBe(0);
     const cfg = JSON.parse(r.stdout) as { services: Record<string, { environment: Record<string, string> }> };
     expect(cfg.services.postgres!.environment.POSTGRES_PASSWORD).toBe(env.POSTGRES_PASSWORD);
-    expect(cfg.services.minio!.environment.MINIO_ROOT_USER).toBe(env.MINIO_ROOT_USER);
-    expect(cfg.services.minio!.environment.MINIO_ROOT_PASSWORD).toBe(env.MINIO_ROOT_PASSWORD);
+    expect(cfg.services.minio!.environment.RUSTFS_ACCESS_KEY).toBe(env.MINIO_ROOT_USER);
+    expect(cfg.services.minio!.environment.RUSTFS_SECRET_KEY).toBe(env.MINIO_ROOT_PASSWORD);
   });
 
   it.each(REQUIRED)("fails with a clear message when %s is missing or empty", (key) => {

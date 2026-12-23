@@ -6,7 +6,7 @@ import {
   useAudioRecorder,
   type AudioRecorder,
 } from "expo-audio";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
 import { Platform } from "react-native";
 
 import { VOICE_RECORD_MAX_MS } from "@/lib/config";
@@ -57,38 +57,36 @@ export function useVoiceRecorder(
 
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const audioRecorderRef = useRef(audioRecorder);
-  audioRecorderRef.current = audioRecorder;
 
   const sessionRef = useRef<VoiceCaptureSession | null>(null);
-  if (!sessionRef.current) {
-    sessionRef.current = new VoiceCaptureSession(
-      () => audioRecorderRef.current,
-      clock,
-      minDurationMs,
-    );
-  }
+  const getSession = useCallback(() => {
+    if (!sessionRef.current) {
+      sessionRef.current = new VoiceCaptureSession(
+        () => audioRecorderRef.current,
+        clock,
+        minDurationMs,
+      );
+    }
+    return sessionRef.current;
+  }, [clock, minDurationMs]);
 
   const [isRecording, setIsRecording] = useState(false);
   const [isLocked, setIsLocked] = useState(false);
-  const [tick, setTick] = useState(0);
+  const [elapsedMs, setElapsedMs] = useState(0);
   const onMaxDurationRef = useRef(onMaxDuration);
-  onMaxDurationRef.current = onMaxDuration;
   const onErrorRef = useRef(onError);
-  onErrorRef.current = onError;
-
-  const elapsedMs = useMemo(() => {
-    void tick;
-    return sessionRef.current?.elapsedMs ?? 0;
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- isRecording forces a re-read when recording starts / stops
-  }, [tick, isRecording]);
+  useLayoutEffect(() => {
+    audioRecorderRef.current = audioRecorder;
+    onMaxDurationRef.current = onMaxDuration;
+    onErrorRef.current = onError;
+  }, [audioRecorder, onMaxDuration, onError]);
 
   useEffect(() => {
     if (!isRecording) return;
     const id = setInterval(() => {
-      setTick((n) => n + 1);
-      useRecordingStore
-        .getState()
-        .updateRecordingTime(sessionRef.current?.elapsedMs ?? 0);
+      const next = sessionRef.current?.elapsedMs ?? 0;
+      setElapsedMs(next);
+      useRecordingStore.getState().updateRecordingTime(next);
     }, 200);
     return () => clearInterval(id);
   }, [isRecording]);
@@ -98,7 +96,7 @@ export function useVoiceRecorder(
     const id = setTimeout(() => {
       void (async () => {
         if (!sessionRef.current?.isLive) return;
-        const result = await sessionRef.current.finish();
+        const result = await getSession().finish();
         setIsRecording(false);
         setIsLocked(false);
         useRecordingStore.getState().stopRecording();
@@ -121,7 +119,7 @@ export function useVoiceRecorder(
       onErrorRef.current?.("Voice messages are not available on web.");
       return false;
     }
-    const session = sessionRef.current!;
+    const session = getSession();
     const res = await session.start({
       // Ask the OS only when the permission is not granted yet: the prompt sends the app to the
       // background, and the dialog is then exempt from the app lock for that one round trip.
@@ -140,26 +138,29 @@ export function useVoiceRecorder(
       if (res.error !== "cancelled") onErrorRef.current?.(res.error);
       return false;
     }
+    setElapsedMs(0);
     setIsLocked(false);
     setIsRecording(true);
     useRecordingStore.getState().startRecording(conversationId);
     return true;
-  }, [conversationId]);
+  }, [conversationId, getSession]);
 
   const finish = useCallback(async () => {
-    const result = await sessionRef.current!.finish();
+    const result = await getSession().finish();
+    setElapsedMs(0);
     setIsRecording(false);
     setIsLocked(false);
     useRecordingStore.getState().stopRecording();
     return result;
-  }, []);
+  }, [getSession]);
 
   const discard = useCallback(async () => {
-    await sessionRef.current!.discard();
+    await getSession().discard();
+    setElapsedMs(0);
     setIsRecording(false);
     setIsLocked(false);
     useRecordingStore.getState().cancelRecording();
-  }, []);
+  }, [getSession]);
 
   const lock = useCallback(() => {
     if (!sessionRef.current?.isLive) return;

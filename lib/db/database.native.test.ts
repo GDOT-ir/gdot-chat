@@ -75,7 +75,7 @@ vi.mock("expo-sqlite", async () => {
       native.handles.push(h);
       return h;
     }),
-    deleteDatabaseAsync: (...a: unknown[]) => native.deleteDatabaseAsync(...a),
+    deleteDatabaseAsync: (...a: unknown[]) => (native.deleteDatabaseAsync as (...args: unknown[]) => unknown)(...a),
   };
 });
 vi.mock("./migration-runner", () => ({

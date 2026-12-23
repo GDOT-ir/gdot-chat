@@ -1,5 +1,5 @@
 import { type Href, useRouter } from "expo-router";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useLayoutEffect } from "react";
 
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import { checkLocalIdentityHealth, needsSetUpAgain } from "@/lib/identity/local-identity-health";
@@ -26,7 +26,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const { dbReady, isUnlocked } = useAppLock();
   const router = useRouter();
   const routerRef = useRef(router);
-  routerRef.current = router;
+  useLayoutEffect(() => {
+    routerRef.current = router;
+  }, [router]);
   const startedRef = useRef(false);
 
   useEffect(() => {

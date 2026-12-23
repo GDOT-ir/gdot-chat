@@ -43,13 +43,13 @@ export function ScalePressable({
       style={style}
       onPressIn={(e) => {
         if (!disabled) {
-          scale.value = withSpring(0.96, SPRING);
+          scale.set(withSpring(0.96, SPRING));
         }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
         if (!disabled) {
-          scale.value = withSpring(1, SPRING);
+          scale.set(withSpring(1, SPRING));
         }
         onPressOut?.(e);
       }}

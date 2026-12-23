@@ -54,8 +54,37 @@ export default function GroupInfoScreen() {
   }, [groupsApi, contactTrust, groupStore, id]);
 
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let alive = true;
+    void (async () => {
+      try {
+        const list = await groupsApi.listMembers(id);
+        if (!alive) return;
+        setMembers(list);
+        const next: Record<string, ContactTrustStatus> = {};
+        for (const m of list) {
+          if (m.leftAt) continue;
+          next[m.userId] = await contactTrust.status(m.userId);
+        }
+        if (!alive) return;
+        setTrust(next);
+        try {
+          const local = await groupStore.listMembers(id, false);
+          if (!alive) return;
+          setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
+          setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
+        } catch {
+          if (!alive) return;
+          setUnauthorized(new Set());
+          setMismatched(new Set());
+        }
+      } catch (e) {
+        if (alive) setError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [groupsApi, contactTrust, groupStore, id]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>

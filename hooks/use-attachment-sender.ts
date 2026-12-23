@@ -6,7 +6,7 @@
  *        → warning first when a file's metadata cannot be removed
  *        → send through SyncService (encrypt + chunked upload + Signal descriptor).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useLayoutEffect, useState } from "react";
 import { Alert } from "react-native";
 
 import {
@@ -69,7 +69,9 @@ export function useAttachmentSender(opts: UseAttachmentSenderOptions) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const optsRef = useRef(opts);
-  optsRef.current = opts;
+  useLayoutEffect(() => {
+    optsRef.current = opts;
+  });
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;

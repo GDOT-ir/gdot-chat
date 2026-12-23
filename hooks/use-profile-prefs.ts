@@ -23,10 +23,15 @@ export function useProfilePrefs() {
   }, [dbReady, profileStore]);
 
   useEffect(() => {
-    // Locked / signed out / DB closed: drop the decrypted profile fields from memory at once.
-    if (!dbReady) setPrefs(EMPTY);
-    void reload();
-  }, [dbReady, reload]);
+    if (!dbReady) return;
+    let alive = true;
+    void profileStore.get().then((next) => {
+      if (alive) setPrefs(next);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [dbReady, profileStore]);
 
   const updatePrefs = useCallback(
     async (updates: Partial<LocalProfile>) => {
@@ -43,5 +48,6 @@ export function useProfilePrefs() {
     setPrefs(EMPTY);
   }, [dbReady, profileStore]);
 
-  return { ...prefs, updatePrefs, resetPrefs, reload };
+  // Locked / signed out / DB closed: never expose decrypted profile fields, even for one frame.
+  return { ...(dbReady ? prefs : EMPTY), updatePrefs, resetPrefs, reload };
 }

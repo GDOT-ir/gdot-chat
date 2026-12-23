@@ -1,5 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useRef, useLayoutEffect, useState } from "react";
 
 import {
   DEFAULT_GROUP_LIST_PAGE_SIZE,
@@ -32,7 +32,9 @@ export function useGroups() {
   const nextCursorRef = useRef<string | null>(null);
   const loadingMoreRef = useRef(false);
   const groupsRef = useRef(groups);
-  groupsRef.current = groups;
+  useLayoutEffect(() => {
+    groupsRef.current = groups;
+  }, [groups]);
 
   const refresh = useCallback(async () => {
     if (groupsRef.current.length === 0) setLoading(true);

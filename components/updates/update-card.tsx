@@ -32,10 +32,13 @@ export function UpdateCard() {
     supported: false,
   };
   const [state, setState] = useState<UpdateState>(() => updateService?.getState() ?? fallbackState);
-
+  const [prevService, setPrevService] = useState(updateService);
+  if (updateService !== prevService) {
+    setPrevService(updateService);
+    setState(updateService?.getState() ?? fallbackState);
+  }
   useEffect(() => {
     if (!updateService) return undefined;
-    setState(updateService.getState());
     return updateService.subscribe(setState);
   }, [updateService]);
 

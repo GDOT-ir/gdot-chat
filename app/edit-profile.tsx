@@ -31,12 +31,15 @@ export default function EditProfileScreen() {
   const [birthday, setBirthday] = useState(prefs.birthday);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
+  const prefsKey = `${prefs.displayName}\0${prefs.bio}\0${prefs.phoneE164}\0${prefs.birthday}`;
+  const [prevPrefsKey, setPrevPrefsKey] = useState(prefsKey);
+  if (prefsKey !== prevPrefsKey) {
+    setPrevPrefsKey(prefsKey);
     setDisplayName(prefs.displayName);
     setBio(prefs.bio);
     setPhoneE164(prefs.phoneE164);
     setBirthday(prefs.birthday);
-  }, [prefs.displayName, prefs.bio, prefs.phoneE164, prefs.birthday]);
+  }
 
   useEffect(() => {
     void identityStore.getLocalIdentity().then((id) => {

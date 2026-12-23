@@ -5,7 +5,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
+  useRef, useLayoutEffect,
   useState,
 } from "react";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
@@ -158,7 +158,9 @@ export default function ChatRoomScreen() {
     onError: (m) => setComposerError(m),
   });
   const voiceRef = useRef(voice);
-  voiceRef.current = voice;
+  useLayoutEffect(() => {
+    voiceRef.current = voice;
+  }, [voice]);
 
   const voiceRecordingActive = voice.isRecording;
   const voiceLocked = voice.isLocked;
@@ -176,7 +178,9 @@ export default function ChatRoomScreen() {
     onError: (m) => setComposerError(m),
   });
   const videoHookRef = useRef(video);
-  videoHookRef.current = video;
+  useLayoutEffect(() => {
+    videoHookRef.current = video;
+  }, [video]);
 
   const videoRecordingActive = video.isRecording;
   const videoLocked = video.isLocked;
@@ -206,7 +210,11 @@ export default function ChatRoomScreen() {
   const insets = useSafeAreaInsets();
   // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const keyboardOffset = useKeyboardVerticalOffset();
+  const {
+    ref: keyboardRef,
+    onLayout: onKeyboardLayout,
+    offset: keyboardVerticalOffset,
+  } = useKeyboardVerticalOffset();
   const contactName = useMemo(
     () =>
       acceptedContactName ||
@@ -317,7 +325,9 @@ export default function ChatRoomScreen() {
   // Unchanged rows keep their UI object, so ChatMessageRow (memo) and FlashList skip them.
   const toUiRef = useRef<((items: readonly LocalMessage[]) => ReturnType<typeof localMessageToUi>[]) | null>(null);
   const uiInputs = useRef({ contactName, reactionsByMessageId, attachments });
+  // eslint-disable-next-line react-hooks/refs -- synchronous per-row identity cache (createStableMapper) keeps unchanged Message objects stable for FlashList/ChatMessageRow
   uiInputs.current = { contactName, reactionsByMessageId, attachments };
+  // eslint-disable-next-line react-hooks/refs -- lazy singleton mapper initialized once per mount
   if (!toUiRef.current) {
     const inputsOf = (m: LocalMessage) => {
       const c = uiInputs.current;
@@ -330,13 +340,16 @@ export default function ChatRoomScreen() {
     };
     toUiRef.current = createStableMapper<LocalMessage, ReturnType<typeof localMessageToUi>>(
       (m) => m.id,
+      // eslint-disable-next-line react-hooks/refs -- inputsOf reads latest render inputs from uiInputs for the synchronous row cache
       inputsOf,
+      // eslint-disable-next-line react-hooks/refs -- build reads latest render inputs from uiInputs for the synchronous row cache
       (m) => {
         const [, name, reactions, att] = inputsOf(m);
         return localMessageToUi(m, name, reactions, att);
       },
     );
   }
+  // eslint-disable-next-line react-hooks/refs -- reading the initialized singleton mapper for useMemo
   const toUi = toUiRef.current;
   const messages = useMemo(
     () => toUi(localMessages),
@@ -468,7 +481,7 @@ export default function ChatRoomScreen() {
 
   const onInputShellLayout = useCallback(
     (e: LayoutChangeEvent) => {
-      shellW.value = e.nativeEvent.layout.width;
+      shellW.set(e.nativeEvent.layout.width);
     },
     [shellW],
   );
@@ -492,7 +505,9 @@ export default function ChatRoomScreen() {
   /** True once native recording has actually started. */
   const recordingLiveRef = useRef(false);
   const composerModeRef = useRef<ComposerMode>(composerMode);
-  composerModeRef.current = composerMode;
+  useLayoutEffect(() => {
+    composerModeRef.current = composerMode;
+  }, [composerMode]);
 
   const dismissError = useCallback(() => setComposerError(null), []);
 
@@ -607,7 +622,9 @@ export default function ChatRoomScreen() {
       syncService,
     ],
   );
-  sendVoiceMediaRef.current = sendVoiceMedia;
+  useLayoutEffect(() => {
+    sendVoiceMediaRef.current = sendVoiceMedia;
+  }, [sendVoiceMedia]);
 
   const finishVoiceCapture = useCallback(async () => {
     voiceRecordingLiveRef.current = false;
@@ -674,7 +691,9 @@ export default function ChatRoomScreen() {
       syncService,
     ],
   );
-  sendVideoMediaRef.current = sendVideoMedia;
+  useLayoutEffect(() => {
+    sendVideoMediaRef.current = sendVideoMedia;
+  }, [sendVideoMedia]);
 
   const finishVideoCapture = useCallback(async () => {
     recordingLiveRef.current = false;
@@ -781,119 +800,100 @@ export default function ChatRoomScreen() {
     toggleRecordMode,
   ]);
 
+  const handlePanStart = useCallback(() => {
+    const mode = composerModeRef.current;
+    return mode === "voice" || mode === "video";
+  }, []);
+  const handlePanMoveShouldSet = useCallback(
+    () => recordingLiveRef.current || holdArmedRef.current,
+    [],
+  );
+  const handlePanGrant = useCallback(() => {
+    slideCancelFabX.set(0);
+    if (voiceLockedRef.current || videoLockedRef.current) return;
+    useInputStore.getState().markRecordHintSeen();
+    pressDownAt.current = Date.now();
+    holdArmedRef.current = false;
+    recordingLiveRef.current = false;
+    setDragY(0);
+    clearHoldTimer();
+    holdTimerRef.current = setTimeout(async () => {
+      holdTimerRef.current = null;
+      holdArmedRef.current = true;
+      const mode = composerModeRef.current;
+      try {
+        if (mode === "voice") {
+          await startVoiceRecording();
+          recordingLiveRef.current = true;
+        } else if (mode === "video") {
+          const ok = await startVideoRecording();
+          recordingLiveRef.current = ok;
+        }
+      } catch {
+        holdArmedRef.current = false;
+        recordingLiveRef.current = false;
+        void videoHookRef.current.discard();
+        setComposerError("Recording could not start.");
+      }
+    }, HOLD_MS);
+  }, [clearHoldTimer, slideCancelFabX, startVideoRecording, startVoiceRecording]);
+  const handlePanMove = useCallback(
+    (_: unknown, g: { dx: number; dy: number }) => {
+      if (voiceLockedRef.current || videoLockedRef.current) return;
+      if (!recordingLiveRef.current && !holdArmedRef.current) return;
+      setDragY(g.dy);
+      lockFromDrag(g.dy);
+      if (
+        recordingLiveRef.current &&
+        !voiceLockedRef.current &&
+        !videoLockedRef.current
+      ) {
+        slideCancelFabX.set(
+          Math.max(-FAB_CANCEL_DRAG_PX * 1.25, Math.min(0, g.dx)),
+        );
+      }
+    },
+    [lockFromDrag, slideCancelFabX],
+  );
+  const handlePanEnd = useCallback(() => {
+    const dx = slideCancelFabX.value;
+    const shouldSlideCancel =
+      recordingLiveRef.current &&
+      !voiceLockedRef.current &&
+      !videoLockedRef.current &&
+      dx <= -FAB_CANCEL_DRAG_PX;
+    slideCancelFabX.set(
+      withSpring(0, {
+        damping: 22,
+        stiffness: 320,
+      }),
+    );
+    setDragY(0);
+    if (shouldSlideCancel) {
+      const mode = composerModeRef.current;
+      if (mode === "voice") {
+        void discardVoiceRecording();
+      } else if (mode === "video") {
+        void discardVideoRecording();
+      }
+      return;
+    }
+    void onComposerPressOut();
+  }, [discardVideoRecording, discardVoiceRecording, onComposerPressOut, slideCancelFabX]);
+
   const recordPanResponder = useMemo(
     () =>
+      // eslint-disable-next-line react-hooks/refs -- PanResponder.create only stores event callbacks and does not invoke them during render
       PanResponder.create({
-        onStartShouldSetPanResponder: () => {
-          const mode = composerModeRef.current;
-          return mode === "voice" || mode === "video";
-        },
-        onMoveShouldSetPanResponder: () =>
-          recordingLiveRef.current || holdArmedRef.current,
-        onPanResponderGrant: () => {
-          slideCancelFabX.value = 0;
-          if (voiceLockedRef.current || videoLockedRef.current) return;
-          useInputStore.getState().markRecordHintSeen();
-          pressDownAt.current = Date.now();
-          holdArmedRef.current = false;
-          recordingLiveRef.current = false;
-          setDragY(0);
-          clearHoldTimer();
-          holdTimerRef.current = setTimeout(async () => {
-            holdTimerRef.current = null;
-            holdArmedRef.current = true;
-            const mode = composerModeRef.current;
-            try {
-              if (mode === "voice") {
-                await startVoiceRecording();
-                recordingLiveRef.current = true;
-              } else if (mode === "video") {
-                const ok = await startVideoRecording();
-                recordingLiveRef.current = ok;
-              }
-            } catch {
-              holdArmedRef.current = false;
-              recordingLiveRef.current = false;
-              void videoHookRef.current.discard();
-              setComposerError("Recording could not start.");
-            }
-          }, HOLD_MS);
-        },
-        onPanResponderMove: (_, g) => {
-          if (voiceLockedRef.current || videoLockedRef.current) return;
-          if (!recordingLiveRef.current && !holdArmedRef.current) return;
-          setDragY(g.dy);
-          lockFromDrag(g.dy);
-          if (
-            recordingLiveRef.current &&
-            !voiceLockedRef.current &&
-            !videoLockedRef.current
-          ) {
-            slideCancelFabX.value = Math.max(
-              -FAB_CANCEL_DRAG_PX * 1.25,
-              Math.min(0, g.dx),
-            );
-          }
-        },
-        onPanResponderRelease: () => {
-          const dx = slideCancelFabX.value;
-          const shouldSlideCancel =
-            recordingLiveRef.current &&
-            !voiceLockedRef.current &&
-            !videoLockedRef.current &&
-            dx <= -FAB_CANCEL_DRAG_PX;
-          slideCancelFabX.value = withSpring(0, {
-            damping: 22,
-            stiffness: 320,
-          });
-          setDragY(0);
-          if (shouldSlideCancel) {
-            const mode = composerModeRef.current;
-            if (mode === "voice") {
-              void discardVoiceRecording();
-            } else if (mode === "video") {
-              void discardVideoRecording();
-            }
-            return;
-          }
-          void onComposerPressOut();
-        },
-        onPanResponderTerminate: () => {
-          const dx = slideCancelFabX.value;
-          const shouldSlideCancel =
-            recordingLiveRef.current &&
-            !voiceLockedRef.current &&
-            !videoLockedRef.current &&
-            dx <= -FAB_CANCEL_DRAG_PX;
-          slideCancelFabX.value = withSpring(0, {
-            damping: 22,
-            stiffness: 320,
-          });
-          setDragY(0);
-          if (shouldSlideCancel) {
-            const mode = composerModeRef.current;
-            if (mode === "voice") {
-              void discardVoiceRecording();
-            } else if (mode === "video") {
-              void discardVideoRecording();
-            }
-            return;
-          }
-          void onComposerPressOut();
-        },
+        onStartShouldSetPanResponder: handlePanStart,
+        onMoveShouldSetPanResponder: handlePanMoveShouldSet,
+        onPanResponderGrant: handlePanGrant,
+        onPanResponderMove: handlePanMove,
+        onPanResponderRelease: handlePanEnd,
+        onPanResponderTerminate: handlePanEnd,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- chatId re-creates the gesture when the chat changes
-    [
-      chatId,
-      clearHoldTimer,
-      discardVideoRecording,
-      discardVoiceRecording,
-      lockFromDrag,
-      slideCancelFabX,
-      startVideoRecording,
-      startVoiceRecording,
-      onComposerPressOut,
-    ],
+    [chatId, handlePanEnd, handlePanGrant, handlePanMove, handlePanMoveShouldSet, handlePanStart],
   );
 
   const recordElapsedMs = useMemo(() => {
@@ -995,13 +995,13 @@ export default function ChatRoomScreen() {
           <ScreenTopAccent />
           <KeyboardAvoidingView
             // react-native-keyboard-controller@1.22.7 types ref as Ref<typeof View> under RN 0.88.
-            ref={keyboardOffset.ref as never}
-            onLayout={keyboardOffset.onLayout}
+            ref={keyboardRef as never}
+            onLayout={onKeyboardLayout}
             testID="chat-keyboard-avoid"
             style={styles.keyboardRoot}
             behavior="padding"
             // Measured distance from the window top to this view (native header + status bar).
-            keyboardVerticalOffset={keyboardOffset.offset}
+            keyboardVerticalOffset={keyboardVerticalOffset}
           >
             <View style={styles.container}>
               <Stack.Screen

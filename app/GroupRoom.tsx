@@ -4,7 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
+  useRef, useLayoutEffect,
   useState,
 } from "react";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
@@ -114,7 +114,11 @@ export default function GroupRoomScreen() {
   const insets = useSafeAreaInsets();
   // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const keyboardOffset = useKeyboardVerticalOffset();
+  const {
+    ref: keyboardRef,
+    onLayout: onKeyboardLayout,
+    offset: keyboardVerticalOffset,
+  } = useKeyboardVerticalOffset();
 
   const [composerError, setComposerError] = useState<string | null>(null);
   const [dragY, setDragY] = useState(0);
@@ -251,7 +255,9 @@ export default function GroupRoomScreen() {
   const holdArmedRef = useRef(false);
   const recordingLiveRef = useRef(false);
   const composerModeRef = useRef<ComposerMode>(composerMode);
-  composerModeRef.current = composerMode;
+  useLayoutEffect(() => {
+    composerModeRef.current = composerMode;
+  }, [composerMode]);
 
   const slideCancelFabX = useSharedValue(0);
   const shellW = useSharedValue(260);
@@ -294,7 +300,9 @@ export default function GroupRoomScreen() {
     onError: (m) => setComposerError(m),
   });
   const voiceRef = useRef(voice);
-  voiceRef.current = voice;
+  useLayoutEffect(() => {
+    voiceRef.current = voice;
+  }, [voice]);
 
   const sendVideoResult = useCallback(
     async (result: { uri: string; durationMs: number }) => {
@@ -336,7 +344,9 @@ export default function GroupRoomScreen() {
     onError: (m) => setComposerError(m),
   });
   const videoHookRef = useRef(video);
-  videoHookRef.current = video;
+  useLayoutEffect(() => {
+    videoHookRef.current = video;
+  }, [video]);
 
   const videoRecordingActive = video.isRecording;
   const videoLocked = video.isLocked;
@@ -348,7 +358,9 @@ export default function GroupRoomScreen() {
   // Unchanged rows keep their UI object, so ChatMessageRow (memo) and FlashList skip them.
   const toUiRef = useRef<((items: readonly LocalMessage[]) => ReturnType<typeof localMessageToUi>[]) | null>(null);
   const uiInputs = useRef({ reactionsByMessageId, attachments });
+  // eslint-disable-next-line react-hooks/refs -- synchronous per-row identity cache (createStableMapper) keeps unchanged Message objects stable for FlashList/ChatMessageRow
   uiInputs.current = { reactionsByMessageId, attachments };
+  // eslint-disable-next-line react-hooks/refs -- lazy singleton mapper initialized once per mount
   if (!toUiRef.current) {
     const inputsOf = (m: LocalMessage) => {
       const c = uiInputs.current;
@@ -360,7 +372,9 @@ export default function GroupRoomScreen() {
     };
     toUiRef.current = createStableMapper<LocalMessage, ReturnType<typeof localMessageToUi>>(
       (m) => m.id,
+      // eslint-disable-next-line react-hooks/refs -- inputsOf reads latest render inputs from uiInputs for the synchronous row cache
       inputsOf,
+      // eslint-disable-next-line react-hooks/refs -- build reads latest render inputs from uiInputs for the synchronous row cache
       (m) => {
         const [, reactions, att] = inputsOf(m);
         return localMessageToUi(
@@ -376,6 +390,7 @@ export default function GroupRoomScreen() {
       },
     );
   }
+  // eslint-disable-next-line react-hooks/refs -- reading the initialized singleton mapper for useMemo
   const toUi = toUiRef.current;
   const messages = useMemo(
     () => toUi(localMessages),
@@ -386,9 +401,11 @@ export default function GroupRoomScreen() {
   // Each incoming message is marked read (and its read receipt sent) once per screen visit — not
   // again on every list refresh, which used to re-send receipts for the whole page each time.
   const markedReadRef = useRef<{ groupId: string; ids: Set<string> }>({ groupId, ids: new Set() });
-  if (markedReadRef.current.groupId !== groupId) {
-    markedReadRef.current = { groupId, ids: new Set() };
-  }
+  useLayoutEffect(() => {
+    if (markedReadRef.current.groupId !== groupId) {
+      markedReadRef.current = { groupId, ids: new Set() };
+    }
+  }, [groupId]);
 
   // Group receipt aggregates for outgoing text
   useEffect(() => {
@@ -495,7 +512,7 @@ export default function GroupRoomScreen() {
 
   const onInputShellLayout = useCallback(
     (e: LayoutChangeEvent) => {
-      shellW.value = e.nativeEvent.layout.width;
+      shellW.set(e.nativeEvent.layout.width);
     },
     [shellW],
   );
@@ -669,106 +686,92 @@ export default function GroupRoomScreen() {
     toggleRecordMode,
   ]);
 
+  const handlePanStart = useCallback(() => {
+    const mode = composerModeRef.current;
+    return mode === "voice" || mode === "video";
+  }, []);
+  const handlePanMoveShouldSet = useCallback(
+    () => recordingLiveRef.current || holdArmedRef.current,
+    [],
+  );
+  const handlePanGrant = useCallback(() => {
+    slideCancelFabX.set(0);
+    if (voiceRef.current.isLocked || videoHookRef.current.isLocked) return;
+    useInputStore.getState().markRecordHintSeen();
+    pressDownAt.current = Date.now();
+    holdArmedRef.current = false;
+    recordingLiveRef.current = false;
+    setDragY(0);
+    clearHoldTimer();
+    holdTimerRef.current = setTimeout(async () => {
+      holdTimerRef.current = null;
+      holdArmedRef.current = true;
+      const mode = composerModeRef.current;
+      try {
+        if (mode === "voice") {
+          const ok = await voiceRef.current.start();
+          recordingLiveRef.current = ok;
+        } else if (mode === "video") {
+          const ok = await startVideoRecording();
+          recordingLiveRef.current = ok;
+        }
+      } catch {
+        holdArmedRef.current = false;
+        recordingLiveRef.current = false;
+        void videoHookRef.current.discard();
+        setComposerError("Recording could not start.");
+      }
+    }, HOLD_MS);
+  }, [clearHoldTimer, slideCancelFabX, startVideoRecording]);
+  const handlePanMove = useCallback(
+    (_: unknown, g: { dx: number; dy: number }) => {
+      if (voiceRef.current.isLocked || videoHookRef.current.isLocked) return;
+      if (!recordingLiveRef.current && !holdArmedRef.current) return;
+      setDragY(g.dy);
+      lockFromDrag(g.dy);
+      if (
+        recordingLiveRef.current &&
+        !voiceRef.current.isLocked &&
+        !videoHookRef.current.isLocked
+      ) {
+        slideCancelFabX.set(
+          Math.max(-FAB_CANCEL_DRAG_PX * 1.25, Math.min(0, g.dx)),
+        );
+      }
+    },
+    [lockFromDrag, slideCancelFabX],
+  );
+  const handlePanEnd = useCallback(() => {
+    const dx = slideCancelFabX.value;
+    const shouldSlideCancel =
+      recordingLiveRef.current &&
+      !voiceRef.current.isLocked &&
+      !videoHookRef.current.isLocked &&
+      dx <= -FAB_CANCEL_DRAG_PX;
+    slideCancelFabX.set(withSpring(0, { damping: 22, stiffness: 320 }));
+    setDragY(0);
+    if (shouldSlideCancel) {
+      const mode = composerModeRef.current;
+      if (mode === "voice") void discardVoice();
+      else if (mode === "video") void discardVideoRecording();
+      return;
+    }
+    void onComposerPressOut();
+  }, [discardVideoRecording, discardVoice, onComposerPressOut, slideCancelFabX]);
+
   const recordPanResponder = useMemo(
     () =>
+      // eslint-disable-next-line react-hooks/refs -- PanResponder.create only stores event callbacks and does not invoke them during render
       PanResponder.create({
-        onStartShouldSetPanResponder: () => {
-          const mode = composerModeRef.current;
-          return mode === "voice" || mode === "video";
-        },
-        onMoveShouldSetPanResponder: () =>
-          recordingLiveRef.current || holdArmedRef.current,
-        onPanResponderGrant: () => {
-          slideCancelFabX.value = 0;
-          if (voiceRef.current.isLocked || videoHookRef.current.isLocked) return;
-          useInputStore.getState().markRecordHintSeen();
-          pressDownAt.current = Date.now();
-          holdArmedRef.current = false;
-          recordingLiveRef.current = false;
-          setDragY(0);
-          clearHoldTimer();
-          holdTimerRef.current = setTimeout(async () => {
-            holdTimerRef.current = null;
-            holdArmedRef.current = true;
-            const mode = composerModeRef.current;
-            try {
-              if (mode === "voice") {
-                const ok = await voiceRef.current.start();
-                recordingLiveRef.current = ok;
-              } else if (mode === "video") {
-                const ok = await startVideoRecording();
-                recordingLiveRef.current = ok;
-              }
-            } catch {
-              holdArmedRef.current = false;
-              recordingLiveRef.current = false;
-              void videoHookRef.current.discard();
-              setComposerError("Recording could not start.");
-            }
-          }, HOLD_MS);
-        },
-        onPanResponderMove: (_, g) => {
-          if (voiceRef.current.isLocked || videoHookRef.current.isLocked) return;
-          if (!recordingLiveRef.current && !holdArmedRef.current) return;
-          setDragY(g.dy);
-          lockFromDrag(g.dy);
-          if (
-            recordingLiveRef.current &&
-            !voiceRef.current.isLocked &&
-            !videoHookRef.current.isLocked
-          ) {
-            slideCancelFabX.value = Math.max(
-              -FAB_CANCEL_DRAG_PX * 1.25,
-              Math.min(0, g.dx),
-            );
-          }
-        },
-        onPanResponderRelease: () => {
-          const dx = slideCancelFabX.value;
-          const shouldSlideCancel =
-            recordingLiveRef.current &&
-            !voiceRef.current.isLocked &&
-            !videoHookRef.current.isLocked &&
-            dx <= -FAB_CANCEL_DRAG_PX;
-          slideCancelFabX.value = withSpring(0, { damping: 22, stiffness: 320 });
-          setDragY(0);
-          if (shouldSlideCancel) {
-            const mode = composerModeRef.current;
-            if (mode === "voice") void discardVoice();
-            else if (mode === "video") void discardVideoRecording();
-            return;
-          }
-          void onComposerPressOut();
-        },
-        onPanResponderTerminate: () => {
-          const dx = slideCancelFabX.value;
-          const shouldSlideCancel =
-            recordingLiveRef.current &&
-            !voiceRef.current.isLocked &&
-            !videoHookRef.current.isLocked &&
-            dx <= -FAB_CANCEL_DRAG_PX;
-          slideCancelFabX.value = withSpring(0, { damping: 22, stiffness: 320 });
-          setDragY(0);
-          if (shouldSlideCancel) {
-            const mode = composerModeRef.current;
-            if (mode === "voice") void discardVoice();
-            else if (mode === "video") void discardVideoRecording();
-            return;
-          }
-          void onComposerPressOut();
-        },
+        onStartShouldSetPanResponder: handlePanStart,
+        onMoveShouldSetPanResponder: handlePanMoveShouldSet,
+        onPanResponderGrant: handlePanGrant,
+        onPanResponderMove: handlePanMove,
+        onPanResponderRelease: handlePanEnd,
+        onPanResponderTerminate: handlePanEnd,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- groupId re-creates the gesture when the group changes
-    [
-      clearHoldTimer,
-      discardVideoRecording,
-      discardVoice,
-      groupId,
-      lockFromDrag,
-      onComposerPressOut,
-      slideCancelFabX,
-      startVideoRecording,
-    ],
+    [groupId, handlePanEnd, handlePanGrant, handlePanMove, handlePanMoveShouldSet, handlePanStart],
   );
 
   const recordElapsedMs = useMemo(() => {
@@ -851,13 +854,13 @@ export default function GroupRoomScreen() {
           <ScreenTopAccent />
           <KeyboardAvoidingView
             // react-native-keyboard-controller@1.22.7 types ref as Ref<typeof View> under RN 0.88.
-            ref={keyboardOffset.ref as never}
-            onLayout={keyboardOffset.onLayout}
+            ref={keyboardRef as never}
+            onLayout={onKeyboardLayout}
             testID="group-keyboard-avoid"
             style={styles.keyboardRoot}
             behavior="padding"
             // Measured distance from the window top to this view (native header + status bar).
-            keyboardVerticalOffset={keyboardOffset.offset}
+            keyboardVerticalOffset={keyboardVerticalOffset}
           >
             <View style={styles.container}>
               <Stack.Screen

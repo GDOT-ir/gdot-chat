@@ -42,7 +42,11 @@ export default function DevicePolicyScreen() {
     void services.deviceLinkService.refresh();
   }, [services.deviceLinkService]);
   // Follow the verified list when it changes under us (another device changed the rules).
-  useEffect(() => setDraft(current), [current]);
+  const [prevCurrent, setPrevCurrent] = useState<DevicePolicy>(current);
+  if (current !== prevCurrent) {
+    setPrevCurrent(current);
+    setDraft(current);
+  }
 
   const change = useMemo(() => classifyPolicyChange(current, draft), [current, draft]);
   const needsRecovery = change.weakens;

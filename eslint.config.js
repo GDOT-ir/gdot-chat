@@ -6,17 +6,6 @@ import expoConfig from "eslint-config-expo/flat.js";
 export default defineConfig([
   expoConfig,
   {
-    // eslint-config-expo@58 enables React Compiler rules as errors; keep them as warnings
-    // during the SDK 58 upgrade to avoid risky behavioral refactors across 42 files.
-    rules: {
-      "react-hooks/refs": "warn",
-      "react-hooks/immutability": "warn",
-      "react-hooks/set-state-in-effect": "warn",
-      "react-hooks/purity": "warn",
-      "react-hooks/preserve-manual-memoization": "warn",
-    },
-  },
-  {
     // jest.mock / vi.mock factories run before imports and must use require().
     files: ["__tests__/**", "**/*.test.ts", "**/*.test.tsx"],
     rules: { "@typescript-eslint/no-require-imports": "off" },

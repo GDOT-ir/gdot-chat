@@ -116,9 +116,18 @@ function EncryptedVideoBubble({
     }>;
   } | null>(null);
 
+  const [prevIsActive, setPrevIsActive] = useState(isActive);
+  if (isActive !== prevIsActive) {
+    setPrevIsActive(isActive);
+    if (!isActive && playing) {
+      setPlaying(false);
+      setProgress(0);
+    }
+  }
+
   const resetPlayback = useCallback(() => {
-    scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-    translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+    scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+    translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
     setPlaying(false);
     setProgress(0);
     void videoRef.current?.pause?.();
@@ -126,19 +135,24 @@ function EncryptedVideoBubble({
   }, [scale, translateX]);
 
   useEffect(() => {
-    if (!isActive && playing) {
-      resetPlayback();
+    if (!isActive) {
+      scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+      translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
+      void videoRef.current?.pause?.();
+      void videoRef.current?.seekTo?.(0);
     }
-  }, [isActive, playing, resetPlayback]);
+  }, [isActive, scale, translateX]);
 
   const startPlayback = useCallback(() => {
     onActivate();
     void videoRef.current?.play?.();
-    scale.value = withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE });
-    translateX.value = withTiming(playShift, {
-      duration: PLAY_MS,
-      easing: EASE,
-    });
+    scale.set(withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE }));
+    translateX.set(
+      withTiming(playShift, {
+        duration: PLAY_MS,
+        easing: EASE,
+      }),
+    );
     setPlaying(true);
   }, [onActivate, playShift, scale, translateX]);
 
@@ -152,8 +166,8 @@ function EncryptedVideoBubble({
     }
     if (playing) {
       void videoRef.current?.pause?.();
-      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+      scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+      translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
       setPlaying(false);
       onDeactivate();
       return;
@@ -176,8 +190,8 @@ function EncryptedVideoBubble({
       // Never swallow a playback failure: log it, put the bubble back and show it on the circle.
       console.warn("[video-message] playback error:", message);
       playAfterRetryRef.current = false;
-      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+      scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+      translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
       setPlaying(false);
       setProgress(0);
       setErrorMessage(message || "playback error");
@@ -335,20 +349,34 @@ function PlainVideoBubble({
     p.timeUpdateEventInterval = 0.016;
   });
 
+  const [prevIsActive, setPrevIsActive] = useState(isActive);
+  if (isActive !== prevIsActive) {
+    setPrevIsActive(isActive);
+    if (!isActive && playing) {
+      setPlaying(false);
+      setProgress(0);
+    }
+  }
+
   const resetPlayback = useCallback(() => {
-    scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-    translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+    scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+    translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
     setPlaying(false);
     setProgress(0);
     player.pause();
-    player.currentTime = 0;
+    if (player.currentTime > 0) player.seekBy(-player.currentTime);
   }, [player, scale, translateX]);
 
+  const wasActiveRef = useRef(isActive);
   useEffect(() => {
-    if (!isActive && playing) {
-      resetPlayback();
+    if (wasActiveRef.current && !isActive) {
+      scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+      translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
+      player.pause();
+      if (player.currentTime > 0) player.seekBy(-player.currentTime);
     }
-  }, [isActive, playing, resetPlayback]);
+    wasActiveRef.current = isActive;
+  }, [isActive, player, scale, translateX]);
 
   useEventListener(player, "timeUpdate", () => {
     const durationSec =
@@ -368,8 +396,8 @@ function PlainVideoBubble({
   const togglePlayback = useCallback(() => {
     if (playing) {
       player.pause();
-      scale.value = withTiming(1, { duration: PLAY_MS, easing: EASE });
-      translateX.value = withTiming(0, { duration: PLAY_MS, easing: EASE });
+      scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
+      translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
       setPlaying(false);
       onDeactivate();
       return;
@@ -377,11 +405,13 @@ function PlainVideoBubble({
 
     onActivate();
     player.play();
-    scale.value = withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE });
-    translateX.value = withTiming(playShift, {
-      duration: PLAY_MS,
-      easing: EASE,
-    });
+    scale.set(withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE }));
+    translateX.set(
+      withTiming(playShift, {
+        duration: PLAY_MS,
+        easing: EASE,
+      }),
+    );
     setPlaying(true);
   }, [onActivate, onDeactivate, playShift, player, playing, scale, translateX]);
 

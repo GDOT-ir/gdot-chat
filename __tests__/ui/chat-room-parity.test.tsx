@@ -238,9 +238,9 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
       // The RN core KAV must not be imported from "react-native".
       const rnImport = src.match(/import \{([^}]*)\} from "react-native";/);
       expect(rnImport?.[1] ?? "").not.toContain("KeyboardAvoidingView");
-      expect(src).toContain("keyboardVerticalOffset={keyboardOffset.offset}");
+      expect(src).toContain("keyboardVerticalOffset={keyboardVerticalOffset}");
       expect(src).toContain("useKeyboardVerticalOffset()");
-      expect(src).toContain("onLayout={keyboardOffset.onLayout}");
+      expect(src).toContain("onLayout={onKeyboardLayout}");
       // No header-height-based or hardcoded offset.
       expect(src).not.toContain("useHeaderHeight");
       expect(src).not.toContain("KEYBOARD_EXTRA_OFFSET");

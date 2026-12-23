@@ -59,17 +59,22 @@ export function ChatSearchBar({
   const focus = useSharedValue(0);
   const sweep = useSharedValue(0);
 
+  if (visible && !mounted) {
+    setMounted(true);
+  }
+
   useEffect(() => {
     if (visible) {
-      setMounted(true);
-      reveal.value = withTiming(1, { duration: 220 });
+      reveal.set(withTiming(1, { duration: 220 }));
       return;
     }
-    reveal.value = withTiming(0, { duration: 180 }, (finished) => {
-      if (finished) {
-        runOnJS(setMounted)(false);
-      }
-    });
+    reveal.set(
+      withTiming(0, { duration: 180 }, (finished) => {
+        if (finished) {
+          runOnJS(setMounted)(false);
+        }
+      }),
+    );
   }, [reveal, visible]);
 
   useEffect(() => {
@@ -80,20 +85,22 @@ export function ChatSearchBar({
   }, [focus, sweep]);
 
   const onFocus = () => {
-    focus.value = withTiming(1, { duration: 180 });
-    sweep.value = 0;
-    sweep.value = withTiming(1, { duration: 520 }, (finished) => {
-      "worklet";
-      if (finished) {
-        focus.value = withTiming(0.65, { duration: 240 });
-      }
-    });
+    focus.set(withTiming(1, { duration: 180 }));
+    sweep.set(0);
+    sweep.set(
+      withTiming(1, { duration: 520 }, (finished) => {
+        "worklet";
+        if (finished) {
+          focus.set(withTiming(0.65, { duration: 240 }));
+        }
+      }),
+    );
   };
 
   const onBlur = () => {
     cancelAnimation(sweep);
-    focus.value = withTiming(0, { duration: 180 });
-    sweep.value = withTiming(0, { duration: 120 });
+    focus.set(withTiming(0, { duration: 180 }));
+    sweep.set(withTiming(0, { duration: 120 }));
   };
 
   const wrapAnim = useAnimatedStyle(() => ({

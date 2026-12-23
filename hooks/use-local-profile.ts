@@ -1,5 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useLayoutEffect, useState } from "react";
 
 import {
   displayNameFromUsername,
@@ -61,12 +61,16 @@ export function useLocalProfile(): LocalProfileView {
   /** Bumped on every lock / unlock change: a read that started before it is discarded. */
   const epochRef = useRef(0);
   const activeRef = useRef(active);
-  activeRef.current = active;
+  useLayoutEffect(() => {
+    activeRef.current = active;
+  }, [active]);
 
   useEffect(() => {
     epochRef.current += 1;
-    if (!active) setView(EMPTY_VIEW);
   }, [active]);
+
+  const legacyMethod = legacyUser?.method;
+  const legacyIdentifier = legacyUser?.identifier;
 
   const reload = useCallback(async () => {
     if (!activeRef.current) return;
@@ -87,8 +91,8 @@ export function useLocalProfile(): LocalProfileView {
         prefs.displayName.trim() || displayNameFromUsername(username);
       const notSet = "Not set";
       const legacyPhone =
-        legacyUser?.method === "phone" && legacyUser.identifier
-          ? legacyUser.identifier
+        legacyMethod === "phone" && legacyIdentifier
+          ? legacyIdentifier
           : "";
 
       setView({
@@ -120,15 +124,15 @@ export function useLocalProfile(): LocalProfileView {
     prefs.bio,
     prefs.phoneE164,
     prefs.birthday,
-    legacyUser?.identifier,
-    legacyUser?.method,
+    legacyIdentifier,
+    legacyMethod,
   ]);
 
   useFocusEffect(
     useCallback(() => {
       // No `loading: true` here: an already loaded view stays on screen while this refreshes.
       void reload();
-    }, [reload, active]),
+    }, [reload]),
   );
 
   // Never expose a previous session's data, not even for the render before the effect wipes it.

@@ -1,5 +1,5 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
 import { AppState, Dimensions, PixelRatio } from "react-native";
 
 import {
@@ -46,12 +46,14 @@ export function useConversationMessages(conversationId: string | undefined) {
   const [hasMore, setHasMore] = useState(true);
   const pageSize = useMemo(() => resolvePageSize(), []);
   const messagesRef = useRef(messages);
-  messagesRef.current = messages;
   const attachmentsRef = useRef(attachments);
-  attachmentsRef.current = attachments;
   const loadingOlderRef = useRef(false);
   const hasMoreRef = useRef(hasMore);
-  hasMoreRef.current = hasMore;
+  useLayoutEffect(() => {
+    messagesRef.current = messages;
+    attachmentsRef.current = attachments;
+    hasMoreRef.current = hasMore;
+  }, [messages, attachments, hasMore]);
 
   const loadLatest = useCallback(async () => {
     if (!conversationId || !dbReady) {

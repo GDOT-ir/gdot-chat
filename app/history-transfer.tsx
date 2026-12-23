@@ -65,7 +65,7 @@ export default function HistoryTransferScreen() {
   const [manual, setManual] = useState("");
   const [pin, setPin] = useState("");
   const [media, setMedia] = useState<MediaMode>("all");
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [permission, requestPermission] = useCameraPermissions();
   const handling = useRef(false);
   const scannedRef = useRef(false);
@@ -141,11 +141,18 @@ export default function HistoryTransferScreen() {
   useEffect(() => {
     if (mode !== "receive" || ui.phase !== "idle") return;
     let gone = false;
-    setBusy(true);
-    svc
-      .startReceive()
-      .catch((e: unknown) => !gone && setError(e instanceof Error ? e.message : "Could not start."))
-      .finally(() => !gone && setBusy(false));
+    void (async () => {
+      await Promise.resolve();
+      if (gone) return;
+      setBusy(true);
+      try {
+        await svc.startReceive();
+      } catch (e: unknown) {
+        if (!gone) setError(e instanceof Error ? e.message : "Could not start.");
+      } finally {
+        if (!gone) setBusy(false);
+      }
+    })();
     return () => {
       gone = true;
     };

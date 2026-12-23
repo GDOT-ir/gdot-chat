@@ -23,19 +23,16 @@ export function FederationStatusCard({
 }: FederationStatusCardProps = {}) {
   const colors = useColors();
   const services = useAppServices();
-  const [status, setStatus] = useState<FederationStatusResponse | null>(statusOverride ?? null);
-  const [pinned, setPinned] = useState<FederatedServerTrustRecord[]>(pinnedOverride ?? []);
-  const [loaded, setLoaded] = useState(statusOverride !== undefined || pinnedOverride !== undefined);
+  const [fetchedStatus, setStatus] = useState<FederationStatusResponse | null>(null);
+  const [fetchedPinned, setPinned] = useState<FederatedServerTrustRecord[]>([]);
+  const [fetchedLoaded, setLoaded] = useState(false);
+
+  const status = statusOverride !== undefined ? statusOverride : fetchedStatus;
+  const pinned = pinnedOverride !== undefined ? (pinnedOverride ?? []) : fetchedPinned;
+  const loaded = (statusOverride !== undefined && pinnedOverride !== undefined) || fetchedLoaded;
 
   useEffect(() => {
-    if (statusOverride !== undefined) {
-      setStatus(statusOverride);
-    }
-    if (pinnedOverride !== undefined) {
-      setPinned(pinnedOverride ?? []);
-    }
     if (statusOverride !== undefined && pinnedOverride !== undefined) {
-      setLoaded(true);
       return;
     }
 

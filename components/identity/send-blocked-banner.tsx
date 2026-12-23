@@ -5,7 +5,7 @@
  */
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import React, { useEffect, useState , useMemo } from "react";
+import React, { useEffect, useState, useSyncExternalStore, useCallback , useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
@@ -21,13 +21,14 @@ const usable = (s: Partial<Source> | null | undefined): s is Source =>
 
 export function useSendBlocked(input: Partial<Source> | null | undefined): boolean {
   const source = usable(input) ? input : null;
-  const [blocked, setBlocked] = useState(() => (source ? isSendBlocked(source) : false));
-  useEffect(() => {
-    if (!source) return;
-    setBlocked(isSendBlocked(source));
-    return source.onHardwareFailure(() => setBlocked(isSendBlocked(source)));
-  }, [source]);
-  return blocked;
+  return useSyncExternalStore(
+    useCallback(
+      (onChange: () => void) => (source ? source.onHardwareFailure(onChange) : () => {}),
+      [source],
+    ),
+    () => (source ? isSendBlocked(source) : false),
+    () => false,
+  );
 }
 
 /**
@@ -39,11 +40,7 @@ export function useComposerBlock(
   peerBlocked?: BlockReason | null,
 ): ComposerBlock {
   const softwareFallback = useSendBlocked(input);
-  const [gate, setGate] = useState<AppGateState>(() => getAppGateState());
-  useEffect(() => {
-    setGate(getAppGateState());
-    return subscribeAppGate(setGate);
-  }, []);
+  const gate = useSyncExternalStore(subscribeAppGate, getAppGateState, getAppGateState);
   return composerBlock({ appGate: gate, softwareFallback, peerBlocked });
 }
 

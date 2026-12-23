@@ -57,12 +57,20 @@ export function CrashReportsCard({
   }, [reporter]);
 
   useEffect(() => {
-    void refreshCount();
-  }, [refreshCount]);
+    let alive = true;
+    void reporter.getCrashReports().then((reports) => {
+      if (alive) setCrashCount(reports.length);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [reporter]);
 
-  useEffect(() => {
+  const [prevSavedDsn, setPrevSavedDsn] = useState(savedDsn);
+  if (savedDsn !== prevSavedDsn) {
+    setPrevSavedDsn(savedDsn);
     setDsnInput(savedDsn);
-  }, [savedDsn]);
+  }
 
   const dsnValid = dsnInput.trim().length === 0 || parseGlitchTipDsn(dsnInput) !== null;
 

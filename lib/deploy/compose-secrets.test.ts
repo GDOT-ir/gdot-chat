@@ -12,9 +12,15 @@ const compose = readFileSync(path.join(root, "server/docker-compose.yml"), "utf8
 const example = readFileSync(path.join(root, "server/.env.example"), "utf8");
 
 const REQUIRED = ["POSTGRES_PASSWORD", "MINIO_ROOT_USER", "MINIO_ROOT_PASSWORD"];
+const COMPOSE_ENV_KEY: Record<string, string> = {
+  POSTGRES_PASSWORD: "POSTGRES_PASSWORD",
+  MINIO_ROOT_USER: "RUSTFS_ACCESS_KEY",
+  MINIO_ROOT_PASSWORD: "RUSTFS_SECRET_KEY",
+};
 
 function envValue(key: string): string | undefined {
-  const line = compose.split("\n").find((l) => l.trim().startsWith(`${key}:`));
+  const composeKey = COMPOSE_ENV_KEY[key] ?? key;
+  const line = compose.split("\n").find((l) => l.trim().startsWith(`${composeKey}:`));
   return line?.slice(line.indexOf(":") + 1).trim();
 }
 
@@ -27,7 +33,7 @@ describe("SEC-09: compose secrets", () => {
   it("no literal password or ':-' default for a secret anywhere in the file", () => {
     expect(compose).not.toMatch(/gdot_dev|change_me|gdotminio/);
     for (const l of compose.split("\n")) {
-      if (/PASSWORD|SECRET|ROOT_USER/.test(l) && !l.trim().startsWith("#")) {
+      if (/PASSWORD|SECRET|ROOT_USER|ACCESS_KEY/.test(l) && !l.trim().startsWith("#")) {
         expect(l).not.toMatch(/:-[^}]/);
       }
     }

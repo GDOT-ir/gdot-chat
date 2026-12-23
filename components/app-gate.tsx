@@ -6,7 +6,7 @@
  */
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import React, { useEffect, useState , useMemo } from "react";
+import React, { useEffect, useState, useSyncExternalStore , useMemo } from "react";
 import { ActivityIndicator, Pressable, StyleSheet, View } from "react-native";
 
 import { ProfileEscape } from "@/components/servers/profile-escape";
@@ -32,7 +32,9 @@ export function AppGate({
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { updateService } = useAppServices();
-  const [state, setState] = useState<AppGateState>(() => checkKtKeyConfigured(ktPublicKeyBase64, isDev));
+  const gateState = useSyncExternalStore(subscribeAppGate, getAppGateState, getAppGateState);
+  const ktState = useMemo(() => checkKtKeyConfigured(ktPublicKeyBase64, isDev), [ktPublicKeyBase64, isDev]);
+  const state: AppGateState = gateState.kind === "OK" ? ktState : gateState;
   const fallbackUpdateState: UpdateState = {
     status: "idle",
     currentVersionName: CLIENT_VERSION,
@@ -44,12 +46,15 @@ export function AppGate({
     supported: false,
   };
   const [updateState, setUpdateState] = useState<UpdateState>(() => updateService?.getState() ?? fallbackUpdateState);
-
+  const [prevUpdateService, setPrevUpdateService] = useState(updateService);
+  if (updateService !== prevUpdateService) {
+    setPrevUpdateService(updateService);
+    setUpdateState(updateService?.getState() ?? fallbackUpdateState);
+  }
   useEffect(() => {
-    const unsub = subscribeAppGate(setState);
-    setState(getAppGateState());
-    return unsub;
-  }, []);
+    if (!updateService) return undefined;
+    return updateService.subscribe(setUpdateState);
+  }, [updateService]);
 
   useEffect(() => {
     if (!checkMinVersion) return;
@@ -57,12 +62,6 @@ export function AppGate({
       .then(checkMinVersion)
       .catch(() => undefined);
   }, [checkMinVersion]);
-
-  useEffect(() => {
-    if (!updateService) return undefined;
-    setUpdateState(updateService.getState());
-    return updateService.subscribe(setUpdateState);
-  }, [updateService]);
 
   if (state.kind === "OK") return <>{children}</>;
 

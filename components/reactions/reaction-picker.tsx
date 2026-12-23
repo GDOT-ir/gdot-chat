@@ -50,14 +50,19 @@ export function ReactionPicker({
   const opacity = useSharedValue(0);
   const scale = useSharedValue(0.85);
 
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) setShowAll(false);
+  }
+
   useEffect(() => {
     if (visible) {
-      setShowAll(false);
-      opacity.value = withTiming(1, { duration: 160 });
-      scale.value = withSpring(1, { damping: 14, stiffness: 280 });
+      opacity.set(withTiming(1, { duration: 160 }));
+      scale.set(withSpring(1, { damping: 14, stiffness: 280 }));
     } else {
-      opacity.value = withTiming(0, { duration: 120 });
-      scale.value = withTiming(0.85, { duration: 120 });
+      opacity.set(withTiming(0, { duration: 120 }));
+      scale.set(withTiming(0.85, { duration: 120 }));
     }
   }, [visible, opacity, scale]);
 

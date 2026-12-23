@@ -23,7 +23,7 @@
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
-    <PackageReference Include="Minio" Version="6.0.4" />
+    <PackageReference Include="Minio" Version="7.0.0" />
     <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
     <!-- Transitive pin: resolves GHSA-jhxf-6qff-p2jg in Microsoft.Bcl.Cryptography 10.0.2. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />

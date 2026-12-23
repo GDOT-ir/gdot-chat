@@ -44,6 +44,7 @@ export default function LinkDeviceScreen() {
   const [canBiometric, setCanBiometric] = useState(false);
   const [useBiometric, setUseBiometric] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [renderedAt] = useState(() => Date.now());
   const [started, setStarted] = useState<StartedLink | null>(null);
   const [status, setStatus] = useState<"waiting" | "cosign_pending">("waiting");
   const [done, setDone] = useState<CompletedLink | null>(null);
@@ -210,7 +211,7 @@ export default function LinkDeviceScreen() {
       <ThemedText type="title">{done?.state === "PENDING" ? "Linked — pending" : "Linked"}</ThemedText>
       {done?.state === "PENDING" && done.activatesAt ? (
         <ThemedText style={styles.sub} testID="link-pending-notice">
-          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - Date.now()) / 3_600_000)))}). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
+          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - renderedAt) / 3_600_000)))}). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
         </ThemedText>
       ) : (
         <ThemedText style={styles.sub}>This phone is active and will receive your new messages.</ThemedText>

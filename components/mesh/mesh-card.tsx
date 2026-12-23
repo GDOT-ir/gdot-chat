@@ -72,13 +72,17 @@ export function MeshCard() {
   const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
     meshRelayService ? meshRelayService.getSnapshot() : null,
   );
+  const [prevMeshService, setPrevMeshService] = useState(meshRelayService);
+  if (meshRelayService !== prevMeshService) {
+    setPrevMeshService(meshRelayService);
+    setSnap(meshRelayService ? meshRelayService.getSnapshot() : null);
+  }
   const [showWarning, setShowWarning] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!meshRelayService) return;
     void meshRelayService.loadSettings().then(setSettings).catch(() => undefined);
-    setSnap(meshRelayService.getSnapshot());
     return meshRelayService.subscribe((next) => {
       setSnap(next);
       setSettings(next.settings);

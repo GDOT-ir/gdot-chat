@@ -2,7 +2,7 @@
  * Step 9: a contact's trust status (MIK safety number, verified, strict, identity changed,
  * device counts, unseen alerts), kept fresh by identity alerts and device-list changes.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useMemo, useState } from "react";
 
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import type { IdentityAlert } from "@/lib/identity/identity-alerts";
@@ -25,19 +25,28 @@ export function useContactTrust(userId: string | null | undefined) {
 
   useEffect(() => {
     alive.current = true;
-    void reload();
+    const load = async () => {
+      if (!userId) return;
+      try {
+        const s = await contactTrust.status(userId);
+        if (alive.current) setStatus(s);
+      } catch {
+        // Offline / locked: keep what we showed last.
+      }
+    };
+    void load();
     const offAlerts = identityAlerts.subscribe((a) => {
-      if (!a || a.userId === userId) void reload();
+      if (!a || a.userId === userId) void load();
     });
     const offDir = peerDirectory.subscribe((u) => {
-      if (u === userId) void reload();
+      if (u === userId) void load();
     });
     return () => {
       alive.current = false;
       offAlerts();
       offDir();
     };
-  }, [identityAlerts, peerDirectory, reload, userId]);
+  }, [contactTrust, identityAlerts, peerDirectory, userId]);
 
   return { status, reload };
 }
@@ -54,10 +63,12 @@ export function useUnseenIdentityAlerts(userIds: string[]) {
     }
     return out;
   }, [identityAlerts, key]);
-  const [byUser, setByUser] = useState<Record<string, IdentityAlert[]>>(() => read());
+  const [version, setVersion] = useState(0);
   useEffect(() => {
-    setByUser(read());
-    return identityAlerts.subscribe(() => setByUser(read()));
-  }, [identityAlerts, read]);
-  return byUser;
+    return identityAlerts.subscribe(() => setVersion((v) => v + 1));
+  }, [identityAlerts]);
+  return useMemo(() => {
+    void version;
+    return read();
+  }, [read, version]);
 }

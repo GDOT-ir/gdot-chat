@@ -216,7 +216,7 @@ if [ "$DRY_RUN" = 1 ]; then
   else
     step "skip 'docker compose down -v' (--no-wipe-server): keep DB/MinIO data"
   fi
-  step "(cd server && docker compose up -d); wait for Postgres (pg_isready -U gdot -d gdotchat) and MinIO (http://127.0.0.1:9000/minio/health/live)"
+  step "(cd server && docker compose up -d); wait for Postgres (pg_isready -U gdot -d gdotchat) and MinIO (http://127.0.0.1:9000/health/ready)"
   step "(cd server && nohup dotnet run --project GdotChat.Api > $API_LOG 2>&1 &); wait for port $API_PORT"
   step "(cd repo && nohup npx expo start --dev-client --clear --port $METRO_PORT > $METRO_LOG 2>&1 &); wait for http://127.0.0.1:$METRO_PORT/status"
   if [ "$BOOT_EMULATOR" = 1 ]; then
@@ -274,7 +274,7 @@ docker compose up -d
 wait_for "Postgres" 90 docker compose exec -T postgres pg_isready -U gdot -d gdotchat \
   || wait_for "Postgres (port 5433)" 30 port_open 5433 \
   || die "Postgres did not become ready"
-wait_for "MinIO" 60 curl -sf http://127.0.0.1:9000/minio/health/live || die "MinIO did not become ready"
+wait_for "MinIO" 60 curl -sf http://127.0.0.1:9000/health/ready || die "MinIO did not become ready"
 cd "$REPO_ROOT"
 
 # 3. API

@@ -36,10 +36,13 @@ export function BackgroundDeliveryCard() {
     batteryExempt: false,
   };
   const [state, setState] = useState<PushTransportState>(() => pushController?.getState() ?? fallbackState);
-
+  const [prevController, setPrevController] = useState(pushController);
+  if (pushController !== prevController) {
+    setPrevController(pushController);
+    setState(pushController?.getState() ?? fallbackState);
+  }
   useEffect(() => {
     if (!pushController) return undefined;
-    setState(pushController.getState());
     return pushController.subscribe(setState);
   }, [pushController]);
 

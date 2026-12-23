@@ -27,7 +27,7 @@ export default defineConfig({
     alias: {
       ...baseAlias,
       // httpFetch must use fetch() in node (no XMLHttpRequest).
-      "react-native": path.resolve(__dirname, "lib/test/server-e2e/react-native-web-stub.ts"),
+      "react-native": path.resolve(import.meta.dirname, "lib/test/server-e2e/react-native-web-stub.ts"),
     },
   },
 });

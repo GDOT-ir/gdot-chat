@@ -180,8 +180,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [services]);
 
   useEffect(() => {
-    void refresh().finally(() => setIsLoading(false));
-  }, [refresh]);
+    let alive = true;
+    const run = async () => {
+      try {
+        const loggedIn = await authStore.isLoggedIn();
+        if (alive) setIsLoggedIn(loggedIn);
+        if (loggedIn) void services.profiles.markAccountCreated().catch(() => undefined);
+        void flushPendingRevokes(pendingRevokes).catch(() => undefined);
+      } finally {
+        if (alive) setIsLoading(false);
+      }
+    };
+    void run();
+    return () => {
+      alive = false;
+    };
+  }, [authStore, pendingRevokes, services]);
 
   // Round 3: the Nth wrong app PIN wipes the phone; afterwards it shows the first-launch screen.
   useEffect(() => {

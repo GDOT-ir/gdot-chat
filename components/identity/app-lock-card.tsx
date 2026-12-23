@@ -41,8 +41,22 @@ export function AppLockCard() {
   }, [kekManager]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let alive = true;
+    void (async () => {
+      const nextMode = await kekManager.getLockMode();
+      const nextBio = await kekManager.canUseBiometric().catch(() => false);
+      const nextProtection = (await kekManager.getLocalKeyProtection?.().catch(() => null)) ?? null;
+      const nextLimit = (await kekManager.getPinAttemptLimit?.().catch(() => null)) ?? null;
+      if (!alive) return;
+      setMode(nextMode);
+      setCanBio(nextBio);
+      setProtection(nextProtection);
+      setLimit(nextLimit);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [kekManager]);
 
   const onToggle = async (on: boolean) => {
     setBusy(true);

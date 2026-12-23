@@ -65,8 +65,17 @@ export default function LockScreen() {
   }, [kekManager]);
 
   useEffect(() => {
-    void refreshAttempts();
-  }, [refreshAttempts]);
+    let alive = true;
+    void (async () => {
+      const status = (await kekManager.getPinAttemptStatus?.().catch(() => null)) ?? null;
+      if (!alive) return;
+      setAttempts(status);
+      setWaitLeftMs(status?.waitMs ?? 0);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [kekManager]);
 
   // Countdown for the display only; the real delay is enforced by KekManager (monotonic clock).
   useEffect(() => {

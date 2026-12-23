@@ -12,14 +12,17 @@ services:
       - pgdata:/var/lib/postgresql
 
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    command: server /data --console-address ":9001"
+    # S3-compatible object store (RustFS, Apache-2.0 drop-in replacement for archived minio/minio).
+    # Keeps service name "minio" and MINIO_ROOT_* env vars in server/.env unchanged.
+    image: rustfs/rustfs:1.1.0
     environment:
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ADDRESS: "0.0.0.0:9000"
+      RUSTFS_CONSOLE_ENABLE: "true"
+      RUSTFS_CONSOLE_ADDRESS: "0.0.0.0:9001"
       # SEC-09: no defaults. Set both in server/.env (see server/.env.example).
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in server/.env (see server/.env.example)}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in server/.env (see server/.env.example)}
-      # Optional SSE-S3 (format keyname:base64-32-bytes). Leave empty for local E2EE-only.
-      MINIO_KMS_SECRET_KEY: ${MINIO_KMS_SECRET_KEY:-}
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in server/.env (see server/.env.example)}
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in server/.env (see server/.env.example)}
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
@@ -27,7 +30,7 @@ services:
       - miniodata:/data
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.6.10-alpine
     profiles: ["scale"]
     ports:
       - "127.0.0.1:6379:6379"

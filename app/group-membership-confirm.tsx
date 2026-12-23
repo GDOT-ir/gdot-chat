@@ -41,8 +41,24 @@ export default function GroupMembershipConfirmScreen() {
   }, [contactTrust, groupsApi, id, ownIdentityStore]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!id) return;
+    let alive = true;
+    void (async () => {
+      const own = await ownIdentityStore.get();
+      const list = (await groupsApi.listMembers(id)).filter((m: GroupMember) => !m.leftAt);
+      const next: Row[] = [];
+      for (const m of list) {
+        const status = await contactTrust.status(m.userId).catch(() => null);
+        const state = status?.mikChanged ? "Key changed" : status?.verified ? "Verified" : "Not verified";
+        const self = m.userId === own?.userId;
+        next.push({ ...m, state, checked: self || state === "Verified" });
+      }
+      if (alive) setRows(next);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [contactTrust, groupsApi, id, ownIdentityStore]);
 
   const confirm = async () => {
     if (!id) return;

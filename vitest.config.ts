@@ -14,30 +14,30 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "."),
+      "@": path.resolve(import.meta.dirname, "."),
       // More-specific react-native paths must precede the package alias.
       "react-native/Libraries/Utilities/PolyfillFunctions": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "lib/test/polyfill-functions-stub.ts",
       ),
-      "react-native": path.resolve(__dirname, "lib/test/react-native-stub.ts"),
+      "react-native": path.resolve(import.meta.dirname, "lib/test/react-native-stub.ts"),
       "react-native-quick-crypto": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "lib/test/quick-crypto-stub.ts",
       ),
-      "expo-crypto": path.resolve(__dirname, "lib/test/expo-crypto-stub.ts"),
-      "gdot-hardware-keys": path.resolve(__dirname, "lib/test/gdot-hardware-keys-module-stub.ts"),
-      "gdot-tls-pinning": path.resolve(__dirname, "lib/test/gdot-tls-pinning-module-stub.ts"),
-      "gdot-apk-updater": path.resolve(__dirname, "lib/test/gdot-apk-updater-module-stub.ts"),
-      "gdot-background-sync": path.resolve(__dirname, "lib/test/gdot-background-sync-module-stub.ts"),
-      "expo-constants": path.resolve(__dirname, "lib/test/expo-constants-stub.ts"),
-      "expo-secure-store": path.resolve(__dirname, "lib/test/expo-secure-store-stub.ts"),
+      "expo-crypto": path.resolve(import.meta.dirname, "lib/test/expo-crypto-stub.ts"),
+      "gdot-hardware-keys": path.resolve(import.meta.dirname, "lib/test/gdot-hardware-keys-module-stub.ts"),
+      "gdot-tls-pinning": path.resolve(import.meta.dirname, "lib/test/gdot-tls-pinning-module-stub.ts"),
+      "gdot-apk-updater": path.resolve(import.meta.dirname, "lib/test/gdot-apk-updater-module-stub.ts"),
+      "gdot-background-sync": path.resolve(import.meta.dirname, "lib/test/gdot-background-sync-module-stub.ts"),
+      "expo-constants": path.resolve(import.meta.dirname, "lib/test/expo-constants-stub.ts"),
+      "expo-secure-store": path.resolve(import.meta.dirname, "lib/test/expo-secure-store-stub.ts"),
       "expo-local-authentication": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "lib/test/expo-local-authentication-stub.ts",
       ),
       "@react-native-async-storage/async-storage": path.resolve(
-        __dirname,
+        import.meta.dirname,
         "lib/test/async-storage-stub.ts",
       ),
     },
