@@ -1,11 +1,7 @@
 import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  FlatList,
-  StyleSheet,
-  View,
-} from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 
 import { ChatSearchBar } from "@/components/chat-search-bar";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
@@ -84,10 +80,11 @@ export default function ContactsTabScreen() {
           <ActivityIndicator color={colors.tint} />
         </View>
       ) : (
-        <FlatList
+        <FlashList
           style={styles.list}
           data={filteredContacts}
           keyExtractor={(item) => item.id}
+          drawDistance={280}
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.empty}>

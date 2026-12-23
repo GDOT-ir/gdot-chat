@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { DevicePendingBanner } from "@/components/identity/device-pending-banner";
@@ -18,6 +19,7 @@ import { filterConversations } from "@/lib/chat/filter-conversations";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
 import { formatMessageRequestPreview } from "@/lib/chat/message-requests";
 import { useColors, useThemeStore } from "@/stores/theme-store";
+import { getChatRowItemType } from "@/lib/ui/list-item-types";
 
 const ROW_HEIGHT = 56;
 const AVATAR = 46;
@@ -169,10 +171,12 @@ export default function ChatsScreen() {
             <ActivityIndicator color={colors.tint} />
           </View>
         ) : (
-          <FlatList
+          <FlashList
             style={styles.list}
             data={mergedRows}
             keyExtractor={(item) => item.id}
+            getItemType={getChatRowItemType}
+            drawDistance={280}
             keyboardShouldPersistTaps="handled"
             alwaysBounceVertical={false}
             overScrollMode="never"

@@ -9,6 +9,7 @@ import React, {
   useState,
 } from "react";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
+import { getMessageItemType } from "@/lib/ui/list-item-types";
 import {
   ActivityIndicator,
   LayoutChangeEvent,
@@ -1173,6 +1174,7 @@ export default function ChatRoomScreen() {
                 testID="chat-message-list"
                 data={messages}
                 keyExtractor={(item) => item.id}
+                getItemType={getMessageItemType}
                 contentContainerStyle={styles.messageList}
                 keyboardShouldPersistTaps="handled"
                 maintainVisibleContentPosition={{
