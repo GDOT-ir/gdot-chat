@@ -715,6 +715,7 @@ app.MapGet("/ready", async (
 app.MapGet("/metrics", (
     HttpContext ctx,
     GdotMetricsCollector metrics,
+    GdotChat.Infrastructure.Observability.DbSlowQueryMetrics dbSlowQueryMetrics,
     DeviceConnectionRegistry registry,
     Microsoft.Extensions.Options.IOptions<ObservabilityOptions> obsOptions,
     IHostEnvironment env) =>
@@ -722,7 +723,7 @@ app.MapGet("/metrics", (
     if (!MetricsAccessGuard.IsAllowed(ctx, obsOptions.Value, env.IsEnvironment("Testing")))
         return Results.StatusCode(StatusCodes.Status403Forbidden);
 
-    var text = metrics.FormatPrometheus(registry.ActiveConnectionCount);
+    var text = metrics.FormatPrometheus(registry.ActiveConnectionCount) + dbSlowQueryMetrics.FormatPrometheus();
     return Results.Text(text, "text/plain; version=0.0.4; charset=utf-8");
 }).AllowAnonymous();
 

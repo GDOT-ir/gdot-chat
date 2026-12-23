@@ -43,8 +43,23 @@ public static class DependencyInjection
                 + "or user-secrets — do not commit DB passwords. See server/README.md.");
         }
 
-        services.AddDbContext<AppDbContext>(options =>
-            options.UseNpgsql(connectionString));
+        // PERF-14: typed pool/timeout settings + privacy-safe slow-query interceptor.
+        services.Configure<DatabaseOptions>(configuration.GetSection(DatabaseOptions.SectionName));
+        var databaseOptions = configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>()
+            ?? new DatabaseOptions();
+        var effectiveConnectionString = NpgsqlConnectionStringHelper.ApplyDefaults(
+            connectionString, databaseOptions, isTesting);
+
+        services.AddSingleton<GdotChat.Infrastructure.Observability.DbSlowQueryMetrics>();
+        services.AddSingleton<SlowQueryInterceptor>();
+
+        services.AddDbContext<AppDbContext>((sp, options) =>
+        {
+            options.UseNpgsql(
+                effectiveConnectionString,
+                npgsql => npgsql.CommandTimeout(databaseOptions.GetNormalizedCommandTimeoutSeconds()));
+            options.AddInterceptors(sp.GetRequiredService<SlowQueryInterceptor>());
+        });
 
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<AppDbContext>());
 

@@ -98,8 +98,50 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-gdot}
       POSTGRES_DB: ${POSTGRES_DB:-gdotchat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}
+      # PERF-14: read by the monitoring init script on first volume init (and on manual re-runs).
+      POSTGRES_EXPORTER_USER: ${POSTGRES_EXPORTER_USER:-gdot_exporter}
+      POSTGRES_EXPORTER_PASSWORD: ${POSTGRES_EXPORTER_PASSWORD:-}
+    # PERF-14: PostgreSQL 18 tuning for the 1G / 2 CPU container limit, plus bounded
+    # pg_stat_statements for postgres_exporter. log_parameter_max_length=0 keeps bind
+    # parameter values (user data) out of the slow-query log lines.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=640MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_connections=100
+      - -c
+      - wal_compression=lz4
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - checkpoint_completion_target=0.9
+      - -c
+      - log_min_duration_statement=250
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - autovacuum_vacuum_scale_factor=0.05
+      - -c
+      - autovacuum_analyze_scale_factor=0.02
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.max=5000
+      - -c
+      - pg_stat_statements.track=top
     volumes:
       - pgdata:/var/lib/postgresql
+      # Runs only when pgdata is first initialized; see the script header for existing volumes.
+      - ./postgres/init-monitoring.sh:/docker-entrypoint-initdb.d/10-init-monitoring.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gdot} -d ${POSTGRES_DB:-gdotchat}"]
       interval: 15s
@@ -191,6 +233,39 @@ services:
         limits:
           cpus: "0.5"
           memory: 512M
+
+  # PERF-14: hardened PostgreSQL metrics exporter (observability profile only).
+  # Uses the dedicated pg_monitor-only role created by postgres/init-monitoring.sh,
+  # never the application superuser. Internal network only, no published ports.
+  postgres_exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    profiles: ["observability"]
+    restart: unless-stopped
+    user: "65534:65534"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
+    command:
+      # Per-statement stats (normalized query text is never exported: include_query stays off).
+      - --collector.stat_statements
+    environment:
+      DATA_SOURCE_URI: "postgres:5432/${POSTGRES_DB:-gdotchat}?sslmode=disable"
+      DATA_SOURCE_USER: "${POSTGRES_EXPORTER_USER:-gdot_exporter}"
+      DATA_SOURCE_PASS: "${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in deploy/.env.prod}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gdot-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
 
   grafana:
     image: grafana/grafana:13.3.4
