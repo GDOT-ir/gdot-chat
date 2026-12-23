@@ -6,8 +6,8 @@ import { parse } from "yaml";
 // Static checks on the GitHub Actions workflows. Nothing here runs CI or touches git.
 const repoRoot = path.resolve(__dirname, "..", "..");
 
-type Step = { uses?: string; run?: string; if?: string; with?: Record<string, unknown>; env?: Record<string, string>; "working-directory"?: string };
-type Job = { "runs-on"?: string; needs?: string | string[]; env?: Record<string, string>; steps: Step[] };
+type Step = { name?: string; uses?: string; run?: string; if?: string; with?: Record<string, unknown>; env?: Record<string, string>; "working-directory"?: string };
+type Job = { "runs-on"?: string; needs?: string | string[]; if?: string; permissions?: Record<string, string>; env?: Record<string, string>; steps: Step[] };
 type Workflow = {
   on?: Record<string, unknown>;
   concurrency?: { group?: string; "cancel-in-progress"?: unknown };
@@ -128,5 +128,102 @@ describe("android.yml jobs", () => {
     expect(script).toContain("FATAL EXCEPTION");
     const upload = job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
     expect(upload?.if).toBe("failure()");
+  });
+});
+
+describe.each(["security.yml", "codeql.yml"])(".github/workflows/%s", (file) => {
+  const { wf } = load(file);
+
+  it("runs on push to main, pull_request, weekly schedule, and workflow_dispatch", () => {
+    expect(wf.on).toHaveProperty("push");
+    expect((wf.on!.push as { branches: string[] }).branches).toEqual(["main"]);
+    expect(wf.on).toHaveProperty("pull_request");
+    expect(wf.on).toHaveProperty("schedule");
+    expect(wf.on).toHaveProperty("workflow_dispatch");
+  });
+
+  it("uses least-privilege read-only top-level permissions and cancels superseded non-main runs", () => {
+    expect(wf.permissions).toEqual({ contents: "read" });
+    expect(wf.concurrency?.["cancel-in-progress"]).toBe("${{ github.ref != 'refs/heads/main' }}");
+  });
+
+  it("never uses pull_request_target and pins every action to a version tag", () => {
+    expect(wf.on).not.toHaveProperty("pull_request_target");
+    for (const job of Object.values(wf.jobs)) {
+      expect(job["runs-on"]).toBe("ubuntu-latest");
+      for (const step of job.steps) {
+        if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+(?:\.\d+\.\d+)?$/);
+      }
+    }
+  });
+});
+
+describe("security.yml jobs", () => {
+  const { wf } = load("security.yml");
+
+  it("defines secret-scan, semgrep, dependency-audit, container-and-iac-scan, and gdot-security-gate", () => {
+    expect(Object.keys(wf.jobs).sort()).toEqual([
+      "container-and-iac-scan",
+      "dependency-audit",
+      "gdot-security-gate",
+      "secret-scan",
+      "semgrep",
+    ]);
+  });
+
+  it("runs gitleaks with full history and custom .gitleaks.toml", () => {
+    const job = wf.jobs["secret-scan"]!;
+    expect(usesOf(job, "actions/checkout")?.with).toMatchObject({ "fetch-depth": 0 });
+    const gl = usesOf(job, "gitleaks/gitleaks-action");
+    expect(gl?.env?.GITLEAKS_CONFIG).toBe(".gitleaks.toml");
+  });
+
+  it("runs Semgrep custom rules + SARIF upload and Trivy on deploy/ + Dockerfile + image", () => {
+    const semgrep = wf.jobs["semgrep"]!;
+    expect(semgrep.permissions).toEqual({ contents: "read", "security-events": "write" });
+    expect(runsOf(semgrep)).toContain(".semgrep/gdot-security.yml");
+    expect(usesOf(semgrep, "github/codeql-action/upload-sarif")?.uses).toContain("@v4");
+
+    const trivy = wf.jobs["container-and-iac-scan"]!;
+    expect(trivy.permissions).toEqual({ contents: "read", "security-events": "write" });
+    expect(JSON.stringify(trivy)).toContain("server/GdotChat.Api/Dockerfile");
+    expect(usesOf(trivy, "aquasecurity/trivy-action")).toBeDefined();
+  });
+
+  it("audits npm and each .NET csproj and runs npm run security:check", () => {
+    const dep = wf.jobs["dependency-audit"]!;
+    expect(runsOf(dep)).toContain("npm audit --omit=dev");
+    expect(runsOf(dep)).toContain("server/GdotChat.Api/GdotChat.Api.csproj");
+    expect(runsOf(dep)).not.toContain("dotnet list \"server/GdotChat.slnx\"");
+    expect(runsOf(wf.jobs["gdot-security-gate"]!)).toContain("npm run security:check");
+  });
+});
+
+describe("codeql.yml", () => {
+  const { raw, wf } = load("codeql.yml");
+
+  it("analyzes javascript-typescript and csharp building GdotChat.Api.csproj on CodeQL v4", () => {
+    expect(raw).toContain("javascript-typescript");
+    expect(raw).toContain("csharp");
+    expect(raw).toContain("server/GdotChat.Api/GdotChat.Api.csproj");
+    const job = wf.jobs["analyze"]!;
+    expect(usesOf(job, "github/codeql-action/init")?.uses).toBe("github/codeql-action/init@v4");
+    expect(usesOf(job, "github/codeql-action/analyze")?.uses).toBe("github/codeql-action/analyze@v4");
+  });
+});
+
+describe("ai-security-review.yml", () => {
+  const { wf } = load("ai-security-review.yml");
+
+  it("uses pull_request (never pull_request_target) and guards against fork PRs", () => {
+    expect(wf.on).toHaveProperty("pull_request");
+    expect(wf.on).not.toHaveProperty("pull_request_target");
+    const job = wf.jobs["ai-review"]!;
+    expect(job.if).toBe("github.event.pull_request.head.repo.full_name == github.repository");
+    expect(job.permissions).toEqual({ contents: "read", "pull-requests": "write", models: "read" });
+    expect(runsOf(job)).toContain("node scripts/ai-pr-security-review.mjs");
+    for (const step of job.steps) {
+      if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+$/);
+    }
   });
 });

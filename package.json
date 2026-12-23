@@ -21,7 +21,8 @@
     "test:e2e:prebuild": "npx expo prebuild --platform android",
     "test:e2e:build": "detox build -c android.emu.debug",
     "test:e2e": "detox test -c android.emu.debug",
-    "test:e2e:run": "node e2e/harness/run-e2e.mjs"
+    "test:e2e:run": "node e2e/harness/run-e2e.mjs",
+    "security:check": "node scripts/security-check.mjs"
   },
   "dependencies": {
     "@borewit/text-codec": "^0.2.2",

@@ -1,0 +1,160 @@
+# Custom Semgrep SAST rules for gdot-chat security invariants.
+# Run locally or in CI with: semgrep --config .semgrep/gdot-security.yml --error
+rules:
+  - id: gdot-no-dangerously-set-inner-html
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Avoid dangerouslySetInnerHTML in gdot-chat; render structured React elements instead.
+    metadata:
+      category: security
+      cwe: "CWE-79: Cross-site Scripting (XSS)"
+    paths:
+      exclude:
+        - "**/*.test.*"
+        - "**/*.spec.*"
+        - ".cursor/**"
+        - "docs/**"
+        - "node_modules/**"
+    pattern: dangerouslySetInnerHTML
+
+  - id: gdot-no-eval-or-new-function
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Disallow eval() and new Function() in gdot-chat runtime code.
+    metadata:
+      category: security
+      cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+    paths:
+      exclude:
+        - "**/*.test.*"
+        - "**/*.spec.*"
+        - "node_modules/**"
+        - ".cursor/**"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: gdot-no-global-crypto-random-uuid
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: Do not call global crypto.randomUUID() (missing on Hermes). Use randomUUID from @/lib/crypto/random-id.
+    metadata:
+      category: reliability
+    paths:
+      exclude:
+        - "lib/crypto/random-id.ts"
+        - "lib/test/**"
+        - "__tests__/**"
+        - "**/*.test.*"
+        - "**/*.server-e2e.test.*"
+        - "scripts/**"
+        - "node_modules/**"
+    pattern-either:
+      - pattern: crypto.randomUUID(...)
+      - pattern: globalThis.crypto.randomUUID(...)
+
+  - id: gdot-no-hardcoded-http-url
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: Hardcoded plaintext http:// URL in runtime source. Use HTTPS or a configured server profile URL (only localhost/127.0.0.1/10.0.2.2/example.* allowed).
+    metadata:
+      category: security
+      cwe: "CWE-319: Cleartext Transmission of Sensitive Information"
+    paths:
+      include:
+        - "app/**"
+        - "components/**"
+        - "lib/**"
+        - "stores/**"
+        - "hooks/**"
+      exclude:
+        - "**/*.test.*"
+        - "**/*.server-e2e.test.*"
+        - "lib/test/**"
+    pattern-regex: '["''`]http://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.x\.x|example\.(?:org|com)|chat\.example\.org|schemas\.(?:android|openxmlformats)\.org|ns\.adobe\.com|www\.w3\.org)[a-zA-Z0-9.-]+'
+
+  - id: gdot-dotnet-unsafe-sql-concat
+    languages: [csharp]
+    severity: ERROR
+    message: Do not build raw SQL queries with string concatenation in FromSqlRaw/ExecuteSqlRaw. Use FromSqlInterpolated/ExecuteSqlInterpolated or NpgsqlParameter.
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+    paths:
+      include:
+        - "server/**"
+      exclude:
+        - "server/GdotChat.Tests/**"
+    pattern-regex: '(?:FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync)\s*\(\s*[^,\n]*\+'
+
+  - id: gdot-dotnet-raw-sql-interpolation
+    languages: [csharp]
+    severity: WARNING
+    message: Raw SQL method called with C# string interpolation ($"..."). Prefer FromSqlInterpolated/ExecuteSqlInterpolated unless strictly interpolating compile-time constants.
+    metadata:
+      category: security
+      cwe: "CWE-89: SQL Injection"
+    paths:
+      include:
+        - "server/**"
+      exclude:
+        - "server/GdotChat.Tests/**"
+    pattern-regex: '(?:FromSqlRaw|ExecuteSqlRaw|ExecuteSqlRawAsync)\s*\(\s*\$"'
+
+  - id: gdot-dotnet-disable-cert-validation
+    languages: [csharp]
+    severity: ERROR
+    message: Never disable TLS certificate validation in production code (ServerCertificateCustomValidationCallback returning true or DangerousAcceptAnyServerCertificateValidator).
+    metadata:
+      category: security
+      cwe: "CWE-295: Improper Certificate Validation"
+    paths:
+      include:
+        - "server/**"
+      exclude:
+        - "server/GdotChat.Tests/**"
+    pattern-either:
+      - pattern-regex: 'ServerCertificateCustomValidationCallback\s*=\s*\([^)]*\)\s*=>\s*true'
+      - pattern-regex: 'DangerousAcceptAnyServerCertificateValidator'
+
+  - id: gdot-android-allow-backup-true
+    languages: [xml, javascript]
+    severity: ERROR
+    message: Android backup must remain disabled (android:allowBackup="false") to protect E2EE keys and message history.
+    metadata:
+      category: security
+      cwe: "CWE-312: Cleartext Storage of Sensitive Information"
+    paths:
+      exclude:
+        - "**/*.test.*"
+        - "node_modules/**"
+    pattern-regex: 'android:allowBackup\s*=\s*["'']true["'']'
+
+  - id: gdot-ios-ats-arbitrary-loads
+    languages: [xml, javascript, typescript]
+    severity: ERROR
+    message: Do not enable NSAllowsArbitraryLoads on iOS; TLS pinning and ATS must stay enforced.
+    metadata:
+      category: security
+      cwe: "CWE-319: Cleartext Transmission of Sensitive Information"
+    paths:
+      exclude:
+        - "**/*.test.*"
+        - "node_modules/**"
+    pattern-regex: 'NSAllowsArbitraryLoads'
+
+  - id: gdot-ios-keychain-sync-check
+    languages: [swift]
+    severity: WARNING
+    message: Verify kSecAttrSynchronizable is explicitly set to false for SecItemAdd calls holding sensitive keys or credentials (prevents iCloud Keychain sync).
+    metadata:
+      category: security
+      cwe: "CWE-522: Insufficiently Protected Credentials"
+    paths:
+      include:
+        - "modules/**/ios/**"
+      exclude:
+        - "modules/**/ios-smoke/**"
+    patterns:
+      - pattern-regex: 'SecItemAdd\s*\('
+      - pattern-not-regex: 'kSecAttrSynchronizable'

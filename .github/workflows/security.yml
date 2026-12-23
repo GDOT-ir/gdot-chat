@@ -1,0 +1,235 @@
+# gdot-chat Security CI: secret scanning, Semgrep SAST, dependency CVE audits,
+# Trivy IaC/container scanning, and the GDOT custom security regression gate.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+
+jobs:
+  secret-scan:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  semgrep:
+    name: SAST (Semgrep)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep
+        run: python -m pip install --disable-pip-version-check semgrep
+
+      - name: Run Semgrep community + custom GDOT rules (SARIF)
+        run: |
+          semgrep scan \
+            --config p/security-audit \
+            --config p/typescript \
+            --config p/csharp \
+            --config p/secrets \
+            --config .semgrep/gdot-security.yml \
+            --sarif \
+            --output semgrep.sarif \
+            --metrics=off
+
+      - name: Enforce custom GDOT Semgrep invariants (ERROR severity)
+        run: |
+          semgrep scan \
+            --config .semgrep/gdot-security.yml \
+            --severity ERROR \
+            --error \
+            --metrics=off
+
+      - name: Upload Semgrep SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  dependency-audit:
+    name: Dependency vulnerability audit (npm + NuGet)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Audit npm production dependencies (report-only baseline until Expo major upgrade)
+        id: npm_audit
+        continue-on-error: true
+        run: |
+          set +e
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json"
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/npm-audit.json", "utf8"));
+            const v = data.metadata?.vulnerabilities || {};
+            const summary = `npm audit (--omit=dev): critical=${v.critical ?? 0}, high=${v.high ?? 0}, moderate=${v.moderate ?? 0}, low=${v.low ?? 0}, total=${v.total ?? 0}`;
+            console.log(summary);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### npm Production Audit\n" + summary + "\n");
+            if ((v.critical ?? 0) > 0) {
+              console.log("::error::Critical npm production vulnerability detected.");
+              process.exit(1);
+            }
+            if ((v.high ?? 0) > 0) {
+              console.log("::warning::High npm production advisories present (see docs/SECURITY_CI.md for the Expo SDK 54 transitive baseline).");
+            }
+          '
+          EXIT=$?
+          npm audit --omit=dev --audit-level=high || true
+          exit $EXIT
+
+      - name: Fail on critical npm production vulnerabilities
+        if: steps.npm_audit.outcome == 'failure'
+        run: exit 1
+
+      - name: Restore .NET solution
+        run: dotnet restore server/GdotChat.slnx
+
+      - name: Audit NuGet packages (strict; fails on any vulnerable package)
+        run: |
+          set -euo pipefail
+          FAILED=0
+          for proj in \
+            server/GdotChat.Api/GdotChat.Api.csproj \
+            server/GdotChat.Application/GdotChat.Application.csproj \
+            server/GdotChat.Infrastructure/GdotChat.Infrastructure.csproj \
+            server/GdotChat.Domain/GdotChat.Domain.csproj; do
+            echo "::group::NuGet audit: $proj"
+            OUT=$(dotnet list "$proj" package --vulnerable --include-transitive 2>&1)
+            echo "$OUT"
+            echo "::endgroup::"
+            if echo "$OUT" | grep -q "has the following vulnerable packages"; then
+              echo "::error::Vulnerable NuGet package(s) found in $proj"
+              FAILED=1
+            fi
+          done
+          exit $FAILED
+
+  container-and-iac-scan:
+    name: Container & IaC scan (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Scan deploy/ and Dockerfile for IaC misconfigurations
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: deploy
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: table
+
+      - name: Scan server/GdotChat.Api/Dockerfile for misconfigurations
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: server/GdotChat.Api/Dockerfile
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          format: table
+
+      - name: Build server Docker image
+        run: docker build -f server/GdotChat.Api/Dockerfile -t gdotchat-api:ci server
+
+      - name: Scan server Docker image for HIGH/CRITICAL CVEs (SARIF)
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: image
+          image-ref: gdotchat-api:ci
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          format: sarif
+          output: trivy-image.sarif
+          exit-code: '1'
+
+      - name: Upload Trivy SARIF to GitHub Security
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-container
+
+  gdot-security-gate:
+    name: GDOT custom security regression gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore .NET solution
+        run: dotnet restore server/GdotChat.slnx
+
+      - name: Run npm run security:check
+        run: npm run security:check

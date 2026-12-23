@@ -1,0 +1,83 @@
+# gitleaks configuration for gdot-chat.
+# Extends the built-in gitleaks default ruleset with GDOT-specific secret patterns.
+# Only documented example templates and synthetic test-vector placeholders are allowlisted.
+
+title = "gdot-chat gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "gdot-private-key-block"
+description = "Committed PEM/OpenSSH/PKCS8 private key block"
+regex = '''-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----'''
+keywords = ["BEGIN", "PRIVATE KEY"]
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-jwt-secret-assignment"
+description = "Hardcoded GDOT JWT signing key or secret assignment"
+regex = '''(?i)(?:JWT_SIGNING_KEY|JWT_SECRET|Jwt__SigningKey)\s*[:=]\s*["']?([A-Za-z0-9+/=_-]{24,})["']?'''
+secretGroup = 1
+keywords = ["JWT_SIGNING_KEY", "JWT_SECRET", "Jwt__SigningKey"]
+entropy = 3.2
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-minio-root-password"
+description = "Hardcoded MinIO root password or secret key"
+regex = '''(?i)(?:MINIO_ROOT_PASSWORD|Minio__SecretKey)\s*[:=]\s*["']?([^\s"']{12,})["']?'''
+secretGroup = 1
+keywords = ["MINIO_ROOT_PASSWORD", "Minio__SecretKey"]
+entropy = 3.0
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-postgres-password"
+description = "Hardcoded PostgreSQL password assignment"
+regex = '''(?i)POSTGRES_PASSWORD\s*[:=]\s*["']?([^\s"']{12,})["']?'''
+secretGroup = 1
+keywords = ["POSTGRES_PASSWORD"]
+entropy = 3.0
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-android-keystore-password"
+description = "Hardcoded Android release keystore or key password"
+regex = '''(?i)(?:GDOT_KEYSTORE_PASSWORD|GDOT_KEY_PASSWORD|storePassword|keyPassword)\s*[:=]\s*["']?([^\s"'$]{8,})["']?'''
+secretGroup = 1
+keywords = ["GDOT_KEYSTORE_PASSWORD", "GDOT_KEY_PASSWORD", "storePassword", "keyPassword"]
+entropy = 2.8
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-apns-or-firebase-key"
+description = "Committed APNs private key (.p8) or Firebase/FCM server key"
+regex = '''(?i)(?:APNS_PRIVATE_KEY|FCM_SERVER_KEY|FIREBASE_PRIVATE_KEY)\s*[:=]\s*["']?([A-Za-z0-9+/=\\n:_-]{24,})["']?'''
+secretGroup = 1
+keywords = ["APNS_PRIVATE_KEY", "FCM_SERVER_KEY", "FIREBASE_PRIVATE_KEY"]
+severity = "HIGH"
+
+[[rules]]
+id = "gdot-kt-or-sealed-sender-signing-key"
+description = "Hardcoded Key Transparency or Sealed Sender signing key (Base64)"
+regex = '''(?i)(?:KT_SIGNING_KEY_BASE64|SEALED_SENDER_SIGNING_KEY_BASE64|Kt__SigningKeyBase64|SealedSender__SigningKeyBase64)\s*[:=]\s*["']?([A-Za-z0-9+/=]{32,})["']?'''
+secretGroup = 1
+keywords = ["KT_SIGNING_KEY_BASE64", "SEALED_SENDER_SIGNING_KEY_BASE64", "SigningKeyBase64"]
+entropy = 3.5
+severity = "HIGH"
+
+[allowlist]
+description = "Allow only documented example templates and synthetic test fixtures"
+paths = [
+  '''^\.env\.example$''',
+  '''^server/\.env\.example$''',
+  '''^deploy/\.env\.prod\.example$''',
+  '''^test-vectors/''',
+  '''^lib/test/.*vectors\.ts$''',
+]
+regexes = [
+  '''\$\{[A-Z0-9_]+(?::[-?][^}]*)?\}''',
+  '''(?i)(?:changeme|replace[-_]?me|placeholder|example[-_]?(?:key|secret|password)|your[-_]?(?:secret|key|password)|dummy[-_]?(?:key|secret|password))''',
+  '''(?i)^test[-_](?:secret|key|password|signing)''',
+]

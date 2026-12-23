@@ -1,0 +1,60 @@
+# Optional automated AI security review on pull requests touching security-sensitive paths.
+# Intentionally uses pull_request (never pull_request_target) and guards against fork PRs
+# so repository secrets can never be exposed to untrusted fork code.
+name: AI Security Review
+
+on:
+  pull_request:
+    paths:
+      - 'server/**'
+      - 'lib/crypto/**'
+      - 'lib/session/**'
+      - 'lib/servers/**'
+      - 'lib/identity/**'
+      - 'modules/**'
+      - 'plugins/**'
+      - 'deploy/**'
+      - '.github/workflows/**'
+      - '.gitleaks.toml'
+      - '.semgrep/**'
+      - 'scripts/security-check.mjs'
+      - 'scripts/ai-pr-security-review.mjs'
+
+concurrency:
+  group: ai-security-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  ai-review:
+    name: AI PR security diff review
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+      models: read
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      AI_SECURITY_REVIEW_API_KEY: ${{ secrets.AI_SECURITY_REVIEW_API_KEY }}
+      AI_SECURITY_REVIEW_BASE_URL: ${{ vars.AI_SECURITY_REVIEW_BASE_URL }}
+      AI_SECURITY_REVIEW_MODEL: ${{ vars.AI_SECURITY_REVIEW_MODEL }}
+      AI_SECURITY_REVIEW_USE_GITHUB_MODELS: ${{ vars.AI_SECURITY_REVIEW_USE_GITHUB_MODELS }}
+    steps:
+      - name: Checkout PR merge commit
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run AI security diff review (no-op if no provider configured)
+        run: node scripts/ai-pr-security-review.mjs
