@@ -76,6 +76,13 @@ export interface LocalAttachment {
   /** Set for group-scoped attachments (Sender Keys send path). */
   groupId?: string;
   /**
+   * PERF-10 follow-up: normalized domain of the remote server hosting this blob (from the E2EE
+   * media descriptor). Absent/null = our own home server.
+   */
+  serverDomain?: string | null;
+  /** PERF-10 follow-up: capability token for federated download (from the E2EE media descriptor). */
+  downloadToken?: string | null;
+  /**
    * Durable local file is packed wire ciphertext (.genc) under gdot-media.
    * Plaintext playback lives only in an ephemeral cache wiped on lock.
    */

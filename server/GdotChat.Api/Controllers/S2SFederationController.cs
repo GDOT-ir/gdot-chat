@@ -50,6 +50,7 @@ public sealed class S2SFederationController : ControllerBase
     private readonly ISenderCertSigner _senderCertSigner;
     private readonly IdentityClock _identityClock;
     private readonly IAttachmentStorage _attachmentStorage;
+    private readonly ILogger<S2SFederationController> _logger;
     private readonly IFederationRelayEncryptionKey _relayEncryptionKey;
     private readonly IFederationPeerRegistry? _peerRegistry;
     private readonly MeshRoutingTable? _routingTable;
@@ -75,6 +76,7 @@ public sealed class S2SFederationController : ControllerBase
         IKtSigner ktSigner,
         ISenderCertSigner senderCertSigner,
         IAttachmentStorage attachmentStorage,
+        ILogger<S2SFederationController>? logger = null,
         IdentityClock? identityClock = null,
         IFederationRelayEncryptionKey? relayEncryptionKey = null,
         IFederationPeerRegistry? peerRegistry = null,
@@ -99,6 +101,7 @@ public sealed class S2SFederationController : ControllerBase
         _ktSigner = ktSigner;
         _senderCertSigner = senderCertSigner;
         _attachmentStorage = attachmentStorage;
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<S2SFederationController>.Instance;
         _identityClock = identityClock ?? IdentityClock.System;
         _relayEncryptionKey = relayEncryptionKey ?? new DisabledFederationRelayEncryptionKey();
         _peerRegistry = peerRegistry;
@@ -342,27 +345,63 @@ public sealed class S2SFederationController : ControllerBase
         Response.Headers["X-Gdot-Chunk-Size"] = attachment.ChunkSizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
         Response.Headers["X-Gdot-Plain-Size"] = attachment.PlainSizeBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-        using var ms = new MemoryStream();
-        try
+        // PERF-10: stream each encrypted chunk straight into Response.Body instead of collecting the
+        // whole blob in a MemoryStream and copying it again with ToArray() (which held ~2x the file
+        // size in RAM per federated download). Peak memory is now one storage read buffer.
+        var firstIdx = chunk ?? 0;
+        var lastIdx = chunk ?? attachment.ChunkCount - 1;
+
+        // Pre-flight: size every chunk we are about to send (cheap S3 HEAD/stat, no body download) so
+        // that (a) a missing blob still yields a clean 404 before any byte is written, and
+        // (b) Content-Length can be preserved exactly as the old File(...) result did.
+        long totalBytes = 0;
+        for (var i = firstIdx; i <= lastIdx; i++)
         {
-            if (chunk is int singleIdx)
-            {
-                await _attachmentStorage.GetChunkAsync(attachmentId, singleIdx, ms, ct);
-            }
-            else
-            {
-                for (var i = 0; i < attachment.ChunkCount; i++)
-                {
-                    await _attachmentStorage.GetChunkAsync(attachmentId, i, ms, ct);
-                }
-            }
-        }
-        catch (FileNotFoundException)
-        {
-            return NotFound(new { error = "ATTACHMENT_BLOB_NOT_FOUND" });
+            var size = await _attachmentStorage.GetChunkSizeAsync(attachmentId, i, ct);
+            if (size is null)
+                return NotFound(new { error = "ATTACHMENT_BLOB_NOT_FOUND" });
+            totalBytes += size.Value;
         }
 
-        return File(ms.ToArray(), "application/octet-stream");
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "application/octet-stream";
+        Response.ContentLength = totalBytes;
+
+        try
+        {
+            for (var i = firstIdx; i <= lastIdx; i++)
+            {
+                await _attachmentStorage.GetChunkAsync(attachmentId, i, Response.Body, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new EmptyResult();
+        }
+        catch (Exception ex)
+        {
+            if (!Response.HasStarted)
+            {
+                // Nothing sent yet (e.g. first chunk vanished between stat and read): reset and 404.
+                if (ex is FileNotFoundException)
+                {
+                    Response.ContentLength = null;
+                    return NotFound(new { error = "ATTACHMENT_BLOB_NOT_FOUND" });
+                }
+                throw;
+            }
+
+            // Headers (and possibly earlier chunks) are already on the wire: abort the connection so
+            // the peer sees a reset instead of silently storing a truncated blob as a 200.
+            _logger.LogWarning(
+                ex,
+                "S2S attachment {AttachmentId} failed mid-stream after response started; aborting connection",
+                attachmentId);
+            HttpContext.Abort();
+            return new EmptyResult();
+        }
+
+        return new EmptyResult();
     }
 
     // --- Round 9 Phase 9b: Home-Server Anchored Federated Groups ---

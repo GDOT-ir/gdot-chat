@@ -592,6 +592,15 @@ const mediaTransfer = new MediaTransferService(
       }
       return groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext);
     },
+    // PERF-10 follow-up: federated media download/descriptor wiring. Shared by 1:1 (ChatRoom)
+    // and groups (GroupRoom) because both use this single MediaTransferService instance.
+    // federationClient is created later in this module; resolve it lazily.
+    federation: {
+      client: {
+        downloadFederatedAttachment: (params) => federationClient.downloadFederatedAttachment(params),
+      },
+      getLocalServerDomain: async () => (await federationClient.getFederationStatus()).serverDomain || null,
+    },
   },
 );
 mediaTransferRef.current = mediaTransfer;

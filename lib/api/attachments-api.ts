@@ -6,14 +6,18 @@ import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
  * other devices may download it. Group media names the group instead.
  */
 export type CreateAttachmentRequest =
-  | { recipientUserId: string; sizeBytes: number; groupId?: undefined }
-  | { groupId: string; sizeBytes: number; recipientUserId?: undefined };
+  | { recipientUserId: string; sizeBytes: number; groupId?: undefined; federated?: boolean }
+  | { groupId: string; sizeBytes: number; recipientUserId?: undefined; federated?: boolean };
 
 export interface CreateAttachmentResponse {
   attachmentId: string;
   chunkSizeBytes: number;
   chunkCount: number;
   expiresAt: string;
+  /** Round 9: capability token for federated download (present when the server signer is configured). */
+  federationDownloadToken?: string | null;
+  /** PERF-10 follow-up: this server's federation domain (present when federation is enabled). */
+  serverDomain?: string | null;
 }
 
 export interface AttachmentStatusDto {

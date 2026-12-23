@@ -48,6 +48,8 @@ type AttachmentRow = {
   file_name?: string | null;
   thumbnail?: Uint8Array | null;
   metadata_unchecked?: number | null;
+  server_domain?: string | null;
+  download_token?: string | null;
 };
 
 function parseIndexes(raw: string): number[] {
@@ -81,6 +83,8 @@ function mapRow(row: AttachmentRow): LocalAttachment {
     fileName: row.file_name ?? undefined,
     thumbnail: row.thumbnail && row.thumbnail.byteLength > 0 ? row.thumbnail : undefined,
     metadataUnchecked: (row.metadata_unchecked ?? 0) === 1,
+    serverDomain: row.server_domain ?? undefined,
+    downloadToken: row.download_token ?? undefined,
     transferState: row.transfer_state as AttachmentTransferState,
     uploadedChunks: parseIndexes(row.uploaded_chunks),
     downloadedChunks: parseIndexes(row.downloaded_chunks),
@@ -98,8 +102,9 @@ export class AttachmentStore implements IAttachmentStore {
         attachment_id, message_id, kind, mime_type, plain_size_bytes, duration_ms,
         width, height, chunk_size, chunk_count, media_key, nonce_prefix, local_uri,
         source_uri, transfer_state, uploaded_chunks, downloaded_chunks, created_at, updated_at,
-        group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked,
+        server_domain, download_token
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         row.attachmentId,
         row.messageId,
@@ -125,6 +130,8 @@ export class AttachmentStore implements IAttachmentStore {
         row.fileName ?? null,
         row.thumbnail ?? null,
         row.metadataUnchecked ? 1 : 0,
+        row.serverDomain ?? null,
+        row.downloadToken ?? null,
       ],
     );
   }

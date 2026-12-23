@@ -1,4 +1,5 @@
 import { bytesToBase64Url, base64UrlToBytes } from "@/lib/crypto/encoding";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 
 export const SIGNAL_PAYLOAD_VERSION = 1;
 export const MEDIA_ALGORITHM = "A256GCM-CHUNKED-V1";
@@ -90,6 +91,13 @@ export interface MediaPayload {
   clientMessageId?: string;
   kt?: KtGossipHead;
   exp?: MessageExpiry;
+  /**
+   * PERF-10 follow-up: normalized domain of the sender's server that stores the encrypted blob.
+   * Optional; absent in older descriptors (= recipient's own server).
+   */
+  serverDomain?: string;
+  /** PERF-10 follow-up: capability token for federated download through the recipient's home server. */
+  downloadToken?: string;
 }
 
 export interface ReactionPayload {
@@ -349,6 +357,16 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   if (kt) payload.kt = kt;
   const exp = parseExpiry(raw.exp);
   if (exp) payload.exp = exp;
+  // Federation hints are optional: invalid values are ignored (treated as a local attachment)
+  // rather than rejecting the whole media message.
+  if (typeof raw.serverDomain === "string" && typeof raw.downloadToken === "string") {
+    const domain = normalizeServerDomain(raw.serverDomain);
+    const token = raw.downloadToken.trim();
+    if (domain && token.length > 0 && token.length <= 128 && /^[A-Za-z0-9_-]+$/.test(token)) {
+      payload.serverDomain = domain;
+      payload.downloadToken = token;
+    }
+  }
   return payload;
 }
 

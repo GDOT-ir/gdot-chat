@@ -1,6 +1,12 @@
 import type { SealedSenderApi } from "@/lib/api/sealed-sender-api";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { ApiError } from "@/lib/api/api-client";
+import type { FederationClient } from "@/lib/federation/federation-client";
+import {
+  federatedDownloadErrorStatus,
+  isTransientFederatedDownloadError,
+} from "@/lib/federation/federation-client";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import { base64UrlToBytes, bytesToBase64Url } from "@/lib/crypto/encoding";
 import {
   decryptChunk,
@@ -104,7 +110,22 @@ export type MediaTransferExtras = {
    * (default: the real one; fail closed). Tests of unrelated paths may pass their own.
    */
   sanitizer?: MediaSanitizer;
+  /**
+   * PERF-10 follow-up: federated media. When present, outgoing descriptors carry
+   * (serverDomain, downloadToken) returned by our server, and incoming attachments whose
+   * descriptor names a different server are downloaded per chunk through the federation proxy.
+   */
+  federation?: FederatedMediaAccess;
 };
+
+/**
+ * PERF-10 follow-up: the slice of FederationClient the media pipeline needs, plus a lazy
+ * provider of our own server's federation domain (used to tell "remote" from "our own" blobs).
+ */
+export interface FederatedMediaAccess {
+  client: Pick<FederationClient, "downloadFederatedAttachment">;
+  getLocalServerDomain: () => Promise<string | null>;
+}
 
 export class MediaTransferService {
   private readonly files: MediaFileAccess;
@@ -113,6 +134,8 @@ export class MediaTransferService {
   private readonly mediaVault: MediaPlaybackVault | null;
   private readonly clock: Clock;
   private readonly sanitizer: MediaSanitizer;
+  private readonly federation: FederatedMediaAccess | null;
+  private localServerDomainCache: string | null = null;
   private sendGroupPlaintext:
     | ((groupId: string, plaintext: string) => Promise<{ envelopeIds: string[] }>)
     | null;
@@ -140,6 +163,7 @@ export class MediaTransferService {
     this.clock = extras?.clock ?? systemClock;
     this.sendGroupPlaintext = extras?.sendGroupPlaintext ?? null;
     this.sanitizer = extras?.sanitizer ?? sanitizeMedia;
+    this.federation = extras?.federation ?? null;
   }
 
   private disappearing: (Pick<DisappearingService, "ttlFor" | "ttlOfMessage" | "trackOutgoing"> & Partial<Pick<DisappearingService, "registerExpiringFile">>) | null = null;
@@ -155,7 +179,7 @@ export class MediaTransferService {
   }
 
   private async createAttachmentMaybeAnonymous(
-    req: { recipientUserId: string; sizeBytes: number } | { groupId: string; sizeBytes: number },
+    req: { recipientUserId: string; sizeBytes: number; federated?: boolean } | { groupId: string; sizeBytes: number; federated?: boolean },
   ) {
     if (this.sealedSenderApi && this.isSealedSenderEnabled()) {
       try {
@@ -291,8 +315,12 @@ export class MediaTransferService {
       const created = await this.createAttachmentMaybeAnonymous(
         input.groupId
           ? { groupId: input.groupId, sizeBytes: size }
-          : { recipientUserId: conversation.peerUserId, sizeBytes: size },
+          : conversation.peerServerDomain
+            ? // Round 9: the remote recipient is not a local user; the server issues a capability token.
+              { recipientUserId: conversation.peerUserId, sizeBytes: size, federated: true }
+            : { recipientUserId: conversation.peerUserId, sizeBytes: size },
       );
+      const federationFields = this.federationFieldsFromCreate(created);
 
       const row: LocalAttachment = {
         attachmentId: created.attachmentId,
@@ -317,6 +345,7 @@ export class MediaTransferService {
         downloadedChunks: [],
         createdAt,
         updatedAt: Date.now(),
+        ...federationFields,
       };
       await this.attachmentStore.upsert(row);
       await this.messageStore.updateAttachmentId(messageId, created.attachmentId);
@@ -374,8 +403,11 @@ export class MediaTransferService {
       if (byClient) return;
     }
 
+    const remote = await this.remoteFederationSource(params.payload.serverDomain, params.payload.downloadToken, params.payload.attachmentId);
     let transferState: LocalAttachment["transferState"] = "pending";
-    try {
+    // A blob on a remote server is not visible on our relay's /v1/attachments; its descriptor
+    // sizes are authenticated by the per-chunk AES-GCM at download time instead.
+    if (!remote) try {
       const status = await this.attachmentsApi.getStatus(
         params.payload.attachmentId,
       );
@@ -427,6 +459,9 @@ export class MediaTransferService {
       downloadedChunks: [],
       createdAt: Date.now(),
       updatedAt: Date.now(),
+      ...(remote
+        ? { serverDomain: remote.serverDomain, downloadToken: remote.downloadToken }
+        : {}),
     });
     if (params.ownCopy) {
       if (params.ownCopy.isGroup) return;
@@ -469,15 +504,18 @@ export class MediaTransferService {
       return;
     }
 
-    const status = await this.attachmentsApi.getStatus(attachmentId);
-    if (
-      status.sizeBytes !== row.plainSizeBytes ||
-      status.chunkSizeBytes !== row.chunkSize ||
-      status.chunkCount !== row.chunkCount
-    ) {
-      throw new Error(
-        "Attachment metadata does not match the encrypted descriptor",
-      );
+    const remote = await this.remoteFederationSource(row.serverDomain, row.downloadToken, attachmentId);
+    if (!remote) {
+      const status = await this.attachmentsApi.getStatus(attachmentId);
+      if (
+        status.sizeBytes !== row.plainSizeBytes ||
+        status.chunkSizeBytes !== row.chunkSize ||
+        status.chunkCount !== row.chunkCount
+      ) {
+        throw new Error(
+          "Attachment metadata does not match the encrypted descriptor",
+        );
+      }
     }
 
     await this.messageStore.updateStatus(row.messageId, "downloading");
@@ -504,7 +542,17 @@ export class MediaTransferService {
     try {
       for (let i = 0; i < row.chunkCount; i++) {
         if (downloaded.has(i)) continue;
-        const ciphertext = await this.attachmentsApi.getChunk(attachmentId, i);
+        // Federated: one ?chunk=i request through our home server's S2S proxy, retried per chunk.
+        const ciphertext = remote
+          ? (
+              await this.federation!.client.downloadFederatedAttachment({
+                serverDomain: remote.serverDomain,
+                attachmentId,
+                downloadToken: remote.downloadToken,
+                chunk: i,
+              })
+            ).bytes
+          : await this.attachmentsApi.getChunk(attachmentId, i);
         // Authenticate chunk before writing durable ciphertext.
         decryptChunk({
           key: row.mediaKey,
@@ -538,7 +586,8 @@ export class MediaTransferService {
         });
       }
       await dest.file.close();
-      await this.attachmentsApi.downloadComplete(attachmentId);
+      // Federated blobs are not tracked per recipient on the sender's server.
+      if (!remote) await this.attachmentsApi.downloadComplete(attachmentId);
       const current = await this.attachmentStore.get(attachmentId);
       if (current) {
         await this.attachmentStore.upsert({
@@ -556,7 +605,7 @@ export class MediaTransferService {
         transferState: "failed",
       });
       await this.messageStore.updateStatus(row.messageId, "download_failed");
-      if (e instanceof ApiError && e.status === 404) {
+      if ((e instanceof ApiError && e.status === 404) || (remote && federatedDownloadErrorStatus(e) === 404)) {
         throw new Error("This media is no longer available on the server.");
       }
       throw e instanceof Error ? e : new Error("Download failed");
@@ -790,6 +839,12 @@ export class MediaTransferService {
     };
     if (row.fileName) descriptor.fileName = row.fileName;
     if (row.thumbnail && row.thumbnail.byteLength > 0) descriptor.thumb = bytesToBase64Url(row.thumbnail);
+    // PERF-10 follow-up: tell recipients (remote peers, federated group members) where the blob
+    // lives and the capability token. Inside E2EE; recipients on our own server ignore it.
+    if (row.serverDomain && row.downloadToken) {
+      descriptor.serverDomain = row.serverDomain;
+      descriptor.downloadToken = row.downloadToken;
+    }
     await this.messageStore.updateStatus(messageId, "sending");
     const plaintext = withExpiry(serializeMediaPayload(descriptor), (await this.disappearing?.ttlOfMessage(messageId)) ?? 0);
     // Persist .genc + scrub plaintext source before Signal post so a failed
@@ -909,13 +964,74 @@ export class MediaTransferService {
     }
     await this.completeMaybeAnonymous(created.attachmentId);
 
-    return {
+    const next: MediaPayload = {
       ...descriptor,
       attachmentId: created.attachmentId,
       chunkSize: created.chunkSizeBytes,
       chunkCount: created.chunkCount,
       clientMessageId: params.clientMessageId,
     };
+    // The blob moved to a new attachment id: the old capability token no longer matches it.
+    delete next.serverDomain;
+    delete next.downloadToken;
+    const fresh = this.federationFieldsFromCreate(created);
+    if (fresh.serverDomain && fresh.downloadToken) {
+      next.serverDomain = fresh.serverDomain;
+      next.downloadToken = fresh.downloadToken;
+    }
+    return next;
+  }
+
+  private federationFieldsFromCreate(created: {
+    federationDownloadToken?: string | null;
+    serverDomain?: string | null;
+  }): { serverDomain?: string; downloadToken?: string } {
+    if (!this.federation) return {};
+    const domain = normalizeServerDomain(created.serverDomain ?? null);
+    const token = created.federationDownloadToken?.trim();
+    return domain && token ? { serverDomain: domain, downloadToken: token } : {};
+  }
+
+  private async localServerDomain(): Promise<string | null> {
+    if (this.localServerDomainCache) return this.localServerDomainCache;
+    try {
+      const d = normalizeServerDomain(await this.federation!.getLocalServerDomain());
+      if (d) this.localServerDomainCache = d;
+      return d;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Returns the remote source when this attachment must be fetched through federation:
+   * federation is wired, the descriptor carries a domain + token, and that domain is not ours.
+   * If our own domain cannot be resolved (status endpoint unreachable), ask our relay whether it
+   * has the blob: if it does, it is local; if it answers 404/410/403, it lives on the remote server.
+   */
+  private async remoteFederationSource(
+    serverDomain: string | null | undefined,
+    downloadToken: string | null | undefined,
+    attachmentId?: string,
+  ): Promise<{ serverDomain: string; downloadToken: string } | null> {
+    if (!this.federation) return null;
+    const domain = normalizeServerDomain(serverDomain ?? null);
+    const token = downloadToken?.trim();
+    if (!domain || !token) return null;
+    const local = await this.localServerDomain();
+    if (local) return local === domain ? null : { serverDomain: domain, downloadToken: token };
+    if (attachmentId) {
+      try {
+        await this.attachmentsApi.getStatus(attachmentId);
+        return null;
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 404 || e.status === 410 || e.status === 403)) {
+          return { serverDomain: domain, downloadToken: token };
+        }
+        return null;
+      }
+    }
+    return { serverDomain: domain, downloadToken: token };
   }
 
   async attachmentExists(attachmentId: string): Promise<boolean> {

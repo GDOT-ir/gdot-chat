@@ -17,7 +17,14 @@ public record CreateAttachmentResponse(
     int ChunkSizeBytes,
     int ChunkCount,
     DateTimeOffset ExpiresAt,
-    string? FederationDownloadToken = null);
+    string? FederationDownloadToken = null,
+    /// <summary>
+    /// PERF-10 follow-up: this server's normalized federation domain, returned together with
+    /// <see cref="FederationDownloadToken"/> when federation is enabled so the sender can put
+    /// (serverDomain, downloadToken) inside the E2EE media descriptor for remote recipients.
+    /// Null/omitted when federation is disabled.
+    /// </summary>
+    string? ServerDomain = null);
 
 public record AttachmentStatusDto(
     Guid AttachmentId,

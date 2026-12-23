@@ -66,7 +66,8 @@ public class RateLimitOptions
     public int FederationLookupWindowSeconds { get; set; } = 60;
     public int FederationSendPermitLimit { get; set; } = 60;
     public int FederationSendWindowSeconds { get; set; } = 60;
-    public int FederationMediaPermitLimit { get; set; } = 20;
+    /// <summary>PERF-10 Option 2: clients fetch federated attachments one chunk (~4 MiB) per request, so this is sized like Attachments:ChunkPermitLimit (180/min) instead of the old per-file budget of 20/min.</summary>
+    public int FederationMediaPermitLimit { get; set; } = 180;
     public int FederationMediaWindowSeconds { get; set; } = 60;
 
     /// <summary>SEC-12: anonymous Key Transparency public read endpoints per IP.</summary>

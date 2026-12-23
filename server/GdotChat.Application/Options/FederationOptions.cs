@@ -65,7 +65,8 @@ public sealed class FederationOptions
     /// </summary>
     public int PerDevicePerPeerLookupPerMinute { get; set; } = 15;
     public int PerDevicePerPeerSendPerMinute { get; set; } = 30;
-    public int PerDevicePerPeerMediaPerMinute { get; set; } = 10;
+    /// <summary>PERF-10 Option 2: per-chunk federated downloads (one ~4 MiB chunk per request); sized like Attachments:ChunkPermitLimit (180/min) so a 10-50 chunk file is not throttled.</summary>
+    public int PerDevicePerPeerMediaPerMinute { get; set; } = 180;
     public int DevicePeerRateLimitWindowSeconds { get; set; } = 60;
     public int DevicePeerRateLimitMaxBuckets { get; set; } = 100_000;
 

@@ -178,7 +178,11 @@ export function createApiFederationTransport(
         },
       });
       if (!res.ok) {
-        throw new Error("Federated attachment download failed (HTTP " + res.status + ")");
+        throw new FederatedAttachmentDownloadError(
+          "Federated attachment download failed (HTTP " + res.status + ")",
+          res.status,
+          parseRetryAfterSeconds(res.headers.get("retry-after")),
+        );
       }
       const buf = new Uint8Array(await res.arrayBuffer());
       const outHeaders: Record<string, string> = {};
@@ -188,6 +192,57 @@ export function createApiFederationTransport(
       return { bytes: buf, headers: outHeaders };
     },
   };
+}
+
+/** Error from a federated attachment download; carries the HTTP status (null = network failure). */
+export class FederatedAttachmentDownloadError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number | null,
+    public readonly retryAfterSeconds?: number,
+  ) {
+    super(message);
+    this.name = "FederatedAttachmentDownloadError";
+  }
+}
+
+export interface FederatedChunkDownloadOptions {
+  /** Total attempts per chunk, including the first one (default 4). */
+  maxAttempts?: number;
+  /** First backoff delay in ms; doubles on every retry (default 500). */
+  baseDelayMs?: number;
+  /** Upper bound for a single backoff delay in ms (default 8000). */
+  maxDelayMs?: number;
+  /** Injectable sleep (tests). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function parseRetryAfterSeconds(v: string | null): number | undefined {
+  if (!v) return undefined;
+  const n = Number.parseInt(v, 10);
+  return Number.isFinite(n) && n >= 0 ? n : undefined;
+}
+
+/** HTTP status carried by an error (FederatedAttachmentDownloadError, ApiError, or the legacy "(HTTP nnn)" message). */
+export function federatedDownloadErrorStatus(e: unknown): number | null {
+  const err = e as { status?: unknown; message?: unknown } | null;
+  if (err && typeof err.status === "number") return err.status;
+  if (err && typeof err.message === "string") {
+    const m = /\(HTTP (\d{3})\)/.exec(err.message);
+    if (m) return Number.parseInt(m[1]!, 10);
+  }
+  return null;
+}
+
+/** Transient = worth retrying the same chunk: network failure, timeout, 408, 429, or any 5xx. */
+export function isTransientFederatedDownloadError(e: unknown): boolean {
+  const status = federatedDownloadErrorStatus(e);
+  if (status === null) {
+    // Unknown errors without a status are treated as network failures, except explicit aborts.
+    const name = (e as { name?: string } | null)?.name;
+    return name !== "AbortError";
+  }
+  return status === 408 || status === 429 || status >= 500;
 }
 
 export class FederationClient {
@@ -286,31 +341,118 @@ export class FederationClient {
     );
   }
 
+  /**
+   * PERF-10 Option 2: federated attachment download, one encrypted chunk per request.
+   *
+   *  - `chunk` given: fetches exactly that chunk (with per-chunk retry).
+   *  - `chunk` omitted: fetches chunk 0, 1, ... N-1 in order via ?chunk=i and concatenates them,
+   *    returning exactly the same bytes the old single full-file request returned. N comes from
+   *    the pointer/metadata chunkCount when known, otherwise from the X-Gdot-Chunk-Count header
+   *    of chunk 0.
+   *  - Each chunk is retried on its own with bounded exponential backoff on transient failures
+   *    (network errors, timeouts, 408, 429, 5xx). A drop on chunk k re-fetches only chunk k; chunks
+   *    0..k-1 are kept. Non-transient errors (400/401/403/404/409/413...) fail immediately.
+   */
   async downloadFederatedAttachment(params: {
     serverDomain: string;
     attachmentId: string;
     downloadToken: string;
     chunk?: number;
+    /** Known chunk count from the attachment pointer/metadata (optional). */
+    chunkCount?: number;
+    retry?: FederatedChunkDownloadOptions;
   }): Promise<{ bytes: Uint8Array; chunkCount?: number; chunkSize?: number; plainSize?: number }> {
     const norm = normalizeServerDomain(params.serverDomain);
     if (!norm) throw new Error("Invalid server domain: " + params.serverDomain);
-    const query = typeof params.chunk === "number" ? "?chunk=" + params.chunk : "";
-    const path = "/federation/attachments/" + encodeURIComponent(norm) + "/" + encodeURIComponent(params.attachmentId) + query;
-    const res = await this.transport.getBinary(path, {
-      "X-Gdot-Download-Token": params.downloadToken,
-    });
-    const parseIntOpt = (k: string) => {
-      const v = res.headers[k];
-      if (!v) return undefined;
-      const n = Number.parseInt(v, 10);
-      return Number.isFinite(n) ? n : undefined;
-    };
+
+    if (typeof params.chunk === "number") {
+      return this.fetchFederatedChunkWithRetry(norm, params.attachmentId, params.downloadToken, params.chunk, params.retry);
+    }
+
+    const parts: Uint8Array[] = [];
+    const first = await this.fetchFederatedChunkWithRetry(norm, params.attachmentId, params.downloadToken, 0, params.retry);
+    parts.push(first.bytes);
+
+    const known = typeof params.chunkCount === "number" && Number.isInteger(params.chunkCount) && params.chunkCount > 0
+      ? params.chunkCount
+      : undefined;
+    const total = first.chunkCount ?? known ?? 1;
+    if (!Number.isInteger(total) || total < 1) {
+      throw new Error("Federated attachment reported an invalid chunk count: " + String(total));
+    }
+
+    for (let i = 1; i < total; i++) {
+      const part = await this.fetchFederatedChunkWithRetry(norm, params.attachmentId, params.downloadToken, i, params.retry);
+      parts.push(part.bytes);
+    }
+
+    let length = 0;
+    for (const p of parts) length += p.byteLength;
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const p of parts) {
+      bytes.set(p, offset);
+      offset += p.byteLength;
+    }
+
     return {
-      bytes: res.bytes,
-      chunkCount: parseIntOpt("x-gdot-chunk-count"),
-      chunkSize: parseIntOpt("x-gdot-chunk-size"),
-      plainSize: parseIntOpt("x-gdot-plain-size"),
+      bytes,
+      chunkCount: first.chunkCount ?? total,
+      chunkSize: first.chunkSize,
+      plainSize: first.plainSize,
     };
+  }
+
+  private async fetchFederatedChunkWithRetry(
+    normDomain: string,
+    attachmentId: string,
+    downloadToken: string,
+    chunkIndex: number,
+    retry?: FederatedChunkDownloadOptions,
+  ): Promise<{ bytes: Uint8Array; chunkCount?: number; chunkSize?: number; plainSize?: number }> {
+    const maxAttempts = Math.max(1, retry?.maxAttempts ?? 4);
+    const baseDelayMs = Math.max(0, retry?.baseDelayMs ?? 500);
+    const maxDelayMs = Math.max(baseDelayMs, retry?.maxDelayMs ?? 8000);
+    const sleep = retry?.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const path =
+      "/federation/attachments/" +
+      encodeURIComponent(normDomain) +
+      "/" +
+      encodeURIComponent(attachmentId) +
+      "?chunk=" +
+      chunkIndex;
+
+    let lastError: unknown;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const res = await this.transport.getBinary(path, {
+          "X-Gdot-Download-Token": downloadToken,
+        });
+        const parseIntOpt = (k: string) => {
+          const v = res.headers[k];
+          if (!v) return undefined;
+          const n = Number.parseInt(v, 10);
+          return Number.isFinite(n) ? n : undefined;
+        };
+        return {
+          bytes: res.bytes,
+          chunkCount: parseIntOpt("x-gdot-chunk-count"),
+          chunkSize: parseIntOpt("x-gdot-chunk-size"),
+          plainSize: parseIntOpt("x-gdot-plain-size"),
+        };
+      } catch (e) {
+        lastError = e;
+        if (attempt >= maxAttempts || !isTransientFederatedDownloadError(e)) throw e;
+        let delay = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, attempt - 1));
+        const retryAfter = (e as { retryAfterSeconds?: unknown } | null)?.retryAfterSeconds;
+        if (typeof retryAfter === "number" && retryAfter > 0) {
+          // Honour Retry-After from 429s, but never wait longer than maxDelayMs.
+          delay = Math.min(maxDelayMs, Math.max(delay, retryAfter * 1000));
+        }
+        await sleep(delay);
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Federated attachment download failed");
   }
 
   async syncFederatedGroup(params: {

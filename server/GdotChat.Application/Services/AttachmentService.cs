@@ -21,6 +21,7 @@ public class AttachmentService : IAttachmentService
     private readonly AttachmentOptions _options;
     private readonly SealedSenderOptions _sealedOptions;
     private readonly IFederationSigner? _federationSigner;
+    private readonly IOptionsMonitor<FederationOptions>? _federationOptions;
     private readonly ILogger<AttachmentService> _logger;
 
     public AttachmentService(
@@ -30,7 +31,8 @@ public class AttachmentService : IAttachmentService
         ILogger<AttachmentService> logger,
         GdotChat.Application.Identity.IdentityClock? identityClock = null,
         IOptions<SealedSenderOptions>? sealedOptions = null,
-        IFederationSigner? federationSigner = null)
+        IFederationSigner? federationSigner = null,
+        IOptionsMonitor<FederationOptions>? federationOptions = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _db = db;
@@ -38,6 +40,7 @@ public class AttachmentService : IAttachmentService
         _options = options.Value;
         _sealedOptions = sealedOptions?.Value ?? new SealedSenderOptions();
         _federationSigner = federationSigner;
+        _federationOptions = federationOptions;
         _logger = logger;
     }
 
@@ -158,12 +161,23 @@ public class AttachmentService : IAttachmentService
             ? FederationAttachmentToken.Compute(_federationSigner, attachment.Id)
             : null;
 
+        // PERF-10 follow-up: tell the uploader which server domain hosts the blob, but only when
+        // federation is enabled (otherwise nobody can fetch it over S2S and clients stay unchanged).
+        string? federationDomain = null;
+        if (federationToken is not null
+            && _federationOptions?.CurrentValue is { Enabled: true } fedOpts
+            && FederationDomain.TryNormalize(fedOpts.ServerDomain, out var normalizedDomain))
+        {
+            federationDomain = normalizedDomain;
+        }
+
         return new CreateAttachmentResponse(
             attachment.Id,
             attachment.ChunkSizeBytes,
             attachment.ChunkCount,
             attachment.ExpiresAt,
-            federationToken);
+            federationToken,
+            federationDomain);
     }
 
     public async Task PutChunkAsync(
