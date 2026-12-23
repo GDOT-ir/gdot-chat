@@ -1,5 +1,5 @@
 # gdot-chat CodeQL SAST (free on public repositories).
-# Analyzes TypeScript/JavaScript client code and the C#/.NET 8 server.
+# Analyzes TypeScript/JavaScript client code and the C#/.NET 11 server.
 name: CodeQL
 
 on:
@@ -38,11 +38,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 8
+      - name: Setup .NET 11
         if: matrix.language == 'csharp'
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 11.0.x
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

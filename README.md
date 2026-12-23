@@ -1,6 +1,6 @@
 # GDOT Chat
 
-GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end encrypted messenger for Android and iOS, with a .NET 8 server. It is designed to keep working on private intranets, across separately run servers, and even with no server at all (phone-to-phone mesh).
+GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end encrypted messenger for Android and iOS, with a .NET 11 server. It is designed to keep working on private intranets, across separately run servers, and even with no server at all (phone-to-phone mesh).
 
 ## Key capabilities
 
@@ -30,7 +30,7 @@ GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end enc
 
 ## Local quickstart
 
-Prerequisites: Node.js LTS, .NET 8 SDK, Docker, and Android Studio and/or Xcode. Expo Go is **not** supported because the app uses native modules.
+Prerequisites: Node.js LTS, .NET 11 SDK, Docker, and Android Studio and/or Xcode. Expo Go is **not** supported because the app uses native modules.
 
 1. **Server** — follow [server/README.md](server/README.md): start PostgreSQL and MinIO with Docker, set the secrets it lists (via environment variables or `dotnet user-secrets`, never committed), and run the API.
 2. **Client**
@@ -81,7 +81,7 @@ npm run check:android-abis                                 # verify all 4 Androi
 - **Human contributors:** [CONTRIBUTING.md](CONTRIBUTING.md)
 - **AI coding agents:** [AGENTS.md](AGENTS.md) (universal) and [CLAUDE.md](CLAUDE.md) (Claude Code), plus path-scoped Cursor rules in [.cursor/rules/gdot-core.mdc](.cursor/rules/gdot-core.mdc)
 - **Scoped subsystem guides:**
-  - Backend (`.NET 8`): [server/AGENTS.md](server/AGENTS.md)
+  - Backend (`.NET 11`): [server/AGENTS.md](server/AGENTS.md)
   - Crypto, SQLCipher DB, sync & media: [lib/AGENTS.md](lib/AGENTS.md)
   - Screens & UI: [app/AGENTS.md](app/AGENTS.md)
   - Native Android/iOS modules & plugins: [modules/AGENTS.md](modules/AGENTS.md)

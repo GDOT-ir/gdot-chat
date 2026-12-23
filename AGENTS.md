@@ -7,14 +7,14 @@ Universal instructions for AI coding agents (Cursor, Codex, OpenCode, Claude Cod
 - **App:** GDOT Chat `v0.4.0` (`com.gdotchat.app`)
 - **Client:** Expo / React Native + TypeScript (`app/`, `components/`, `lib/`, `stores/`), encrypted local SQLCipher database, native Signal `libsignal` bindings.
 - **Native modules & plugins:** Expo Modules in `modules/` (Kotlin/Java + Swift/Obj-C) and Expo config plugins in `plugins/`.
-- **Backend:** `.NET 8` Clean Architecture server in `server/` (ASP.NET Core, EF Core + PostgreSQL, SignalR, MinIO, optional Redis backplane, S2S federation + mesh relay).
+- **Backend:** `.NET 11` Clean Architecture server in `server/` (ASP.NET Core, EF Core + PostgreSQL, SignalR, MinIO, optional Redis backplane, S2S federation + mesh relay).
 - **Deployment:** Production Docker Compose, Caddy auto-TLS, backups, and observability in `deploy/`.
 
 ## Subsystem guides (read before editing that area)
 
 | Area | Scoped guide | Key docs |
 | --- | --- | --- |
-| `.NET 8` backend (`server/`) | [server/AGENTS.md](server/AGENTS.md) | [server/README.md](server/README.md), [docs/FEDERATION.md](docs/FEDERATION.md) |
+| `.NET 11` backend (`server/`) | [server/AGENTS.md](server/AGENTS.md) | [server/README.md](server/README.md), [docs/FEDERATION.md](docs/FEDERATION.md) |
 | Crypto, DB, sync, media (`lib/`, `stores/`) | [lib/AGENTS.md](lib/AGENTS.md) | [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/LIBSIGNAL.md](docs/LIBSIGNAL.md), [docs/e2ee-media.md](docs/e2ee-media.md) |
 | Screens & UI (`app/`, `components/`) | [app/AGENTS.md](app/AGENTS.md) | [stores/README.md](stores/README.md) |
 | Native Android/iOS (`modules/`, `plugins/`) | [modules/AGENTS.md](modules/AGENTS.md) | [docs/IOS_ANDROID_PARITY.md](docs/IOS_ANDROID_PARITY.md), [docs/INTRANET_BUILD.md](docs/INTRANET_BUILD.md) |

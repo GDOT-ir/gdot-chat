@@ -1,5 +1,5 @@
 ---
-description: Rules for the .NET 8 backend under server/
+description: Rules for the .NET 11 backend under server/
 globs: "server/**"
 alwaysApply: false
 ---

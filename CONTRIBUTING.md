@@ -8,7 +8,7 @@ AI coding agents should also read [AGENTS.md](AGENTS.md) and the scoped subsyste
 
 - **Node.js** (LTS) and **npm**
 - **Expo / React Native** toolchain (Android Studio / SDK for Android; Xcode + CocoaPods on macOS for iOS)
-- **.NET 8 SDK** (for `server/`)
+- **.NET 11 SDK** (for `server/`)
 - **Docker** (for local PostgreSQL + MinIO via `server/docker-compose.yml`)
 
 ## Local development setup
@@ -38,7 +38,7 @@ AI coding agents should also read [AGENTS.md](AGENTS.md) and the scoped subsyste
 | `app/`, `components/` | Expo Router screens and shared UI | [app/AGENTS.md](app/AGENTS.md) |
 | `lib/`, `stores/` | Crypto, identity, SQLCipher DB, sync, media, Zustand stores | [lib/AGENTS.md](lib/AGENTS.md), [stores/README.md](stores/README.md) |
 | `modules/`, `plugins/` | Native Kotlin/Swift Expo modules and config plugins | [modules/AGENTS.md](modules/AGENTS.md) |
-| `server/` | `.NET 8` Clean Architecture backend | [server/AGENTS.md](server/AGENTS.md) |
+| `server/` | `.NET 11` Clean Architecture backend | [server/AGENTS.md](server/AGENTS.md) |
 | `deploy/` | Production Compose, Caddy, backups, observability | [deploy/AGENTS.md](deploy/AGENTS.md) |
 | `docs/` | Protocol, threat model, federation, operations, parity docs | [README.md](README.md#documentation-index) |
 

@@ -79,8 +79,8 @@ public sealed class IpPartitionKeyHasherAndConfiguratorTests
         Assert.Contains(IPAddress.Parse("::ffff:10.1.2.3"), target.KnownProxies);
         Assert.Contains(IPAddress.Parse("2001:db8::5"), target.KnownProxies);
         Assert.DoesNotContain(IPAddress.Loopback, target.KnownProxies); // defaults cleared
-        Assert.Equal(2, target.KnownNetworks.Count);
-        Assert.Contains(target.KnownNetworks, n => n.Prefix.Equals(IPAddress.Parse("172.16.0.0")) && n.PrefixLength == 12);
+        Assert.Equal(2, target.KnownIPNetworks.Count);
+        Assert.Contains(target.KnownIPNetworks, n => n.BaseAddress.Equals(IPAddress.Parse("172.16.0.0")) && n.PrefixLength == 12);
     }
 
     [Fact]

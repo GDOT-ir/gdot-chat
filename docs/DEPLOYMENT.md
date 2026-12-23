@@ -15,7 +15,7 @@ The mobile app talks to the server over **HTTPS** (REST API) and **WebSockets** 
 ```
 ┌─────────────────┐         HTTPS + SignalR         ┌──────────────────┐
 │  Mobile app     │  ───────────────────────────► │  Gdot Chat API   │
-│  (Expo / EAS)   │         /v1 + /hubs/messages  │  (.NET 8)        │
+│  (Expo / EAS)   │         /v1 + /hubs/messages  │  (.NET 11)        │
 └─────────────────┘                               └────────┬─────────┘
                                                            │
                                                            ▼
@@ -94,9 +94,9 @@ npm --version
 
 You need **Node 18 or newer**.
 
-### 2.3 .NET 8 SDK
+### 2.3 .NET 11 SDK
 
-1. Download: https://dotnet.microsoft.com/download/dotnet/8.0
+1. Download: https://dotnet.microsoft.com/download/dotnet/11.0
 2. Install **.NET SDK 8.x** (not just the runtime).
 3. Verify:
 
@@ -479,7 +479,7 @@ Paste (change the password to something strong):
 ```yaml
 services:
   postgres:
-    image: postgres:16
+    image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: gdot
@@ -502,7 +502,7 @@ docker compose up -d
 
 PostgreSQL is only reachable from the server itself (`127.0.0.1`), not from the internet — that is intentional for security.
 
-### Step 6.5 — Install .NET 8 on the server
+### Step 6.5 — Install .NET 11 on the server
 
 ```bash
 wget https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.deb -O packages-microsoft-prod.deb
@@ -1105,7 +1105,7 @@ npx expo start --dev-client
 - [server/README.md](../server/README.md) — server quick start and integration tests
 - [docs/PROTOCOL.md](./PROTOCOL.md) — API endpoints and SignalR events
 - [Expo EAS Build docs](https://docs.expo.dev/build/introduction/)
-- [.NET 8 download](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 11 download](https://dotnet.microsoft.com/download/dotnet/11.0)
 
 ### Apple Push Notification service (APNs) — iOS Silent Wake-Ups (`FEAT-04`)
 

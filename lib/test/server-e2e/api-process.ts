@@ -10,7 +10,7 @@ import path from "node:path";
 export const ROOT = path.resolve(__dirname, "../../..");
 export const API_DIR = path.join(ROOT, "server/GdotChat.Api");
 export const API_PROJECT = path.join(API_DIR, "GdotChat.Api.csproj");
-export const API_DLL = path.join(API_DIR, "bin/Debug/net8.0/GdotChat.Api.dll");
+export const API_DLL = path.join(API_DIR, "bin/Debug/net11.0/GdotChat.Api.dll");
 
 export const UNLIMITED = String(2_147_483_647);
 

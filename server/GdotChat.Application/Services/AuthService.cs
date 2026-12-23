@@ -58,7 +58,7 @@ public class AuthService : IAuthService
         await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
 
         // Atomic claim: only one concurrent refresh can revoke the active token.
-        var claimed = await _db.Database.ExecuteSqlInterpolatedAsync($"""
+        var claimed = await _db.Database.ExecuteSqlAsync($"""
             UPDATE refresh_tokens
             SET "RevokedAt" = {now}
             WHERE "TokenHash" = {hash}
@@ -169,7 +169,7 @@ public class AuthService : IAuthService
             if (device is not null)
             {
                 // Whole family: every token row of this device, active or rotated (and any grace successor).
-                await _db.Database.ExecuteSqlInterpolatedAsync($"""
+                await _db.Database.ExecuteSqlAsync($"""
                     UPDATE refresh_tokens
                     SET "RevokedAt" = COALESCE("RevokedAt", {now}), "SuccessorCiphertext" = NULL
                     WHERE "DeviceId" = {deviceId}
@@ -242,7 +242,7 @@ public class AuthService : IAuthService
 
         var now = DateTimeOffset.UtcNow;
         // Single use: the challenge is burnt by the first attempt, right or wrong.
-        var consumed = await _db.Database.ExecuteSqlInterpolatedAsync($"""
+        var consumed = await _db.Database.ExecuteSqlAsync($"""
             UPDATE auth_challenges
             SET "ConsumedAt" = {now}
             WHERE "Id" = {request.ChallengeId}

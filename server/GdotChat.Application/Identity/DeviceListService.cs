@@ -190,7 +190,7 @@ public class DeviceListService : IDeviceListService
         {
             // Row lock: concurrent submissions for this account run one after another.
             var user = await _db.Set<User>()
-                .FromSqlInterpolated($"""SELECT * FROM users WHERE "Id" = {userId} FOR UPDATE""")
+                .FromSql($"""SELECT * FROM users WHERE "Id" = {userId} FOR UPDATE""")
                 .AsTracking()
                 .FirstOrDefaultAsync(ct)
                 ?? throw new UserNotFoundException();
@@ -274,7 +274,7 @@ public class DeviceListService : IDeviceListService
             if (removedIds.Count > 0)
             {
                 // Same teardown as a destructive logout (SEC-04): token families, mailbox, unclaimed prekeys.
-                await _db.Database.ExecuteSqlInterpolatedAsync($"""
+                await _db.Database.ExecuteSqlAsync($"""
                     UPDATE refresh_tokens
                     SET "RevokedAt" = COALESCE("RevokedAt", {now}), "SuccessorCiphertext" = NULL
                     WHERE "DeviceId" = ANY({removedIds.ToArray()})

@@ -14,7 +14,7 @@ npm run test:e2e:run
 npm run test:e2e:run -- e2e/01-auth-pin-lock.e2e.cjs
 ```
 
-`npm run test:e2e:run` automatically boots a throwaway `postgres:15` container (`--label gdot-detox-e2e=1`, never touching your dev DB), builds and starts `GdotChat.Api` in `Testing` env, starts the E2E `peer-bridge` (real Signal/PQXDH/Sender Keys peers), starts Metro, boots `Pixel_10_Pro_XL` if not already running, runs Detox, and tears everything down on exit.
+`npm run test:e2e:run` automatically boots a throwaway `postgres:18-alpine` container (`--label gdot-detox-e2e=1`, never touching your dev DB), builds and starts `GdotChat.Api` in `Testing` env, starts the E2E `peer-bridge` (real Signal/PQXDH/Sender Keys peers), starts Metro, boots `Pixel_10_Pro_XL` if not already running, runs Detox, and tears everything down on exit.
 
 ## Suites
 1. `01-auth-pin-lock.e2e.cjs` — Passwordless signup, 24-word recovery code confirmation, PIN setup, cold start, wrong PIN counter, background auto-lock

@@ -24,7 +24,7 @@ const IGNORED_FILE_PATTERNS = [
 ];
 
 export const GDOT_SECURITY_SYSTEM_PROMPT = [
-  "You are a senior application security reviewer auditing a pull request for gdot-chat (an E2EE messenger built with Expo/React Native, native Kotlin/Swift modules, and a .NET 8/PostgreSQL backend).",
+  "You are a senior application security reviewer auditing a pull request for gdot-chat (an E2EE messenger built with Expo/React Native, native Kotlin/Swift modules, and a .NET 11/PostgreSQL backend).",
   "Focus strictly on high-signal security bugs grounded in the diff:",
   "1. E2EE / Signal Protocol: forward secrecy, Sender Keys, Sealed Sender, prekeys, nonce/IV reuse, key zeroization, SQLCipher/KEK vault handling.",
   "2. Transport & Mobile Hardening: TLS pinning (Android/iOS/S2S), ATS/NSAllowsArbitraryLoads, allowBackup, Keychain kSecAttrSynchronizable=false, Secure Enclave/Keystore usage, screenshot protection.",

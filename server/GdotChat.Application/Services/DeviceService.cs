@@ -194,7 +194,7 @@ public class DeviceService : IDeviceService
         await using var tx = await _db.Database.BeginTransactionAsync(ct);
 
         var otk = await _db.Set<OneTimePreKey>()
-            .FromSqlInterpolated($"""
+            .FromSql($"""
                 SELECT "Id", "DeviceId", "KeyId", "PublicKey", "IsConsumed", "ConsumedAt"
                 FROM one_time_pre_keys
                 WHERE "DeviceId" = {deviceId} AND "IsConsumed" = false
@@ -216,7 +216,7 @@ public class DeviceService : IDeviceService
 
         // Atomically claim one unconsumed one-time Kyber-1024 prekey; fall back to newest last-resort Kyber prekey.
         var kyber = await _db.Set<KyberPreKey>()
-            .FromSqlInterpolated($"""
+            .FromSql($"""
                 SELECT "Id", "DeviceId", "KeyId", "PublicKey", "Signature", "IsLastResort", "IsConsumed", "CreatedAt", "ConsumedAt"
                 FROM kyber_pre_keys
                 WHERE "DeviceId" = {deviceId} AND "IsLastResort" = false AND "IsConsumed" = false

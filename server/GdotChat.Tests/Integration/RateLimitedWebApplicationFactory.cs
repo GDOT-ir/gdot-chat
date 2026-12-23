@@ -13,7 +13,7 @@ namespace GdotChat.Tests.Integration;
 /// </summary>
 public sealed class RateLimitedWebApplicationFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:15")
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder("postgres:18-alpine")
         .WithDatabase("gdotchat_ratelimit_test")
         .WithUsername("gdot")
         .WithPassword("gdot_test")

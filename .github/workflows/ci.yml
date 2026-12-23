@@ -56,7 +56,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 11.0.x
 
       - name: Restore
         run: dotnet restore server/GdotChat.slnx
@@ -64,7 +64,7 @@ jobs:
       - name: Build
         run: dotnet build server/GdotChat.slnx --no-restore --configuration Release
 
-      # Integration tests start their own postgres:15 via Testcontainers (Docker is preinstalled on ubuntu-latest).
+      # Integration tests start their own postgres:18-alpine via Testcontainers (Docker is preinstalled on ubuntu-latest).
       - name: Test
         run: dotnet test server/GdotChat.slnx --no-build --configuration Release --logger "trx;LogFileName=server-tests.trx" --results-directory "$RUNNER_TEMP/server-test-results"
 
@@ -90,17 +90,17 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 11.0.x
 
       - name: Install dependencies
         run: npm ci
 
-      # lib/test/server-e2e/global-setup.ts boots its own throwaway postgres:15 container
+      # lib/test/server-e2e/global-setup.ts boots its own throwaway postgres:18-alpine container
       # (random port, random password) and starts GdotChat.Api itself in the Testing
       # environment, which stores attachments in memory, so no MinIO or service
       # containers are needed. GDOT_SERVER_E2E_API_URL is intentionally left unset.
       - name: Pull Postgres image used by the E2E harness
-        run: docker pull postgres:15
+        run: docker pull postgres:18-alpine
 
       - name: Pre-build the API
         run: dotnet build server/GdotChat.Api/GdotChat.Api.csproj -nologo

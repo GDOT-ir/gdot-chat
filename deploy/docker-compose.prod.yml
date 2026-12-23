@@ -92,14 +92,14 @@ services:
           memory: 1G
 
   postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gdot}
       POSTGRES_DB: ${POSTGRES_DB:-gdotchat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gdot} -d ${POSTGRES_DB:-gdotchat}"]
       interval: 15s
@@ -216,7 +216,7 @@ services:
           memory: 384M
 
   glitchtip-postgres:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     profiles: ["observability"]
     restart: unless-stopped
     environment:
@@ -224,7 +224,7 @@ services:
       POSTGRES_DB: glitchtip
       POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD:?set GLITCHTIP_DB_PASSWORD in deploy/.env.prod}
     volumes:
-      - glitchtip_pgdata:/var/lib/postgresql/data
+      - glitchtip_pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U glitchtip -d glitchtip"]
       interval: 15s

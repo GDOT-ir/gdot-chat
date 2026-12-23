@@ -1,6 +1,6 @@
 [tools]
 node = "20"
-dotnet = "8"
+dotnet = "11"
 
 [env]
 DOTNET_CLI_TELEMETRY_OPTOUT = "1"

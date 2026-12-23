@@ -1,4 +1,4 @@
-# server/AGENTS.md — .NET 8 Backend
+# server/AGENTS.md — .NET 11 Backend
 
 Read [../AGENTS.md](../AGENTS.md) first. This guide covers backend-specific architecture, security invariants, and commands under `server/`.
 

@@ -28,8 +28,7 @@ public static class KestrelTlsConfigurator
         var ext = Path.GetExtension(tls.CertificatePath).ToLowerInvariant();
         if (ext is ".pfx" or ".p12")
         {
-            var col = new X509Certificate2Collection();
-            col.Import(
+            var col = X509CertificateLoader.LoadPkcs12CollectionFromFile(
                 tls.CertificatePath,
                 tls.CertificatePassword,
                 OperatingSystem.IsMacOS()

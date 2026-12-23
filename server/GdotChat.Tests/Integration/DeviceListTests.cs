@@ -270,10 +270,10 @@ public sealed class DeviceListTests
         var db = IdentityApi.Db(scope);
         var id = acct.AccountId;
         var update = await Assert.ThrowsAnyAsync<Exception>(() =>
-            db.Database.ExecuteSqlInterpolatedAsync($"""UPDATE device_lists SET "Version" = 99 WHERE "UserId" = {id}"""));
+            db.Database.ExecuteSqlAsync($"""UPDATE device_lists SET "Version" = 99 WHERE "UserId" = {id}"""));
         Assert.Contains("append-only", update.Message);
         var delete = await Assert.ThrowsAnyAsync<Exception>(() =>
-            db.Database.ExecuteSqlInterpolatedAsync($"""DELETE FROM device_lists WHERE "UserId" = {id}"""));
+            db.Database.ExecuteSqlAsync($"""DELETE FROM device_lists WHERE "UserId" = {id}"""));
         Assert.Contains("append-only", delete.Message);
         var truncate = await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE device_lists CASCADE"));
         Assert.Contains("append-only", truncate.Message);

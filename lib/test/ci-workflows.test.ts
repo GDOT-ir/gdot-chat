@@ -72,9 +72,9 @@ describe("ci.yml jobs", () => {
     expect(job.env?.EXPO_PUBLIC_API_URL).toBe("http://127.0.0.1:5066/v1");
   });
 
-  it("server-tests restores, builds and tests the .NET 8 solution", () => {
+  it("server-tests restores, builds and tests the .NET 11 solution", () => {
     const job = wf.jobs["server-tests"]!;
-    expect(usesOf(job, "actions/setup-dotnet")?.with).toMatchObject({ "dotnet-version": "8.0.x" });
+    expect(usesOf(job, "actions/setup-dotnet")?.with).toMatchObject({ "dotnet-version": "11.0.x" });
     const runs = runsOf(job);
     expect(runs).toContain("dotnet restore server/GdotChat.slnx");
     expect(runs).toContain("dotnet build server/GdotChat.slnx --no-restore --configuration Release");
@@ -84,7 +84,7 @@ describe("ci.yml jobs", () => {
   it("server-e2e lets the E2E harness start its own API and Postgres", () => {
     const job = wf.jobs["server-e2e"]!;
     expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 20 });
-    expect(usesOf(job, "actions/setup-dotnet")?.with).toMatchObject({ "dotnet-version": "8.0.x" });
+    expect(usesOf(job, "actions/setup-dotnet")?.with).toMatchObject({ "dotnet-version": "11.0.x" });
     expect(runsOf(job)).toContain("npm run test:server-e2e");
     // Setting this would skip global-setup's throwaway Postgres/API startup.
     expect(JSON.stringify(job)).not.toContain("GDOT_SERVER_E2E_API_URL:");

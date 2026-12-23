@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * All-in-one isolated Detox Android E2E runner:
- *  1. Starts a throwaway Docker postgres:15 container (label gdot-detox-e2e=1, never touches dev DB).
+ *  1. Starts a throwaway Docker postgres:18-alpine container (label gdot-detox-e2e=1, never touches dev DB).
  *  2. Builds & starts real GdotChat.Api in Testing env (random JWT/KT keys, in-memory attachments).
  *  3. Bundles & starts the local E2E peer-bridge HTTP server (real client-stack E2EE peers).
  *  4. Starts Metro dev-client bundler pointing EXPO_PUBLIC_API_URL at the throwaway API.
@@ -22,7 +22,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
 const API_DIR = path.join(ROOT, "server/GdotChat.Api");
 const API_PROJECT = path.join(API_DIR, "GdotChat.Api.csproj");
-const API_DLL = path.join(API_DIR, "bin/Debug/net8.0/GdotChat.Api.dll");
+const API_DLL = path.join(API_DIR, "bin/Debug/net11.0/GdotChat.Api.dll");
 const AVD_NAME = process.env.GDOT_E2E_AVD || "Pixel_10_Pro_XL";
 const ANDROID_SDK = process.env.ANDROID_HOME || path.join(os.homedir(), "Library/Android/sdk");
 const ADB = path.join(ANDROID_SDK, "platform-tools/adb");
@@ -139,7 +139,7 @@ async function main() {
       "-e", `POSTGRES_PASSWORD=${pgPassword}`,
       "-e", "POSTGRES_DB=gdot_detox_e2e",
       "-p", "127.0.0.1::5432",
-      "postgres:15",
+      "postgres:18-alpine",
     ],
     { encoding: "utf8" },
   ).trim();

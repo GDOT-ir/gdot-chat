@@ -204,7 +204,7 @@ public sealed class CutoverTests
                 Guid legacyUser = Guid.NewGuid(), legacyDevice = Guid.NewGuid(), mikUser = Guid.NewGuid();
                 Guid mikLive = Guid.NewGuid(), mikOut = Guid.NewGuid(), group = Guid.NewGuid();
                 var now = DateTimeOffset.UtcNow;
-                await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                await ctx.Database.ExecuteSqlAsync($"""
                     INSERT INTO users ("Id","Username","PasswordHash","CreatedAt","CurrentDeviceListVersion") VALUES ({legacyUser}, 'legacy1', 'bcrypt', {now}, 0);
                     INSERT INTO users ("Id","Username","CreatedAt","MasterIdentityKey","CurrentDeviceListVersion") VALUES ({mikUser}, 'mik1', {now}, {new byte[32]}, 1);
                     INSERT INTO devices ("Id","UserId","Name","RegistrationId","IdentityKeyPublic","CreatedAt","LastSeenAt","IsActive","State") VALUES
@@ -213,7 +213,7 @@ public sealed class CutoverTests
                         ({mikOut}, {mikUser}, '', 3, {new byte[33]}, {now}, {now}, false, 2);
                     INSERT INTO device_link_tokens ("Id","UserId","CreatedByDeviceId","TokenHash","CreatedAt","ExpiresAt") VALUES ({Guid.NewGuid()}, {legacyUser}, {legacyDevice}, 'h', {now}, {now});
                     """);
-                await ctx.Database.ExecuteSqlInterpolatedAsync($"""
+                await ctx.Database.ExecuteSqlAsync($"""
                     INSERT INTO chat_groups ("Id","CreatedByUserId","CreatedAt","LastActivityAt") VALUES ({group}, {legacyUser}, {now}, {now});
                     INSERT INTO group_members ("Id","GroupId","UserId","Role","JoinedAt") VALUES ({Guid.NewGuid()}, {group}, {legacyUser}, 1, {now}), ({Guid.NewGuid()}, {group}, {mikUser}, 0, {now});
                     INSERT INTO message_envelopes ("Id","SenderDeviceId","RecipientDeviceId","MessageType","Ciphertext","CreatedAt","ExpiresAt")

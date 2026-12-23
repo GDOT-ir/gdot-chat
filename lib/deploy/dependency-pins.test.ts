@@ -59,10 +59,16 @@ describe("npm: patched versions in package-lock.json", () => {
   });
 });
 
-describe(".NET: patched System.* packages pinned", () => {
-  it("GdotChat.Application pins System.Net.Http 4.3.4 and System.Text.RegularExpressions 4.3.1", () => {
+describe(".NET 11: pruned framework refs and patched transitive pins", () => {
+  it("GdotChat.Application targets net11.0 (SDK prunes legacy System.Net.Http / System.Text.RegularExpressions)", () => {
     const csproj = readFileSync(path.join(root, "server/GdotChat.Application/GdotChat.Application.csproj"), "utf8");
-    expect(csproj).toMatch(/Include="System\.Net\.Http" Version="4\.3\.4"/);
-    expect(csproj).toMatch(/Include="System\.Text\.RegularExpressions" Version="4\.3\.1"/);
+    expect(csproj).toContain("<TargetFramework>net11.0</TargetFramework>");
+  });
+
+  it("GdotChat.Infrastructure pins Microsoft.Bcl.Cryptography >= 11.0.1 (GHSA-jhxf-6qff-p2jg)", () => {
+    const csproj = readFileSync(path.join(root, "server/GdotChat.Infrastructure/GdotChat.Infrastructure.csproj"), "utf8");
+    const match = csproj.match(/Include="Microsoft\.Bcl\.Cryptography" Version="([^"]+)"/);
+    expect(match).not.toBeNull();
+    expect(cmp(match![1]!, "11.0.1")).toBeGreaterThanOrEqual(0);
   });
 });

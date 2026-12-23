@@ -54,7 +54,7 @@ export default async function setup(project: TestProject) {
       "-e", "POSTGRES_DB=gdot_server_e2e",
       "-p", "127.0.0.1::5432",
       "--label", "gdot-server-e2e=1",
-      "postgres:15",
+      "postgres:18-alpine",
     ],
     { encoding: "utf8" },
   ).trim();

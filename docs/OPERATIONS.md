@@ -10,8 +10,8 @@ The production stack (`deploy/docker-compose.prod.yml`) runs on an internal Dock
 
 - **Core profile (always started):**
   - `caddy` (`caddy:2-alpine`) — Automatic HTTPS/TLS, security headers, WebSocket proxying for `/hubs/messages` and `/hubs/notify`, routes `/health` and `/ready`, and blocks external access to `/metrics` (`404`).
-  - `api` (built from `server/GdotChat.Api/Dockerfile`) — Non-root .NET 8 API with read-only root filesystem, structured JSON logs, `/health`, `/ready`, and internal-only `/metrics`.
-  - `postgres` (`postgres:16-alpine`) — Accounts, devices, prekeys, and Key Transparency log. Internal network only.
+  - `api` (built from `server/GdotChat.Api/Dockerfile`) — Non-root .NET 11 API with read-only root filesystem, structured JSON logs, `/health`, `/ready`, and internal-only `/metrics`.
+  - `postgres` (`postgres:18-alpine`) — Accounts, devices, prekeys, and Key Transparency log. Internal network only.
   - `minio` (`minio/minio`) — Encrypted attachment storage with no exposed console port. Internal network only.
 - **Optional `scale` profile:**
   - `redis` (`redis:7-alpine`) — Password-protected SignalR backplane for horizontal API scaling.

@@ -4,7 +4,7 @@ ASP.NET Core 8 ciphertext relay API compatible with the Expo client (`lib/api/`)
 
 ## Prerequisites
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download)
 - [Docker](https://www.docker.com/) (for PostgreSQL and integration tests)
 
 ## Secrets (do not commit)
@@ -142,7 +142,7 @@ cd server
 dotnet test
 ```
 
-Tests use Testcontainers with the local `postgres:15` image when available. To use an external database instead:
+Tests use Testcontainers with the local `postgres:18-alpine` image when available. To use an external database instead:
 
 ```powershell
 $env:GDOT_INTEGRATION_PG = "Host=localhost;Port=5432;Database=gdotchat_test;Username=...;Password=..."

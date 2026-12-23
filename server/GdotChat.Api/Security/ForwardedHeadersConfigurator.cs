@@ -3,7 +3,6 @@ using System.Net;
 using System.Net.Sockets;
 using GdotChat.Application.Options;
 using Microsoft.AspNetCore.HttpOverrides;
-using AspNetIPNetwork = Microsoft.AspNetCore.HttpOverrides.IPNetwork;
 
 namespace GdotChat.Api.Security;
 
@@ -47,7 +46,7 @@ public static class ForwardedHeadersConfigurator
         ArgumentNullException.ThrowIfNull(source);
 
         target.KnownProxies.Clear();
-        target.KnownNetworks.Clear();
+        target.KnownIPNetworks.Clear();
 
         if (!source.Enabled)
         {
@@ -73,7 +72,7 @@ public static class ForwardedHeadersConfigurator
         }
 
         foreach (var raw in source.KnownNetworks ?? [])
-            target.KnownNetworks.Add(ParseNetwork(raw));
+            target.KnownIPNetworks.Add(ParseNetwork(raw));
 
         target.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
         target.ForwardLimit = source.ForwardLimit;
@@ -98,7 +97,7 @@ public static class ForwardedHeadersConfigurator
         return ip;
     }
 
-    private static AspNetIPNetwork ParseNetwork(string? raw)
+    private static System.Net.IPNetwork ParseNetwork(string? raw)
     {
         const string setting = "ReverseProxy:KnownNetworks";
         var s = raw?.Trim() ?? "";
@@ -112,6 +111,6 @@ public static class ForwardedHeadersConfigurator
             || !int.TryParse(prefixText, NumberStyles.None, CultureInfo.InvariantCulture, out var prefix)
             || prefix < 0 || prefix > max)
             throw new InvalidOperationException($"{setting}: '{raw}' has an invalid prefix length (0-{max}).");
-        return new AspNetIPNetwork(ip, prefix);
+        return new System.Net.IPNetwork(ip, prefix);
     }
 }

@@ -290,7 +290,7 @@ public class AttachmentService : IAttachmentService
         bool shouldDelete;
         await using (var tx = await _db.Database.BeginTransactionAsync(ct))
         {
-            await _db.Database.ExecuteSqlInterpolatedAsync(
+            await _db.Database.ExecuteSqlAsync(
                 $"""SELECT 1 FROM attachments WHERE "Id" = {attachment.Id} FOR UPDATE""", ct);
 
             var row = await _db.Set<AttachmentDownload>()
