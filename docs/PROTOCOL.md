@@ -1,6 +1,6 @@
 # Protocol summary
 
-See [e2ee_sqlcipher_spec plan](../.cursor/plans/e2ee_sqlcipher_spec_e374ce9a.plan.md) for full REST, SignalR, PostgreSQL, and SQLCipher schemas.
+Full REST details are in this file and [server/README.md](../server/README.md); federation is in [FEDERATION.md](FEDERATION.md).
 
 ## Server endpoints (dev)
 
@@ -473,3 +473,14 @@ See `docs/FEDERATION.md` for the full federation specification. Key protocol add
 - **`GroupMembershipCodec` v2:** Additive version byte `2` appends `u16 len || utf8(serverDomain)` to each member entry in `Genesis` and to `Add`/`Rejoin` subjects; version `1` remains byte-for-byte unchanged for local groups.
 - **Home-Server Anchored Federated Groups:** `POST /v1/s2s/groups/{groupId}/sync`, `GET /v1/s2s/groups/{groupId}/ops`, and `O(servers)` batched `POST /v1/s2s/groups/{groupId}/messages` with per-item idempotency keys.
 - **Client Trust Pinning & KT Policy:** SQLCipher migration `028-federation.ts` stores `federated_server_trust` (anti-downgrade pins on `serverId`, `federationPublicKey`, `ktPublicKey`, `senderCertPublicKey`, `libSignalTrustRootPublicKey`, `ktWitnessQuorum`), enforcing fail-closed KT witness verification when `M > 0` and an explicit warning badge when `M = 0`.
+
+### D-04 S2S mesh relay (Option A+)
+
+When direct delivery to a peer server fails, the home server can wrap the S2S request in a destination-encrypted `RelayEnvelope` and send it through other allow-listed servers (`POST /v1/s2s/relay`, route gossip on `POST /v1/s2s/routes`, signed delivery proof on `POST /v1/s2s/relay/receipt`). Relays see only the destination domain and hop data. Off by default. Details: [FEDERATION.md](FEDERATION.md).
+
+## Security hardening in 0.4.0
+
+- **Native DB-key vault (D-03):** the SQLCipher database key is wrapped by a native hardware-backed key vault (`modules/gdot-hardware-keys`, used by `lib/db/kek-manager.ts`) instead of being kept in JavaScript-accessible storage.
+- **PIN handling (P2-20, P2-21):** the legacy PIN-only blob fallback was removed, and PIN-derived keys and SQLCipher key material are handled as raw bytes (not strings) end-to-end.
+- **Split-scope tokens (N4-09):** the foreground hub `/hubs/messages` requires `scope:messages`; the locked-background hub `/hubs/notify` only accepts `scope:notify` tokens and only sends content-free `EnvelopeAvailable` pings.
+- **Message requests & read receipts (N4-13, N4-14):** messages from strangers arrive as message requests (see delivery access keys above), and 1:1 read receipts are sent as E2EE payloads, never as plaintext server metadata.

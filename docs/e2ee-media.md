@@ -229,3 +229,17 @@ Clients persist uploaded/downloaded chunk indexes in SQLCipher. After an app cra
 | `Attachments:ChunkPermitLimit` | 180 / device / minute | upload and download |
 | `Minio:Endpoint` | `127.0.0.1:9000` | not exposed to phones |
 | `VIDEO_RECORD_MAX_MS` | 20 minutes | product UX cap, not a protocol limit |
+
+## Metadata stripping (FEAT-10, P2-04)
+
+Before encryption, `lib/media/sanitize/` removes metadata that could identify the sender or device:
+
+- **Images (`image.ts`):** EXIF/XMP/GPS are removed. Images whose orientation tag would be lost are **re-encoded with the rotation applied**, so they still display upright.
+- **Color profiles (`icc.ts`):** Display P3 images get one **canonical**, vendor-neutral Display P3 ICC profile (so device-specific profile bytes cannot fingerprint the phone); sRGB/unknown profiles are dropped and other wide-gamut photos are converted to sRGB at re-encode.
+- **Video (`mp4.ts`, `mp4-sei.ts`):** MP4 metadata boxes are removed, `hdlr` handler names and `stsd` encoder strings are normalized, and H.264/HEVC **SEI** user-data (which often contains encoder/device info) is stripped.
+- **Documents:** PDF (`pdf.ts`) and Office (`office.ts`) metadata is removed.
+
+## Lifecycle & cleanup (PERF-06, PERF-09)
+
+- **Base64 (PERF-06):** `lib/crypto/encoding.ts` uses a fast lookup-table Base64 codec with strict validation (rejects bad characters and padding).
+- **Server purge (PERF-09):** `AttachmentPurgeWorker` deletes expired attachments (`Attachments:TtlDays`, default 7) in batches; `AttachmentService` also cleans up orphaned MinIO objects.

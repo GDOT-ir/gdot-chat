@@ -1,3 +1,5 @@
+> **Historical pre-implementation audit.** This document describes the codebase *before* encrypted media was built and is kept for reference only. Some gaps it lists (TTL/orphan cleanup, `modules/libsignal`) have since been fixed or removed. For the current design see [e2ee-media.md](e2ee-media.md).
+
 # gdot-chat — Pre-Implementation Architecture Audit
 
 Read-only inspection of the repository for adding fully E2EE voice/video/large-file messaging.

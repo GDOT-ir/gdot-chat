@@ -55,7 +55,9 @@ tools/build/build-release-apk.sh --check-only
 tools/build/build-release-apk.sh
 ```
 
-This runs `./gradlew assembleIntranetRelease` (the `intranet` product flavor: direct APK with the self-updater; the `play` flavor — `./gradlew bundlePlayRelease` — omits `REQUEST_INSTALL_PACKAGES` and the update FileProvider), verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), and prints the APK path (`android/app/build/outputs/apk/release/app-release.apk`) and its SHA-256 checksum.
+This runs `./gradlew assembleIntranetRelease` (the `intranet` product flavor: direct APK with the self-updater; the `play` flavor — `./gradlew bundlePlayRelease` — omits `REQUEST_INSTALL_PACKAGES` and the update FileProvider), verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), and prints each APK path and SHA-256 checksum.
+
+**Per-ABI APKs (PERF-08):** the release build is split into four ABI-specific APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) plus a universal APK, written to `android/app/build/outputs/apk/intranet/release/`. The script stages them as `gdot-chat-<versionCode>-<abi>.apk` and `gdot-chat-<versionCode>.apk` (the names `UpdatesController` serves); use `--out-dir <dir>` and `--version-code <N>` to control staging. Before building it runs `npm run check:android-abis` (`scripts/check-android-abis.mjs`), which fails if any native library is missing an ABI; skip with `--skip-abi-check` only for debugging. Override target ABIs with `-PgdotSplitAbis=...`. Play (`bundle*`) builds do not use ABI splits because Google Play splits the AAB itself.
 
 ## 5. Offline / Air-Gapped Builds
 
@@ -116,3 +118,7 @@ GDOT_LIBSIGNAL_M2=~/gdot-vendor-m2 tools/build/build-release-apk.sh --offline
 ```
 
 See [`docs/LIBSIGNAL.md`](./LIBSIGNAL.md) for SHA-256 pinning and AGPL-3.0-only license details.
+
+## 9. iOS Builds
+
+iOS release builds (TLS pinning, `GDOT_IOS_APS_ENV` for the APNs environment, `LibSignalClient` XCFramework) are covered in [IOS_ANDROID_PARITY.md](IOS_ANDROID_PARITY.md).

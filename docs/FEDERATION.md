@@ -124,3 +124,83 @@ To cut off a misbehaving or compromised peer server immediately:
 1. Set `Enabled: false` (or remove the peer) in `Federation:Peers`.
 2. `S2SAuthFilter` immediately rejects all inbound requests from that domain (`403`), and `FederationHttpClient` refuses all outbound requests (`403`).
 3. Local users and all other allow-listed peers continue operating unaffected.
+
+---
+
+## 9. S2S Mesh Relay (Option A+, D-04)
+
+Normally a server delivers directly to the destination server. If that direct path is down or blocked, the **mesh relay** lets the message hop through other allow-listed peers (`A → B → … → C`) without those relays learning who is talking to whom.
+
+### 9.1 What relays see vs what only the destination can read
+
+Each relayed message is a `RelayEnvelope` with two layers:
+
+| Outer envelope (visible to every relay) | Inner envelope (only destination `C` can decrypt) |
+| --- | --- |
+| `RelayId`, `DestinationDomain`, `HopCount`, `MaxHops`, `VisitedDomains`, `ExpiresAtUtc`, ephemeral public key, nonce, ciphertext | `OriginDomain`, allow-listed target path, the original S2S payload (still Signal/Sealed-Sender encrypted), timestamp, Ed25519 origin signature |
+
+A relay never sees the origin server, the recipient user, the request type, or the real message size.
+
+### 9.2 Cryptography
+
+- **Encryption:** ephemeral **X25519** key agreement with the destination's relay key, **HKDF-SHA256** key derivation, **AES-256-GCM**. The outer routing fields are bound as AAD, so tampering is detected.
+- **Padding:** the inner envelope is padded to fixed buckets of **2 / 8 / 32 / 128 / 512 KiB**.
+- **Origin authenticity:** the inner envelope carries an **Ed25519** signature by the origin server, verified by `C` against the pinned peer key.
+- **Relay key publication:** each server publishes `RelayEncryptionPublicKey` on `/.well-known/gdot-federation` and `/v1/federation/info`. Operators may pin it per peer with `Federation:Peers[n]:RelayEncryptionPublicKey`. If `Federation:Relay:EncryptionPrivateKeyBase64` / `EncryptionKeyPath` are not set, the X25519 key is derived from the federation Ed25519 seed via HKDF-SHA256 (domain-separated).
+
+### 9.3 Endpoints (all behind `S2SAuthFilter`, i.e. signed `gdot/s2s-req/v1` requests from allow-listed peers)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /v1/s2s/routes` | Signed path-vector route announcements from a neighbor |
+| `POST /v1/s2s/relay` | Accept a `RelayEnvelope`: deliver locally if we are the destination, otherwise forward (only if `AllowRelayTransit` is on) |
+| `POST /v1/s2s/relay/receipt` | Ed25519-signed `RelayReceipt` proving end-to-end delivery |
+
+### 9.4 Routing and failover
+
+- **Route gossip:** `MeshRouteGossipWorker` periodically sends signed route announcements (`GossipIntervalSeconds`, routes expire after `RouteTtlSeconds`). Operators can add `StaticRoutes` (pinned backup relays per destination, highest priority) and `DefaultRelayPeers` (global fallback).
+- **Direct first:** `FederatedOutboxWorker` always tries the direct peer first, then up to `MaxDisjointFailoverPaths` **node-disjoint** relay paths.
+- **Mid-flight rerouting:** because relays know `DestinationDomain`, a relay can pick another next hop when its downstream hop is dead or blocked.
+- **Black-hole circuit breaker:** if a relay path repeatedly fails to produce a signed `RelayReceipt` (`BlackHoleThreshold` misses after `BlackHoleGraceSeconds`), that route is opened (bypassed) for `RouteCircuitOpenSeconds`.
+
+### 9.5 Abuse, replay and loop protection
+
+- **Replay dedup:** every `RelayId` is recorded in `relay_seen_entries` (kept `SeenEntryRetentionHours`, default 72 h, purged in batches by `FederatedOutboxWorker`).
+- **Loops:** envelopes whose `VisitedDomains` already contain this server are rejected.
+- **Hop caps:** `DefaultMaxHops` = 3, hard cap 5 (`MaxHopsCap` can only lower it). Envelopes also expire (`EnvelopeTtlSeconds`).
+- **Limits:** per-peer `RelayRateLimitPerMinute` (120) and `RouteRateLimitPerMinute` (30), `MaxRelayBodyBytes` (1 MiB), `MaxRouteAnnouncementDestinations` (200).
+
+### 9.6 Configuration (`Federation:Relay`)
+
+Everything is **off by default**: `Federation:Relay:Enabled = false`, and a server does not forward other servers' traffic unless the peer opts in with `AllowRelayTransit`.
+
+```json
+"Federation": {
+  "Relay": {
+    "Enabled": true,
+    "DefaultMaxHops": 3,
+    "MaxHopsCap": 5,
+    "GossipIntervalSeconds": 60,
+    "RouteTtlSeconds": 300,
+    "EnvelopeTtlSeconds": 3600,
+    "SeenEntryRetentionHours": 72,
+    "RelayRateLimitPerMinute": 120,
+    "RouteRateLimitPerMinute": 30,
+    "MaxRelayBodyBytes": 1048576,
+    "MaxDisjointFailoverPaths": 2,
+    "BlackHoleThreshold": 3,
+    "BlackHoleGraceSeconds": 30,
+    "RouteCircuitOpenSeconds": 120,
+    "StaticRoutes": [ { "DestinationDomain": "c.example", "RelayPeers": [ "b.example" ] } ],
+    "DefaultRelayPeers": [ ]
+  }
+}
+```
+
+Environment-variable form: `Federation__Relay__Enabled=true`, `Federation__Relay__DefaultMaxHops=3`, etc. Keep `EncryptionPrivateKeyBase64` / `EncryptionKeyPath` out of git like the signing key.
+
+### 9.7 Database migration
+
+EF Core migration `20261223054133_AddFederationMeshRelay` adds the `relay_seen_entries` table and relay columns on `federated_peers` and `federated_outbox`. Apply it with the normal migration step (see [OPERATIONS.md](OPERATIONS.md)). For threat analysis see [THREAT_MODEL.md](THREAT_MODEL.md).
+
+> Not to be confused with the **phone-to-phone mesh** in [MESH.md](MESH.md), which works between nearby phones without any server.

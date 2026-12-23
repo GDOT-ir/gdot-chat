@@ -1121,3 +1121,45 @@ Push__Apns__UseSandbox=false # set true for Xcode debug/sandbox builds
 ```
 
 Devices register their platform via `PUT /v1/devices/me/push-token` (`{ "token": "...", "platform": "apns" }`; omitting `platform` defaults to `"fcm"`). Payloads are strictly content-free (`{"aps":{"content-available":1},"type":"gdot_wake"}`) over HTTP/2 with a 45-minute cached ES256 provider JWT.
+
+---
+
+## Appendix: 0.4.0 Operator Notes
+
+### Federation mesh relay (`Federation__Relay__*`)
+
+The production compose file does not enable relay by default. To opt in, add for example:
+
+```
+Federation__Relay__Enabled=true
+Federation__Relay__DefaultMaxHops=3
+Federation__Relay__RelayRateLimitPerMinute=120
+```
+
+All options and the security design are in [FEDERATION.md](FEDERATION.md); monitoring is in [OPERATIONS.md](OPERATIONS.md).
+
+### Minimum client version
+
+`Client:MinVersion` must be `>= 0.4.0` (it defaults to `0.4.0`). Leave it unset unless you intentionally force all users to update.
+
+### Android flavors (SEC-07)
+
+| Flavor | Build | Distribution | Self-updater |
+| --- | --- | --- | --- |
+| `intranet` | `./gradlew assembleIntranetRelease` (via `tools/build/build-release-apk.sh`) | Direct APK download from your server | Yes (`REQUEST_INSTALL_PACKAGES` + update FileProvider) |
+| `play` | `./gradlew bundlePlayRelease` | Google Play AAB | No (permission and FileProvider removed) |
+
+For local debug runs use `npm run android:intranet` or `npm run android:play`.
+
+### Per-ABI release APKs and `apksByAbi` (PERF-08)
+
+Intranet release builds produce four ABI-specific APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) plus a universal APK. `tools/build/build-release-apk.sh` stages them as `gdot-chat-<versionCode>-<abi>.apk` and `gdot-chat-<versionCode>.apk`. The signed update manifest may include an `apksByAbi` map so each phone downloads only the APK for its CPU, falling back to the universal APK. Run `npm run check:android-abis` to verify all native libraries support every ABI. Full steps: [INTRANET_BUILD.md](INTRANET_BUILD.md).
+
+### Backups & observability (FEAT-09)
+
+The `deploy/` folder ships:
+
+- `deploy/scripts/backup-postgres.sh`, `deploy/scripts/backup-minio.sh`, `deploy/scripts/restore-postgres.sh`, `deploy/scripts/rotate-passwords.sh`
+- `deploy/observability/prometheus.yml` and Grafana provisioning + the `gdot-ops.json` dashboard, started by the `prometheus` and `grafana` services in `deploy/docker-compose.prod.yml`
+
+Scheduling backups, restore drills and enabling the observability profile are described in [OPERATIONS.md](OPERATIONS.md).

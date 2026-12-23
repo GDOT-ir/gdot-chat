@@ -193,3 +193,7 @@ Push__Apns__UseSandbox=false # set true for Xcode debug/sandbox builds
 ```
 
 Devices register their platform via `PUT /v1/devices/me/push-token` (`{ "token": "...", "platform": "apns" }`; omitting `platform` defaults to `"fcm"`). Payloads are strictly content-free (`{"aps":{"content-available":1},"type":"gdot_wake"}`) over HTTP/2 with a 45-minute cached ES256 provider JWT.
+
+## S2S Federation Mesh Relay (D-04)
+
+Opt-in relay routing between federated servers. Endpoints (behind `S2SAuthFilter`): `POST /v1/s2s/routes`, `POST /v1/s2s/relay`, `POST /v1/s2s/relay/receipt`. Config section `Federation:Relay` (`Federation__Relay__Enabled`, off by default) in `GdotChat.Application/Options/FederationOptions.cs`. Migration `20261223054133_AddFederationMeshRelay`. Full documentation: [docs/FEDERATION.md](../docs/FEDERATION.md).

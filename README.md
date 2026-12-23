@@ -1,59 +1,81 @@
-# Welcome to your Expo app 👋
+# GDOT Chat
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end encrypted messenger for Android and iOS, with a .NET 8 server. It is designed to keep working on private intranets, across separately run servers, and even with no server at all (phone-to-phone mesh).
 
-Encrypted 1:1 text and media: [docs/PROTOCOL.md](docs/PROTOCOL.md), [docs/e2ee-media.md](docs/e2ee-media.md), [server/README.md](server/README.md).
+## Key capabilities
 
-## Get started
+- **Signal end-to-end encryption** — official Rust `libsignal` (PQXDH + Double Ratchet) for 1:1 chats, **Sender Keys** for groups, and **Sealed Sender** so the server does not learn who sent a message. See [docs/PROTOCOL.md](docs/PROTOCOL.md) and [docs/LIBSIGNAL.md](docs/LIBSIGNAL.md).
+- **Encrypted local storage** — messages live in a SQLCipher database whose key is protected by a native, hardware-backed key vault (`modules/gdot-hardware-keys`).
+- **Encrypted media** — chunked `.genc` attachments with metadata stripping. See [docs/e2ee-media.md](docs/e2ee-media.md).
+- **Phone-to-phone offline mesh** — nearby phones exchange encrypted messages when the server is unreachable. See [docs/MESH.md](docs/MESH.md).
+- **Server-to-server federation** — users on different GDOT servers can talk (`username@server-domain`), plus an opt-in **destination-encrypted mesh relay** (Option A+) that routes around dead or blocked servers. See [docs/FEDERATION.md](docs/FEDERATION.md).
+- **Two Android flavors** — `intranet` (direct APK with a signed self-updater, per-ABI APKs) and `play` (Google Play bundle, no self-update). See [docs/INTRANET_BUILD.md](docs/INTRANET_BUILD.md).
+- **iOS parity** — Swift ports of the native modules (libsignal, key vault, TLS pinning). See [docs/IOS_ANDROID_PARITY.md](docs/IOS_ANDROID_PARITY.md).
 
-1. Install dependencies
+## Repository layout
 
+| Path | What it contains |
+| --- | --- |
+| `app/` | Expo Router screens (file-based routing) |
+| `components/` | Reusable React Native UI components |
+| `lib/` | Client logic: crypto, database, media, mesh, federation, updates |
+| `stores/` | Zustand state stores ([stores/README.md](stores/README.md)) |
+| `modules/` | Native Expo modules (`gdot-libsignal`, `gdot-hardware-keys`, `gdot-tls-pinning`, `gdot-mesh`, `gdot-encrypted-media`, `gdot-apk-updater`, `gdot-background-sync`) |
+| `server/` | ASP.NET Core 8 API, background workers, EF Core migrations, tests ([server/README.md](server/README.md)) |
+| `deploy/` | Production Docker Compose, Caddyfile, backup scripts, Prometheus/Grafana config |
+| `docs/` | Architecture, protocol, security and operations documentation |
+| `e2e/` | Detox end-to-end tests ([e2e/README.md](e2e/README.md)) |
+| `scripts/` | Dev and CI helper scripts (security gate, Android ABI check) |
+| `tools/` | Build tooling and the private CA ([tools/ca/README.md](tools/ca/README.md)) |
+
+## Local quickstart
+
+Prerequisites: Node.js LTS, .NET 8 SDK, Docker, and Android Studio and/or Xcode. Expo Go is **not** supported because the app uses native modules.
+
+1. **Server** — follow [server/README.md](server/README.md): start PostgreSQL and MinIO with Docker, set the secrets it lists (via environment variables or `dotnet user-secrets`, never committed), and run the API.
+2. **Client**
    ```bash
    npm install
+   cp .env.example .env      # then set EXPO_PUBLIC_API_URL, e.g. http://127.0.0.1:5066/v1
+   npm run android           # intranet debug build (or: npm run android:play, npm run ios)
    ```
 
-2. Configure the API base URL (required — there is no hardcoded LAN IP)
+For a full beginner walkthrough, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-   ```bash
-   cp .env.example .env
-   # Set EXPO_PUBLIC_API_URL, e.g. http://127.0.0.1:5066/v1 or your LAN IP
-   ```
-
-3. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Verification & security commands
 
 ```bash
-npm run reset-project
+npm run security:check                                     # CI security gate (see docs/SECURITY_CI.md)
+npx vitest run                                             # client unit/integration tests
+npm run test:ui                                            # Jest UI tests
+dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj    # server tests
+npx tsc --noEmit                                           # type check
+npx eslint . --quiet                                       # lint
+npm run check:android-abis                                 # verify all 4 Android ABIs are supported
 ```
 
-This command will move the starter code to the **app-example** directory and create a blank **app** directory where you can start developing.
+## Documentation index
 
-## Learn more
+| Document | Topic |
+| --- | --- |
+| [docs/PROTOCOL.md](docs/PROTOCOL.md) | Wire protocol, REST/SignalR API, local storage |
+| [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Threat model, mitigations, residual risks |
+| [docs/LIBSIGNAL.md](docs/LIBSIGNAL.md) | Native libsignal integration, vendoring, licensing |
+| [docs/e2ee-media.md](docs/e2ee-media.md) | Encrypted media design |
+| [docs/E2EE_MEDIA_ARCHITECTURE_AUDIT.md](docs/E2EE_MEDIA_ARCHITECTURE_AUDIT.md) | Historical pre-implementation media audit |
+| [docs/FEDERATION.md](docs/FEDERATION.md) | Server-to-server federation and mesh relay |
+| [docs/MESH.md](docs/MESH.md) | Phone-to-phone offline mesh |
+| [docs/KT_WITNESSES.md](docs/KT_WITNESSES.md) | Key transparency witnesses |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Full deployment guide |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Production operations, backups, monitoring |
+| [docs/INTRANET_BUILD.md](docs/INTRANET_BUILD.md) | Signed Android release builds (intranet/play) |
+| [docs/IOS_ANDROID_PARITY.md](docs/IOS_ANDROID_PARITY.md) | iOS vs Android native parity |
+| [docs/SECURITY_CI.md](docs/SECURITY_CI.md) | Automated CI security gate |
+| [server/README.md](server/README.md) | Server setup and configuration |
+| [e2e/README.md](e2e/README.md) | End-to-end tests |
+| [tools/ca/README.md](tools/ca/README.md) | Private certificate authority |
+| [stores/README.md](stores/README.md) | Client state stores |
 
-To learn more about developing your project with Expo, look at the following resources:
+## License
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+GDOT Chat links Signal's `libsignal` (AGPL-3.0-only). See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

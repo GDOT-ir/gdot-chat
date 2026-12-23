@@ -5,7 +5,8 @@ GDOT-chat `0.4.0` uses Signal's official Rust `libsignal` library (**v0.109.3**)
 ## 1. Module Layout
 
 - `modules/gdot-libsignal/android/` — Expo Android module wrapping `org.signal:libsignal-android:0.109.3` (`arm64-v8a` and `armeabi-v7a`).
-- `modules/gdot-libsignal/ios/` — Expo iOS module wrapping `LibSignalClient` (source present; requires Xcode/CocoaPods to compile and verify).
+- `modules/gdot-libsignal/ios/` — Expo iOS module (`GdotLibSignalModule.swift`, `GdotLibSignal.podspec`) linking the `LibSignalClient` XCFramework built by `tools/build/build-libsignal-ios.sh` (FEAT-03). All 13 session, Sender Key and Sealed Sender methods are implemented in Swift, mirroring the Android module (D-01). See [IOS_ANDROID_PARITY.md](IOS_ANDROID_PARITY.md).
+- The old `modules/libsignal` module has been removed (SEC-10); `modules/gdot-libsignal` is the only native libsignal module.
 - `lib/crypto/providers/native-libsignal-provider.ts` — Production React Native bridge implementing `SignalCryptoProvider`.
 - `lib/crypto/providers/node-libsignal-provider.ts` — Node/Vitest/Server-E2E provider backed by `@signalapp/libsignal-client@0.109.3` (dev-only).
 - `lib/crypto/no-legacy-signal-in-prod.test.ts` — Static guard verifying zero production imports of `@privacyresearch/libsignal-protocol-typescript` or `@signalapp/libsignal-client`.

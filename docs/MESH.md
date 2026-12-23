@@ -1,5 +1,7 @@
 # GDOT-chat Phone-to-Phone Mesh Fallback (Round 8)
 
+> **Not the server mesh.** This page is about **phone-to-phone** delivery between nearby devices with no server. For relaying between GDOT *servers* (D-04 Option A+ S2S mesh relay), see [FEDERATION.md](FEDERATION.md).
+
 When both the internet and your local GDOT-chat server are unreachable, **Phone-to-Phone Mesh Fallback** lets nearby phones exchange end-to-end encrypted text, delivery receipts, and media directly — with **zero Google Play Services** and **no central server**.
 
 ## Supported Transports (Automatic Fastest-Link Selection)
@@ -45,3 +47,6 @@ GDOT-chat automatically picks the fastest enabled transport available to each di
 4. Verify peers appear in **Discovered Peers** (with `Hotspot Host` or `Paired BT` badges as applicable) and tap **Ping** to measure transport and latency.
 5. For Classic Bluetooth testing between unpaired phones, tap **Make Bluetooth Discoverable (2 min)** on one phone, or trigger a media send over BLE to test the **Pair for faster transfer** prompt.
 
+## Group Safety on Mesh (P2-03)
+
+Group messages delivered over mesh go through the same group tombstone checks as server delivery: messages for a group that was deleted or that you left/were removed from are dropped, so mesh cannot be used to resurrect a closed group.

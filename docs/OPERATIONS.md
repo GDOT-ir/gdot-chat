@@ -137,3 +137,28 @@ Hosts deployed before `SEC-09` may still have legacy development credentials for
    ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --apply
    ```
 3. Verify `/ready` returns `200 OK` with `"postgres": "ok"` and `"minio": "ok"`.
+
+## 7. Enabling & Monitoring the S2S Mesh Relay (D-04)
+
+1. **Migrate:** deploy the new image; migration `20261223054133_AddFederationMeshRelay` (table `relay_seen_entries` + relay columns) is applied with your normal migration step.
+2. **Enable:** set `Federation__Relay__Enabled=true` on each participating server. Only set `AllowRelayTransit` for peers you are willing to forward traffic for. Full option list: [FEDERATION.md](FEDERATION.md).
+3. **Check discovery:** `/.well-known/gdot-federation` should now include `RelayEncryptionPublicKey`.
+4. **Monitor** the API logs for:
+   - `Relay failover hop ... failed ... Trying next disjoint candidate` — a relay path failed and the next disjoint path is being used. Frequent occurrences for the same hop mean that peer is down, blocked, or black-holing (the route circuit breaker will bypass it for `RouteCircuitOpenSeconds`).
+   - HTTP `429` / `403` responses on `/v1/s2s/relay` and `/v1/s2s/routes` — rate-limit (e.g. `ROUTE_RATE_LIMITED`) or `RELAY_DISABLED` / `RELAY_TRANSIT_FORBIDDEN` rejections.
+   - `Purged ... federated outbox rows and ... expired relay seen entries` — the periodic batched purge of `relay_seen_entries` is running.
+5. **Disable quickly** by setting `Federation__Relay__Enabled=false`; direct federation keeps working.
+
+## 8. CI Security Gate (D-08)
+
+Every pull request runs the automated security gate. Run it locally before deploying:
+
+```bash
+npm run security:check
+```
+
+Details, checks, and workflows: [SECURITY_CI.md](SECURITY_CI.md).
+
+## 9. Minimum App Version Floor (P2-15)
+
+`Client:MinVersion` defaults to and cannot go below `0.4.0`; the server refuses to start with a lower or malformed value. Older clients get `426 UPGRADE_REQUIRED`. Raise it only for a deliberate breaking cutover. See [server/README.md](../server/README.md).
