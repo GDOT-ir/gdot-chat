@@ -33,25 +33,89 @@ public sealed record MergeAnnouncementResult(
     string? ErrorCode = null,
     string? ErrorMessage = null);
 
+public interface IMeshRateLimiters
+{
+    IPeerRateLimiter Relay { get; }
+    IPeerRateLimiter Routes { get; }
+}
+
+public interface IMeshRoutingTable
+{
+    MergeAnnouncementResult MergeAnnouncement(
+        S2SRouteAnnouncementRequest announcement,
+        string authenticatedSenderDomain,
+        DateTimeOffset? now = null);
+
+    S2SRouteAnnouncementRequest BuildSignedAnnouncement(
+        IFederationSigner signer,
+        DateTimeOffset? now = null);
+
+    IReadOnlyList<string> SelectRelayCandidates(
+        string destinationDomain,
+        IReadOnlyCollection<string>? excludeDomains = null,
+        int? maxCandidates = null,
+        DateTimeOffset? now = null);
+
+    void RecordRelayAccepted(
+        string destinationDomain,
+        string nextHopDomain,
+        Guid relayId,
+        DateTimeOffset? now = null);
+
+    bool RecordRelayReceipt(
+        Guid relayId,
+        string destinationDomain,
+        DateTimeOffset? now = null);
+
+    int SweepExpiredReceipts(DateTimeOffset? now = null);
+
+    void RecordRouteFailure(
+        string destinationDomain,
+        string nextHopDomain,
+        string? error = null,
+        DateTimeOffset? now = null);
+
+    void RecordRouteSuccess(
+        string destinationDomain,
+        string nextHopDomain,
+        DateTimeOffset? now = null);
+
+    bool IsRouteCircuitOpen(
+        string destinationDomain,
+        string nextHopDomain,
+        DateTimeOffset? now = null);
+
+    MeshRouteHealthSnapshot GetHealthSnapshot(
+        string destinationDomain,
+        string nextHopDomain,
+        DateTimeOffset? now = null);
+
+    IReadOnlyList<MeshRouteEntry> GetRoutesSnapshot(
+        string? destinationDomain = null,
+        DateTimeOffset? now = null);
+}
+
 /// <summary>
 /// Dedicated per-peer rate limiters for D-04 relay envelopes and route gossip announcements
 /// so mesh transit traffic stays isolated from regular S2S endpoint quotas.
 /// </summary>
-public sealed class MeshRateLimiters
+public sealed class MeshRateLimiters : IMeshRateLimiters
 {
     public PeerRateLimiter Relay { get; } = new();
     public PeerRateLimiter Routes { get; } = new();
+    IPeerRateLimiter IMeshRateLimiters.Relay => Relay;
+    IPeerRateLimiter IMeshRateLimiters.Routes => Routes;
 }
 
 /// <summary>
 /// D-04 Option A+: thread-safe signed dynamic path-vector routing table with static admin
 /// overrides, disjoint dual-path selection, and per-route signed-receipt black-hole detection.
 /// </summary>
-public sealed class MeshRoutingTable
+public sealed class MeshRoutingTable : IMeshRoutingTable
 {
     private readonly IOptionsMonitor<FederationOptions> _options;
     private readonly IFederationPeerRegistry _peerRegistry;
-    private readonly PeerCircuitBreaker _peerCircuitBreaker;
+    private readonly IPeerCircuitBreaker _peerCircuitBreaker;
     private readonly Func<DateTimeOffset> _clock;
     private readonly object _lock = new();
 
@@ -77,7 +141,7 @@ public sealed class MeshRoutingTable
     public MeshRoutingTable(
         IOptionsMonitor<FederationOptions> options,
         IFederationPeerRegistry peerRegistry,
-        PeerCircuitBreaker peerCircuitBreaker,
+        IPeerCircuitBreaker peerCircuitBreaker,
         Func<DateTimeOffset>? clock = null)
     {
         _options = options;
@@ -612,6 +676,64 @@ public sealed class MeshRoutingTable
             return 0;
         lock (state)
             return state.ConsecutiveFailures + (state.ConsecutiveMissingReceipts * 2);
+    }
+
+    /// <summary>Exports non-expired dynamic routes learned from <paramref name="senderDomain"/> (used by Redis sync).</summary>
+    public IReadOnlyList<MeshRouteEntry> ExportDynamicRoutesBySender(string senderDomain, DateTimeOffset now)
+    {
+        if (!FederationDomain.TryNormalize(senderDomain, out var normSender))
+            return Array.Empty<MeshRouteEntry>();
+
+        lock (_lock)
+        {
+            return _dynamicRoutes.Values
+                .SelectMany(l => l)
+                .Where(r => r.ExpiresAtUtc > now && string.Equals(r.SourceAnnouncerDomain, normSender, StringComparison.Ordinal))
+                .ToList();
+        }
+    }
+
+    /// <summary>Replaces the in-memory dynamic route cache with a synchronized snapshot (used by Redis sync).</summary>
+    public void ReplaceDynamicRoutesForSync(IEnumerable<MeshRouteEntry> routes, DateTimeOffset now)
+    {
+        var rebuilt = new Dictionary<string, List<MeshRouteEntry>>(StringComparer.Ordinal);
+        foreach (var route in routes)
+        {
+            if (route is null || route.ExpiresAtUtc <= now)
+                continue;
+            if (!FederationDomain.TryNormalize(route.DestinationDomain, out var normDest))
+                continue;
+            if (!rebuilt.TryGetValue(normDest, out var list))
+            {
+                list = new List<MeshRouteEntry>();
+                rebuilt[normDest] = list;
+            }
+            list.Add(route);
+        }
+
+        lock (_lock)
+        {
+            _dynamicRoutes.Clear();
+            foreach (var (dest, list) in rebuilt)
+                _dynamicRoutes[dest] = list;
+        }
+    }
+
+    /// <summary>Exports all currently open per-route circuit breakers so tripped black-hole states can sync across replicas.</summary>
+    public IReadOnlyList<(string DestinationDomain, string NextHopDomain, DateTimeOffset OpenedUntilUtc, string? LastError)> ExportOpenedRouteCircuits(DateTimeOffset now)
+    {
+        var opened = new List<(string, string, DateTimeOffset, string?)>();
+        foreach (var (key, state) in _health)
+        {
+            var sep = key.IndexOf(' ');
+            if (sep <= 0 || sep >= key.Length - 1) continue;
+            lock (state)
+            {
+                if (state.CircuitOpenedUntil is DateTimeOffset until && until > now)
+                    opened.Add((key[..sep], key[(sep + 1)..], until, state.LastError));
+            }
+        }
+        return opened;
     }
 
     private DateTimeOffset? GetLastSuccess(string dest, string nextHop)

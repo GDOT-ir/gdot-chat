@@ -86,10 +86,23 @@ public sealed class FederationPeerRegistry : IFederationPeerRegistry
     }
 }
 
+public interface IPeerRateLimiter
+{
+    bool TryAcquire(string peerDomain, int maxPerMinute, DateTimeOffset? now = null);
+}
+
+public interface IPeerCircuitBreaker
+{
+    bool IsOpen(string peerDomain);
+    void RecordSuccess(string peerDomain);
+    void RecordFailure(string peerDomain, string? error = null);
+    (string State, int ConsecutiveFailures, DateTimeOffset? OpenedUntil, string? LastError) GetSnapshot(string peerDomain);
+}
+
 /// <summary>
 /// Thread-safe per-peer 1-minute sliding window rate limiter.
 /// </summary>
-public sealed class PeerRateLimiter
+public sealed class PeerRateLimiter : IPeerRateLimiter
 {
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _windows = new(StringComparer.Ordinal);
 
@@ -117,7 +130,7 @@ public sealed class PeerRateLimiter
 /// <summary>
 /// Thread-safe per-peer circuit breaker so an unreachable or hostile peer never blocks local traffic.
 /// </summary>
-public sealed class PeerCircuitBreaker
+public sealed class PeerCircuitBreaker : IPeerCircuitBreaker
 {
     private sealed class PeerState
     {

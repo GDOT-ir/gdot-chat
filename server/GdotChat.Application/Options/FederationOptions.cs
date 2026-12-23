@@ -88,6 +88,16 @@ public sealed class FederationOptions
     public long EffectiveMaxAttachmentProxyBytes =>
         MaxAttachmentProxyBytes > 0 ? MaxAttachmentProxyBytes : DefaultMaxAttachmentProxyBytes;
 
+    /// <summary>
+    /// PERF-12: Optional Redis connection string dedicated to Federation &amp; Mesh state.
+    /// When omitted, Federation automatically reuses <c>SignalR:RedisConnectionString</c> if configured;
+    /// when neither is configured, state stays in-memory (single-replica mode).
+    /// </summary>
+    public string? RedisConnectionString { get; set; }
+
+    /// <summary>True when <see cref="RedisConnectionString"/> is configured.</summary>
+    public bool HasRedisState => !string.IsNullOrWhiteSpace(RedisConnectionString);
+
     /// <summary>D-04 Option A+: destination-encrypted dynamic S2S mesh / relay routing options (OFF by default).</summary>
     public FederationRelayOptions Relay { get; set; } = new();
 

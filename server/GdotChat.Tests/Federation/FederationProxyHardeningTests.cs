@@ -432,7 +432,7 @@ public sealed class FederationProxyHardeningTests
         Assert.Equal(2, stub.Calls.Count); // _httpClient was NOT called
 
         // PeerCircuitBreaker for peer-b.local must remain completely untouched ("closed", 0 failures)
-        var cb = factory.Services.GetRequiredService<PeerCircuitBreaker>();
+        var cb = factory.Services.GetRequiredService<IPeerCircuitBreaker>();
         var snapshot = cb.GetSnapshot("peer-b.local");
         Assert.Equal("closed", snapshot.State);
         Assert.Equal(0, snapshot.ConsecutiveFailures);

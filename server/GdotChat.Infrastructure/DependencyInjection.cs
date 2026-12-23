@@ -1,10 +1,12 @@
 using StackExchange.Redis;
 using GdotChat.Infrastructure.Hubs;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
 using GdotChat.Application.Security;
 using GdotChat.Application.Services;
 using GdotChat.Infrastructure.Background;
+using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Notifications;
 using GdotChat.Infrastructure.Persistence;
 using GdotChat.Infrastructure.Push;
@@ -14,6 +16,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using Minio;
 
 namespace GdotChat.Infrastructure;
@@ -124,15 +128,25 @@ public static class DependencyInjection
         services.AddSingleton<ISessionResetRateLimiter, SessionResetRateLimiter>();
         services.Configure<SignalROptions>(configuration.GetSection(SignalROptions.SectionName));
         var signalROptions = configuration.GetSection(SignalROptions.SectionName).Get<SignalROptions>() ?? new SignalROptions();
-        services.AddSingleton<DeviceConnectionRegistry>();
-        if (signalROptions.HasRedisBackplane)
+        var federationOptions = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>() ?? new FederationOptions();
+        var redisConnectionString = signalROptions.HasRedisBackplane
+            ? signalROptions.RedisConnectionString!
+            : federationOptions.HasRedisState
+                ? federationOptions.RedisConnectionString!
+                : null;
+        if (redisConnectionString is not null)
         {
             services.AddSingleton<IConnectionMultiplexer>(_ =>
             {
-                var configOptions = ConfigurationOptions.Parse(signalROptions.RedisConnectionString!);
+                var configOptions = ConfigurationOptions.Parse(redisConnectionString);
                 configOptions.AbortOnConnectFail = false;
                 return ConnectionMultiplexer.Connect(configOptions);
             });
+        }
+
+        services.AddSingleton<DeviceConnectionRegistry>();
+        if (signalROptions.HasRedisBackplane)
+        {
             services.AddSingleton<RedisDeviceConnectionTerminator>();
             services.AddSingleton<IDeviceConnectionTerminator>(sp => sp.GetRequiredService<RedisDeviceConnectionTerminator>());
             services.AddHostedService(sp => sp.GetRequiredService<RedisDeviceConnectionTerminator>());
@@ -149,6 +163,79 @@ public static class DependencyInjection
 
         RegisterAttachmentStorage(services, configuration, isTesting);
 
+        return services;
+    }
+
+    /// <summary>
+    /// PERF-12: Registers the 6 Federation &amp; Mesh state singletons.
+    /// Automatically uses Redis-backed implementations whenever an <see cref="IConnectionMultiplexer"/>
+    /// is registered (via <c>SignalR:RedisConnectionString</c> or <c>Federation:RedisConnectionString</c>),
+    /// and falls back cleanly to in-memory singletons otherwise.
+    /// </summary>
+    public static IServiceCollection AddFederationState(
+        this IServiceCollection services,
+        FederationOptions federationOptions)
+    {
+        services.AddSingleton<IS2SNonceCache>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            return mux is not null
+                ? new RedisS2SNonceCache(mux, logger: sp.GetService<ILogger<RedisS2SNonceCache>>())
+                : new BoundedS2SNonceCache();
+        });
+        services.AddSingleton<IPeerRateLimiter>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            return mux is not null
+                ? new RedisPeerRateLimiter(mux, scope: "peer", logger: sp.GetService<ILogger<RedisPeerRateLimiter>>())
+                : new PeerRateLimiter();
+        });
+        services.AddSingleton<IFederationDevicePeerRateLimiter>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            var options = sp.GetRequiredService<IOptionsMonitor<FederationOptions>>();
+            return mux is not null
+                ? new RedisFederationDevicePeerRateLimiter(
+                    mux,
+                    options,
+                    logger: sp.GetService<ILogger<RedisFederationDevicePeerRateLimiter>>())
+                : new FederationDevicePeerRateLimiter(options);
+        });
+        services.AddSingleton<IPeerCircuitBreaker>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            var threshold = federationOptions.CircuitBreakerFailureThreshold;
+            var openDuration = TimeSpan.FromSeconds(Math.Max(5, federationOptions.CircuitBreakerOpenSeconds));
+            return mux is not null
+                ? new RedisPeerCircuitBreaker(
+                    mux,
+                    failureThreshold: threshold,
+                    openDuration: openDuration,
+                    logger: sp.GetService<ILogger<RedisPeerCircuitBreaker>>())
+                : new PeerCircuitBreaker(failureThreshold: threshold, openDuration: openDuration);
+        });
+        services.AddSingleton<IMeshRateLimiters>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            return mux is not null
+                ? new RedisMeshRateLimiters(mux, logger: sp.GetService<ILogger<RedisPeerRateLimiter>>())
+                : new MeshRateLimiters();
+        });
+        services.AddSingleton<IMeshRoutingTable>(sp =>
+        {
+            var mux = sp.GetService<IConnectionMultiplexer>();
+            var options = sp.GetRequiredService<IOptionsMonitor<FederationOptions>>();
+            var peerRegistry = sp.GetRequiredService<IFederationPeerRegistry>();
+            var circuitBreaker = sp.GetRequiredService<IPeerCircuitBreaker>();
+            return mux is not null
+                ? new RedisMeshRoutingTable(
+                    mux,
+                    options,
+                    peerRegistry,
+                    circuitBreaker,
+                    logger: sp.GetService<ILogger<RedisMeshRoutingTable>>())
+                : new MeshRoutingTable(options, peerRegistry, circuitBreaker);
+        });
         return services;
     }
 

@@ -71,20 +71,12 @@ builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationSigner>
     federationKey.Seed is not null
         ? new GdotChat.Application.Federation.Ed25519FederationSigner(federationKey.Seed)
         : new GdotChat.Application.Federation.DisabledFederationSigner());
-builder.Services.AddSingleton<GdotChat.Application.Federation.IS2SNonceCache>(
-    new GdotChat.Application.Federation.BoundedS2SNonceCache());
 builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationPeerRegistry, GdotChat.Application.Federation.FederationPeerRegistry>();
-builder.Services.AddSingleton<GdotChat.Application.Federation.PeerRateLimiter>();
-builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationDevicePeerRateLimiter, GdotChat.Application.Federation.FederationDevicePeerRateLimiter>();
-builder.Services.AddSingleton(_ => new GdotChat.Application.Federation.PeerCircuitBreaker(
-    failureThreshold: federationOpts.CircuitBreakerFailureThreshold,
-    openDuration: TimeSpan.FromSeconds(Math.Max(5, federationOpts.CircuitBreakerOpenSeconds))));
+builder.Services.AddFederationState(federationOpts);
 builder.Services.AddSingleton<GdotChat.Application.Federation.S2SRequestVerifier>();
 builder.Services.AddScoped<S2SAuthFilter>();
 builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationRelayEncryptionKey>(
     FederationSigningKeyResolver.ResolveRelayEncryptionKey(federationOpts, federationKey.Seed));
-builder.Services.AddSingleton<GdotChat.Application.Federation.MeshRateLimiters>();
-builder.Services.AddSingleton<GdotChat.Application.Federation.MeshRoutingTable>();
 builder.Services.AddSingleton<GdotChat.Infrastructure.Federation.IFederationHttpClient, GdotChat.Infrastructure.Federation.FederationHttpClient>();
 builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.FederatedOutboxWorker>();
 builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.MeshRouteGossipWorker>();
@@ -645,6 +637,15 @@ if (ktKey.Seed is not null)
 }
 if (testHooksEnabled)
     app.Logger.LogWarning("GDOT_TEST_HOOKS=1: test-only endpoints under /v1/test-hooks are enabled.");
+if (federationOpts.Enabled
+    && !app.Environment.IsEnvironment("Testing")
+    && app.Services.GetService<IConnectionMultiplexer>() is null)
+{
+    app.Logger.LogWarning(
+        "Federation is enabled without Redis (SignalR:RedisConnectionString / Federation:RedisConnectionString). "
+        + "Federation and mesh state (nonce cache, rate limiters, circuit breaker, routing table) is process-local "
+        + "and requires single-replica deployment.");
+}
 
 var migrateOnStartup = app.Configuration.GetValue<bool?>("Database:MigrateOnStartup")
     ?? (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"));

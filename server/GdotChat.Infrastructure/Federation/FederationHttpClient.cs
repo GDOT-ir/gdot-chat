@@ -58,7 +58,7 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
     private readonly IOptionsMonitor<FederationOptions> _options;
     private readonly IFederationPeerRegistry _peerRegistry;
     private readonly IFederationSigner _signer;
-    private readonly PeerCircuitBreaker _circuitBreaker;
+    private readonly IPeerCircuitBreaker _circuitBreaker;
     private readonly ILogger<FederationHttpClient> _logger;
     private readonly Func<FederationPeerConfig, HttpMessageHandler>? _customHandlerFactory;
     private readonly Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? _dnsResolver;
@@ -68,7 +68,7 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         IOptionsMonitor<FederationOptions> options,
         IFederationPeerRegistry peerRegistry,
         IFederationSigner signer,
-        PeerCircuitBreaker circuitBreaker,
+        IPeerCircuitBreaker circuitBreaker,
         ILogger<FederationHttpClient> logger,
         Func<FederationPeerConfig, HttpMessageHandler>? customHandlerFactory = null,
         Func<string, CancellationToken, Task<System.Net.IPAddress[]>>? dnsResolver = null)

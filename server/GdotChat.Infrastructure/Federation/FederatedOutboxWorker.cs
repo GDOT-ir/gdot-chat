@@ -134,7 +134,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
         if (opts.Relay.Enabled)
         {
             using var sweepScope = _scopeFactory.CreateScope();
-            var routingTable = sweepScope.ServiceProvider.GetService<MeshRoutingTable>();
+            var routingTable = sweepScope.ServiceProvider.GetService<IMeshRoutingTable>();
             routingTable?.SweepExpiredReceipts();
         }
 
@@ -195,10 +195,10 @@ public sealed class FederatedOutboxWorker : BackgroundService
             using var peerScope = _scopeFactory.CreateScope();
             var db = peerScope.ServiceProvider.GetRequiredService<AppDbContext>();
             var httpClient = peerScope.ServiceProvider.GetRequiredService<IFederationHttpClient>();
-            var routingTable = peerScope.ServiceProvider.GetService<MeshRoutingTable>();
+            var routingTable = peerScope.ServiceProvider.GetService<IMeshRoutingTable>();
             var signer = peerScope.ServiceProvider.GetService<IFederationSigner>();
             var peerRegistry = peerScope.ServiceProvider.GetService<IFederationPeerRegistry>();
-            var circuitBreaker = peerScope.ServiceProvider.GetService<PeerCircuitBreaker>();
+            var circuitBreaker = peerScope.ServiceProvider.GetService<IPeerCircuitBreaker>();
             var processed = 0;
 
             for (var idx = 0; idx < items.Count; idx++)
@@ -237,10 +237,10 @@ public sealed class FederatedOutboxWorker : BackgroundService
     private async Task ProcessItemAsync(
         AppDbContext db,
         IFederationHttpClient httpClient,
-        MeshRoutingTable? routingTable,
+        IMeshRoutingTable? routingTable,
         IFederationSigner? signer,
         IFederationPeerRegistry? peerRegistry,
-        PeerCircuitBreaker? circuitBreaker,
+        IPeerCircuitBreaker? circuitBreaker,
         FederatedOutboxItem item,
         FederationOptions opts,
         CancellationToken ct)
@@ -292,10 +292,10 @@ public sealed class FederatedOutboxWorker : BackgroundService
     private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop, Guid? RelayId)>
         ProcessDirectOrFailoverItemAsync(
             IFederationHttpClient httpClient,
-            MeshRoutingTable? routingTable,
+            IMeshRoutingTable? routingTable,
             IFederationSigner? signer,
             IFederationPeerRegistry? peerRegistry,
-            PeerCircuitBreaker? circuitBreaker,
+            IPeerCircuitBreaker? circuitBreaker,
             FederatedOutboxItem item,
             FederationOptions opts,
             CancellationToken ct)
@@ -425,9 +425,9 @@ public sealed class FederatedOutboxWorker : BackgroundService
     private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop)>
         ProcessTransitRelayItemAsync(
             IFederationHttpClient httpClient,
-            MeshRoutingTable? routingTable,
+            IMeshRoutingTable? routingTable,
             IFederationPeerRegistry? peerRegistry,
-            PeerCircuitBreaker? circuitBreaker,
+            IPeerCircuitBreaker? circuitBreaker,
             FederatedOutboxItem item,
             FederationOptions opts,
             CancellationToken ct)

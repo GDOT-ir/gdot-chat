@@ -53,9 +53,9 @@ public sealed class S2SFederationController : ControllerBase
     private readonly ILogger<S2SFederationController> _logger;
     private readonly IFederationRelayEncryptionKey _relayEncryptionKey;
     private readonly IFederationPeerRegistry? _peerRegistry;
-    private readonly MeshRoutingTable? _routingTable;
-    private readonly MeshRateLimiters? _meshRateLimiters;
-    private readonly PeerCircuitBreaker? _circuitBreaker;
+    private readonly IMeshRoutingTable? _routingTable;
+    private readonly IMeshRateLimiters? _meshRateLimiters;
+    private readonly IPeerCircuitBreaker? _circuitBreaker;
     private static readonly JsonSerializerOptions RelayJsonOptions = new(JsonSerializerDefaults.Web);
 
     public S2SFederationController(
@@ -80,9 +80,9 @@ public sealed class S2SFederationController : ControllerBase
         IdentityClock? identityClock = null,
         IFederationRelayEncryptionKey? relayEncryptionKey = null,
         IFederationPeerRegistry? peerRegistry = null,
-        MeshRoutingTable? routingTable = null,
-        MeshRateLimiters? meshRateLimiters = null,
-        PeerCircuitBreaker? circuitBreaker = null)
+        IMeshRoutingTable? routingTable = null,
+        IMeshRateLimiters? meshRateLimiters = null,
+        IPeerCircuitBreaker? circuitBreaker = null)
     {
         _db = db;
         _userService = userService;

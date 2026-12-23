@@ -19,7 +19,7 @@ public sealed class MeshRouteGossipWorker : BackgroundService
     private readonly IOptionsMonitor<FederationOptions> _options;
     private readonly IFederationPeerRegistry _peerRegistry;
     private readonly IFederationSigner _signer;
-    private readonly MeshRoutingTable _routingTable;
+    private readonly IMeshRoutingTable _routingTable;
     private readonly IFederationHttpClient _httpClient;
     private readonly ILogger<MeshRouteGossipWorker> _logger;
 
@@ -27,7 +27,7 @@ public sealed class MeshRouteGossipWorker : BackgroundService
         IOptionsMonitor<FederationOptions> options,
         IFederationPeerRegistry peerRegistry,
         IFederationSigner signer,
-        MeshRoutingTable routingTable,
+        IMeshRoutingTable routingTable,
         IFederationHttpClient httpClient,
         ILogger<MeshRouteGossipWorker> logger)
     {

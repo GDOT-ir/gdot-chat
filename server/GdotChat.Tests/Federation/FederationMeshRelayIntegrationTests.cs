@@ -382,20 +382,20 @@ public sealed class FederationMeshRelayIntegrationTests
         };
 
         var bOpts = factoryB.Services.GetRequiredService<IOptionsMonitor<FederationOptions>>();
-        var bRouting = factoryB.Services.GetRequiredService<MeshRoutingTable>();
+        var bRouting = factoryB.Services.GetRequiredService<IMeshRoutingTable>();
         var bRegistry = factoryB.Services.GetRequiredService<IFederationPeerRegistry>();
-        var bBreaker = factoryB.Services.GetRequiredService<PeerCircuitBreaker>();
+        var bBreaker = factoryB.Services.GetRequiredService<IPeerCircuitBreaker>();
 
         using var workerFactory = factoryB.WithWebHostBuilder(wb =>
             wb.ConfigureServices(services =>
             {
                 services.RemoveAll<IFederationHttpClient>();
                 services.AddSingleton<IFederationHttpClient>(stubHttp);
-                services.RemoveAll<MeshRoutingTable>();
+                services.RemoveAll<IMeshRoutingTable>();
                 services.AddSingleton(bRouting);
                 services.RemoveAll<IFederationPeerRegistry>();
                 services.AddSingleton(bRegistry);
-                services.RemoveAll<PeerCircuitBreaker>();
+                services.RemoveAll<IPeerCircuitBreaker>();
                 services.AddSingleton(bBreaker);
             }));
 
@@ -437,7 +437,7 @@ public sealed class FederationMeshRelayIntegrationTests
         var clientC = factoryC.CreateClient();
         var (recipientUserId, recipientDeviceId) = await SeedDeliverableRecipientAsync(factoryC);
 
-        var routingA = factoryA.Services.GetRequiredService<MeshRoutingTable>();
+        var routingA = factoryA.Services.GetRequiredService<IMeshRoutingTable>();
         routingA.MergeAnnouncement(
             RelayEnvelopeCrypto.SignRouteAnnouncement(blackHoleB.Signer, blackHoleB.Domain, [new(c.Domain, 1, [blackHoleB.Domain, c.Domain])], TimeSpan.FromMinutes(10)),
             blackHoleB.Domain);
@@ -471,7 +471,7 @@ public sealed class FederationMeshRelayIntegrationTests
             {
                 services.RemoveAll<IFederationHttpClient>();
                 services.AddSingleton<IFederationHttpClient>(stubHttp);
-                services.RemoveAll<MeshRoutingTable>();
+                services.RemoveAll<IMeshRoutingTable>();
                 services.AddSingleton(routingA);
             }));
 

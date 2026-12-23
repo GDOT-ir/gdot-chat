@@ -136,13 +136,27 @@ public static class S2SRequestSigner
     }
 }
 
+public enum S2SNonceRecordStatus
+{
+    Recorded = 0,
+    Replay = 1,
+    Unavailable = 2,
+}
+
 public interface IS2SNonceCache
 {
     /// <summary>
-    /// Returns true if the nonce was NOT seen before and has now been recorded until <paramref name="expiresAt"/>.
-    /// Returns false if the nonce was already seen (replay).
+    /// Returns true if the nonce was NOT seen before and has now been recorded for <paramref name="ttl"/>.
+    /// Returns false if the nonce was already seen (replay) or the backing store is unavailable (fail-closed).
     /// </summary>
     bool TryRecord(string originDomain, string nonce, DateTimeOffset now, TimeSpan ttl);
+
+    /// <summary>
+    /// Records the nonce while distinguishing replay rejection from backing-store unavailability
+    /// so <see cref="S2SRequestVerifier"/> can return 503 instead of falsely blaming replay.
+    /// </summary>
+    S2SNonceRecordStatus Record(string originDomain, string nonce, DateTimeOffset now, TimeSpan ttl) =>
+        TryRecord(originDomain, nonce, now, ttl) ? S2SNonceRecordStatus.Recorded : S2SNonceRecordStatus.Replay;
 }
 
 public sealed class BoundedS2SNonceCache : IS2SNonceCache
@@ -203,13 +217,13 @@ public sealed class S2SRequestVerifier
 {
     private readonly IFederationPeerRegistry _peerRegistry;
     private readonly IS2SNonceCache _nonceCache;
-    private readonly PeerRateLimiter _rateLimiter;
+    private readonly IPeerRateLimiter _rateLimiter;
     private readonly Func<DateTimeOffset> _clock;
 
     public S2SRequestVerifier(
         IFederationPeerRegistry peerRegistry,
         IS2SNonceCache nonceCache,
-        PeerRateLimiter rateLimiter,
+        IPeerRateLimiter rateLimiter,
         Func<DateTimeOffset>? clock = null)
     {
         _peerRegistry = peerRegistry;
@@ -332,7 +346,12 @@ public sealed class S2SRequestVerifier
 
         // Check replay cache AFTER signature verification so unauthenticated attackers cannot flood the nonce cache.
         var ttl = TimeSpan.FromSeconds(validated.SkewSeconds * 2 + 10);
-        if (!_nonceCache.TryRecord(validated.OriginDomain, validated.Nonce, validated.Now, ttl))
+        var nonceStatus = _nonceCache.Record(validated.OriginDomain, validated.Nonce, validated.Now, ttl);
+        if (nonceStatus == S2SNonceRecordStatus.Unavailable)
+        {
+            return new S2SVerificationResult(false, 503, "NONCE_CACHE_UNAVAILABLE", "Replay protection store is temporarily unavailable.");
+        }
+        if (nonceStatus != S2SNonceRecordStatus.Recorded)
         {
             return new S2SVerificationResult(false, 401, "NONCE_REPLAY", "Request nonce has already been used.");
         }
