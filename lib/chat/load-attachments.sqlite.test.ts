@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadAttachmentsFor } from "@/lib/chat/load-attachments";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
 import { AttachmentStore } from "@/lib/db/attachment-store";
+import { ConversationStore } from "@/lib/db/conversation-store";
+import { MessageStore } from "@/lib/db/message-store";
 import { MigrationRunner } from "@/lib/db/migration-runner";
 import type { LocalAttachment, LocalMessage } from "@/lib/db/types";
 import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
@@ -33,7 +35,7 @@ async function rig() {
   open.push(db);
   await db.open();
   await new MigrationRunner().runMigrations(db);
-  return { db, store: new AttachmentStore(db) };
+  return { db, store: new AttachmentStore(db), conversations: new ConversationStore(db), messages: new MessageStore(db) };
 }
 
 function row(over: Partial<LocalAttachment>): LocalAttachment {
@@ -76,11 +78,21 @@ describe.skipIf(!hasSqlite).each([
   ["group", randomUUID()],
 ])("loadAttachmentsFor over real SQL (%s)", (_label, groupId) => {
   it("an outgoing video moves from the plaintext recording to the encrypted file without a reload of the screen state", async () => {
-    const { store } = await rig();
+    const { store, conversations, messages } = await rig();
     const plain = `file:///data/user/0/app/cache/Camera/${randomUUID()}.mp4`;
     const a = row({ localUri: plain, sourceUri: plain, atRestEncrypted: false, groupId });
-    await store.upsert(a);
     const m = msg(a);
+    await conversations.upsert({
+      id: m.conversationId,
+      peerUserId: randomUUID(),
+      peerUsername: "peer",
+      peerDeviceId: m.senderDeviceId,
+      lastMessagePreview: "",
+      lastMessageAt: 0,
+      unreadCount: 0,
+    });
+    await messages.insert(m);
+    await store.upsert(a);
     const registered = new Set<string>();
     const vault = {
       registerForPlayback: async (r: LocalAttachment) => {

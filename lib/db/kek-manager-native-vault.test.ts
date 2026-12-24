@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as SecureStore from "expo-secure-store";
 import {
   __resetBiometricStub,
@@ -31,6 +31,7 @@ import {
   type LocalKeyEnvelope,
 } from "@/lib/db/local-key-envelope";
 import { bytesToHex } from "@/lib/db/sql-utils";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 
 const AUTH_INFO = textToBytes("gdot/auth-tokens/v1");
 
@@ -322,6 +323,11 @@ describe("KekManager D-03 native DB-key vault path", () => {
     (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
     __resetBiometricStub();
     setupStrongBio();
+    useFastPinKdf();
+  });
+
+  afterEach(() => {
+    useRealPinKdf();
   });
 
   it("creates, unlocks via opaque vault handle, refuses to export raw K, and releases on lock/wipe", async () => {

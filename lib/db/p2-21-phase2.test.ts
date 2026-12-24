@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import * as SQLite from "expo-sqlite";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   derivePinKeyCalibrated,
@@ -21,6 +21,7 @@ import {
 import { bytesToAsciiHexBytes, bytesToHex } from "@/lib/db/sql-utils";
 import { profileDbKey, profileDbKeyBytes } from "@/lib/servers/profile-namespace";
 import { DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 
 
 const secureStoreData = vi.hoisted(() => new Map<string, string>());
@@ -125,6 +126,11 @@ describe("P2-21 Option 1 + 2A (SEC-09 Phase 2)", () => {
     sqliteMock.hasApplyKeyBytes = true;
     sqliteMock.applyKeyBytesError = null;
     vi.clearAllMocks();
+    useFastPinKdf();
+  });
+
+  afterEach(() => {
+    useRealPinKdf();
   });
 
   it("bytesToAsciiHexBytes & profileDbKeyBytes match PRAGMA key bytes 100% for default and custom profiles", () => {

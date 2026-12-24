@@ -257,10 +257,12 @@ describe.skipIf(!hasSqlite)("group messages vs conversations (sqlite)", () => {
     await db.run("INSERT INTO conversations (id, peer_user_id, peer_username, peer_device_id) VALUES (?, ?, 'dave', ?)", [oldAnchorGroup, dave, randomUUID()]);
     // Databases from before foreign keys mattered could hold group messages without a parent row.
     await db.run("DROP TRIGGER IF EXISTS test_fk_messages");
+    await db.run("PRAGMA foreign_keys = OFF");
     await db.run(
       "INSERT INTO messages (id, client_id, conversation_id, direction, plaintext, status, sender_device_id, created_at) VALUES (?, ?, ?, 'outgoing', 'x', 'sent', 'd', 1)",
       [randomUUID(), randomUUID(), noAnchorGroup],
     );
+    await db.run("PRAGMA foreign_keys = ON");
     expect(LATEST_MIGRATION_VERSION).toBeGreaterThanOrEqual(20);
     await new MigrationRunner().runMigrations(db, {});
     const store = new ConversationStore(db);

@@ -17,6 +17,8 @@ import { ApiError } from "@/lib/api/api-client";
 import type { AttachmentsApi } from "@/lib/api/attachments-api";
 import { base64UrlToBytes } from "@/lib/crypto/encoding";
 import { AttachmentStore } from "@/lib/db/attachment-store";
+import { ConversationStore, type IConversationStore } from "@/lib/db/conversation-store";
+import { MessageStore, type IMessageStore } from "@/lib/db/message-store";
 import { MigrationRunner } from "@/lib/db/migration-runner";
 import type { LocalAttachment } from "@/lib/db/types";
 import {
@@ -248,6 +250,8 @@ async function sender(opts: { group: boolean; fed: { token: string; domain: stri
 
 async function receiver(opts: {
   store?: AttachmentStoreLike;
+  convs?: IConversationStore;
+  messages?: IMessageStore;
   localDomain: string | null;
   fed: ReturnType<typeof federationProxy> | null;
   localApi?: AttachmentsApi;
@@ -255,10 +259,10 @@ async function receiver(opts: {
   const local = opts.localApi ? { api: opts.localApi, calls: [] as string[] } : receiverLocalRelay();
   const identity = new MemoryIdentityStore();
   identity.local = { userId: crypto.randomUUID(), deviceId: crypto.randomUUID(), username: "bob", registrationId: 2, identityKeyPublic: new Uint8Array(32) };
-  const convs = new MemoryConversationStore();
+  const convs = opts.convs ?? new MemoryConversationStore();
   const convId = crypto.randomUUID();
   await convs.upsert({ id: convId, peerUserId: crypto.randomUUID(), peerUsername: "alice", peerDeviceId: crypto.randomUUID(), lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
-  const messages = new MemoryMessageStore();
+  const messages = opts.messages ?? new MemoryMessageStore();
   const attachments: AttachmentStoreLike = opts.store ?? new MemoryAttachmentStore();
   const files = new MemoryVaultFileAccess();
   const vault = new MediaPlaybackVault({ files });
@@ -349,13 +353,17 @@ describe.each([
     proxy.failures.set(k, { status: 503, times: 1 });
 
     let store: AttachmentStoreLike = new MemoryAttachmentStore();
+    let convs: ConversationStore | undefined;
+    let messages: MessageStore | undefined;
     let db: SqliteCliDatabase | null = null;
     if (hasSqlite) {
       db = new SqliteCliDatabase();
       await new MigrationRunner().runMigrations(db);
       store = new AttachmentStore(db);
+      convs = new ConversationStore(db);
+      messages = new MessageStore(db);
     }
-    const bob = await receiver({ store, localDomain: DOMAIN_B, fed: proxy });
+    const bob = await receiver({ store, convs, messages, localDomain: DOMAIN_B, fed: proxy });
     await bob.ingest(payload, group);
 
     const ingested = (await bob.attachments.get(payload.attachmentId))!;
@@ -379,7 +387,7 @@ describe.each([
     const source = plain;
     // AES-GCM authentication of every chunk happens inside this decrypt; tampering would throw.
     expect(bob.plainOf(payload).subarray(0, source.length)).toEqual(source);
-    if (db) await db.close?.();
+    if (db) await db.deleteDatabase();
   });
 
   it("wrong capability token fails fast (403) and marks the download failed", async () => {
@@ -503,11 +511,36 @@ describe.skipIf(!hasSqlite)("PERF-10 migration 033 + AttachmentStore federation 
     await new MigrationRunner().runMigrations(db);
     const cols = await db.getAll<{ name: string }>("PRAGMA table_info(local_attachments)");
     expect(cols.map((c) => c.name)).toEqual(expect.arrayContaining(["server_domain", "download_token"]));
-    const store = new AttachmentStore(db);
-    const token = randomToken();
-    const row: LocalAttachment = {
-      attachmentId: crypto.randomUUID(),
-      messageId: crypto.randomUUID(),
+    try {
+      const convs = new ConversationStore(db);
+      const messages = new MessageStore(db);
+      const convId = crypto.randomUUID();
+      const msgId = crypto.randomUUID();
+      await convs.upsert({
+        id: convId,
+        peerUserId: crypto.randomUUID(),
+        peerUsername: "alice",
+        peerDeviceId: crypto.randomUUID(),
+        lastMessagePreview: "",
+        lastMessageAt: 0,
+        unreadCount: 0,
+      });
+      await messages.insert({
+        id: msgId,
+        clientId: crypto.randomUUID(),
+        conversationId: convId,
+        direction: "incoming",
+        kind: "voice",
+        plaintext: "",
+        status: "delivered",
+        senderDeviceId: crypto.randomUUID(),
+        createdAt: 1,
+      });
+      const store = new AttachmentStore(db);
+      const token = randomToken();
+      const row: LocalAttachment = {
+        attachmentId: crypto.randomUUID(),
+        messageId: msgId,
       kind: "voice",
       mimeType: "audio/mp4",
       plainSizeBytes: 10,
@@ -535,5 +568,8 @@ describe.skipIf(!hasSqlite)("PERF-10 migration 033 + AttachmentStore federation 
     const legacy = (await store.get(legacyId))!;
     expect(legacy.serverDomain).toBeUndefined();
     expect(legacy.downloadToken).toBeUndefined();
+    } finally {
+      await db.deleteDatabase();
+    }
   });
 });

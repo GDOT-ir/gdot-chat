@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as SecureStore from "expo-secure-store";
 import {
   __resetBiometricStub,
@@ -8,6 +8,7 @@ import {
 } from "expo-local-authentication";
 
 import { KekManager } from "@/lib/db/kek-manager";
+import { useFastPinKdf as enableFastPinKdf, useRealPinKdf as restoreRealPinKdf } from "@/lib/test/fast-pin-kdf";
 import {
   SECURE_STORE_KEK_KEY,
   SECURE_STORE_KEK_MODE_KEY,
@@ -37,7 +38,12 @@ const authReads = () =>
 function resetAll() {
   (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
   __resetBiometricStub();
+  enableFastPinKdf();
 }
+
+afterEach(() => {
+  restoreRealPinKdf();
+});
 
 describe("KekManager biometric unlock prompts", () => {
   beforeEach(() => {
@@ -366,7 +372,7 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
       await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "LOCKOUT" });
       expect(await lockout()).toMatchObject({ failedCount: 5 });
     } finally {
-      setPinArgon2DeriveForTests(null);
+      enableFastPinKdf();
     }
     now += 30_000;
     await kek.getPassphraseForDb({ pin });
@@ -386,7 +392,7 @@ describe("KekManager PIN attempts are counted before the KDF (Phase 2 round 0)",
     try {
       await expect(kek.getPassphraseForDb({ pin })).rejects.toMatchObject({ code: "NATIVE_ARGON2_UNAVAILABLE" });
     } finally {
-      setPinArgon2DeriveForTests(null);
+      enableFastPinKdf();
     }
     expect((await lockout())?.failedCount ?? 0).toBe(0);
     expect(await kek.getPassphraseForDb({ pin })).toBeTruthy();
