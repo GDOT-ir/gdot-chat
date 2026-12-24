@@ -1,0 +1,56 @@
+# gdot-chat Performance CI: runs SQLite query-plan guards, FlatList ban,
+# .NET hot-endpoint query-count / EF index / unbounded-list guards, and Expo bundle budgets.
+# Note: arm64-v8a release APK budgets are checked locally / post-release-build via
+# `node scripts/perf-budget.mjs --apk-only --require-apk` (see docs/PERF_CI.md).
+name: Performance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '47 4 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: performance-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CI: "true"
+  EXPO_PUBLIC_API_URL: http://127.0.0.1:5066/v1
+
+jobs:
+  perf-gate:
+    name: Performance regression guards
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore .NET solution
+        run: dotnet restore server/GdotChat.slnx
+
+      - name: Pull Postgres image used by query-count and list-cap guards
+        run: docker pull postgres:18-alpine
+
+      - name: Run npm run perf:check
+        run: npm run perf:check

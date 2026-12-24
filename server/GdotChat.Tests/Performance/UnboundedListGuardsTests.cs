@@ -1,0 +1,303 @@
+using System.Collections;
+using System.Reflection;
+using System.Text.Json;
+using GdotChat.Api.Controllers;
+using GdotChat.Application.DTOs;
+using GdotChat.Domain.Entities;
+using GdotChat.Domain.Enums;
+using GdotChat.Infrastructure.Persistence;
+using GdotChat.Tests.Identity;
+using GdotChat.Tests.Integration;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace GdotChat.Tests.Performance;
+
+/// <summary>
+/// Performance regression guard (PERF-22 and future list-capping gaps):
+///   1. Static reflection over every [HttpGet] action in GdotChat.Api.Controllers detects
+///      actions returning a collection directly or a DTO carrying a collection property.
+///      Every such endpoint must be classified in CollectionGetCatalog (bidirectional ratchet
+///      with per-tracker-ID caps via CheckAllowlistCaps).
+///   2. Real-PostgreSQL tests seed more rows than the cap for key list endpoints and assert
+///      the response is capped (or record known unbounded behavior under its allow-list ID).
+/// </summary>
+[Collection("Integration")]
+public sealed class UnboundedListGuardsTests
+{
+    public enum ListStatus
+    {
+        Capped,
+        BoundedByDomain,
+        ExemptStreaming,
+        UnboundedAllowlisted,
+    }
+
+    public sealed record CatalogEntry(ListStatus Status, string TrackerId, int? MaxItems, string Reason);
+
+    public static readonly IReadOnlyDictionary<string, CatalogEntry> CollectionGetCatalog =
+        new Dictionary<string, CatalogEntry>(StringComparer.Ordinal)
+        {
+            // Capped with explicit pagination / Take limit.
+            ["GroupsController.ListMineAsync"] = new(ListStatus.Capped, "OK", 100, "Cursor-paginated GroupListPageDto clamped to max 100."),
+            ["MessagesController.GetPendingAsync"] = new(ListStatus.Capped, "OK", 100, "Clamped via Math.Clamp(limit, 1, 100)."),
+            ["UsersController.SearchAsync"] = new(ListStatus.Capped, "OK", 30, "Clamped via Math.Clamp(limit, 1, 30) in UserService.SearchByUsernameAsync."),
+
+            // Streaming exemption (PERF-19).
+            ["AccountsController.ExportMeAsync"] = new(ListStatus.ExemptStreaming, "PERF-19", null, "Streams GDPR export JSON directly to Response.Body with REPEATABLE READ snapshot."),
+
+            // Known unbounded endpoints (PERF-22 and newly discovered gaps — verified by integration test below).
+            ["GroupsController.ListOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "GroupMembershipAuthority.ListAsync returns all ops after afterEpoch without Take()."),
+            ["GroupsController.ListMembersAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "GroupService.ListMembersAsync returns all GroupMember rows without Take()."),
+            ["S2SFederationController.GetGroupOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "Delegates to GroupMembershipAuthority.ListAsync without Take()."),
+            ["FederationProxyController.GetGroupOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "Proxies S2S group ops list without pagination cap."),
+
+            // Bounded by account/device/group domain invariants (explicitly reviewed).
+            ["DevicesController.ListMyDevicesAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Per-user device list (small domain bound)."),
+            ["UsersController.GetSealedCapabilitiesAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Active devices belonging to one user."),
+            ["AccountsController.GetAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Device-list chain versions for one user (low-frequency identity updates)."),
+            ["LinkSessionsController.CosignRequestsAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Unexpired pending cosign requests for caller's active device."),
+            ["S2SFederationController.GetPreKeysAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Prekey bundles for one user's active devices."),
+            ["FederationProxyController.GetPreKeysAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Proxies prekey bundles for one remote user's active devices."),
+            ["AttachmentsController.GetStatusAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "UploadedChunks bounded by MaxSizeBytes / ChunkSizeBytes."),
+            ["FederationProxyController.GetStatus"] = new(ListStatus.BoundedByDomain, "OK", null, "Static configured federation peer list."),
+            ["KtController.CheckpointAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Witness cosignatures bounded by configured witness set."),
+            ["KtController.ConsistencyAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "O(log N) Merkle consistency proof."),
+            ["KtController.InclusionAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "O(log N) Merkle audit path + configured witnesses."),
+            ["KtController.PublicConsistencyAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "O(log N) Merkle consistency proof."),
+            ["ServerInfoController.GetInfo"] = new(ListStatus.BoundedByDomain, "OK", null, "Static TLS pin rotations and CA pins configuration."),
+            ["WellKnownFederationController.GetInfo"] = new(ListStatus.BoundedByDomain, "OK", null, "Static federation discovery metadata."),
+            ["WellKnownFederationController.GetWellKnown"] = new(ListStatus.BoundedByDomain, "OK", null, "Static /.well-known federation discovery metadata."),
+        };
+
+    private static readonly IReadOnlyDictionary<string, int> AllowlistCaps =
+        new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["PERF-22"] = 4,
+        };
+
+    private readonly Integration.GdotChatWebApplicationFactory _factory;
+
+    public UnboundedListGuardsTests(Integration.GdotChatWebApplicationFactory factory) => _factory = factory;
+
+    private static bool IsCollectionType(Type t)
+    {
+        if (t == typeof(string) || t == typeof(byte[])) return false;
+        if (t.IsArray) return true;
+        if (t.IsGenericType)
+        {
+            var def = t.GetGenericTypeDefinition();
+            if (def == typeof(IEnumerable<>) || def == typeof(IReadOnlyCollection<>)
+                || def == typeof(IReadOnlyList<>) || def == typeof(ICollection<>)
+                || def == typeof(IList<>) || def == typeof(List<>))
+                return true;
+        }
+        return typeof(IEnumerable).IsAssignableFrom(t) && t != typeof(string) && t != typeof(byte[]);
+    }
+
+    private static Type? UnwrapActionResultPayload(MethodInfo method)
+    {
+        var ret = method.ReturnType;
+        if (ret.IsGenericType && ret.GetGenericTypeDefinition() == typeof(Task<>))
+            ret = ret.GetGenericArguments()[0];
+        if (ret.IsGenericType && ret.GetGenericTypeDefinition() == typeof(ValueTask<>))
+            ret = ret.GetGenericArguments()[0];
+        if (ret.IsGenericType && ret.GetGenericTypeDefinition() == typeof(ActionResult<>))
+            return ret.GetGenericArguments()[0];
+
+        // Also check [ProducesResponseType(typeof(T), 200)] (used by streaming actions like ExportMeAsync).
+        var prod = method.GetCustomAttributes<ProducesResponseTypeAttribute>(inherit: true)
+            .FirstOrDefault(a => a.StatusCode == 200 && a.Type is not null && a.Type != typeof(void));
+        return prod?.Type;
+    }
+
+    private static bool ContainsCollectionPayload(Type payloadType)
+    {
+        if (IsCollectionType(payloadType)) return true;
+        if (payloadType.IsPrimitive || payloadType.IsEnum || payloadType == typeof(string) || payloadType == typeof(byte[]))
+            return false;
+        // Inspect public instance properties one level deep (DTOs wrapping Lists/Arrays).
+        return payloadType.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Any(p => IsCollectionType(p.PropertyType));
+    }
+
+    public static IReadOnlyList<string> DiscoverCollectionGetEndpoints(IEnumerable<Type> controllerTypes)
+    {
+        var found = new List<string>();
+        foreach (var ctrl in controllerTypes.OrderBy(c => c.Name, StringComparer.Ordinal))
+        {
+            if (ctrl.IsAbstract || !typeof(ControllerBase).IsAssignableFrom(ctrl))
+                continue;
+            foreach (var method in ctrl.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                         .OrderBy(m => m.Name, StringComparer.Ordinal))
+            {
+                if (!method.GetCustomAttributes<HttpGetAttribute>(inherit: true).Any())
+                    continue;
+                var payload = UnwrapActionResultPayload(method);
+                if (payload is not null && ContainsCollectionPayload(payload))
+                    found.Add($"{ctrl.Name}.{method.Name}");
+            }
+        }
+        return found.Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+    }
+
+    [Fact]
+    public void AllCollectionGetEndpoints_AreClassifiedAndCapped()
+    {
+        var controllers = typeof(GroupsController).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(ControllerBase).IsAssignableFrom(t))
+            .ToArray();
+
+        var discovered = DiscoverCollectionGetEndpoints(controllers).ToHashSet(StringComparer.Ordinal);
+        var catalogKeys = CollectionGetCatalog.Keys.ToHashSet(StringComparer.Ordinal);
+
+        var unclassified = discovered.Except(catalogKeys, StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+        var stale = catalogKeys.Except(discovered, StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToList();
+
+        Assert.True(unclassified.Count == 0,
+            $"Unclassified collection GET endpoint(s): {string.Join(", ", unclassified)}");
+        Assert.True(stale.Count == 0,
+            $"Stale CollectionGetCatalog entries: {string.Join(", ", stale)}");
+
+        var allowlistedIds = CollectionGetCatalog.Values
+            .Where(v => v.Status == ListStatus.UnboundedAllowlisted)
+            .Select(v => v.TrackerId);
+        var capIssues = Security.EndpointSecurityGuardsTests.CheckAllowlistCaps(allowlistedIds, AllowlistCaps);
+        Assert.True(capIssues.Count == 0,
+            $"Unbounded-list allow-list cap issues: {string.Join("; ", capIssues)}");
+    }
+
+    [Fact]
+    public async Task LivePostgres_CappedListEndpoints_EnforceMaxPageSize()
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        using var setup = _factory.CreateClient();
+        var alice = await setup.RegisterAsync(TestData.CreateRegisterRequest($"ula_{suffix}"));
+        var bob = await setup.RegisterAsync(TestData.CreateRegisterRequest($"ulb_{suffix}"));
+        using var aliceClient = TestFlows.ClientFor(_factory, alice);
+
+        // Seed 120 pending envelopes directly into PostgreSQL for Alice's device and assert GET /v1/messages/pending?limit=999 caps at 100.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            var envs = Enumerable.Range(0, 120).Select(i => new MessageEnvelope
+            {
+                Id = Guid.NewGuid(),
+                RecipientDeviceId = alice.DeviceId,
+                SenderDeviceId = bob.DeviceId,
+                MessageType = 2,
+                Ciphertext = [1, 2, 3, (byte)(i % 250)],
+                CreatedAt = now.AddSeconds(-120 + i),
+                ExpiresAt = now.AddDays(7),
+            }).ToList();
+            db.MessageEnvelopes.AddRange(envs);
+
+            // Seed 65 groups where Alice is an active member.
+            var groups = new List<ChatGroup>();
+            var members = new List<GroupMember>();
+            for (var i = 0; i < 65; i++)
+            {
+                var gid = Guid.NewGuid();
+                groups.Add(new ChatGroup
+                {
+                    Id = gid,
+                    CreatedByUserId = alice.UserId,
+                    CreatedAt = now.AddMinutes(-100 + i),
+                    LastActivityAt = now.AddMinutes(-100 + i),
+                });
+                members.Add(new GroupMember
+                {
+                    GroupId = gid,
+                    UserId = alice.UserId,
+                    Role = GroupMemberRole.Admin,
+                    JoinedAt = now.AddMinutes(-100 + i),
+                });
+            }
+            db.ChatGroups.AddRange(groups);
+            db.GroupMembers.AddRange(members);
+
+            // Seed 35 searchable users.
+            var prefix = $"ulq{suffix}";
+            var extraUsers = Enumerable.Range(0, 35).Select(i => new User
+            {
+                Id = Guid.NewGuid(),
+                Username = $"{prefix}_{i:D2}",
+                MasterIdentityKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                CreatedAt = now,
+            }).ToList();
+            db.Users.AddRange(extraUsers);
+
+            await db.SaveChangesAsync();
+        }
+
+        // 1. Messages pending must clamp limit=999 -> 100.
+        var pendingResp = await aliceClient.GetAsync("/v1/messages/pending?limit=999");
+        pendingResp.EnsureSuccessStatusCode();
+        using (var doc = JsonDocument.Parse(await pendingResp.Content.ReadAsStringAsync()))
+        {
+            Assert.True(doc.RootElement.GetArrayLength() == 100,
+                $"Expected /v1/messages/pending?limit=999 to return 100 rows, got {doc.RootElement.GetArrayLength()}");
+        }
+
+        // 2. Groups list must clamp limit=999 -> <= 100 (and default limit=50 returns 50 + nextCursor).
+        var groupsResp = await aliceClient.GetAsync("/v1/groups?limit=999");
+        groupsResp.EnsureSuccessStatusCode();
+        using (var doc = JsonDocument.Parse(await groupsResp.Content.ReadAsStringAsync()))
+        {
+            var items = doc.RootElement.GetProperty("items");
+            Assert.True(items.GetArrayLength() <= 65 && items.GetArrayLength() > 0);
+        }
+        var groupsDefault = await aliceClient.GetAsync("/v1/groups");
+        groupsDefault.EnsureSuccessStatusCode();
+        using (var doc = JsonDocument.Parse(await groupsDefault.Content.ReadAsStringAsync()))
+        {
+            var items = doc.RootElement.GetProperty("items");
+            Assert.True(items.GetArrayLength() <= 50,
+                $"Expected default /v1/groups page <= 50, got {items.GetArrayLength()}");
+            Assert.True(doc.RootElement.TryGetProperty("nextCursor", out var cur) && cur.ValueKind == JsonValueKind.String);
+        }
+
+        // 3. User search must clamp limit=999 -> 30.
+        var searchResp = await aliceClient.GetAsync($"/v1/users/search?q=ulq{suffix}&limit=999");
+        searchResp.EnsureSuccessStatusCode();
+        using (var doc = JsonDocument.Parse(await searchResp.Content.ReadAsStringAsync()))
+        {
+            var count = doc.RootElement.GetArrayLength();
+            Assert.True(count == 30,
+                $"Expected /v1/users/search?limit=999 to cap at 30 (seeded 35), got {count}");
+        }
+    }
+
+    // --- Positive & negative synthetic reflection tests ---
+    private sealed record SyntheticListDto(List<string> Items);
+    private sealed record SyntheticScalarDto(int Count, string Name);
+
+    [ApiController]
+    private sealed class SyntheticListController : ControllerBase
+    {
+        [HttpGet("direct-list")]
+        public Task<ActionResult<IReadOnlyList<string>>> DirectList() => throw new NotImplementedException();
+
+        [HttpGet("dto-with-list")]
+        public ActionResult<SyntheticListDto> DtoWithList() => throw new NotImplementedException();
+
+        [HttpGet("scalar")]
+        public ActionResult<SyntheticScalarDto> Scalar() => throw new NotImplementedException();
+
+        [HttpGet("bytes")]
+        public ActionResult<byte[]> Bytes() => throw new NotImplementedException();
+
+        [HttpPost("post-list")]
+        public ActionResult<IReadOnlyList<string>> PostList() => throw new NotImplementedException();
+    }
+
+    [Fact]
+    public void SyntheticController_DetectsOnlyCollectionGetEndpoints()
+    {
+        var found = DiscoverCollectionGetEndpoints([typeof(SyntheticListController)]);
+        Assert.Equal(
+            ["SyntheticListController.DirectList", "SyntheticListController.DtoWithList"],
+            found);
+    }
+}

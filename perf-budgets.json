@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "measuredAt": "2026-12-25",
+  "measuredAtCommit": "48555f9",
+  "maxGrowthRatio": 0.05,
+  "bundles": {
+    "android": {
+      "bundleBytes": 11203949,
+      "assetBytes": 5084552,
+      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform android"
+    },
+    "ios": {
+      "bundleBytes": 11124186,
+      "assetBytes": 4107982,
+      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform ios (runs without Xcode)"
+    }
+  },
+  "apks": {
+    "intranet": {
+      "bytes": 94078356,
+      "file": "app-intranet-arm64-v8a-release.apk"
+    },
+    "play": {
+      "bytes": 94077844,
+      "file": "app-play-arm64-v8a-release.apk"
+    }
+  }
+}
