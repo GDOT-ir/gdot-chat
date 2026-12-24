@@ -57,8 +57,8 @@ services:
       Database__MigrateOnStartup: ${DATABASE_MIGRATE_ON_STARTUP:-false}
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-gdotchat};Username=${POSTGRES_USER:-gdot};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in deploy/.env.prod}
-      Kt__SigningKeyBase64: ${KT_SIGNING_KEY_BASE64:-}
-      SealedSender__SigningKeyBase64: ${SEALED_SENDER_SIGNING_KEY_BASE64:-}
+      Kt__SigningKey: ${KT_SIGNING_KEY_BASE64:?set KT_SIGNING_KEY_BASE64 in deploy/.env.prod}
+      SealedSender__CertSigningKey: ${SEALED_SENDER_SIGNING_KEY_BASE64:?set SEALED_SENDER_SIGNING_KEY_BASE64 in deploy/.env.prod}
       Minio__Endpoint: "minio:9000"
       Minio__AccessKey: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in deploy/.env.prod}
       Minio__SecretKey: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in deploy/.env.prod}
