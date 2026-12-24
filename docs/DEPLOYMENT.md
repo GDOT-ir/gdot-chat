@@ -1159,7 +1159,7 @@ Intranet release builds produce four ABI-specific APKs (`arm64-v8a`, `armeabi-v7
 
 The `deploy/` folder ships:
 
-- `deploy/scripts/backup-postgres.sh`, `deploy/scripts/backup-minio.sh`, `deploy/scripts/restore-postgres.sh`, `deploy/scripts/rotate-passwords.sh`
+- `deploy/scripts/backup-postgres.sh`, `deploy/scripts/backup-minio.sh`, `deploy/scripts/restore-postgres.sh`, `deploy/scripts/restore-minio.sh`, `deploy/scripts/rotate-passwords.sh`
 - `deploy/observability/prometheus.yml` and Grafana provisioning + the `gdot-ops.json` dashboard, started by the `prometheus` and `grafana` services in `deploy/docker-compose.prod.yml`
 
 Scheduling backups, restore drills and enabling the observability profile are described in [OPERATIONS.md](OPERATIONS.md).

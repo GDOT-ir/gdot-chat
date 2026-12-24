@@ -12,6 +12,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers production infrastruc
   - [scripts/backup-postgres.sh](scripts/backup-postgres.sh)
   - [scripts/backup-minio.sh](scripts/backup-minio.sh)
   - [scripts/restore-postgres.sh](scripts/restore-postgres.sh)
+  - [scripts/restore-minio.sh](scripts/restore-minio.sh)
   - [scripts/rotate-passwords.sh](scripts/rotate-passwords.sh)
 
 ## Non-negotiable deployment invariants
@@ -25,7 +26,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers production infrastruc
 3. **Federation & S2S mesh relay defaults** (see [../docs/FEDERATION.md](../docs/FEDERATION.md)):
    - `Federation__Relay__Enabled` and `AllowRelayTransit` default to `false`; document any new `Federation__Relay__*` env vars in [.env.prod.example](.env.prod.example) and [../docs/DEPLOYMENT.md](../docs/DEPLOYMENT.md).
 4. **Backups & observability:**
-   - Keep encrypted backup scripts idempotent and testable with `restore-postgres.sh`.
+   - Keep encrypted backup scripts idempotent and testable with `restore-postgres.sh` and `restore-minio.sh`. Backups must always use `age` (authenticated encryption); never reintroduce an `openssl enc` fallback or plaintext temp files.
    - Do not expose Prometheus, Grafana, or internal Redis/Postgres/MinIO ports publicly in `docker-compose.prod.yml` or `Caddyfile`.
 
 ## Verification commands

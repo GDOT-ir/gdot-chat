@@ -90,12 +90,22 @@ Recommended VPS size: **4 GB RAM / 2 vCPU** or higher.
 
 Never store unencrypted Postgres dumps offsite — Postgres contains account metadata, device lists, and the Key Transparency log.
 
-### Generate an `age` encryption key (recommended)
+### Generate an `age` encryption key (required)
+
+Since SEC-16 every backup is encrypted with [`age`](https://github.com/FiloSottile/age) (authenticated ChaCha20-Poly1305). The old unauthenticated openssl AES-CBC fallback and the passphrase-file fallback are removed; the backup scripts refuse to run without `BACKUP_AGE_RECIPIENT`, and the restore scripts accept only `.age` files. Install `age` on the VPS first (for example `apt-get install age`).
+
 ```bash
 age-keygen -o /root/gdot-backup-age.key
 chmod 600 /root/gdot-backup-age.key
 ```
-Copy the **public key** (`age1...`) into `BACKUP_AGE_RECIPIENT` in `deploy/.env.prod`. Store the private key offline (password manager / hardware backup), **not** alongside the backups.
+Copy the **public key** (`age1...`) into `BACKUP_AGE_RECIPIENT` in `deploy/.env.prod`. Store the private key offline (password manager / hardware backup), **not** on the VPS and **not** alongside the backups: the VPS can then create backups but cannot decrypt older ones.
+
+### What the backup scripts do
+
+- `backup-postgres.sh` streams `pg_dump | gzip -9 | age -r "$BACKUP_AGE_RECIPIENT"` into `postgres/gdot-postgres-<stamp>.sql.gz.age`.
+- `backup-minio.sh` exports every object of the attachment bucket through the S3 API with the `rc` client inside the `minio` (RustFS) container, and streams `tar.gz | age` into `minio/gdot-minio-<bucket>-<stamp>.tar.gz.age`. It no longer tars RustFS's internal `/data` directory, so the export is consistent while the API is serving traffic and independent of the RustFS on-disk format and KMS encryption.
+- Neither script writes a plaintext dump or archive to disk: data is piped directly into `age`, and the encrypted output is written to a hidden partial file that is renamed only after the whole pipeline succeeds.
+- Each backup gets a `.sha256` sidecar; both files are `chmod 600`.
 
 ### Schedule daily backups (cron)
 ```cron
@@ -106,7 +116,7 @@ Copy the **public key** (`age1...`) into `BACKUP_AGE_RECIPIENT` in `deploy/.env.
 
 ### SEC-15: RustFS KMS key backup (required)
 
-Attachment chunks are encrypted at rest with SSE-S3 using the RustFS local KMS. The KMS key files live in the `rustfskms` volume and are encrypted with `RUSTFS_KMS_LOCAL_MASTER_KEY` from `deploy/.env.prod`. `backup-minio.sh` only archives the bucket data in `miniodata`, so also keep, offline and separate from the data backups:
+Attachment chunks are encrypted at rest with SSE-S3 using the RustFS local KMS. The KMS key files live in the `rustfskms` volume and are encrypted with `RUSTFS_KMS_LOCAL_MASTER_KEY` from `deploy/.env.prod`. `backup-minio.sh` exports the bucket objects through the S3 API (decrypted on read by RustFS, then encrypted to your `age` key), so also keep, offline and separate from the data backups:
 
 1. the value of `RUSTFS_KMS_LOCAL_MASTER_KEY` (password manager / offline copy);
 2. a copy of the `rustfskms` volume, for example:
@@ -114,7 +124,7 @@ Attachment chunks are encrypted at rest with SSE-S3 using the RustFS local KMS. 
    docker run --rm -v gdot-prod_rustfskms:/kms:ro -v /root/gdot-kms-backup:/backup --entrypoint tar rustfs/rustfs:1.1.0 \
      -czf /backup/rustfskms-$(date -u +%Y%m%dT%H%M%SZ).tar.gz -C /kms .
    ```
-   then encrypt that archive (age / openssl) the same way as the other backups.
+   then encrypt that archive with `age -r "$BACKUP_AGE_RECIPIENT"` the same way as the other backups.
 
 Losing either one makes SSE-encrypted attachments unreadable; a master key that does not match the stored key files makes RustFS refuse to start.
 
@@ -134,7 +144,20 @@ Test restores quarterly on a staging host before you ever need one in an inciden
   --age-identity /root/gdot-backup-age.key
 ```
 
-The script verifies the `.sha256` checksum, decrypts the archive, stops `api`, restores Postgres with `ON_ERROR_STOP=1`, and restarts `api`. Verify health afterward with `curl -fsS https://chat.example.com/ready`.
+The script requires the `.sha256` checksum (it fails if the sidecar is missing, unless you pass `--skip-checksum`), fully decrypts and gzip-verifies the archive **before** stopping `api` or touching the database, then stops `api`, restores Postgres with `ON_ERROR_STOP=1`, and restarts `api`. A tampered or corrupted `.age` file, or the wrong identity key, therefore fails without any downtime. Verify health afterward with `curl -fsS https://chat.example.com/ready`.
+
+### Attachment restore (`restore-minio.sh`)
+
+```bash
+./deploy/scripts/restore-minio.sh \
+  /var/backups/gdot-chat/minio/gdot-minio-gdot-attachments-YYYYMMDDTHHMMSSZ.tar.gz.age \
+  --confirm-overwrite \
+  --age-identity /root/gdot-backup-age.key
+```
+
+The script applies the same checks as `restore-postgres.sh` (`--confirm-overwrite`, `.age` only, fail-closed `.sha256`, authenticated pre-verification before any change). It then extracts the archive into a private temporary directory inside the `minio` container, uploads every object back into the bucket through the S3 API with SSE-S3 (`x-amz-server-side-encryption: AES256`), and removes bucket objects that are not in the backup, so the bucket ends up exactly as it was backed up. The temporary directory is deleted when the script exits.
+
+Restore Postgres and attachments from backups taken at about the same time, otherwise attachment rows and objects can disagree.
 
 ---
 
