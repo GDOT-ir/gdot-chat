@@ -1,5 +1,6 @@
 import { isOfflineToken } from "@/lib/session/auth-store";
 import type { IPendingRevokeStore } from "@/lib/session/pending-revoke-store";
+import { clearCrashReports } from "@/lib/telemetry/crash-reporter";
 
 /**
  * SEC-04 destructive logout. Everything this account left on the phone is removed so the next
@@ -12,6 +13,7 @@ import type { IPendingRevokeStore } from "@/lib/session/pending-revoke-store";
  *  3. stop sync (SignalR + polling) — 4. delete the SQLCipher DB (closes it first) and wipe the KEK
  *     … and delete the device-bound hardware keys (identity wrap key, DSK)
  *  5. delete the media vault (.genc files, plaintext temps, native playback keys)
+  5b. SEC-18: delete saved crash reports, their encrypted blob, and the crash-log key
  *  6. clear SecureStore tokens + identity — 7. reset every zustand store (and its persisted copy)
  *  8. reset in-memory service state and lock the app
  *
@@ -34,6 +36,8 @@ export type DestructiveSignOutDeps = {
   resetStores: () => Promise<void>;
   resetMemory?: () => void | Promise<void>;
   lockApp?: () => void;
+  /** SEC-18: erase saved crash reports + their encryption key (default: the app crash reporter). */
+  clearCrashReports?: () => Promise<void>;
   /** Server logout budget before falling back to the offline queue. */
   logoutTimeoutMs?: number;
 };
@@ -53,6 +57,7 @@ export const DESTRUCTIVE_SIGN_OUT_STEPS = [
   "wipe-kek",
   "delete-hardware-keys",
   "wipe-media",
+  "clear-crash-reports",
   "clear-secure-store",
   "reset-stores",
   "reset-memory",
@@ -140,6 +145,7 @@ export async function destructiveSignOut(deps: DestructiveSignOutDeps): Promise<
   await step("wipe-kek", () => deps.kekManager.wipeKek());
   await step("delete-hardware-keys", () => deps.hardwareKeys?.deleteAll());
   await step("wipe-media", deps.wipeMedia);
+  await step("clear-crash-reports", () => (deps.clearCrashReports ?? clearCrashReports)());
   await step("clear-secure-store", () => deps.authStore.clear());
   await step("reset-stores", deps.resetStores);
   await step("reset-memory", () => deps.resetMemory?.());

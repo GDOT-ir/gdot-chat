@@ -13,7 +13,8 @@ import {
 import { ThemedText } from "@/components/themed-text";
 import {
   crashReporter,
-  parseGlitchTipDsn,
+  validateGlitchTipDsn,
+  type DsnPolicyOptions,
 } from "@/lib/telemetry/crash-reporter";
 import {
   CRASH_TELEMETRY_TOGGLE_ID,
@@ -25,7 +26,10 @@ export interface CrashReportsCardProps {
   reporter?: Pick<
     typeof crashReporter,
     "getCrashReports" | "clearCrashReports" | "exportCrashReportsJson"
-  >;
+  > &
+    Partial<Pick<typeof crashReporter, "getDsnPolicy">>;
+  /** DSN host policy override (tests). Defaults to the reporter's homeserver-based policy. */
+  dsnPolicy?: DsnPolicyOptions;
 }
 
 /**
@@ -36,6 +40,7 @@ export interface CrashReportsCardProps {
  */
 export function CrashReportsCard({
   reporter = crashReporter,
+  dsnPolicy,
 }: CrashReportsCardProps) {
   const colors = useColors();
   const enabled = useSettingsStore(
@@ -72,16 +77,36 @@ export function CrashReportsCard({
     setDsnInput(savedDsn);
   }
 
-  const dsnValid = dsnInput.trim().length === 0 || parseGlitchTipDsn(dsnInput) !== null;
+  const resolvePolicy = (): DsnPolicyOptions | undefined => {
+    if (dsnPolicy) return dsnPolicy;
+    try {
+      return reporter.getDsnPolicy?.();
+    } catch {
+      return undefined;
+    }
+  };
+
+  // SEC-18: same validation as the upload path (HTTPS, public host, homeserver domain allow-list).
+  const validateDsn = (value: string) => {
+    const policy = resolvePolicy();
+    return policy ? validateGlitchTipDsn(value, policy) : validateGlitchTipDsn(value);
+  };
+
+  const trimmedDsn = dsnInput.trim();
+  const dsnCheck = trimmedDsn.length === 0 ? null : validateDsn(trimmedDsn);
+  const dsnError = dsnCheck && !dsnCheck.ok ? dsnCheck.message : null;
+  const dsnValid = dsnError === null;
+  const savedDsnCheck = savedDsn.trim().length === 0 ? null : validateDsn(savedDsn);
+  const savedDsnRejected = Boolean(savedDsnCheck && !savedDsnCheck.ok);
 
   const handleSaveDsn = () => {
     const trimmed = dsnInput.trim();
-    if (trimmed.length > 0 && !parseGlitchTipDsn(trimmed)) {
-      Alert.alert(
-        "Invalid GlitchTip DSN",
-        "Enter a valid HTTPS DSN like https://<key>@crash.example.com/<projectId>.",
-      );
-      return;
+    if (trimmed.length > 0) {
+      const check = validateDsn(trimmed);
+      if (!check.ok) {
+        Alert.alert("Invalid GlitchTip DSN", check.message);
+        return;
+      }
     }
     setCrashTelemetryDsn(trimmed);
   };
@@ -191,6 +216,39 @@ export function CrashReportsCard({
               </ThemedText>
             </Pressable>
           </View>
+          {dsnError && (
+            <ThemedText
+              testID="settings-crash-dsn-error"
+              accessibilityRole="alert"
+              lightColor={colors.error}
+              darkColor={colors.error}
+              style={styles.dsnError}
+            >
+              {dsnError}
+            </ThemedText>
+          )}
+          {!dsnError && savedDsnRejected && savedDsnCheck && !savedDsnCheck.ok && (
+            <ThemedText
+              testID="settings-crash-dsn-saved-rejected"
+              accessibilityRole="alert"
+              lightColor={colors.error}
+              darkColor={colors.error}
+              style={styles.dsnError}
+            >
+              {"Saved DSN is not allowed, crash reports will not be uploaded. " +
+                savedDsnCheck.message}
+            </ThemedText>
+          )}
+          <ThemedText
+            testID="settings-crash-dsn-hint"
+            lightColor={colors.textMuted}
+            darkColor={colors.textMuted}
+            style={styles.dsnHint}
+          >
+            Only HTTPS collectors on your homeserver&apos;s domain (e.g.
+            crash.&lt;your-server&gt;) are accepted. Local, private, and IP
+            addresses are rejected.
+          </ThemedText>
         </View>
       )}
 
@@ -278,6 +336,14 @@ const styles = StyleSheet.create({
   },
   dsnLabel: {
     fontSize: 12,
+  },
+  dsnError: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  dsnHint: {
+    fontSize: 11,
+    lineHeight: 15,
   },
   dsnRow: {
     flexDirection: "row",

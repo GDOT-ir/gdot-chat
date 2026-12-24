@@ -54,3 +54,58 @@ describe("crash-scrubber", () => {
     expect(out.componentStack).toContain("/Users/[REDACTED_USER]/chat.tsx:5");
   });
 });
+
+describe("crash-scrubber SEC-18 hardening", () => {
+  it("redacts Persian / Arabic / non-ASCII user text from messages and component stacks", () => {
+    const persian = "سلام، ساعت ۵ بیا خونه";
+    const out = scrubCrashText(`Failed to parse message ${persian}`);
+    expect(out).not.toContain("سلام");
+    expect(out).not.toContain("خونه");
+    expect(out).toContain("Failed to parse message");
+    expect(out).toContain("[REDACTED_TEXT]");
+
+    for (const text of ["Привет мир", "你好世界", "שלום עולם", "مرحبا بالعالم", "emoji 😀 party"]) {
+      const s = scrubCrashText(`Render failed: ${text}`);
+      expect(s, text).not.toContain(text.split(" ")[0] === "emoji" ? "😀" : text.split(" ")[0]);
+      expect(s).toContain("Render failed");
+    }
+
+    const report = scrubCrashReport({
+      name: "Error",
+      message: "Group نام گروه failed",
+      stack: `Error: Group نام گروه failed\n    at render (/Users/someone/app/chat.tsx:10:2)`,
+      componentStack: `\n    in ChatBubble (created by ChatScreen)\n    in GroupHeader علی رضایی`,
+    });
+    expect(report.message).not.toContain("نام");
+    expect(report.stack).not.toContain("گروه");
+    expect(report.stack).toContain("at render (/Users/[REDACTED_USER]/app/chat.tsx:10:2)");
+    expect(report.componentStack).not.toContain("رضایی");
+    expect(report.componentStack).toContain("in ChatBubble (created by ChatScreen)");
+  });
+
+  it("redacts quoted and JSON user payloads but keeps quoted code identifiers", () => {
+    const quoted = scrubCrashText('Unexpected token in "see you at 5, bring the keys"');
+    expect(quoted).not.toContain("bring the keys");
+    expect(quoted).toContain('"[REDACTED_TEXT]"');
+
+    const single = scrubCrashText("Parse error near 'Meet me tomorrow'");
+    expect(single).not.toContain("Meet me tomorrow");
+
+    const json = scrubCrashText('Decode failed for {"text":"hello bob","chatId":"c1"}');
+    expect(json).not.toContain("hello bob");
+    expect(json).toContain("[REDACTED_PAYLOAD]");
+
+    const arr = scrubCrashText('Bad list ["first item","second item"]');
+    expect(arr).not.toContain("first item");
+
+    const ident = scrubCrashText("Cannot read properties of undefined (reading 'displayName')");
+    expect(ident).toBe("Cannot read properties of undefined (reading 'displayName')");
+    const ident2 = scrubCrashText('Cannot read property "foo" of null');
+    expect(ident2).toBe('Cannot read property "foo" of null');
+  });
+
+  it("still redacts classic PII after the new rules", () => {
+    const s = scrubCrashText("mail alice@example.com ip 10.0.0.1");
+    expect(s).toBe("mail [REDACTED_EMAIL] ip [REDACTED_IP]");
+  });
+});

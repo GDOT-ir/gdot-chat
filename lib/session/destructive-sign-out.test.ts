@@ -88,6 +88,7 @@ function recordingDeps(overrides: Partial<DestructiveSignOutDeps> = {}) {
     kekManager: { wipeKek: async () => void calls.push("wipe-kek") },
     hardwareKeys: { deleteAll: async () => void calls.push("delete-hardware-keys") },
     wipeMedia: async () => void calls.push("wipe-media"),
+    clearCrashReports: async () => void calls.push("clear-crash-reports"),
     resetStores: async () => void calls.push("reset-stores"),
     resetMemory: () => void calls.push("reset-memory"),
     lockApp: () => void calls.push("lock"),

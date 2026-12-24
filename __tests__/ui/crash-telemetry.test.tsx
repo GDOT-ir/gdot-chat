@@ -1,5 +1,5 @@
 import React from "react";
-import { Share } from "react-native";
+import { Alert, Share } from "react-native";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import { AppErrorBoundary } from "@/components/telemetry/app-error-boundary";
@@ -73,7 +73,13 @@ describe("Crash telemetry UI (FEAT-09)", () => {
       exportCrashReportsJson: jest.fn(async () => JSON.stringify({ count: reports.length, reports })),
     };
 
-    await render(<CrashReportsCard reporter={fakeReporter} />);
+    // Isolated fixture: the homeserver for this test is chat.example.com.
+    await render(
+      <CrashReportsCard
+        reporter={fakeReporter}
+        dsnPolicy={{ homeserverUrl: "https://chat.example.com/v1" }}
+      />,
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId("settings-crash-count").props.children).toBe("1 saved crash");
@@ -112,5 +118,111 @@ describe("Crash telemetry UI (FEAT-09)", () => {
     });
 
     shareSpy.mockRestore();
+  });
+});
+
+describe("CrashReportsCard DSN validation (SEC-18)", () => {
+  const fakeReporter = () => ({
+    getCrashReports: jest.fn(async () => []),
+    clearCrashReports: jest.fn(async () => {}),
+    exportCrashReportsJson: jest.fn(async () => "{}"),
+  });
+
+  beforeEach(() => {
+    useSettingsStore.getState().resetTogglesToDefaults();
+    useSettingsStore.getState().setToggle(CRASH_TELEMETRY_TOGGLE_ID, true);
+  });
+
+  async function typeAndSave(value: string) {
+    await fireEvent.changeText(screen.getByTestId("settings-crash-dsn-input"), value);
+    await fireEvent.press(screen.getByTestId("settings-crash-dsn-save"));
+  }
+
+  it("shows an inline error and refuses to save a DSN on a host outside the homeserver domain", async () => {
+    const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    await render(
+      <CrashReportsCard
+        reporter={fakeReporter()}
+        dsnPolicy={{ homeserverUrl: "https://chat.fixture-home.test" }}
+      />,
+    );
+
+    await fireEvent.changeText(
+      screen.getByTestId("settings-crash-dsn-input"),
+      "https://k3y@fixture-home.test.attacker.test/1",
+    );
+    expect(screen.getByTestId("settings-crash-dsn-error")).toBeTruthy();
+
+    await fireEvent.press(screen.getByTestId("settings-crash-dsn-save"));
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(useSettingsStore.getState().crashTelemetryDsn).toBe("");
+    alertSpy.mockRestore();
+  });
+
+  it.each([
+    ["http://k3y@crash.fixture-home.test/1", "plain http"],
+    ["https://k3y@127.0.0.1/1", "loopback IP"],
+    ["https://k3y@192.168.1.10/1", "private IP"],
+    ["https://k3y@localhost/1", "localhost"],
+    ["https://k3y@collector.local/1", "mDNS .local"],
+    ["https://k3y:pw@crash.fixture-home.test/1", "password in DSN"],
+  ])("rejects %s (%s) inline and does not save it", async (dsn) => {
+    const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    await render(
+      <CrashReportsCard
+        reporter={fakeReporter()}
+        dsnPolicy={{ homeserverUrl: "https://fixture-home.test" }}
+      />,
+    );
+    await typeAndSave(dsn);
+    expect(screen.getByTestId("settings-crash-dsn-error")).toBeTruthy();
+    expect(useSettingsStore.getState().crashTelemetryDsn).toBe("");
+    alertSpy.mockRestore();
+  });
+
+  it("accepts a subdomain of the homeserver and clears the inline error", async () => {
+    await render(
+      <CrashReportsCard
+        reporter={fakeReporter()}
+        dsnPolicy={{ homeserverUrl: "https://chat.fixture-home.test" }}
+      />,
+    );
+    await fireEvent.changeText(
+      screen.getByTestId("settings-crash-dsn-input"),
+      "https://k3y@10.0.0.5/1",
+    );
+    expect(screen.getByTestId("settings-crash-dsn-error")).toBeTruthy();
+
+    await typeAndSave("https://k3y@crash.fixture-home.test/9");
+    expect(screen.queryByTestId("settings-crash-dsn-error")).toBeNull();
+    expect(useSettingsStore.getState().crashTelemetryDsn).toBe(
+      "https://k3y@crash.fixture-home.test/9",
+    );
+  });
+
+  it("uses the reporter's homeserver policy when no override is given", async () => {
+    const reporter = {
+      ...fakeReporter(),
+      getDsnPolicy: jest.fn(() => ({ homeserverUrl: "https://policy-home.test" })),
+    };
+    await render(<CrashReportsCard reporter={reporter} />);
+    await typeAndSave("https://k3y@glitchtip.policy-home.test/2");
+    expect(reporter.getDsnPolicy).toHaveBeenCalled();
+    expect(useSettingsStore.getState().crashTelemetryDsn).toBe(
+      "https://k3y@glitchtip.policy-home.test/2",
+    );
+  });
+
+  it("warns when a previously saved DSN is no longer allowed", async () => {
+    useSettingsStore
+      .getState()
+      .setCrashTelemetryDsn("https://k3y@collector.elsewhere.test/1");
+    await render(
+      <CrashReportsCard
+        reporter={fakeReporter()}
+        dsnPolicy={{ homeserverUrl: "https://fixture-home.test" }}
+      />,
+    );
+    expect(screen.getByTestId("settings-crash-dsn-error")).toBeTruthy();
   });
 });
