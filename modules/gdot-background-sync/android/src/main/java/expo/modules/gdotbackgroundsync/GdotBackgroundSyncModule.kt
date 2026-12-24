@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -75,20 +76,20 @@ class GdotBackgroundSyncModule : Module() {
         promise.resolve(false)
         return@AsyncFunction
       }
-      try {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-          Intent(
-            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-            Uri.parse("package:${ctx.packageName}"),
-          ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        } else {
-          Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      // SEC-29: intranet builds (permission declared) get the direct one-tap prompt; play builds
+      // (permission not declared) open the standard battery-optimization settings instead. Each
+      // target falls through to the next if it cannot be launched, so the button never silently no-ops.
+      val plan = BatterySettingsTargets.plan(Build.VERSION.SDK_INT, declaresDirectBatteryRequestPermission(ctx))
+      for (target in plan) {
+        try {
+          ctx.startActivity(batterySettingsIntent(ctx, target))
+          promise.resolve(true)
+          return@AsyncFunction
+        } catch (_: Throwable) {
+          // Try the next, more general settings screen.
         }
-        ctx.startActivity(intent)
-        promise.resolve(true)
-      } catch (_: Throwable) {
-        promise.resolve(false)
       }
+      promise.resolve(false)
     }
 
     AsyncFunction("cancelAllNotifications") { promise: Promise ->
@@ -167,5 +168,38 @@ class GdotBackgroundSyncModule : Module() {
         promise.resolve(false)
       }
     }
+  }
+
+  /** SEC-29: true when the installed (merged) manifest declares REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. */
+  private fun declaresDirectBatteryRequestPermission(ctx: Context): Boolean {
+    return try {
+      val pm = ctx.packageManager
+      @Suppress("DEPRECATION")
+      val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        pm.getPackageInfo(ctx.packageName, PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+      } else {
+        pm.getPackageInfo(ctx.packageName, PackageManager.GET_PERMISSIONS)
+      }
+      BatterySettingsTargets.declaresDirectRequestPermission(info.requestedPermissions)
+    } catch (_: Throwable) {
+      false
+    }
+  }
+
+  private fun batterySettingsIntent(ctx: Context, target: BatterySettingsTarget): Intent {
+    val intent = when (target) {
+      BatterySettingsTarget.DIRECT_REQUEST -> Intent(
+        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+        Uri.parse("package:${ctx.packageName}"),
+      )
+      BatterySettingsTarget.BATTERY_OPTIMIZATION_SETTINGS ->
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+      BatterySettingsTarget.APP_DETAILS_SETTINGS -> Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.parse("package:${ctx.packageName}"),
+      )
+      BatterySettingsTarget.SYSTEM_SETTINGS -> Intent(Settings.ACTION_SETTINGS)
+    }
+    return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
   }
 }

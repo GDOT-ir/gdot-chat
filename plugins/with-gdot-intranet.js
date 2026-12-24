@@ -7,6 +7,8 @@
  * - Adds Gradle productFlavors (dimension "distribution"): "intranet" (default, direct/sideloaded APK with the
  *   APK self-updater) and "play" (Google Play, no REQUEST_INSTALL_PACKAGES, no update FileProvider).
  *   REQUEST_INSTALL_PACKAGES + the scoped update FileProvider live only in src/intranet/AndroidManifest.xml.
+ * - SEC-29: REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (Google Play restricted permission) is also intranet-only and
+ *   stripped from the main manifest; legacy READ/WRITE_EXTERNAL_STORAGE are bounded with android:maxSdkVersion.
  * - Strips leftover expo.modules.updates.* <meta-data> entries from AndroidManifest.xml.
  * - Adds Round 5 Android permissions (foreground service, notifications, boot, wake lock,
  *   battery optimization exemption).
@@ -41,15 +43,29 @@ export const REQUIRED_PERMISSIONS = [
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.RECEIVE_BOOT_COMPLETED",
   "android.permission.WAKE_LOCK",
-  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ];
+
+/**
+ * SEC-29: legacy external-storage permissions are only meaningful on older Android versions
+ * (READ_EXTERNAL_STORAGE is not granted on API 33+, WRITE_EXTERNAL_STORAGE on API 29/30+ with scoped storage).
+ * Bound them with android:maxSdkVersion so modern devices never see them in the merged manifest.
+ */
+export const STORAGE_PERMISSION_MAX_SDK = {
+  "android.permission.READ_EXTERNAL_STORAGE": "32",
+  "android.permission.WRITE_EXTERNAL_STORAGE": "28",
+};
 
 export const FILE_PROVIDER_AUTHORITY = "${applicationId}.gdot.updateprovider";
 
-/** Permissions that must never appear in src/main/AndroidManifest.xml (SEC-07). */
+/**
+ * Permissions that must never appear in src/main/AndroidManifest.xml (SEC-07 / SEC-29).
+ * REQUEST_IGNORE_BATTERY_OPTIMIZATIONS is a Google Play restricted permission; it lives in
+ * src/intranet/AndroidManifest.xml only, so the play flavor never declares it.
+ */
 export const MAIN_MANIFEST_FORBIDDEN_PERMISSIONS = [
   "android.permission.SYSTEM_ALERT_WINDOW",
   "android.permission.REQUEST_INSTALL_PACKAGES",
+  "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
 ];
 
 export const DATA_EXTRACTION_RULES_RESOURCE = "@xml/data_extraction_rules";
@@ -70,8 +86,9 @@ export const DATA_EXTRACTION_RULES_XML = [
 
 export const INTRANET_MANIFEST_XML = [
   '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
-  "  <!-- intranet flavor only: direct/sideloaded APK self-updates (SEC-07). The play flavor never declares these. -->",
+  "  <!-- intranet flavor only: direct/sideloaded APK self-updates (SEC-07) and battery-optimization exemption (SEC-29). The play flavor never declares these. -->",
   '  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>',
+  '  <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>',
   "  <application>",
   '    <provider android:name="androidx.core.content.FileProvider" android:authorities="' + FILE_PROVIDER_AUTHORITY + '" android:exported="false" android:grantUriPermissions="true">',
   '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/gdot_update_file_paths"/>',
@@ -119,6 +136,23 @@ export function patchAndroidManifest(manifest) {
       manifest["uses-permission"].push({ $: { "android:name": perm } });
       existingPerms.add(perm);
     }
+  }
+
+  // SEC-29: cap legacy storage permissions (only when present; never add them).
+  for (const entry of manifest["uses-permission"]) {
+    const name = entry && entry.$ && entry.$["android:name"];
+    if (!name || !Object.prototype.hasOwnProperty.call(STORAGE_PERMISSION_MAX_SDK, name)) continue;
+    const bound = STORAGE_PERMISSION_MAX_SDK[name];
+    const current = entry.$["android:maxSdkVersion"];
+    const currentNum = current === undefined || current === null || String(current).trim() === "" ? NaN : Number(current);
+    if (!Number.isFinite(currentNum) || currentNum > Number(bound)) {
+      entry.$["android:maxSdkVersion"] = bound;
+    }
+    // expo-file-system / expo-image-picker ship these permissions WITHOUT maxSdkVersion, and Expo's
+    // expo-max-sdk-override-plugin strips android:maxSdkVersion from the final merged manifest whenever
+    // any source declares the permission without it. tools:node="replace" makes the app's bounded
+    // declaration replace the library ones, so the bound survives into the packaged manifest.
+    entry.$["tools:node"] = "replace";
   }
 
   const app = manifest.application && manifest.application[0];
