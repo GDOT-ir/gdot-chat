@@ -35,6 +35,7 @@ function deps(over: Partial<DestructiveSignOutDeps> = {}) {
     hardwareKeys: { deleteAll: async () => void calls.push("delete-hardware-keys") },
     wipeMedia: async () => void calls.push("wipe-media"),
     clearCrashReports: async () => void calls.push("clear-crash-reports"),
+    clearAccountExports: async () => void calls.push("clear-account-exports"),
     resetStores: async () => void calls.push("reset-stores"),
     resetMemory: () => void calls.push("reset-memory"),
     lockApp: () => void calls.push("lock"),

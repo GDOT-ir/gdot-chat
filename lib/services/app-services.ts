@@ -16,6 +16,7 @@ import { base64ToBytes } from "@/lib/crypto/encoding";
 import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
 import { BackupStore } from "@/lib/db/backup-store";
 import { backupFilesIo, wipeTempBackups } from "@/lib/backup/backup-file-io";
+import { clearAccountExportCache } from "@/lib/account/account-export-io";
 import { BackupService } from "@/lib/backup/backup-service";
 import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, makeDynamicDestinationPolicy } from "@/lib/backup/backup-destinations";
 import { createExpoApnsAdapter, PushFallbackController } from "@/lib/push/push-transport";
@@ -798,6 +799,8 @@ appLockStore.onUnlock(() => void checkProfileBinding().catch(() => undefined));
 // An interrupted restore is undone (all or nothing) once the database is open again.
 appLockStore.onUnlock(() => void backupService.resumeOrRollback().catch(() => undefined));
 void wipeTempBackups();
+// SEC-27: erase any plaintext GDPR export left in the cache if the app was killed with the share sheet open.
+void clearAccountExportCache().catch(() => undefined);
 // Continue an interrupted transfer once the database is open again.
 appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
 

@@ -52,3 +52,5 @@ export const FlatList = "FlatList";
 export const ScrollView = "ScrollView";
 export const KeyboardAvoidingView = "KeyboardAvoidingView";
 export const Alert = { alert: () => {} };
+
+export const Share = { share: async (_content: unknown) => ({ action: "dismissedAction" }) };

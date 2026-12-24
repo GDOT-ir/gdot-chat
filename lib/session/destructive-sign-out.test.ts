@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as stubFs from "@/lib/test/expo-file-system-stub";
 
 import * as SecureStore from "expo-secure-store";
 import {
@@ -89,6 +90,7 @@ function recordingDeps(overrides: Partial<DestructiveSignOutDeps> = {}) {
     hardwareKeys: { deleteAll: async () => void calls.push("delete-hardware-keys") },
     wipeMedia: async () => void calls.push("wipe-media"),
     clearCrashReports: async () => void calls.push("clear-crash-reports"),
+    clearAccountExports: async () => void calls.push("clear-account-exports"),
     resetStores: async () => void calls.push("reset-stores"),
     resetMemory: () => void calls.push("reset-memory"),
     lockApp: () => void calls.push("lock"),
@@ -408,3 +410,112 @@ function fakeCrypto() {
       })),
   };
 }
+
+describe("SEC-27 destructive sign-out clears plaintext account-export temp files", () => {
+  const exportDirUri = "file:///cache/gdot-account-export";
+
+  async function seedExport(): Promise<void> {
+    const fs = await import("expo-file-system");
+    stubFs.__resetFileSystemStub();
+    const dir = new fs.Directory(fs.Paths.cache, "gdot-account-export");
+    dir.create();
+    const f = new fs.File(fs.Paths.cache, "gdot-account-export", "gdot-account-export.json");
+    f.create();
+    f.write('{"userId":"exported"}');
+  }
+
+  async function exportDirExists(): Promise<boolean> {
+    const fs = await import("expo-file-system");
+    return new fs.Directory(exportDirUri).exists;
+  }
+
+  it("lists clear-account-exports right after clear-crash-reports", () => {
+    const steps: readonly string[] = DESTRUCTIVE_SIGN_OUT_STEPS;
+    expect(steps).toContain("clear-account-exports");
+    expect(steps.indexOf("clear-account-exports")).toBe(steps.indexOf("clear-crash-reports") + 1);
+  });
+
+  it("runs the injected clearAccountExports during logout, in order", async () => {
+    const { deps, calls } = recordingDeps();
+    const result = await destructiveSignOut(deps);
+    expect(result.failures).toEqual([]);
+    expect(calls).toContain("clear-account-exports");
+    expect(calls.indexOf("clear-account-exports")).toBe(calls.indexOf("clear-crash-reports") + 1);
+  });
+
+  it("by default (no injected dep) deletes cache/gdot-account-export/ on logout and on account deletion", async () => {
+    await seedExport();
+    expect(await exportDirExists()).toBe(true);
+    const { deps } = recordingDeps({ clearAccountExports: undefined });
+    const result = await destructiveSignOut(deps);
+    expect(result.failures).toEqual([]);
+    expect(await exportDirExists()).toBe(false);
+
+    // SEC-22 account deletion: same local wipe, server logout skipped.
+    await seedExport();
+    const deletion = recordingDeps({
+      clearAccountExports: undefined,
+      signSelfRemoval: undefined,
+      authApi: { logout: async () => undefined },
+    });
+    expect((await destructiveSignOut(deletion.deps)).failures).toEqual([]);
+    expect(await exportDirExists()).toBe(false);
+  });
+
+  it("by default is a clean no-op when no export was ever written", async () => {
+    const fs = await import("expo-file-system");
+    stubFs.__resetFileSystemStub();
+    const { deps } = recordingDeps({ clearAccountExports: undefined });
+    expect((await destructiveSignOut(deps)).failures).toEqual([]);
+  });
+
+  it("duress / wrong-PIN wipe (wipeAfterFailedPins) clears account exports too", async () => {
+    const { wipeAfterFailedPins } = await import("@/lib/session/attempt-wipe");
+    await seedExport();
+    const { deps } = recordingDeps({ clearAccountExports: undefined });
+    expect((await wipeAfterFailedPins(deps)).failures).toEqual([]);
+    expect(await exportDirExists()).toBe(false);
+  });
+
+  it("still clears account exports when earlier steps fail", async () => {
+    const { deps, calls } = recordingDeps({
+      db: { deleteDatabase: async () => Promise.reject(new Error("database is locked")) },
+      wipeMedia: async () => Promise.reject(new Error("EBUSY")),
+      clearCrashReports: async () => Promise.reject(new Error("crash wipe failed")),
+    });
+    const result = await destructiveSignOut(deps);
+    expect(result.failures.map((f) => f.step)).toEqual(["delete-database", "wipe-media", "clear-crash-reports"]);
+    expect(calls).toContain("clear-account-exports");
+    expect(calls).toContain("lock");
+  });
+
+  it("a failing account-export cleanup is recorded and never stops the later steps", async () => {
+    const { deps, calls } = recordingDeps({
+      clearAccountExports: async () => {
+        throw new Error("export cleanup failed");
+      },
+    });
+    const result = await destructiveSignOut(deps);
+    expect(result.failures).toEqual([{ step: "clear-account-exports", error: "export cleanup failed" }]);
+    for (const s of ["clear-secure-store", "reset-stores", "reset-memory", "lock"]) {
+      expect(calls).toContain(s);
+    }
+  });
+
+  it("a failing default cleanup (filesystem error) is recorded under clear-account-exports", async () => {
+    const fs = await import("expo-file-system");
+    await seedExport();
+    const spy = vi.spyOn(fs.Directory.prototype, "delete").mockImplementation(() => {
+      throw new Error("EACCES");
+    });
+    try {
+      const { deps, calls } = recordingDeps({ clearAccountExports: undefined });
+      const result = await destructiveSignOut(deps);
+      expect(result.failures).toEqual([{ step: "clear-account-exports", error: "EACCES" }]);
+      expect(calls).toContain("clear-secure-store");
+    } finally {
+      spy.mockRestore();
+      stubFs.__resetFileSystemStub();
+    }
+  });
+});

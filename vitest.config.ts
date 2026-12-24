@@ -30,6 +30,8 @@ export default defineConfig({
       "gdot-tls-pinning": path.resolve(import.meta.dirname, "lib/test/gdot-tls-pinning-module-stub.ts"),
       "gdot-apk-updater": path.resolve(import.meta.dirname, "lib/test/gdot-apk-updater-module-stub.ts"),
       "gdot-background-sync": path.resolve(import.meta.dirname, "lib/test/gdot-background-sync-module-stub.ts"),
+      "expo-file-system": path.resolve(import.meta.dirname, "lib/test/expo-file-system-stub.ts"),
+      "expo-sharing": path.resolve(import.meta.dirname, "lib/test/expo-sharing-stub.ts"),
       "expo-constants": path.resolve(import.meta.dirname, "lib/test/expo-constants-stub.ts"),
       "expo-secure-store": path.resolve(import.meta.dirname, "lib/test/expo-secure-store-stub.ts"),
       "expo-local-authentication": path.resolve(
