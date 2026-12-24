@@ -42,7 +42,7 @@ public class AccountLifecycleService : IAccountLifecycleService
         + "integrity for all users.";
 
     private readonly DbContext _db;
-    private readonly IAttachmentStorage _storage;
+    private readonly IPendingObjectDeletionProcessor _pendingDeletions;
     private readonly IDeviceConnectionTerminator _connections;
     private readonly IdentityOptions _identity;
     private readonly IdentityClock _clock;
@@ -50,14 +50,14 @@ public class AccountLifecycleService : IAccountLifecycleService
 
     public AccountLifecycleService(
         DbContext db,
-        IAttachmentStorage storage,
+        IPendingObjectDeletionProcessor pendingDeletions,
         IDeviceConnectionTerminator connections,
         IOptions<IdentityOptions> identityOptions,
         IdentityClock clock,
         ILogger<AccountLifecycleService> logger)
     {
         _db = db;
-        _storage = storage;
+        _pendingDeletions = pendingDeletions;
         _connections = connections;
         _identity = identityOptions.Value;
         _clock = clock;
@@ -275,6 +275,7 @@ public class AccountLifecycleService : IAccountLifecycleService
         Guid[] deviceIds;
         List<(Guid Id, int ChunkCount)> historyBlobsToDelete;
         List<(Guid Id, int ChunkCount)> attachmentsToDelete;
+        List<Guid> enqueuedDeletionIds = [];
 
         await using (var tx = await _db.Database.BeginTransactionAsync(ct))
         {
@@ -394,6 +395,53 @@ public class AccountLifecycleService : IAccountLifecycleService
                     .ExecuteDeleteAsync(ct);
             }
 
+            // 7b. SEC-25: atomically enqueue object-storage deletions in the same transaction so
+            //     transient RustFS/MinIO failures or process crashes never orphan encrypted objects.
+            var objectsToQueue = new Dictionary<Guid, (int ChunkCount, string Reason)>();
+            foreach (var (id, chunkCount) in historyBlobsToDelete)
+            {
+                if (id == Guid.Empty) continue;
+                objectsToQueue[id] = objectsToQueue.TryGetValue(id, out var existing)
+                    ? (Math.Max(existing.ChunkCount, chunkCount), existing.Reason)
+                    : (chunkCount, "account_delete_history_blob");
+            }
+            foreach (var (id, chunkCount) in attachmentsToDelete)
+            {
+                if (id == Guid.Empty) continue;
+                objectsToQueue[id] = objectsToQueue.TryGetValue(id, out var existing)
+                    ? (Math.Max(existing.ChunkCount, chunkCount), existing.Reason)
+                    : (chunkCount, "account_delete_attachment");
+            }
+            if (objectsToQueue.Count > 0)
+            {
+                var candidateIds = objectsToQueue.Keys.ToArray();
+                var alreadyQueued = await _db.Set<PendingObjectDeletion>()
+                    .AsNoTracking()
+                    .Where(p => candidateIds.Contains(p.ObjectId))
+                    .Select(p => p.ObjectId)
+                    .ToListAsync(ct);
+                var existingSet = alreadyQueued.ToHashSet();
+
+                foreach (var (objectId, (chunkCount, reason)) in objectsToQueue)
+                {
+                    if (existingSet.Contains(objectId))
+                        continue;
+                    var row = new PendingObjectDeletion
+                    {
+                        Id = Guid.NewGuid(),
+                        ObjectId = objectId,
+                        ChunkCount = chunkCount,
+                        Reason = reason,
+                        CreatedAt = now,
+                        Attempts = 0,
+                        NextRetryAt = now,
+                        LastError = null,
+                    };
+                    _db.Set<PendingObjectDeletion>().Add(row);
+                    enqueuedDeletionIds.Add(row.Id);
+                }
+            }
+
             // 8. Delete devices (wipes push tokens, identity keys, DSKs, delivery access key hashes).
             if (deviceIds.Length > 0)
             {
@@ -414,28 +462,21 @@ public class AccountLifecycleService : IAccountLifecycleService
             await tx.CommitAsync(ct);
         }
 
-        // Best-effort object storage cleanup after DB commit so a rolled-back transaction never destroys live media.
-        foreach (var (id, chunkCount) in historyBlobsToDelete)
+        // SEC-25: immediate best-effort drain of the outbox rows committed above. Any failure leaves
+        // the row persisted with exponential backoff + LastError for PendingObjectDeletionWorker.
+        if (enqueuedDeletionIds.Count > 0)
         {
             try
             {
-                await _storage.DeleteAttachmentAsync(id, chunkCount, ct);
+                await _pendingDeletions.DrainIdsAsync(enqueuedDeletionIds, ct);
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                _logger.LogWarning(ex, "SEC-22: failed to delete history blob object {BlobId} from storage", id);
-            }
-        }
-
-        foreach (var (id, chunkCount) in attachmentsToDelete)
-        {
-            try
-            {
-                await _storage.DeleteAttachmentAsync(id, chunkCount, ct);
-            }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
-            {
-                _logger.LogWarning(ex, "SEC-22: failed to delete attachment object {AttachmentId} from storage", id);
+                _logger.LogWarning(
+                    ex,
+                    "SEC-25: immediate object deletion drain failed for user {UserId}; {Count} row(s) remain queued for retry",
+                    userId,
+                    enqueuedDeletionIds.Count);
             }
         }
 

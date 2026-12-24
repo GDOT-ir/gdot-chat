@@ -70,6 +70,7 @@ public static class DependencyInjection
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IAccountLifecycleService, AccountLifecycleService>();
+        services.AddScoped<IPendingObjectDeletionProcessor, PendingObjectDeletionProcessor>();
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IMessageRelayService, MessageRelayService>();
         services.AddScoped<ISealedSenderService, SealedSenderService>();
@@ -160,6 +161,7 @@ public static class DependencyInjection
         services.AddHostedService<EnvelopePurgeWorker>();
         services.AddHostedService<AttachmentPurgeWorker>();
         services.AddHostedService<HistoryBlobPurgeWorker>();
+        services.AddHostedService<PendingObjectDeletionWorker>();
         services.AddHostedService<EnvelopeNotifyWorker>();
 
         RegisterAttachmentStorage(services, configuration, isTesting);

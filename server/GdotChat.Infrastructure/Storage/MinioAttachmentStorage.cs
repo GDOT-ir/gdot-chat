@@ -6,6 +6,7 @@ using Minio;
 using Minio.DataModel.Args;
 using Minio.DataModel.Encryption;
 using Minio.Exceptions;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 
 namespace GdotChat.Infrastructure.Storage;
@@ -128,9 +129,14 @@ public sealed class MinioAttachmentStorage : IAttachmentStorage
         int chunkCount,
         CancellationToken ct = default)
     {
+        if (chunkCount <= 0)
+            return;
+
         await EnsureBucketAsync(ct);
+        List<Exception>? failures = null;
         for (var i = 0; i < chunkCount; i++)
         {
+            ct.ThrowIfCancellationRequested();
             try
             {
                 await _client.RemoveObjectAsync(
@@ -142,12 +148,31 @@ public sealed class MinioAttachmentStorage : IAttachmentStorage
             catch (ObjectNotFoundException)
             {
             }
+            catch (MinioException ex) when (IsObjectNotFound(ex))
+            {
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "Failed to delete chunk {AttachmentId}/{Index}", attachmentId, i);
+                (failures ??= []).Add(ex);
             }
         }
+
+        if (failures is { Count: 1 })
+            ExceptionDispatchInfo.Capture(failures[0]).Throw();
+        if (failures is { Count: > 1 })
+            throw new AggregateException($"Failed to delete {failures.Count} chunk(s) for object {attachmentId}.", failures);
     }
+
+    internal static bool IsObjectNotFound(MinioException ex) =>
+        string.Equals(ex.Response?.Code, "NoSuchKey", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ex.Response?.Code, "NotFound", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(ex.Response?.Code, "NoSuchObject", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("NoSuchKey", StringComparison.OrdinalIgnoreCase);
 
     private async Task EnsureBucketAsync(CancellationToken ct)
     {
