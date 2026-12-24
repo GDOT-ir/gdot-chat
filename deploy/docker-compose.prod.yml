@@ -87,6 +87,9 @@ services:
       Database__MigrateOnStartup: ${DATABASE_MIGRATE_ON_STARTUP:-false}
       ConnectionStrings__Default: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-gdotchat};Username=${POSTGRES_USER:-gdot};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.prod}"
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set JWT_SIGNING_KEY in deploy/.env.prod}
+      # SEC-20: optional previous JWT signing key, accepted for validation only during a zero-downtime
+      # rotation grace window (see docs/OPERATIONS.md). Leave empty outside rotations.
+      Jwt__PreviousSigningKey: ${JWT_PREVIOUS_SIGNING_KEY:-}
       Kt__SigningKey: ${KT_SIGNING_KEY_BASE64:?set KT_SIGNING_KEY_BASE64 in deploy/.env.prod}
       SealedSender__CertSigningKey: ${SEALED_SENDER_SIGNING_KEY_BASE64:?set SEALED_SENDER_SIGNING_KEY_BASE64 in deploy/.env.prod}
       Minio__Endpoint: "minio:9000"

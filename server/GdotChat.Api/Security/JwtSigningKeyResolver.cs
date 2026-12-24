@@ -90,6 +90,37 @@ public static class JwtSigningKeyResolver
             + MinLength + " characters. See server/README.md.");
     }
 
+    /// <summary>
+    /// SEC-20: validates the optional previous signing key used during a rotation grace window.
+    /// Returns null when unset/blank. A configured previous key must be at least <see cref="MinLength"/>
+    /// characters (same rule as Jwt:SigningKey); in Production it must also not be a template placeholder
+    /// (e.g. CHANGE_ME...). Otherwise startup fails fast so a weak grace key can never be trusted.
+    /// </summary>
+    public static string? ResolvePrevious(IHostEnvironment env, string? configuredPreviousKey)
+    {
+        var key = configuredPreviousKey?.Trim() ?? "";
+        if (key.Length == 0)
+            return null;
+
+        if (key.Length < MinLength)
+            throw new InvalidOperationException(
+                $"Jwt:PreviousSigningKey is set but shorter than {MinLength} characters. Use the previous "
+                + "strong random key, or leave Jwt:PreviousSigningKey empty.");
+
+        if (env.IsProduction() && IsPlaceholder(key))
+            throw new InvalidOperationException(
+                "Jwt:PreviousSigningKey is a template placeholder. Set the real previous signing key, or "
+                + "leave Jwt:PreviousSigningKey / JWT_PREVIOUS_SIGNING_KEY empty.");
+
+        return key;
+    }
+
+    internal static bool IsPlaceholder(string key) =>
+        key.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("CHANGEME", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("PLACEHOLDER", StringComparison.OrdinalIgnoreCase)
+        || key.Contains("REPLACE_ME", StringComparison.OrdinalIgnoreCase);
+
     internal static JwtSigningKeyResolution LoadOrCreateDevelopmentKey(string path)
     {
         if (File.Exists(path))

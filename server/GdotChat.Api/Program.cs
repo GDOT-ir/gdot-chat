@@ -165,6 +165,15 @@ var signingKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKeyMater
 // Keep options.SigningKey in sync for JwtTokenService / RefreshSuccessorProtector (IOptions<JwtOptions>).
 jwt.SigningKey = signingKeyMaterial;
 builder.Services.PostConfigure<JwtOptions>(opts => opts.SigningKey = signingKeyMaterial);
+// SEC-20: optional previous key, trusted for validation only during a rotation grace window.
+var previousSigningKeyMaterial = JwtSigningKeyResolver.ResolvePrevious(builder.Environment, jwt.PreviousSigningKey);
+builder.Services.PostConfigure<JwtOptions>(opts => opts.PreviousSigningKey = previousSigningKeyMaterial);
+var issuerSigningKeys = new List<SecurityKey> { signingKey };
+if (previousSigningKeyMaterial is not null
+    && !string.Equals(previousSigningKeyMaterial, signingKeyMaterial, StringComparison.Ordinal))
+{
+    issuerSigningKeys.Add(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(previousSigningKeyMaterial)));
+}
 
 builder.Services
     .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
@@ -177,7 +186,8 @@ builder.Services
             ValidateAudience = true,
             ValidAudience = jwt.Audience,
             ValidateIssuerSigningKey = true,
-            IssuerSigningKey = signingKey,
+            // SEC-20: primary key plus (during rotation) the previous key. Tokens are only ever signed with the primary.
+            IssuerSigningKeys = issuerSigningKeys,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1),
         };

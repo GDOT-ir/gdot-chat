@@ -20,6 +20,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers production infrastruc
 1. **Secrets & credential hygiene:**
    - Never read, print, or commit populated `.env*` files, TLS private keys, or signing keystores. Only edit [.env.prod.example](.env.prod.example) when adding new config keys.
    - Keep `rotate-passwords.sh` compatible with Compose service env vars and restart ordering.
+   - SEC-20: `rotate-passwords.sh` must never pass secrets in argv (psql SQL, env updates, and the Grafana reset go through stdin), stays dry-run unless `--apply`, and supports `--only`, `--all-service-passwords`, and `--drop-previous-jwt`. Keep `Jwt__PreviousSigningKey: ${JWT_PREVIOUS_SIGNING_KEY:-}` wired on `api`. Never blindly overwrite `KT_SIGNING_KEY_BASE64`, `SEALED_SENDER_SIGNING_KEY_BASE64`, or `RUSTFS_KMS_LOCAL_MASTER_KEY` (see ../docs/OPERATIONS.md section 6.3).
 2. **Minimum client version & flavors:**
    - Keep `Client:MinVersion` at `>= 0.4.0` so clients enforce current E2EE/libsignal and DB-key vault requirements.
    - Respect `intranet` vs `play` release flavor separation and 4-ABI `apksByAbi` updater manifests (see [../docs/INTRANET_BUILD.md](../docs/INTRANET_BUILD.md)).

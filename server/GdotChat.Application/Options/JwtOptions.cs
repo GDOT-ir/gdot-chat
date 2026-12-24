@@ -17,6 +17,15 @@ public class JwtOptions
     /// </summary>
     public string? DevelopmentKeyFile { get; set; }
 
+    /// <summary>
+    /// SEC-20: optional previous HMAC signing key, accepted for validation only during a zero-downtime
+    /// rotation grace window (env Jwt__PreviousSigningKey / JWT_PREVIOUS_SIGNING_KEY). New access/notify
+    /// tokens and refresh successor payloads are always signed/protected with <see cref="SigningKey"/>.
+    /// When set it must meet the same minimum length as SigningKey; empty/unset means no grace key.
+    /// Remove it (deploy/scripts/rotate-passwords.sh --drop-previous-jwt --apply) after the grace window.
+    /// </summary>
+    public string? PreviousSigningKey { get; set; }
+
     public string Issuer { get; set; } = "gdot-chat";
     public string Audience { get; set; } = "gdot-chat-mobile";
     /// <summary>Short-lived access tokens (Phase 1 step 6): 10 minutes; the refresh token rotates.</summary>

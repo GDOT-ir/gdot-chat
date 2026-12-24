@@ -15,12 +15,19 @@ public class JwtTokenService : IJwtTokenService
 {
     private readonly JwtOptions _options;
     private readonly SigningCredentials _credentials;
+    private readonly SecurityKey[] _validationKeys;
 
     public JwtTokenService(IOptions<JwtOptions> options)
     {
         _options = options.Value;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_options.SigningKey));
         _credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
+
+        // SEC-20: signing always uses SigningKey; validation also accepts PreviousSigningKey during rotation.
+        var previous = _options.PreviousSigningKey?.Trim();
+        _validationKeys = !string.IsNullOrEmpty(previous) && !string.Equals(previous, _options.SigningKey, StringComparison.Ordinal)
+            ? [key, new SymmetricSecurityKey(Encoding.UTF8.GetBytes(previous))]
+            : [key];
     }
 
     public string CreateAccessToken(
@@ -68,7 +75,7 @@ public class JwtTokenService : IJwtTokenService
             ValidateAudience = true,
             ValidAudience = _options.Audience,
             ValidateIssuerSigningKey = true,
-            IssuerSigningKey = _credentials.Key,
+            IssuerSigningKeys = _validationKeys,
             ValidateLifetime = true,
             ClockSkew = TimeSpan.FromMinutes(1),
         };

@@ -161,19 +161,81 @@ Restore Postgres and attachments from backups taken at about the same time, othe
 
 ---
 
-## 6. Rotating Legacy Dev Postgres & MinIO Passwords
+## 6. Rotating Secrets (SEC-20)
 
-Hosts deployed before `SEC-09` may still have legacy development credentials for Postgres or MinIO. Rotate them safely without losing data:
+`deploy/scripts/rotate-passwords.sh` rotates production secrets without ever putting a secret on a
+command line: database `ALTER USER` statements are piped to `psql` over **stdin**, the atomic
+`.env.prod` rewrite receives the new values over **stdin**, and the Grafana admin reset reads the new
+password from **stdin** (`--password-from-stdin`). Nothing shows up in `ps`, `/proc/<pid>/cmdline`,
+or `docker top`. Without `--apply` it only prints the plan (dry run) and changes nothing.
 
-1. Preview the rotation plan (dry run):
+Targets for `--only` (comma-separated; default `postgres,minio`, which also rotates legacy dev
+Postgres/MinIO credentials left over from hosts deployed before `SEC-09`):
+
+| Target | Rotates | What the script does |
+| --- | --- | --- |
+| `postgres` | `POSTGRES_PASSWORD` | `ALTER USER` over psql stdin, updates env, recreates `api` (and `postgres_exporter` if running) |
+| `minio` | `MINIO_ROOT_PASSWORD` | updates env, recreates `minio` and `api` |
+| `redis` | `REDIS_PASSWORD` | updates env (and the password inside `SIGNALR_REDIS_CONNECTION_STRING` if set), recreates `redis` (if running) and `api` |
+| `glitchtip` | `GLITCHTIP_DB_PASSWORD`, `GLITCHTIP_REDIS_PASSWORD` | `ALTER USER glitchtip` over psql stdin, updates env, recreates `glitchtip-redis`, `glitchtip-migrate`, `glitchtip-web` |
+| `grafana` | `GRAFANA_ADMIN_PASSWORD` | updates env, recreates `grafana`, resets the stored admin password via stdin |
+| `jwt` | `JWT_SIGNING_KEY` | moves the current key to `JWT_PREVIOUS_SIGNING_KEY`, writes a new key, recreates `api` |
+
+`--all-service-passwords` = `postgres,minio,redis,glitchtip,grafana`. Unknown targets fail with a non-zero exit.
+
+### 6.1 Service passwords
+
+1. Preview (dry run):
    ```bash
    ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --all-service-passwords
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --only redis,grafana
    ```
-2. Execute the rotation:
+2. Execute:
    ```bash
    ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --apply
    ```
 3. Verify `/ready` returns `200 OK` with `"postgres": "ok"` and `"minio": "ok"`.
+
+Only rotate `glitchtip` / `grafana` when the observability profile is running, and `redis` when the
+scale profile is used (the database password change needs the database container running).
+`--update-env-only` rewrites only the env file (no database change, no container recreation); use it
+only when you changed the database password yourself.
+
+### 6.2 Zero-downtime JWT signing key rotation (2 steps)
+
+The api signs new access/notify tokens and protects refresh successor payloads with `JWT_SIGNING_KEY`
+only, but **validates** tokens and **decrypts** refresh successor payloads with both `JWT_SIGNING_KEY`
+and `JWT_PREVIOUS_SIGNING_KEY` (wired as `Jwt__PreviousSigningKey` in `deploy/docker-compose.prod.yml`).
+
+1. Rotate (no user is logged out):
+   ```bash
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --only jwt            # dry run
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --only jwt --apply
+   ```
+2. Wait for the grace window: at least the refresh token lifetime (`Jwt:RefreshTokenDays`, default
+   **30 days**), because a refresh successor stored just before rotation stays encrypted with the old key
+   until it expires. Do not rotate `jwt` again during the window (it would overwrite the previous key).
+3. Retire the old key:
+   ```bash
+   ./deploy/scripts/rotate-passwords.sh --env-file deploy/.env.prod --drop-previous-jwt --apply
+   ```
+
+If you suspect the old key leaked, skip the wait and run step 3 immediately (clients simply refresh or
+log in again). A `JWT_PREVIOUS_SIGNING_KEY` shorter than 32 characters, or a `CHANGE_ME` placeholder in
+Production, makes the api refuse to start.
+
+### 6.3 Keys that must NOT be blindly overwritten
+
+- **`KT_SIGNING_KEY_BASE64`** (Key Transparency) and **`SEALED_SENDER_SIGNING_KEY_BASE64`** (Sealed Sender
+  certificates) are asymmetric keys whose public halves clients pin/verify. Replacing them outright makes
+  clients reject Key Transparency heads or sender certificates. Rotate them only with a planned rollover:
+  ship a client release that trusts both the old and the new public key first, wait until old clients are
+  below the minimum app version floor, then switch the server key, and keep the old public key published
+  until previously issued artifacts expire. The rotation script deliberately does not touch these keys.
+- **`RUSTFS_KMS_LOCAL_MASTER_KEY`**: the key files in the `rustfskms` volume are encrypted with this master
+  key. Overwriting it makes existing SSE-encrypted attachments unreadable. Change it only with a KMS
+  re-encryption/migration procedure and an offline backup of the old value and the `rustfskms` volume.
 
 ## 7. Enabling & Monitoring the S2S Mesh Relay (D-04)
 

@@ -16,13 +16,23 @@ public sealed class RefreshSuccessorProtector : IRefreshSuccessorProtector
     };
 
     private readonly byte[] _key;
+    /// <summary>SEC-20: previous-key-derived key, used only to decrypt payloads stored before a rotation.</summary>
+    private readonly byte[]? _previousKey;
 
     public RefreshSuccessorProtector(IOptions<JwtOptions> jwtOptions)
     {
         var material = jwtOptions.Value.SigningKey
             ?? throw new InvalidOperationException("Jwt:SigningKey is required for refresh successor protection.");
-        _key = SHA256.HashData(Encoding.UTF8.GetBytes("gdot-refresh-successor-v1:" + material));
+        _key = DeriveKey(material);
+
+        var previous = jwtOptions.Value.PreviousSigningKey?.Trim();
+        _previousKey = !string.IsNullOrEmpty(previous) && !string.Equals(previous, material, StringComparison.Ordinal)
+            ? DeriveKey(previous)
+            : null;
     }
+
+    private static byte[] DeriveKey(string material) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes("gdot-refresh-successor-v1:" + material));
 
     public string Protect(AuthResultDto result)
     {
@@ -51,8 +61,18 @@ public sealed class RefreshSuccessorProtector : IRefreshSuccessorProtector
         var tag = packed.AsSpan(12, 16);
         var cipher = packed.AsSpan(28);
         var plain = new byte[cipher.Length];
-        using var aes = new AesGcm(_key, 16);
-        aes.Decrypt(nonce, cipher, tag, plain);
+        try
+        {
+            using var aes = new AesGcm(_key, 16);
+            aes.Decrypt(nonce, cipher, tag, plain);
+        }
+        catch (AuthenticationTagMismatchException) when (_previousKey is not null)
+        {
+            // SEC-20: payload protected before the JWT signing key rotation; try the grace-period key.
+            CryptographicOperations.ZeroMemory(plain);
+            using var previousAes = new AesGcm(_previousKey, 16);
+            previousAes.Decrypt(nonce, cipher, tag, plain);
+        }
         var json = Encoding.UTF8.GetString(plain);
         return JsonSerializer.Deserialize<AuthResultDto>(json, JsonOptions)
             ?? throw new CryptographicException("Corrupt successor payload.");
