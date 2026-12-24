@@ -28,6 +28,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers production infrastruc
 4. **Backups & observability:**
    - Keep encrypted backup scripts idempotent and testable with `restore-postgres.sh` and `restore-minio.sh`. Backups must always use `age` (authenticated encryption); never reintroduce an `openssl enc` fallback or plaintext temp files.
    - Do not expose Prometheus, Grafana, or internal Redis/Postgres/MinIO ports publicly in `docker-compose.prod.yml` or `Caddyfile`.
+   - SEC-17: keep every service on `cap_drop: [ALL]` + `no-new-privileges:true` + `read_only: true`; keep storage/cache services attached only to `gdot-internal` (`internal: true`); keep `glitchtip-redis` password-protected; keep `GLITCHTIP_DOMAIN` a bare hostname.
 
 ## Verification commands
 

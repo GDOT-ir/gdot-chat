@@ -1,7 +1,15 @@
 name: gdot-prod
 
 networks:
+  # SEC-17: storage/cache/internal services attach ONLY here. "internal: true" gives the bridge no
+  # default route, so postgres, RustFS, redis, exporters, etc. have zero outbound internet access.
   gdot-internal:
+    driver: bridge
+    internal: true
+  # SEC-17: outbound-capable bridge for services that need internet egress or published host ports:
+  # caddy (ACME + public 80/443), api (outbound push/federation), and the loopback-published
+  # observability UIs (prometheus, grafana, glitchtip-web).
+  gdot-edge:
     driver: bridge
     internal: false
 
@@ -22,6 +30,18 @@ services:
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    # SEC-17: drop all Linux capabilities; NET_BIND_SERVICE is kept so Caddy (running as root) can
+    # bind ports 80/443 on hosts where net.ipv4.ip_unprivileged_port_start is the default 1024.
+    # no-new-privileges blocks privilege gain via setuid binaries / file capabilities.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
     ports:
       - "80:80"
       - "443:443"
@@ -29,7 +49,8 @@ services:
     environment:
       GDOT_DOMAIN: ${GDOT_DOMAIN:?set GDOT_DOMAIN in deploy/.env.prod}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env.prod}
-      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-crash.localhost}
+      # SEC-17: GLITCHTIP_DOMAIN is always a bare hostname (no https://), same default everywhere.
+      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-crash.example.com}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -38,6 +59,7 @@ services:
       api:
         condition: service_healthy
     networks:
+      - gdot-edge
       - gdot-internal
     deploy:
       resources:
@@ -50,6 +72,11 @@ services:
       context: ../server
       dockerfile: GdotChat.Api/Dockerfile
     restart: unless-stopped
+    # SEC-17
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     read_only: true
     tmpfs:
       - /tmp:size=64M,noexec,nosuid
@@ -93,6 +120,7 @@ services:
       retries: 3
       start_period: 20s
     networks:
+      - gdot-edge
       - gdot-internal
     deploy:
       resources:
@@ -103,6 +131,22 @@ services:
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
+    # SEC-17: the entrypoint starts as root only to fix data-dir ownership and then execs
+    # "gosu postgres"; these five capabilities are the minimal set it needs for that.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+      - /var/run/postgresql:size=16M,noexec,nosuid
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-gdot}
       POSTGRES_DB: ${POSTGRES_DB:-gdotchat}
@@ -170,6 +214,16 @@ services:
     # Keeps the service name "minio" so Minio__Endpoint and deploy scripts stay unchanged.
     image: rustfs/rustfs:1.1.0
     restart: unless-stopped
+    # SEC-17: runs as the unprivileged rustfs user (uid 10001). /logs is the only path outside the
+    # data/KMS volumes that RustFS writes (telemetry log dir); backup/restore scripts stage in /tmp.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+      - /logs:size=64M,noexec,nosuid,uid=10001,gid=10001
     environment:
       RUSTFS_VOLUMES: /data
       RUSTFS_ADDRESS: "0.0.0.0:9000"
@@ -209,6 +263,17 @@ services:
     image: rustfs/rustfs:1.1.0
     restart: "no"
     user: "0:0"
+    # SEC-17: root only to chown/chmod the KMS volume; CHOWN + FOWNER is the minimal set (verified live).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
     entrypoint: ["/bin/sh", "/opt/gdot/rustfs-kms-bootstrap.sh"]
     volumes:
       - rustfskms:/kms
@@ -226,6 +291,18 @@ services:
     image: rustfs/rustfs:1.1.0
     restart: "no"
     user: "0:0"
+    # SEC-17: root only to chown/chmod the KMS volume; CHOWN + FOWNER is the minimal set (verified live).
+    # The rc CLI stores its alias config under HOME=/tmp.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - FOWNER
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
     entrypoint: ["/bin/sh", "/opt/gdot/rustfs-kms-bootstrap.sh", "ensure-default-key"]
     environment:
       RUSTFS_KMS_KEY_DIR: /kms
@@ -252,6 +329,16 @@ services:
     image: redis:8.6.10-alpine
     profiles: ["scale"]
     restart: unless-stopped
+    # SEC-17: run directly as the redis user (the image's /data is owned by redis), so the
+    # entrypoint never needs root or SETUID/SETGID to drop privileges.
+    user: redis
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
     command:
       - redis-server
       - --appendonly
@@ -278,6 +365,14 @@ services:
     image: prom/prometheus:v3.17.0
     profiles: ["observability"]
     restart: unless-stopped
+    # SEC-17
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -291,6 +386,7 @@ services:
       api:
         condition: service_healthy
     networks:
+      - gdot-edge
       - gdot-internal
     deploy:
       resources:
@@ -335,6 +431,14 @@ services:
     image: grafana/grafana:13.3.4
     profiles: ["observability"]
     restart: unless-stopped
+    # SEC-17
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
     ports:
       - "127.0.0.1:3000:3000"
     environment:
@@ -350,6 +454,7 @@ services:
     depends_on:
       - prometheus
     networks:
+      - gdot-edge
       - gdot-internal
     deploy:
       resources:
@@ -361,6 +466,21 @@ services:
     image: postgres:18-alpine
     profiles: ["observability"]
     restart: unless-stopped
+    # SEC-17: same minimal capability set as postgres (root entrypoint -> gosu postgres).
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
+      - /var/run/postgresql:size=16M,noexec,nosuid
     environment:
       POSTGRES_USER: glitchtip
       POSTGRES_DB: glitchtip
@@ -384,8 +504,26 @@ services:
     image: redis:8.6.10-alpine
     profiles: ["observability"]
     restart: unless-stopped
+    # SEC-17: run as the redis user with no capabilities, read-only root filesystem.
+    user: redis
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16M,noexec,nosuid
+    # SEC-17: GlitchTip's cache/queue now requires a password; persistence stays off (ephemeral).
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+      - --requirepass
+      - ${GLITCHTIP_REDIS_PASSWORD:?set GLITCHTIP_REDIS_PASSWORD in deploy/.env.prod}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=${GLITCHTIP_REDIS_PASSWORD} redis-cli ping | grep -q PONG"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -401,12 +539,22 @@ services:
     image: glitchtip/glitchtip:7.0.3
     profiles: ["observability"]
     restart: "no"
+    # SEC-17
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
     command: ["./bin/run-migrate.sh"]
     environment:
       DATABASE_URL: "postgres://glitchtip:${GLITCHTIP_DB_PASSWORD:?set GLITCHTIP_DB_PASSWORD in deploy/.env.prod}@glitchtip-postgres:5432/glitchtip"
-      VALKEY_URL: "redis://glitchtip-redis:6379/0"
+      # SEC-17: authenticated GlitchTip Redis (use a hex password so it is URL-safe).
+      VALKEY_URL: "redis://:${GLITCHTIP_REDIS_PASSWORD:?set GLITCHTIP_REDIS_PASSWORD in deploy/.env.prod}@glitchtip-redis:6379/0"
       SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set GLITCHTIP_SECRET_KEY in deploy/.env.prod}
-      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-https://crash.example.com}
+      # SEC-17: GLITCHTIP_DOMAIN in .env.prod is a bare hostname; GlitchTip wants a full URL.
+      GLITCHTIP_DOMAIN: "https://${GLITCHTIP_DOMAIN:-crash.example.com}"
       EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-consolemail://}
       DEFAULT_FROM_EMAIL: ${GLITCHTIP_DEFAULT_FROM_EMAIL:-crash@example.com}
       ENABLE_USER_REGISTRATION: ${GLITCHTIP_ENABLE_USER_REGISTRATION:-False}
@@ -424,13 +572,23 @@ services:
     image: glitchtip/glitchtip:7.0.3
     profiles: ["observability"]
     restart: unless-stopped
+    # SEC-17
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=64M,noexec,nosuid
     ports:
       - "127.0.0.1:8000:8000"
     environment:
       DATABASE_URL: "postgres://glitchtip:${GLITCHTIP_DB_PASSWORD:?set GLITCHTIP_DB_PASSWORD in deploy/.env.prod}@glitchtip-postgres:5432/glitchtip"
-      VALKEY_URL: "redis://glitchtip-redis:6379/0"
+      # SEC-17: authenticated GlitchTip Redis (use a hex password so it is URL-safe).
+      VALKEY_URL: "redis://:${GLITCHTIP_REDIS_PASSWORD:?set GLITCHTIP_REDIS_PASSWORD in deploy/.env.prod}@glitchtip-redis:6379/0"
       SECRET_KEY: ${GLITCHTIP_SECRET_KEY:?set GLITCHTIP_SECRET_KEY in deploy/.env.prod}
-      GLITCHTIP_DOMAIN: ${GLITCHTIP_DOMAIN:-https://crash.example.com}
+      # SEC-17: GLITCHTIP_DOMAIN in .env.prod is a bare hostname; GlitchTip wants a full URL.
+      GLITCHTIP_DOMAIN: "https://${GLITCHTIP_DOMAIN:-crash.example.com}"
       EMAIL_URL: ${GLITCHTIP_EMAIL_URL:-consolemail://}
       DEFAULT_FROM_EMAIL: ${GLITCHTIP_DEFAULT_FROM_EMAIL:-crash@example.com}
       ENABLE_USER_REGISTRATION: ${GLITCHTIP_ENABLE_USER_REGISTRATION:-False}
@@ -440,6 +598,7 @@ services:
       glitchtip-migrate:
         condition: service_completed_successfully
     networks:
+      - gdot-edge
       - gdot-internal
     deploy:
       resources:

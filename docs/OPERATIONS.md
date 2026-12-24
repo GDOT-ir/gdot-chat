@@ -6,7 +6,7 @@ This guide covers deploying and operating GDOT Chat in production using the self
 
 ## 1. Architecture Overview
 
-The production stack (`deploy/docker-compose.prod.yml`) runs on an internal Docker network (`gdot-internal`):
+The production stack (`deploy/docker-compose.prod.yml`) uses two Docker bridge networks (SEC-17): `gdot-internal` (`internal: true`, no outbound internet) and `gdot-edge` (outbound internet and published host ports). `postgres`, `minio` (RustFS) and its KMS one-shot jobs, `redis`, `postgres_exporter`, `glitchtip-postgres`, `glitchtip-redis`, and `glitchtip-migrate` attach only to `gdot-internal`. `caddy`, `api`, `prometheus`, `grafana`, and `glitchtip-web` attach to both. Every service drops all Linux capabilities (`cap_drop: [ALL]`, with only the minimal `cap_add` that `postgres`/`glitchtip-postgres`/`minio-kms-*`/`caddy` need), sets `no-new-privileges`, and runs with a read-only root filesystem plus small `noexec,nosuid` tmpfs mounts:
 
 - **Core profile (always started):**
   - `caddy` (`caddy:2-alpine`) — Automatic HTTPS/TLS, security headers, WebSocket proxying for `/hubs/messages` and `/hubs/notify`, routes `/health` and `/ready`, and blocks external access to `/metrics` (`404`).
@@ -66,7 +66,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod --p
 ### Observability profile (Prometheus + Grafana + GlitchTip)
 Recommended VPS size: **4 GB RAM / 2 vCPU** or higher.
 
-1. Set `GRAFANA_ADMIN_PASSWORD`, `GLITCHTIP_SECRET_KEY`, and `GLITCHTIP_DB_PASSWORD` in `deploy/.env.prod`.
+1. Set `GRAFANA_ADMIN_PASSWORD`, `GLITCHTIP_SECRET_KEY`, `GLITCHTIP_DB_PASSWORD`, and `GLITCHTIP_REDIS_PASSWORD` (`openssl rand -hex 32`; SEC-17 makes `glitchtip-redis` require this password) in `deploy/.env.prod`. If you set `GLITCHTIP_DOMAIN`, use a bare hostname such as `crash.example.com` without `https://`; Caddy uses it as-is and GlitchTip receives `https://` + the hostname.
 2. Start the observability profile:
    ```bash
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod --profile observability up -d
