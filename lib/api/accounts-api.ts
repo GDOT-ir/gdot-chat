@@ -123,6 +123,9 @@ export type AccountExportAttachmentDto = {
   downloadedAtUtc: string | null;
 };
 
+/** PERF-19: schema version emitted by the streaming export endpoint (includes trailing `complete: true`). */
+export const EXPECTED_ACCOUNT_EXPORT_SCHEMA_VERSION = 2;
+
 export type AccountExportDto = {
   schemaVersion: number;
   exportedAtUtc: string;
@@ -134,7 +137,85 @@ export type AccountExportDto = {
   pendingEnvelopesCount: number;
   historyBlobs: AccountExportHistoryBlobDto[];
   attachments: AccountExportAttachmentDto[];
+  complete: boolean;
 };
+
+/** Raised when a streamed account export is truncated, corrupted, incomplete, or uses an unsupported schema version. */
+export class AccountExportValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AccountExportValidationError";
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * PERF-19: validates a parsed account export payload before saving or sharing.
+ * Rejects wrong schema versions, missing/false `complete` marker, and missing required sections.
+ */
+export function validateAccountExport(value: unknown): AccountExportDto {
+  if (!isPlainObject(value)) {
+    throw new AccountExportValidationError(
+      "The account export was incomplete or corrupted while downloading. Please try again.",
+    );
+  }
+  if (value.schemaVersion !== EXPECTED_ACCOUNT_EXPORT_SCHEMA_VERSION) {
+    const versionLabel =
+      typeof value.schemaVersion === "number"
+        ? "version " + value.schemaVersion
+        : "an unknown version";
+    throw new AccountExportValidationError(
+      "The account export format (" + versionLabel + ") is not supported by this app version. Please update the app and try again.",
+    );
+  }
+  if (value.complete !== true) {
+    throw new AccountExportValidationError(
+      "The account export did not finish completely. Please try again.",
+    );
+  }
+  const hasRequiredSections =
+    typeof value.exportedAtUtc === "string" &&
+    typeof value.e2eeNotice === "string" &&
+    isPlainObject(value.account) &&
+    typeof value.account.userId === "string" &&
+    typeof value.account.username === "string" &&
+    Array.isArray(value.devices) &&
+    Array.isArray(value.deviceLists) &&
+    Array.isArray(value.groups) &&
+    typeof value.pendingEnvelopesCount === "number" &&
+    Array.isArray(value.historyBlobs) &&
+    Array.isArray(value.attachments);
+  if (!hasRequiredSections) {
+    throw new AccountExportValidationError(
+      "The account export was missing required data. Please try again.",
+    );
+  }
+  return value as unknown as AccountExportDto;
+}
+
+/**
+ * PERF-19: parses raw streamed JSON and validates schema version + trailing completeness marker.
+ * Throws AccountExportValidationError on truncated/corrupted JSON so partial exports are never saved.
+ */
+export function parseAccountExportJson(rawJson: string): AccountExportDto {
+  if (!rawJson || !rawJson.trim()) {
+    throw new AccountExportValidationError(
+      "The account export was empty or interrupted while downloading. Please try again.",
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new AccountExportValidationError(
+      "The account export was incomplete or corrupted while downloading. Please try again.",
+    );
+  }
+  return validateAccountExport(parsed);
+}
 
 /** Phase 1 MIK accounts + signed device lists (server: AccountsController). */
 export class AccountsApi {
@@ -171,9 +252,10 @@ export class AccountsApi {
     return this.client.get<StoredDeviceListDto[]>(`/accounts/${userId}/device-lists?fromVersion=${fromVersion}`);
   }
 
-  /** SEC-22: download all server-side metadata stored for the authenticated account. */
-  exportMyAccountData(): Promise<AccountExportDto> {
-    return this.client.get<AccountExportDto>("/accounts/me/export");
+  /** SEC-22 / PERF-19: download and validate the streamed GDPR metadata export for the authenticated account. */
+  async exportMyAccountData(): Promise<AccountExportDto> {
+    const raw = await this.client.getText("/accounts/me/export");
+    return parseAccountExportJson(raw);
   }
 
   /** SEC-22 / SEC-24: permanently delete the authenticated account using username + device-key step-up proof. */

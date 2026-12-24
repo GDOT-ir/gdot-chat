@@ -30,8 +30,17 @@ public interface IUserService
 
 public interface IAccountLifecycleService
 {
-    /// <summary>SEC-22: export all server-side metadata stored for the authenticated user (no secrets/hashes).</summary>
-    Task<AccountExportDto> ExportMyDataAsync(Guid userId, CancellationToken ct = default);
+    /// <summary>
+    /// PERF-19 / SEC-22: streams all server-side metadata stored for the authenticated user
+    /// as UTF-8 JSON (no secrets/hashes) from a single read-only REPEATABLE READ snapshot.
+    /// Validates the user exists and is not deleted before calling <paramref name="onBeforeWrite"/>
+    /// or writing any byte to <paramref name="output"/>.
+    /// </summary>
+    Task StreamMyDataExportAsync(
+        Guid userId,
+        Stream output,
+        Action? onBeforeWrite = null,
+        CancellationToken ct = default);
 
     /// <summary>
     /// SEC-22: permanently delete the authenticated user's account after confirming their username.

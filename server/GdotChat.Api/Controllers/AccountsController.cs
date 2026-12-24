@@ -20,11 +20,16 @@ public class AccountsController : ControllerBase
 {
     private readonly IDeviceListService _lists;
     private readonly IAccountLifecycleService _lifecycle;
+    private readonly ILogger<AccountsController> _logger;
 
-    public AccountsController(IDeviceListService lists, IAccountLifecycleService lifecycle)
+    public AccountsController(
+        IDeviceListService lists,
+        IAccountLifecycleService lifecycle,
+        ILogger<AccountsController> logger)
     {
         _lists = lists;
         _lifecycle = lifecycle;
+        _logger = logger;
     }
 
     [AllowAnonymous]
@@ -50,17 +55,56 @@ public class AccountsController : ControllerBase
     public async Task<ActionResult<RecoveryLookupDto>> RecoveryLookupAsync([FromQuery] string? mik, CancellationToken ct) =>
         Ok(await _lists.LookupByMikAsync(mik, ct));
 
-    /// <summary>SEC-22 / SEC-24: downloadable JSON export of all server-side data for the authenticated active device.</summary>
+    /// <summary>SEC-22 / SEC-24 / PERF-19: streamed JSON export of all server-side data for the authenticated active device.</summary>
     [Authorize]
     [RequireActiveDevice]
     [EnableRateLimiting("account-export")]
+    [ProducesResponseType(typeof(AccountExportDto), StatusCodes.Status200OK)]
     [HttpGet("me/export")]
-    public async Task<ActionResult<AccountExportDto>> ExportMeAsync(CancellationToken ct)
+    public async Task ExportMeAsync(CancellationToken ct)
     {
-        var export = await _lifecycle.ExportMyDataAsync(User.GetUserId(), ct);
-        Response.Headers.CacheControl = "no-store";
-        Response.Headers.ContentDisposition = "attachment; filename=\"gdot-account-export.json\"";
-        return Ok(export);
+        var exportStarted = false;
+        try
+        {
+            await _lifecycle.StreamMyDataExportAsync(
+                User.GetUserId(),
+                Response.Body,
+                onBeforeWrite: () =>
+                {
+                    exportStarted = true;
+                    Response.StatusCode = StatusCodes.Status200OK;
+                    Response.ContentType = "application/json; charset=utf-8";
+                    Response.Headers.CacheControl = "no-store";
+                    Response.Headers.ContentDisposition = "attachment; filename=\"gdot-account-export.json\"";
+                },
+                ct);
+        }
+        catch (Exception ex) when (Response.HasStarted)
+        {
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                _logger.LogInformation("Account export stream cancelled by client for user {UserId}", User.GetUserId());
+            }
+            else
+            {
+                _logger.LogError(ex, "Account export stream failed after response started for user {UserId}", User.GetUserId());
+            }
+            // Abort the connection so the client sees a broken/truncated response and never a
+            // valid-looking error object appended to partial JSON.
+            HttpContext.Abort();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            _logger.LogInformation("Account export cancelled by client before response started for user {UserId}", User.GetUserId());
+            HttpContext.Abort();
+        }
+        catch when (exportStarted && !Response.HasStarted)
+        {
+            Response.Headers.Remove("Cache-Control");
+            Response.Headers.Remove("Content-Disposition");
+            Response.ContentType = null;
+            throw;
+        }
     }
 
     /// <summary>SEC-22 / SEC-24: permanently delete the authenticated user's account (active device + username confirmation + fresh device-key challenge signature).</summary>

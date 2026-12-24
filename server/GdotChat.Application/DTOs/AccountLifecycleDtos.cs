@@ -26,7 +26,8 @@ public record AccountExportDto(
     IReadOnlyList<AccountExportGroupDto> Groups,
     int PendingEnvelopesCount,
     IReadOnlyList<AccountExportHistoryBlobDto> HistoryBlobs,
-    IReadOnlyList<AccountExportAttachmentDto> Attachments);
+    IReadOnlyList<AccountExportAttachmentDto> Attachments,
+    bool Complete = true);
 
 public record AccountExportAccountDto(
     Guid UserId,

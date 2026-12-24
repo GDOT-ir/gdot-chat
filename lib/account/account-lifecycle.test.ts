@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { AccountsApi, type AccountExportDto, type DeleteAccountRequest } from "@/lib/api/accounts-api";
+import {
+  AccountExportValidationError,
+  AccountsApi,
+  parseAccountExportJson,
+  validateAccountExport,
+  type AccountExportDto,
+  type DeleteAccountRequest,
+} from "@/lib/api/accounts-api";
 import type { ApiClient } from "@/lib/api/api-client";
 import type { LoginChallenge } from "@/lib/api/auth-api";
 import {
@@ -30,7 +37,7 @@ import {
 
 function sampleExport(): AccountExportDto {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAtUtc: "2026-12-24T12:00:00Z",
     e2eeNotice: "GDOT Chat uses end-to-end encryption.",
     account: {
@@ -47,6 +54,7 @@ function sampleExport(): AccountExportDto {
     pendingEnvelopesCount: 2,
     historyBlobs: [],
     attachments: [],
+    complete: true,
   };
 }
 
@@ -87,13 +95,15 @@ function makeChallenge(origin = "gdot-chat"): LoginChallenge {
 }
 
 describe("SEC-22 / SEC-24 AccountsApi & account-lifecycle", () => {
-  it("AccountsApi calls GET /accounts/me/export and DELETE /accounts/me with signed step-up body", async () => {
-    const mockGet = vi.fn().mockResolvedValue(sampleExport());
+  it("AccountsApi calls GET /accounts/me/export as text, validates, and calls DELETE /accounts/me with signed step-up body", async () => {
+    const mockGetText = vi.fn().mockResolvedValue(JSON.stringify(sampleExport()));
     const mockDelete = vi.fn().mockResolvedValue({ deleted: true, deletedAtUtc: "2026-12-24T12:01:00Z" });
-    const api = new AccountsApi({ get: mockGet, delete: mockDelete } as unknown as ApiClient);
+    const api = new AccountsApi({ getText: mockGetText, delete: mockDelete } as unknown as ApiClient);
 
     const exported = await api.exportMyAccountData();
-    expect(mockGet).toHaveBeenCalledWith("/accounts/me/export");
+    expect(mockGetText).toHaveBeenCalledWith("/accounts/me/export");
+    expect(exported.schemaVersion).toBe(2);
+    expect(exported.complete).toBe(true);
     expect(exported.account.username).toBe("alice");
 
     const req: DeleteAccountRequest = { confirmUsername: "alice", ...sampleProof() };
@@ -184,6 +194,61 @@ describe("SEC-22 / SEC-24 AccountsApi & account-lifecycle", () => {
     expect(out).toEqual(dto);
     expect(shareJsonFile).toHaveBeenCalledTimes(1);
     expect(shareJsonFile).toHaveBeenCalledWith(ACCOUNT_EXPORT_FILENAME, JSON.stringify(dto, null, 2));
+  });
+
+
+  it("PERF-19: rejects truncated JSON, missing/false complete marker, wrong schemaVersion, and missing sections without sharing any file", async () => {
+    const valid = sampleExport();
+    const validJson = JSON.stringify(valid);
+    const shareJsonFile = vi.fn(async () => undefined);
+
+    // Truncated JSON right before complete marker.
+    const cutBeforeComplete = validJson.slice(0, validJson.indexOf(',"complete":true}'));
+    expect(() => parseAccountExportJson(cutBeforeComplete)).toThrow(AccountExportValidationError);
+    expect(() => parseAccountExportJson(cutBeforeComplete)).toThrow(/incomplete or corrupted/i);
+
+    // Empty body.
+    expect(() => parseAccountExportJson("")).toThrow(AccountExportValidationError);
+
+    // Valid JSON but missing complete marker.
+    const withoutComplete: Record<string, unknown> = { ...valid };
+    delete withoutComplete.complete;
+    expect(() => parseAccountExportJson(JSON.stringify(withoutComplete))).toThrow(/did not finish completely/i);
+    await expect(
+      exportAndShareAccountData({
+        accountsApi: { exportMyAccountData: vi.fn().mockResolvedValue(withoutComplete as unknown as AccountExportDto) },
+        fileIo: { shareJsonFile },
+      }),
+    ).rejects.toThrow(AccountExportValidationError);
+
+    // Valid JSON with complete: false.
+    const incomplete = { ...valid, complete: false };
+    expect(() => validateAccountExport(incomplete)).toThrow(/did not finish completely/i);
+
+    // Wrong schemaVersion (old v1, future v3, missing).
+    expect(() => parseAccountExportJson(JSON.stringify({ ...valid, schemaVersion: 1 }))).toThrow(/version 1/i);
+    expect(() => parseAccountExportJson(JSON.stringify({ ...valid, schemaVersion: 3 }))).toThrow(/version 3/i);
+    const noVersion: Record<string, unknown> = { ...valid };
+    delete noVersion.schemaVersion;
+    expect(() => validateAccountExport(noVersion)).toThrow(/unknown version/i);
+
+    // Missing required array section.
+    const missingAttachments: Record<string, unknown> = { ...valid };
+    delete missingAttachments.attachments;
+    expect(() => validateAccountExport(missingAttachments)).toThrow(/missing required data/i);
+
+    // AccountsApi rejects truncated stream body before returning.
+    const brokenApi = new AccountsApi({
+      getText: vi.fn().mockResolvedValue(validJson.slice(0, 40)),
+    } as unknown as ApiClient);
+    await expect(
+      exportAndShareAccountData({
+        accountsApi: brokenApi,
+        fileIo: { shareJsonFile },
+      }),
+    ).rejects.toThrow(AccountExportValidationError);
+
+    expect(shareJsonFile).not.toHaveBeenCalled();
   });
 
   it("deleteAccountFlow acquires step-up proof, calls server delete, and wipes local ONLY on confirmed deletion", async () => {

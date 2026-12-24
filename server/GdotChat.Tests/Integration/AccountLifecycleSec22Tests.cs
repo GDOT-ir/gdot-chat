@@ -197,7 +197,8 @@ public sealed class AccountLifecycleSec22Tests
 
         var dto = await res.Content.ReadFromJsonAsync<AccountExportDto>();
         Assert.NotNull(dto);
-        Assert.Equal(1, dto!.SchemaVersion);
+        Assert.Equal(2, dto!.SchemaVersion);
+        Assert.True(dto.Complete);
         Assert.Contains("end-to-end encryption", dto.E2eeNotice, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(authA.UserId, dto.Account.UserId);
         Assert.Equal(usernameA, dto.Account.Username);

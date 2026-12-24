@@ -23,7 +23,7 @@ jest.mock("@/lib/providers/auth-provider", () => ({
 }));
 
 const sampleExport: AccountExportDto = {
-  schemaVersion: 1,
+  schemaVersion: 2,
   exportedAtUtc: "2026-12-24T12:00:00Z",
   e2eeNotice: "GDOT Chat uses end-to-end encryption.",
   account: {
@@ -40,6 +40,7 @@ const sampleExport: AccountExportDto = {
   pendingEnvelopesCount: 0,
   historyBlobs: [],
   attachments: [],
+  complete: true,
 };
 
 const sampleProof: AccountDeleteChallengeProof = {
@@ -74,6 +75,31 @@ describe("SEC-22 / SEC-24 AccountDataCard & DeleteAccountModal", () => {
         JSON.stringify(sampleExport, null, 2),
       );
     });
+  });
+
+  it("shows an error alert and never shares a file when export is incomplete or wrong schema version", async () => {
+    const { Alert } = require("react-native");
+    const alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    const shareJsonFile = jest.fn(async () => undefined);
+    const incompleteExport = { ...sampleExport, complete: false };
+
+    await render(
+      <AccountDataCard
+        accountsApi={{ exportMyAccountData: jest.fn(async () => incompleteExport), deleteMyAccount: jest.fn() }}
+        fileIo={{ shareJsonFile }}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-export-data-button"));
+
+    await waitFor(() => {
+      expect(alertSpy).toHaveBeenCalledWith(
+        "Export failed",
+        expect.stringMatching(/did not finish completely/i),
+      );
+    });
+    expect(shareJsonFile).not.toHaveBeenCalled();
+    alertSpy.mockRestore();
   });
 
   it("requires typing the matching username, sends step-up proof, and wipes local only on server success", async () => {

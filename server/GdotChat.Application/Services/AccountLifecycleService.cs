@@ -1,4 +1,6 @@
+using System.Data;
 using System.Security.Cryptography;
+using System.Text.Json;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
@@ -32,7 +34,10 @@ namespace GdotChat.Application.Services;
 /// </summary>
 public class AccountLifecycleService : IAccountLifecycleService
 {
-    public const int ExportSchemaVersion = 1;
+    public const int ExportSchemaVersion = 2;
+
+    private const int ExportFlushRowInterval = 64;
+    private const int ExportFlushByteThreshold = 32 * 1024;
 
     public const string ExportE2eeNotice =
         "GDOT Chat uses end-to-end encryption. Message contents, contact lists, and chat histories "
@@ -64,124 +69,345 @@ public class AccountLifecycleService : IAccountLifecycleService
         _logger = logger;
     }
 
-    public async Task<AccountExportDto> ExportMyDataAsync(Guid userId, CancellationToken ct = default)
+    public async Task StreamMyDataExportAsync(
+        Guid userId,
+        Stream output,
+        Action? onBeforeWrite = null,
+        CancellationToken ct = default)
     {
+        // PERF-19: single read-only REPEATABLE READ transaction gives every section one consistent
+        // snapshot while streaming row-by-row with constant memory.
+        await using var tx = await _db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        await _db.Database.ExecuteSqlRawAsync("SET TRANSACTION READ ONLY", ct);
+
+        // Preflight BEFORE invoking onBeforeWrite or emitting any byte so missing/deleted users
+        // still receive a normal 404 JSON error response.
         var user = await _db.Set<User>()
             .AsNoTracking()
-            .FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted, ct)
+            .Where(u => u.Id == userId && !u.IsDeleted)
+            .Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.CreatedAt,
+                u.CurrentDeviceListVersion,
+                HasMasterIdentityKey = u.MasterIdentityKey != null && u.MasterIdentityKey.Length > 0,
+                HasUserSigningKey = u.UserSigningKey != null && u.UserSigningKey.Length > 0,
+            })
+            .FirstOrDefaultAsync(ct)
             ?? throw new UserNotFoundException();
 
-        var devices = await _db.Set<Device>()
-            .AsNoTracking()
-            .Where(d => d.UserId == userId)
-            .OrderBy(d => d.CreatedAt)
-            .ToListAsync(ct);
+        var exportedAtUtc = DateTimeOffset.UtcNow;
 
-        var deviceIds = devices.Select(d => d.Id).ToArray();
+        onBeforeWrite?.Invoke();
 
-        var deviceLists = await _db.Set<StoredDeviceList>()
-            .AsNoTracking()
-            .Where(l => l.UserId == userId)
-            .OrderBy(l => l.Version)
-            .Select(l => new AccountExportDeviceListDto(
-                l.Version,
-                l.SignerKind,
-                l.IssuedAtMs,
-                l.CreatedAt,
-                Convert.ToBase64String(l.ListHash)))
-            .ToListAsync(ct);
+        var writer = new Utf8JsonWriter(output, new JsonWriterOptions { Indented = false });
+        var completedNormally = false;
+        try
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("schemaVersion", ExportSchemaVersion);
+            writer.WriteString("exportedAtUtc", exportedAtUtc);
+            writer.WriteString("e2eeNotice", ExportE2eeNotice);
 
-        var groups = await _db.Set<GroupMember>()
-            .AsNoTracking()
-            .Where(m => m.UserId == userId)
-            .OrderBy(m => m.JoinedAt)
-            .Select(m => new AccountExportGroupDto(
-                m.GroupId,
-                m.Role.ToString().ToLowerInvariant(),
-                m.JoinedAt,
-                m.LeftAt))
-            .ToListAsync(ct);
+            writer.WriteStartObject("account");
+            writer.WriteString("userId", user.Id);
+            writer.WriteString("username", user.Username);
+            writer.WriteString("createdAtUtc", user.CreatedAt);
+            writer.WriteNumber("currentDeviceListVersion", user.CurrentDeviceListVersion);
+            writer.WriteBoolean("hasMasterIdentityKey", user.HasMasterIdentityKey);
+            writer.WriteBoolean("hasUserSigningKey", user.HasUserSigningKey);
+            writer.WriteEndObject();
 
-        var pendingCount = deviceIds.Length == 0
-            ? 0
-            : await _db.Set<MessageEnvelope>()
+            // Push header + account metadata immediately so clients receive first bytes quickly.
+            await writer.FlushAsync(ct);
+
+            // Devices (projected to exclude PushToken and DeliveryAccessKeyHash bytes).
+            writer.WriteStartArray("devices");
+            var rowsSinceFlush = 0;
+            await foreach (var d in _db.Set<Device>()
                 .AsNoTracking()
-                .CountAsync(e => deviceIds.Contains(e.RecipientDeviceId), ct);
+                .Where(d => d.UserId == userId)
+                .OrderBy(d => d.CreatedAt)
+                .Select(d => new
+                {
+                    d.Id,
+                    d.Name,
+                    d.RegistrationId,
+                    d.IdentityKeyPublic,
+                    d.DskPublic,
+                    d.HardwareLevel,
+                    d.State,
+                    d.ActivatesAt,
+                    d.AddedInVersion,
+                    d.CreatedAt,
+                    d.LastSeenAt,
+                    d.SealedSenderSupported,
+                    d.AllowUnidentifiedFromAnyone,
+                    HasDeliveryAccessKey = d.DeliveryAccessKeyHash != null && d.DeliveryAccessKeyHash.Length > 0,
+                    HasPushToken = d.PushToken != null && d.PushToken != "",
+                    d.PushPlatform,
+                    d.PushTokenUpdatedAt,
+                    d.AppVersion,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("deviceId", d.Id);
+                writer.WriteString("name", d.Name);
+                writer.WriteNumber("registrationId", d.RegistrationId);
+                writer.WriteBase64String("identityKeyPublicBase64", d.IdentityKeyPublic);
+                WriteNullableBase64(writer, "dskPublicBase64", d.DskPublic);
+                WriteNullableString(writer, "hardwareLevel", d.HardwareLevel?.ToString());
+                writer.WriteString("state", d.State.ToString());
+                WriteNullableDateTimeOffset(writer, "activatesAtUtc", d.ActivatesAt);
+                WriteNullableInt64(writer, "addedInVersion", d.AddedInVersion);
+                writer.WriteString("createdAtUtc", d.CreatedAt);
+                writer.WriteString("lastSeenAtUtc", d.LastSeenAt);
+                writer.WriteBoolean("sealedSenderSupported", d.SealedSenderSupported);
+                writer.WriteBoolean("allowUnidentifiedFromAnyone", d.AllowUnidentifiedFromAnyone);
+                writer.WriteBoolean("hasDeliveryAccessKey", d.HasDeliveryAccessKey);
+                writer.WriteBoolean("hasPushToken", d.HasPushToken);
+                WriteNullableString(writer, "pushPlatform", d.PushPlatform);
+                WriteNullableDateTimeOffset(writer, "pushTokenUpdatedAtUtc", d.PushTokenUpdatedAt);
+                WriteNullableString(writer, "appVersion", d.AppVersion);
+                writer.WriteEndObject();
 
-        var historyBlobs = await _db.Set<HistoryBlob>()
-            .AsNoTracking()
-            .Where(b =>
-                b.UserId == userId
-                || deviceIds.Contains(b.SenderDeviceId)
-                || deviceIds.Contains(b.RecipientDeviceId))
-            .OrderBy(b => b.CreatedAt)
-            .Select(b => new AccountExportHistoryBlobDto(
-                b.Id,
-                b.SenderDeviceId,
-                b.RecipientDeviceId,
-                b.SizeBytes,
-                b.ChunkCount,
-                b.Status.ToString().ToLowerInvariant(),
-                b.CreatedAt,
-                b.ExpiresAt,
-                b.CompletedAt))
-            .ToListAsync(ct);
+                rowsSinceFlush = await FlushIfDueAsync(writer, rowsSinceFlush + 1, ct);
+            }
+            writer.WriteEndArray();
+            await FlushIfPendingAsync(writer, ct);
 
-        var attachments = deviceIds.Length == 0
-            ? new List<AccountExportAttachmentDto>()
-            : await _db.Set<Attachment>()
+            // Device lists (projected to exclude Body, SignedEnvelope, and PrevHash).
+            writer.WriteStartArray("deviceLists");
+            rowsSinceFlush = 0;
+            await foreach (var l in _db.Set<StoredDeviceList>()
                 .AsNoTracking()
-                .Where(a => a.SenderDeviceId != null && deviceIds.Contains(a.SenderDeviceId.Value))
+                .Where(l => l.UserId == userId)
+                .OrderBy(l => l.Version)
+                .Select(l => new
+                {
+                    l.Version,
+                    l.SignerKind,
+                    l.IssuedAtMs,
+                    l.CreatedAt,
+                    l.ListHash,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
+            {
+                writer.WriteStartObject();
+                writer.WriteNumber("version", l.Version);
+                writer.WriteNumber("signerKind", l.SignerKind);
+                writer.WriteNumber("issuedAtMs", l.IssuedAtMs);
+                writer.WriteString("createdAtUtc", l.CreatedAt);
+                writer.WriteBase64String("listHashBase64", l.ListHash);
+                writer.WriteEndObject();
+
+                rowsSinceFlush = await FlushIfDueAsync(writer, rowsSinceFlush + 1, ct);
+            }
+            writer.WriteEndArray();
+            await FlushIfPendingAsync(writer, ct);
+
+            // Group memberships.
+            writer.WriteStartArray("groups");
+            rowsSinceFlush = 0;
+            await foreach (var m in _db.Set<GroupMember>()
+                .AsNoTracking()
+                .Where(m => m.UserId == userId)
+                .OrderBy(m => m.JoinedAt)
+                .Select(m => new
+                {
+                    m.GroupId,
+                    m.Role,
+                    m.JoinedAt,
+                    m.LeftAt,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("groupId", m.GroupId);
+                writer.WriteString("role", m.Role.ToString().ToLowerInvariant());
+                writer.WriteString("joinedAtUtc", m.JoinedAt);
+                WriteNullableDateTimeOffset(writer, "leftAtUtc", m.LeftAt);
+                writer.WriteEndObject();
+
+                rowsSinceFlush = await FlushIfDueAsync(writer, rowsSinceFlush + 1, ct);
+            }
+            writer.WriteEndArray();
+
+            // Pending envelopes count via SQL subquery (never materializes deviceIds).
+            var pendingCount = await _db.Set<MessageEnvelope>()
+                .AsNoTracking()
+                .CountAsync(
+                    e => _db.Set<Device>().Any(d => d.UserId == userId && d.Id == e.RecipientDeviceId),
+                    ct);
+            writer.WriteNumber("pendingEnvelopesCount", pendingCount);
+            await FlushIfPendingAsync(writer, ct);
+
+            // History blobs via SQL subquery.
+            writer.WriteStartArray("historyBlobs");
+            rowsSinceFlush = 0;
+            await foreach (var b in _db.Set<HistoryBlob>()
+                .AsNoTracking()
+                .Where(b =>
+                    b.UserId == userId
+                    || _db.Set<Device>().Any(d =>
+                        d.UserId == userId
+                        && (d.Id == b.SenderDeviceId || d.Id == b.RecipientDeviceId)))
+                .OrderBy(b => b.CreatedAt)
+                .Select(b => new
+                {
+                    b.Id,
+                    b.SenderDeviceId,
+                    b.RecipientDeviceId,
+                    b.SizeBytes,
+                    b.ChunkCount,
+                    b.Status,
+                    b.CreatedAt,
+                    b.ExpiresAt,
+                    b.CompletedAt,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("blobId", b.Id);
+                writer.WriteString("senderDeviceId", b.SenderDeviceId);
+                writer.WriteString("recipientDeviceId", b.RecipientDeviceId);
+                writer.WriteNumber("sizeBytes", b.SizeBytes);
+                writer.WriteNumber("chunkCount", b.ChunkCount);
+                writer.WriteString("status", b.Status.ToString().ToLowerInvariant());
+                writer.WriteString("createdAtUtc", b.CreatedAt);
+                writer.WriteString("expiresAtUtc", b.ExpiresAt);
+                WriteNullableDateTimeOffset(writer, "completedAtUtc", b.CompletedAt);
+                writer.WriteEndObject();
+
+                rowsSinceFlush = await FlushIfDueAsync(writer, rowsSinceFlush + 1, ct);
+            }
+            writer.WriteEndArray();
+            await FlushIfPendingAsync(writer, ct);
+
+            // Attachments via SQL subquery (projected to exclude UploadTokenHash).
+            writer.WriteStartArray("attachments");
+            rowsSinceFlush = 0;
+            await foreach (var a in _db.Set<Attachment>()
+                .AsNoTracking()
+                .Where(a =>
+                    a.SenderDeviceId != null
+                    && _db.Set<Device>().Any(d => d.UserId == userId && d.Id == a.SenderDeviceId.Value))
                 .OrderBy(a => a.CreatedAt)
-                .Select(a => new AccountExportAttachmentDto(
+                .Select(a => new
+                {
                     a.Id,
                     a.SenderDeviceId,
                     a.RecipientUserId,
                     a.GroupId,
                     a.PlainSizeBytes,
                     a.ChunkCount,
-                    a.Status.ToString().ToLowerInvariant(),
+                    a.Status,
                     a.CreatedAt,
                     a.ExpiresAt,
                     a.CompletedAt,
-                    a.DownloadedAt))
-                .ToListAsync(ct);
+                    a.DownloadedAt,
+                })
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
+            {
+                writer.WriteStartObject();
+                writer.WriteString("attachmentId", a.Id);
+                WriteNullableGuid(writer, "senderDeviceId", a.SenderDeviceId);
+                WriteNullableGuid(writer, "recipientUserId", a.RecipientUserId);
+                WriteNullableGuid(writer, "groupId", a.GroupId);
+                writer.WriteNumber("plainSizeBytes", a.PlainSizeBytes);
+                writer.WriteNumber("chunkCount", a.ChunkCount);
+                writer.WriteString("status", a.Status.ToString().ToLowerInvariant());
+                writer.WriteString("createdAtUtc", a.CreatedAt);
+                writer.WriteString("expiresAtUtc", a.ExpiresAt);
+                WriteNullableDateTimeOffset(writer, "completedAtUtc", a.CompletedAt);
+                WriteNullableDateTimeOffset(writer, "downloadedAtUtc", a.DownloadedAt);
+                writer.WriteEndObject();
 
-        return new AccountExportDto(
-            SchemaVersion: ExportSchemaVersion,
-            ExportedAtUtc: DateTimeOffset.UtcNow,
-            E2eeNotice: ExportE2eeNotice,
-            Account: new AccountExportAccountDto(
-                user.Id,
-                user.Username,
-                user.CreatedAt,
-                user.CurrentDeviceListVersion,
-                user.MasterIdentityKey is { Length: > 0 },
-                user.UserSigningKey is { Length: > 0 }),
-            Devices: devices.Select(d => new AccountExportDeviceDto(
-                d.Id,
-                d.Name,
-                d.RegistrationId,
-                Convert.ToBase64String(d.IdentityKeyPublic),
-                d.DskPublic is null ? null : Convert.ToBase64String(d.DskPublic),
-                d.HardwareLevel?.ToString(),
-                d.State.ToString(),
-                d.ActivatesAt,
-                d.AddedInVersion,
-                d.CreatedAt,
-                d.LastSeenAt,
-                d.SealedSenderSupported,
-                d.AllowUnidentifiedFromAnyone,
-                d.DeliveryAccessKeyHash is { Length: > 0 },
-                !string.IsNullOrEmpty(d.PushToken),
-                d.PushPlatform,
-                d.PushTokenUpdatedAt,
-                d.AppVersion)).ToList(),
-            DeviceLists: deviceLists,
-            Groups: groups,
-            PendingEnvelopesCount: pendingCount,
-            HistoryBlobs: historyBlobs,
-            Attachments: attachments);
+                rowsSinceFlush = await FlushIfDueAsync(writer, rowsSinceFlush + 1, ct);
+            }
+            writer.WriteEndArray();
+
+            // Completeness marker written strictly last so a stream truncated anywhere before
+            // the end (even right between sections) can never validate as complete.
+            writer.WriteBoolean("complete", true);
+            writer.WriteEndObject();
+            await writer.FlushAsync(ct);
+            completedNormally = true;
+        }
+        finally
+        {
+            if (!completedNormally)
+            {
+                // Discard buffered partial state so DisposeAsync never attempts to flush a broken stream
+                // or mask the original exception.
+                try
+                {
+                    writer.Reset();
+                }
+                catch
+                {
+                    // Ignore reset failures on aborted writers.
+                }
+            }
+            await writer.DisposeAsync();
+        }
+
+        await tx.CommitAsync(CancellationToken.None);
+    }
+
+    private static async Task<int> FlushIfDueAsync(Utf8JsonWriter writer, int rowsSinceFlush, CancellationToken ct)
+    {
+        if (rowsSinceFlush >= ExportFlushRowInterval || writer.BytesPending >= ExportFlushByteThreshold)
+        {
+            await writer.FlushAsync(ct);
+            return 0;
+        }
+        return rowsSinceFlush;
+    }
+
+    private static async Task FlushIfPendingAsync(Utf8JsonWriter writer, CancellationToken ct)
+    {
+        if (writer.BytesPending > 0)
+        {
+            await writer.FlushAsync(ct);
+        }
+    }
+
+    private static void WriteNullableString(Utf8JsonWriter writer, string propertyName, string? value)
+    {
+        if (value is null) writer.WriteNull(propertyName);
+        else writer.WriteString(propertyName, value);
+    }
+
+    private static void WriteNullableGuid(Utf8JsonWriter writer, string propertyName, Guid? value)
+    {
+        if (value is null) writer.WriteNull(propertyName);
+        else writer.WriteString(propertyName, value.Value);
+    }
+
+    private static void WriteNullableInt64(Utf8JsonWriter writer, string propertyName, long? value)
+    {
+        if (value is null) writer.WriteNull(propertyName);
+        else writer.WriteNumber(propertyName, value.Value);
+    }
+
+    private static void WriteNullableDateTimeOffset(Utf8JsonWriter writer, string propertyName, DateTimeOffset? value)
+    {
+        if (value is null) writer.WriteNull(propertyName);
+        else writer.WriteString(propertyName, value.Value);
+    }
+
+    private static void WriteNullableBase64(Utf8JsonWriter writer, string propertyName, byte[]? value)
+    {
+        if (value is null) writer.WriteNull(propertyName);
+        else writer.WriteBase64String(propertyName, value);
     }
 
     public async Task<DeleteAccountResponse> DeleteMyAccountAsync(

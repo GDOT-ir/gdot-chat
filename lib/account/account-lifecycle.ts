@@ -1,4 +1,9 @@
-import type { AccountExportDto, AccountsApi, DeleteAccountResponse } from "@/lib/api/accounts-api";
+import {
+  validateAccountExport,
+  type AccountExportDto,
+  type AccountsApi,
+  type DeleteAccountResponse,
+} from "@/lib/api/accounts-api";
 import type { AuthApi } from "@/lib/api/auth-api";
 import {
   signAccountDeleteChallenge,
@@ -54,7 +59,9 @@ export async function exportAndShareAccountData(deps: {
   accountsApi: Pick<AccountsApi, "exportMyAccountData">;
   fileIo: AccountExportFileIo;
 }): Promise<AccountExportDto> {
-  const data = await deps.accountsApi.exportMyAccountData();
+  const raw = await deps.accountsApi.exportMyAccountData();
+  // PERF-19: validate completeness and schema version before creating or sharing any file.
+  const data = validateAccountExport(raw);
   const json = JSON.stringify(data, null, 2);
   await deps.fileIo.shareJsonFile(ACCOUNT_EXPORT_FILENAME, json);
   return data;

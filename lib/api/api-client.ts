@@ -131,6 +131,11 @@ export class ApiClient {
 
   }
 
+  /** GET that returns the raw response body text without calling JSON.parse. */
+  async getText(path: string): Promise<string> {
+    return this.request<string>("GET", path, undefined, false, "sync", undefined, "text");
+  }
+
   /** GET / POST with extra request headers (e.g. the QR link secret, which never goes in a URL). */
   async getWithHeaders<T>(path: string, headers: Record<string, string>): Promise<T> {
     return this.request<T>("GET", path, undefined, false, "sync", headers);
@@ -461,11 +466,13 @@ export class ApiClient {
 
     extraHeaders?: Record<string, string>,
 
+    responseFormat: "json" | "text" = "json",
+
   ): Promise<T> {
 
     return this.scheduleHttp(lane, () =>
 
-      this.requestOnce<T>(method, path, body, isRetry, lane, extraHeaders),
+      this.requestOnce<T>(method, path, body, isRetry, lane, extraHeaders, responseFormat),
 
     );
 
@@ -484,6 +491,8 @@ export class ApiClient {
     lane: "sync" | "priority",
 
     extraHeaders?: Record<string, string>,
+
+    responseFormat: "json" | "text" = "json",
 
   ): Promise<T> {
 
@@ -603,7 +612,7 @@ export class ApiClient {
 
       if (refreshed) {
 
-        return this.requestOnce<T>(method, path, body, true, lane, extraHeaders);
+        return this.requestOnce<T>(method, path, body, true, lane, extraHeaders, responseFormat);
 
       }
 
@@ -616,6 +625,12 @@ export class ApiClient {
     if (status < 200 || status >= 300) {
 
       throw new ApiError(bodyText || statusText, status);
+
+    }
+
+    if (responseFormat === "text") {
+
+      return (status === 204 ? "" : bodyText) as T;
 
     }
 
