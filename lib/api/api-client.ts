@@ -34,6 +34,11 @@ export class ApiError extends Error {
 
 }
 
+/** True when the server rejected an operational call because this device is still PENDING (SEC-26). */
+export function isDevicePendingError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 403 && err.message.includes("DEVICE_PENDING");
+}
+
 function isAuthPath(path: string): boolean {
 
   return (

@@ -7,15 +7,19 @@ import * as signalR from "@microsoft/signalr";
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, inject } from "vitest";
 
+import { withClientVersionQuery } from "@/lib/api/signalr-client";
+import { CLIENT_VERSION, CLIENT_VERSION_HEADER } from "@/lib/config";
+
 import { startApi, type ApiInstance } from "./api-process";
 import { loginPhone, newMikAccount, newMikPhone } from "./mik-phone";
 
-const CLIENT_HEADERS = { "X-Gdot-Client": "0.4.0" };
+const CLIENT_HEADERS = { [CLIENT_VERSION_HEADER]: CLIENT_VERSION };
 
 function buildHub(origin: string, accessToken: string): signalR.HubConnection {
   return new signalR.HubConnectionBuilder()
-    .withUrl(origin + "/hubs/messages", {
+    .withUrl(withClientVersionQuery(origin + "/hubs/messages", CLIENT_VERSION), {
       accessTokenFactory: () => accessToken,
+      headers: CLIENT_HEADERS,
       transport: signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
     })
     .configureLogging(signalR.LogLevel.None)

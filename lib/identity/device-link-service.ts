@@ -20,8 +20,28 @@ import { reconcilePendingUsk, verifiedOwnChain, type UskRotatedEvent } from "./d
 import type { HardwareKeys } from "./hardware-keys";
 import type { IOwnIdentityStore } from "./own-identity-store";
 import { extractPolicyHistory, type PolicyHistoryEntry } from "./policy-history";
+import { isActiveAt } from "./signatures";
 import { DEFAULT_POLICY, type DevicePolicy, type HwLevel } from "./types";
 import { holdsCurrentUsk } from "./usk";
+
+/**
+ * Local pending-device check backed by the verified device list saved by completeLink/refresh.
+ * Returns true only when this device is listed as PENDING and its activation time has not passed.
+ * Fails open (false) when no own identity or stored device list exists yet.
+ */
+export async function isOwnDevicePending(deps: {
+  ownIdentityStore: Pick<IOwnIdentityStore, "get">;
+  deviceListStore: Pick<IDeviceListStore, "latest">;
+  now?: () => number;
+}): Promise<boolean> {
+  const own = await deps.ownIdentityStore.get();
+  if (!own) return false;
+  const latest = await deps.deviceListStore.latest(own.userId);
+  if (!latest) return false;
+  const me = latest.signed.list.devices.find((d) => d.deviceId === own.deviceId);
+  if (!me) return false;
+  return !isActiveAt(me, (deps.now ?? Date.now)());
+}
 
 export type OwnDeviceView = {
   deviceId: string;
@@ -78,6 +98,10 @@ export type DeviceLinkServiceDeps = {
   ownIdentityStore: IOwnIdentityStore;
   deviceListStore: IDeviceListStore;
   hardwareKeys: HardwareKeys;
+  /** Upload a fresh batch of prekeys (including Kyber-1024 PQXDH) once a linked device becomes ACTIVE. */
+  replenishPreKeys?: () => Promise<unknown>;
+  /** Register sealed-sender delivery access once a linked device becomes ACTIVE. */
+  ensureSealedSenderRegistered?: () => Promise<unknown>;
   /** Group parity on activation (SyncService.catchUpAllGroups). */
   catchUpGroups: () => Promise<unknown>;
   /** USK request (OwnDeviceControl.requestUskIfMissing). */
@@ -309,6 +333,8 @@ export class DeviceLinkService {
       this.wasPending = false;
       if (linked && !(await this.caughtUp(own.deviceId))) {
         try {
+          await this.d.replenishPreKeys?.();
+          await this.d.ensureSealedSenderRegistered?.();
           await this.d.catchUpGroups();
           await this.d.requestContactSync?.();
           await this.markCaughtUp(own.deviceId);

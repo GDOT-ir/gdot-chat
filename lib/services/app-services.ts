@@ -9,6 +9,7 @@ import type { HistoryTransferService } from "@/lib/history/history-transfer-serv
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import type { DeviceLinkService } from "@/lib/identity/device-link-service";
 import type { createAppProfiles } from "@/lib/servers/app-profiles";
+import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { authStore } from "@/lib/session/auth-store";
 import { SecureStorePendingRevokeStore } from "@/lib/session/pending-revoke-store";
@@ -50,6 +51,7 @@ const deviceLinkRef: { current: DeviceLinkService | null } = { current: null };
 const historyTransferRef: { current: HistoryTransferService | null } = { current: null };
 const profilesRef: { current: ReturnType<typeof createAppProfiles> | null } = { current: null };
 const federationClientRef: { current: FederationClient | null } = { current: null };
+const sealedSenderRef: { current: SealedSenderService | null } = { current: null };
 
 const identity = wireIdentityAndGroups({
   core,
@@ -68,6 +70,7 @@ const { syncService, deviceLinkService } = wireSyncAndLinking({
   signalService: postVault.signalService,
   mediaBlobCache,
   getHistoryTransfer: () => historyTransferRef.current!,
+  getSealedSenderService: () => sealedSenderRef.current,
 });
 deviceLinkRef.current = deviceLinkService;
 
@@ -145,6 +148,7 @@ const { sealedSenderApi, sealedSenderService, libSignalCutover } = wireSealedSen
   syncService,
   mediaTransfer,
 });
+sealedSenderRef.current = sealedSenderService;
 
 const { pushApi, updateService, pushController, authApiInstance } = wirePushAndUpdates({
   apiClient: core.apiClient,

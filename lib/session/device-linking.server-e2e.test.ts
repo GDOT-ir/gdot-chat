@@ -112,11 +112,17 @@ describe("QR device linking (server E2E)", () => {
       expect(phone.messageStore.messages.size).toBe(0);
       expect(await phone.senderKeyStore.get(groupId, carol.userId, carol.deviceId, 0).catch(() => null)).toBeNull();
 
+      // SEC-26: calling replenish while pending is a benign no-op (never hits PUT /v1/devices/{id}/prekeys).
+      await expect(phone.signalService.replenishLocalPreKeysIfNeeded()).resolves.toBeUndefined();
+
       // 48 h later (server + client clocks).
       await setE2eClockOffset(apiUrl(), H48 + 120_000);
       await phone.deviceLinkService.refresh();
       expect(phone.deviceLinkService.store.getState().thisDevice?.state).toBe("ACTIVE");
       expect(await carol.verifiedDeviceIds(alice.userId)).toContain(phone.deviceId);
+      // Activation uploaded fresh prekeys including Kyber-1024 PQXDH keys.
+      const activatedBundle = await carol.devicesApi.getPreKeyBundle(phone.userId, phone.deviceId);
+      expect(activatedBundle.kyberPreKey).toBeTruthy();
       await pumpAll([alice, phone, carol]);
       // USK arrived over the own-device Signal channel → device names readable.
       expect((await phone.stores.ownIdentityStore.get())!.uskPrivateWrapped.length).toBeGreaterThan(0);

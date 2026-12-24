@@ -58,26 +58,12 @@ import {
 } from "@/lib/test/identity-fixtures";
 import { KtApi } from "@/lib/api/kt-api";
 import { LinkSessionsApi } from "@/lib/api/link-sessions-api";
-import { DeviceLinkService } from "@/lib/identity/device-link-service";
-import {
-  approveLinkPending,
-  approveLinkWithMik,
-  checkCosignRequest,
-  completeLink,
-  cosignLink,
-  inspectLink,
-  pollLink,
-  revokeDeviceWithMik,
-  startCosign,
-  startLink,
-  type ApproverDeps,
-  type CompletedLink,
-} from "@/lib/identity/device-linking";
+import { DeviceLinkService, isOwnDevicePending } from "@/lib/identity/device-link-service";
+import { approveLinkPending, approveLinkWithMik, changePolicyWithMik, checkCosignRequest, completeLink, cosignLink, inspectLink, pollLink, revokeDeviceWithMik, startCosign, startLink, strengthenPolicyWithDsk, type ApproverDeps, type CompletedLink } from "@/lib/identity/device-linking";
 import { contactSnapshot, importLinkedContacts } from "@/lib/identity/linked-contacts";
 import { OwnDeviceControl } from "@/lib/identity/own-device-control";
 import { RemovalCosignService } from "@/lib/identity/removal-cosign-service";
 import { MemoryRemovalCosignStore } from "@/lib/identity/removal-cosign-store";
-import { changePolicyWithMik, strengthenPolicyWithDsk } from "@/lib/identity/device-linking";
 import type { DevicePolicy } from "@/lib/identity/types";
 import { afterLocalUskRotation, afterUskAdopted } from "@/lib/identity/usk-rotation";
 import { IdentityAlertStore } from "@/lib/identity/identity-alerts";
@@ -339,10 +325,11 @@ export async function createClientStack(
     signingKeys = deviceKeys;
   }
   const preKeyManager = new PreKeyManager(engine, cryptoKeyStore, identityStore, devicesApi);
-  if (!opts?.existing) {
-    await preKeyManager.replenishOneTimePreKeys();
-  }
-  const signalService = new SignalService(engine, identityStore, devicesApi, preKeyManager, sessionStore);
+  // SEC-26: pending linked devices already sent SPK+OTKs in LinkSession; replenish on activation.
+  if (!opts?.existing && linked?.state !== "PENDING") await preKeyManager.replenishOneTimePreKeys();
+  const signalService = new SignalService(engine, identityStore, devicesApi, preKeyManager, sessionStore, {
+    isDevicePending: () => isOwnDevicePending({ ownIdentityStore: stores.ownIdentityStore, deviceListStore: stores.deviceListStore, now: e2eClock.now }),
+  });
   const { groupStore, messageStore, conversationStore, quarantineStore } = stores;
   const senderKeyStore: ISenderKeyStore = recordCipher
     ? new HardwareWrappedSenderKeyStore(stores.senderKeyStore, recordCipher)
@@ -794,6 +781,7 @@ export async function createClientStack(
     ownIdentityStore: stores.ownIdentityStore,
     deviceListStore: stores.deviceListStore,
     hardwareKeys: signingKeys!,
+    replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
     catchUpGroups: () => syncService.catchUpAllGroups(),
     requestUsk: () => ownDeviceControl.requestUskIfMissing(),
     requestContactSync: () => contactTrust.requestSync(),

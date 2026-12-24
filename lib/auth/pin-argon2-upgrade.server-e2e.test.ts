@@ -13,10 +13,12 @@ import { __resetBiometricStub, __setBiometricStub, SecurityLevel } from "expo-lo
 import { AccountsApi } from "@/lib/api/accounts-api";
 import { ApiClient } from "@/lib/api/api-client";
 import { AuthApi } from "@/lib/api/auth-api";
+import { AppAuthError } from "@/lib/auth/app-auth-error";
 import { registerUser } from "@/lib/auth/registration";
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
+import { setPinArgon2DeriveForTests } from "@/lib/crypto/pin-argon2";
 import {
   resetPinKdfStateForTests,
   setPinKdfCalibrationClockForTests,
@@ -26,7 +28,7 @@ import { parseLocalKeyEnvelope, sealLocalKey, serializeLocalKeyEnvelope } from "
 import { hexToBytes } from "@/lib/db/sql-utils";
 import { KekManager } from "@/lib/db/kek-manager";
 import { HardwareKeys } from "@/lib/identity/hardware-keys";
-import { setQuickCryptoArgon2MissingForTests } from "@/lib/test/quick-crypto-stub";
+
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software-keys";
@@ -113,9 +115,17 @@ describe("server-e2e: Argon2id app PIN (round 1)", () => {
       const passphrase = await kekManager.getPassphraseForDb();
 
       // The same phone as a scrypt-envelope build left it (native Argon2 unavailable at seal time).
-      setQuickCryptoArgon2MissingForTests(true);
-      const scryptSealed = await sealLocalKey(hardwareKeys, hexToBytes(passphrase), pin);
-      setQuickCryptoArgon2MissingForTests(false);
+      // Server-e2e runs with Platform.OS === "web", where derivePinArgon2Key falls back to noble
+      // instead of throwing NATIVE_ARGON2_UNAVAILABLE, so inject that error for this seal step only.
+      setPinArgon2DeriveForTests(async () => {
+        throw new AppAuthError("NATIVE_ARGON2_UNAVAILABLE", "simulated native argon2 missing");
+      });
+      let scryptSealed: Awaited<ReturnType<typeof sealLocalKey>>;
+      try {
+        scryptSealed = await sealLocalKey(hardwareKeys, hexToBytes(passphrase), pin);
+      } finally {
+        setPinArgon2DeriveForTests(null);
+      }
       resetPinKdfStateForTests();
       setPinKdfCalibrationClockForTests(() => 0);
       await SecureStore.setItemAsync(SECURE_STORE_LOCAL_KEY_ENVELOPE_KEY, serializeLocalKeyEnvelope(scryptSealed.envelope));

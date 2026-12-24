@@ -130,4 +130,33 @@ describe("SealedSenderService", () => {
       ciphertextBase64: sent[0].sealed[1].sealedBase64, createdAt: new Date(now).toISOString(), sealed: true,
     })).rejects.toThrow(SealedSenderError);
   });
+
+  it("ensureRegistered skips while PENDING and treats 403 DEVICE_PENDING as a benign no-op (SEC-26)", async () => {
+    const updateDeliveryAccess = vi.fn(async () => undefined);
+    const pendingSvc = new SealedSenderService({
+      api: { updateDeliveryAccess } as never,
+      store: new InMemorySealedSenderStore(),
+      getServerConfig: () => ({ serverId: SERVER_ID, senderCertPublicKey: bytesToBase64(new Uint8Array(32)) }),
+      getLocalIdentity: async () => null,
+      lookupVerifiedDevice: async () => null,
+      isDevicePending: async () => true,
+    });
+    await expect(pendingSvc.ensureRegistered()).resolves.toBeUndefined();
+    expect(updateDeliveryAccess).not.toHaveBeenCalled();
+
+    const { ApiError } = await import("@/lib/api/api-client");
+    const updateThrowsPending = vi.fn(async () => {
+      throw new ApiError("DEVICE_PENDING: this device is pending until it is activated", 403);
+    });
+    const skewedSvc = new SealedSenderService({
+      api: { updateDeliveryAccess: updateThrowsPending } as never,
+      store: new InMemorySealedSenderStore(),
+      getServerConfig: () => ({ serverId: SERVER_ID, senderCertPublicKey: bytesToBase64(new Uint8Array(32)) }),
+      getLocalIdentity: async () => null,
+      lookupVerifiedDevice: async () => null,
+      isDevicePending: async () => false,
+    });
+    await expect(skewedSvc.ensureRegistered()).resolves.toBeUndefined();
+    expect(updateThrowsPending).toHaveBeenCalledTimes(1);
+  });
 });

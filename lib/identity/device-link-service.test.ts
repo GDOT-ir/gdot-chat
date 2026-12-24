@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/api/api-client";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
-import { DeviceLinkService, USK_REQUEST_INTERVAL_MS } from "@/lib/identity/device-link-service";
+import { DeviceLinkService, isOwnDevicePending, USK_REQUEST_INTERVAL_MS } from "@/lib/identity/device-link-service";
 import { approveLinkPending, approveLinkWithMik, changePolicyWithMik, inspectLink, revokeDeviceWithMik, startCosign, strengthenPolicyWithDsk } from "@/lib/identity/device-linking";
 import { DEFAULT_POLICY } from "@/lib/identity/types";
 import type { IDeviceListStore } from "@/lib/identity/device-list-store";
@@ -388,5 +388,41 @@ describe("DeviceLinkService", () => {
     reject401 = true;
     await revokedSvc.refresh();
     expect(revokedSvc.store.getState().policyHistory).toEqual([]);
+  });
+
+  it("skips prekey replenish and sealed-sender registration while PENDING, then runs both once before group catch-up on activation (SEC-26)", async () => {
+    const server = new FakeIdentityServer();
+    const a = await registered(server);
+    const b = await newLink(server);
+    const r = await approveLinkPending(a.approver, await inspectLink(server.linkSessionsApi, b.started.qr));
+    await finish(server, b);
+
+    const clock = { t: Date.now() };
+    const order: string[] = [];
+    const replenishPreKeys = vi.fn(async () => { order.push("prekeys"); });
+    const ensureSealedSenderRegistered = vi.fn(async () => { order.push("sealed"); });
+    const catchUpGroups = vi.fn(async () => { order.push("groups"); });
+    const { svc } = serviceFor(server, b, clock, {
+      replenishPreKeys,
+      ensureSealedSenderRegistered,
+      catchUpGroups,
+    });
+
+    await svc.refresh();
+    expect(await isOwnDevicePending({ ownIdentityStore: b.stores.ownIdentityStore, deviceListStore: b.stores.deviceListStore, now: () => clock.t })).toBe(true);
+    expect(replenishPreKeys).not.toHaveBeenCalled();
+    expect(ensureSealedSenderRegistered).not.toHaveBeenCalled();
+    expect(catchUpGroups).not.toHaveBeenCalled();
+
+    clock.t = r.activatesAt + 1;
+    expect(await isOwnDevicePending({ ownIdentityStore: b.stores.ownIdentityStore, deviceListStore: b.stores.deviceListStore, now: () => clock.t })).toBe(false);
+    await svc.refresh();
+    expect(order).toEqual(["prekeys", "sealed", "groups"]);
+
+    // Subsequent refreshes do not re-run activation hooks.
+    await svc.refresh();
+    expect(replenishPreKeys).toHaveBeenCalledTimes(1);
+    expect(ensureSealedSenderRegistered).toHaveBeenCalledTimes(1);
+    expect(catchUpGroups).toHaveBeenCalledTimes(1);
   });
 });

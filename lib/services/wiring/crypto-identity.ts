@@ -27,7 +27,7 @@ import { SessionStore } from "@/lib/db/session-store";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { ContactTrustService } from "@/lib/identity/contact-trust-service";
 import { ContactTrustStore } from "@/lib/identity/contact-trust-store";
-import type { DeviceLinkService } from "@/lib/identity/device-link-service";
+import { isOwnDevicePending, type DeviceLinkService } from "@/lib/identity/device-link-service";
 import { DeviceListStore } from "@/lib/identity/device-list-store";
 import { deviceListSignerKey } from "@/lib/identity/group-membership-verify";
 import { IdentityAlertStore, SqlIdentityAlertPersistence } from "@/lib/identity/identity-alerts";
@@ -452,7 +452,7 @@ export function wireSealedSenderAndCutover(deps: {
   mediaTransfer: MediaTransferService;
 }) {
   const {
-    core: { apiClient, identityStore, cryptoKeyStore, sessionStore, libSignalSenderKeyStore, crypto },
+    core: { apiClient, identityStore, ownIdentityStore, deviceListStore, cryptoKeyStore, sessionStore, libSignalSenderKeyStore, crypto },
     identity: { peerDirectory, groupSenderKeyService },
     signalService,
     groupStore,
@@ -485,6 +485,7 @@ export function wireSealedSenderAndCutover(deps: {
         identityPrivateKey: priv,
       };
     },
+    isDevicePending: () => isOwnDevicePending({ ownIdentityStore, deviceListStore }),
     lookupVerifiedDevice: async (userId: string, deviceId: string) => {
       try {
         const identityKey = await peerDirectory.requireSendable(userId, deviceId);

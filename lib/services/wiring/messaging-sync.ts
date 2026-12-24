@@ -23,12 +23,13 @@ import { PendingReceiptStore } from "@/lib/db/pending-receipt-store";
 import { ReactionStore } from "@/lib/db/reaction-store";
 import { SenderKeyStore } from "@/lib/db/sender-key-store";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
-import { DeviceLinkService } from "@/lib/identity/device-link-service";
+import { DeviceLinkService, isOwnDevicePending } from "@/lib/identity/device-link-service";
 import { groupCatchUpMarker } from "@/lib/identity/group-catchup-marker";
 import { HardwareWrappedSenderKeyStore } from "@/lib/identity/record-protection";
 import { softwareFallbackGuard } from "@/lib/identity/send-block";
 import { afterLocalUskRotation } from "@/lib/identity/usk-rotation";
 import type { HistoryTransferService } from "@/lib/history/history-transfer-service";
+import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import type { MediaBlobCacheStore } from "@/lib/media/media-blob-cache";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { authStore } from "@/lib/session/auth-store";
@@ -87,7 +88,7 @@ export function wirePostVaultStoresAndSignal(deps: {
   messageChangeBus: MessageChangeBus;
 }) {
   const {
-    core: { apiClient, crypto, cryptoKeyStore, identityStore, devicesApi, sessionStore },
+    core: { apiClient, crypto, cryptoKeyStore, identityStore, ownIdentityStore, deviceListStore, devicesApi, sessionStore },
     expiryReaperManifest,
     messageChangeBus,
   } = deps;
@@ -112,6 +113,7 @@ export function wirePostVaultStoresAndSignal(deps: {
     devicesApi,
     preKeyManager,
     sessionStore,
+    { isDevicePending: () => isOwnDevicePending({ ownIdentityStore, deviceListStore }) },
   );
 
   return {
@@ -134,6 +136,7 @@ export function wireSyncAndLinking(deps: {
   signalService: SignalService;
   mediaBlobCache: MediaBlobCacheStore;
   getHistoryTransfer: () => HistoryTransferService;
+  getSealedSenderService?: () => SealedSenderService | null;
 }) {
   const {
     core: {
@@ -173,6 +176,7 @@ export function wireSyncAndLinking(deps: {
     signalService,
     mediaBlobCache,
     getHistoryTransfer,
+    getSealedSenderService,
   } = deps;
 
   const syncService = new SyncService(
@@ -242,6 +246,8 @@ export function wireSyncAndLinking(deps: {
     ownIdentityStore,
     deviceListStore,
     hardwareKeys: appHardwareKeys,
+    replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
+    ensureSealedSenderRegistered: () => getSealedSenderService?.()?.ensureRegistered() ?? Promise.resolve(),
     catchUpGroups: () => syncService.catchUpAllGroups(),
     requestUsk: () => ownDeviceControl.requestUskIfMissing(),
     requestContactSync: () => contactTrust.requestSync(),

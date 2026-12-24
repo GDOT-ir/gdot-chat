@@ -1,3 +1,4 @@
+import { isDevicePendingError } from "@/lib/api/api-client";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { SignalRClient } from "@/lib/api/signalr-client";
 import {
@@ -401,7 +402,7 @@ export class SyncService {
 
     this.signalr.setPreKeysLowHandler(() => {
       void this.signalService.replenishLocalPreKeysIfNeeded().catch((e) => {
-        if (isQuietDbCancel(e)) return;
+        if (isQuietDbCancel(e) || isDevicePendingError(e)) return;
         console.warn("[SyncService] PreKeysLow replenish failed", e instanceof Error ? e.message : e);
       });
     });

@@ -1,3 +1,4 @@
+import { isDevicePendingError } from "@/lib/api/api-client";
 import type { SignalRClient } from "@/lib/api/signalr-client";
 import {
   ENABLE_SIGNALR,
@@ -158,7 +159,7 @@ export class SyncTransportController {
     try {
       await this.host.signalService.replenishLocalPreKeysIfNeeded();
     } catch (e) {
-      if (!isQuietDbCancel(e) && alive()) {
+      if (!isQuietDbCancel(e) && !isDevicePendingError(e) && alive()) {
         console.warn(
           "[SyncService] startup pre-key replenish failed",
           e instanceof Error ? e.message : e,

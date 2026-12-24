@@ -12,6 +12,8 @@ import { AuthApi } from "@/lib/api/auth-api";
 import { DevicesApi } from "@/lib/api/devices-api";
 import { GroupsApi } from "@/lib/api/groups-api";
 import { MessagesApi } from "@/lib/api/messages-api";
+import { withClientVersionQuery } from "@/lib/api/signalr-client";
+import { CLIENT_VERSION } from "@/lib/config";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { createClientStack, uniqueUsername } from "@/lib/test/server-e2e/client-stack";
 
@@ -76,7 +78,7 @@ describe("Split-scope auth tokens (live server E2E)", () => {
 
     // Notify token is rejected on /hubs/messages.
     const notifyOnMessages = new HubConnectionBuilder()
-      .withUrl(apiBase + "/hubs/messages", {
+      .withUrl(withClientVersionQuery(apiBase + "/hubs/messages", CLIENT_VERSION), {
         transport: HttpTransportType.WebSockets,
         skipNegotiation: true,
         accessTokenFactory: () => notifyToken,
@@ -86,7 +88,7 @@ describe("Split-scope auth tokens (live server E2E)", () => {
 
     // Full token is rejected on /hubs/notify.
     const fullOnNotify = new HubConnectionBuilder()
-      .withUrl(apiBase + "/hubs/notify", {
+      .withUrl(withClientVersionQuery(apiBase + "/hubs/notify", CLIENT_VERSION), {
         transport: HttpTransportType.WebSockets,
         skipNegotiation: true,
         accessTokenFactory: () => fullAccess,
@@ -96,7 +98,7 @@ describe("Split-scope auth tokens (live server E2E)", () => {
 
     // Notify token connects to /hubs/notify and receives content-free wake ping when Bob sends a message.
     const notifyHub = new HubConnectionBuilder()
-      .withUrl(apiBase + "/hubs/notify", {
+      .withUrl(withClientVersionQuery(apiBase + "/hubs/notify", CLIENT_VERSION), {
         transport: HttpTransportType.WebSockets,
         skipNegotiation: true,
         accessTokenFactory: () => notifyToken,
@@ -138,7 +140,7 @@ describe("Split-scope auth tokens (live server E2E)", () => {
 
       // Reconnecting to /hubs/notify with the revoked notify token fails immediately.
       const retryNotify = new HubConnectionBuilder()
-        .withUrl(apiBase + "/hubs/notify", {
+        .withUrl(withClientVersionQuery(apiBase + "/hubs/notify", CLIENT_VERSION), {
           transport: HttpTransportType.WebSockets,
           skipNegotiation: true,
           accessTokenFactory: () => notifyToken,

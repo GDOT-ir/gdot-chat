@@ -1,5 +1,5 @@
 import type { DevicesApi } from "@/lib/api/devices-api";
-import { ApiError } from "@/lib/api/api-client";
+import { ApiError, isDevicePendingError } from "@/lib/api/api-client";
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
@@ -62,6 +62,7 @@ export class SignalService {
     private readonly devicesApi: DevicesApi,
     private readonly preKeyManager: PreKeyManager,
     private readonly sessionStore: ISessionStore,
+    private readonly options?: { isDevicePending?: () => Promise<boolean> },
   ) {}
 
   async ensureSession(peerUserId: string, peerDeviceId: string): Promise<void> {
@@ -334,11 +335,19 @@ export class SignalService {
 
   /** Call after login/unlock so this device can receive new sessions. */
   async replenishLocalPreKeysIfNeeded(): Promise<void> {
+    // SEC-26: pending devices cannot upload prekeys until activated; skip before generating keys.
+    if (this.options?.isDevicePending) {
+      try {
+        if (await this.options.isDevicePending()) return;
+      } catch (e) {
+        if (isQuietDbCancel(e)) return;
+      }
+    }
     const run = () => this.preKeyManager.replenishOneTimePreKeys();
     try {
       await run();
     } catch (first) {
-      if (isQuietDbCancel(first)) return;
+      if (isQuietDbCancel(first) || isDevicePendingError(first)) return;
       // GC-17: no identity key — a retry fails the same way; the unlock self-check handles it.
       if (first instanceof LocalIdentityUnusableError) throw first;
       console.warn(
@@ -348,7 +357,7 @@ export class SignalService {
       try {
         await run();
       } catch (second) {
-        if (isQuietDbCancel(second)) return;
+        if (isQuietDbCancel(second) || isDevicePendingError(second)) return;
         throw second;
       }
     }

@@ -26,7 +26,8 @@ import {
 } from "@/lib/crypto/sealed-sender";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import type { DeviceSealedCapabilityDto, SealedGroupRecipientItem, SealedSenderApi } from "@/lib/api/sealed-sender-api";
-import { ApiError } from "@/lib/api/api-client";
+import { ApiError, isDevicePendingError } from "@/lib/api/api-client";
+import { isQuietDbCancel } from "@/lib/db/db-errors";
 
 export type SealedDeliveryPolicy = "contacts" | "anyone";
 
@@ -100,6 +101,8 @@ export interface SealedSenderServiceDeps {
   getServerConfig: () => SealedServerConfig | null;
   getLocalIdentity: () => Promise<LocalSealedIdentity | null>;
   lookupVerifiedDevice: (userId: string, deviceId: string) => Promise<{ active: boolean; identityKey: Uint8Array } | null>;
+  /** SEC-26: returns true while this device is still PENDING (PUT /v1/devices/me/delivery-access is gated). */
+  isDevicePending?: () => Promise<boolean>;
   clock?: () => number;
   /** Round 7 (Option 3): official native Rust libsignal provider & stores for Sealed Sender. */
   libSignal?: {
@@ -180,14 +183,26 @@ export class SealedSenderService {
 
   async ensureRegistered(): Promise<void> {
     if (!this.isConfigured()) return;
+    if (this.deps.isDevicePending) {
+      try {
+        if (await this.deps.isDevicePending()) return;
+      } catch (e) {
+        if (isQuietDbCancel(e)) return;
+      }
+    }
     const keyB64 = await this.getOwnDeliveryKeyBase64();
     const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(keyB64)));
     const policy = await this.deps.store.getPolicy();
-    await this.deps.api.updateDeliveryAccess({
-      deliveryAccessKeyHashBase64: hashB64,
-      allowUnidentifiedFromAnyone: policy === "anyone",
-      sealedSenderSupported: true,
-    });
+    try {
+      await this.deps.api.updateDeliveryAccess({
+        deliveryAccessKeyHashBase64: hashB64,
+        allowUnidentifiedFromAnyone: policy === "anyone",
+        sealedSenderSupported: true,
+      });
+    } catch (e) {
+      if (isDevicePendingError(e)) return;
+      throw e;
+    }
   }
 
   async setPolicy(policy: SealedDeliveryPolicy): Promise<void> {
