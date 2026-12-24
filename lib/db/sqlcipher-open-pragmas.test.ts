@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { sqlcipherPostKeyPragmas } from "@/lib/db/sqlcipher-open-pragmas";
+import {
+  SQLCIPHER_CACHE_SIZE_KB,
+  SQLCIPHER_TEMP_STORE,
+  SQLCIPHER_WAL_AUTOCHECKPOINT_PAGES,
+  sqlcipherPostKeyPragmas,
+} from "@/lib/db/sqlcipher-open-pragmas";
 
 describe("sqlcipherPostKeyPragmas", () => {
   it("includes secure_delete = ON on every open pragma list", () => {
@@ -9,6 +14,25 @@ describe("sqlcipherPostKeyPragmas", () => {
     expect(pragmas).toContain("PRAGMA foreign_keys = ON");
     expect(pragmas).toContain("PRAGMA cipher_memory_security = ON");
     expect(pragmas).toContain("PRAGMA busy_timeout = 5000");
+  });
+
+  it("PERF-16: adds the runtime tuning pragmas and keeps journal_mode = WAL last", () => {
+    const pragmas = sqlcipherPostKeyPragmas(5000);
+    expect(SQLCIPHER_CACHE_SIZE_KB).toBe(16000);
+    expect(SQLCIPHER_TEMP_STORE).toBe("MEMORY");
+    expect(SQLCIPHER_WAL_AUTOCHECKPOINT_PAGES).toBe(1000);
+    expect(pragmas).toEqual([
+      "PRAGMA foreign_keys = ON",
+      "PRAGMA cipher_memory_security = ON",
+      "PRAGMA secure_delete = ON",
+      "PRAGMA busy_timeout = 5000",
+      "PRAGMA cache_size = -16000",
+      "PRAGMA temp_store = MEMORY",
+      "PRAGMA wal_autocheckpoint = 1000",
+      "PRAGMA journal_mode = WAL",
+    ]);
+    // synchronous is never touched (stays at its FULL default).
+    expect(pragmas.some((p) => p.includes("synchronous"))).toBe(false);
   });
 });
 

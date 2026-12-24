@@ -11,6 +11,7 @@ import { AppState, type AppStateStatus, Keyboard, Platform, View } from "react-n
 
 import { PrivacyCover } from "@/components/privacy-cover";
 import { appLockoutClock } from "@/lib/crypto/monotonic-clock";
+import { runDbMaintenance } from "@/lib/db/db-maintenance";
 import { screenCapture } from "@/lib/identity/app-hardware-keys";
 import { AutoLockController } from "@/lib/session/auto-lock";
 import { clearExternalActivityHost, setExternalActivityHost } from "@/lib/session/external-activity-lock-exemption";
@@ -280,13 +281,27 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
 
   // Stable subscription — pathname/router read via refs so we never flip the listener.
   useEffect(() => {
+    // PERF-16: previous AppState, so maintenance runs only when leaving the foreground (inactive -> background is not a new leave).
+    let previous: string | null | undefined = AppState.currentState;
     const onChange = (state: AppStateStatus) => {
+      const leftForeground =
+        previous !== "background" &&
+        previous !== "inactive" &&
+        (state === "background" || state === "inactive");
+      previous = state;
       const prefs = lockPrefsRef.current;
       // Privacy cover: in-app view (iOS app switcher) and, on Android, the FLAG_SECURE hiding.
       const away = state !== "active";
       // P2-02: best-effort disappearing sweep as the app moves to inactive/background.
       if ((state === "background" || state === "inactive") && appLockStore.isUnlocked) {
         void disappearing?.sweep?.().catch(() => undefined);
+      }
+      // PERF-16: throttled FTS5 optimize (24 h) + WAL TRUNCATE checkpoint (15 min) while the DB
+      // is open and unlocked. Fire-and-forget and never throws, so it neither delays nor
+      // interferes with auto-lock: if the lock closes the DB first, maintenance no-ops quietly
+      // (closed-handle errors are swallowed inside runDbMaintenance / the gate).
+      if (leftForeground && appLockStore.isUnlocked && db.isOpen()) {
+        void runDbMaintenance(db).catch(() => undefined);
       }
       setCovered(prefs.hideInSwitcher && away);
       void screenCapture.set({ switcherCover: (Platform.OS === "android" || Platform.OS === "ios") && prefs.hideInSwitcher && away });
@@ -305,7 +320,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     };
     const sub = AppState.addEventListener("change", onChange);
     return () => sub.remove();
-  }, [appLockStore, controller, disappearing]);
+  }, [appLockStore, controller, disappearing, db]);
 
   useEffect(() => {
     if (!dbReady && !isPublicRoute(pathname)) {
