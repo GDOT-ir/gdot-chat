@@ -221,4 +221,75 @@ describe("plugins/with-gdot-intranet", () => {
     expect(gradle).toContain('flavorDimensions "distribution"');
     expect(gradle).toContain(RELEASE_SIGNING_MARKER);
   });
+
+  it("app.json avoids deprecated edgeToEdgeEnabled and disables expo-secure-store backup rules explicitly (SEC-07)", () => {
+    const appJsonPath = path.resolve(process.cwd(), "app.json");
+    const appJson = JSON.parse(fs.readFileSync(appJsonPath, "utf8")) as {
+      expo: { android?: Record<string, unknown>; plugins?: unknown[] };
+    };
+
+    expect(appJson.expo.android ?? {}).not.toHaveProperty("edgeToEdgeEnabled");
+
+    const secureStoreEntries = (appJson.expo.plugins ?? []).filter(
+      (entry) => entry === "expo-secure-store" || (Array.isArray(entry) && entry[0] === "expo-secure-store"),
+    );
+    expect(secureStoreEntries).toHaveLength(1);
+    expect(secureStoreEntries[0]).toEqual([
+      "expo-secure-store",
+      { configureAndroidBackup: false },
+    ]);
+  });
+
+  it("expo-secure-store with configureAndroidBackup: false emits no warning and preserves SEC-07 with patchAndroidManifest", async () => {
+    const { createRequire } = await import("node:module");
+    const req = createRequire(import.meta.url);
+    const secureStorePlugin = req("expo-secure-store/plugin/build/withSecureStore.js").default;
+    const { evalModsAsync } = req("expo/config-plugins");
+    const os = await import("node:os");
+    const runManifestMod = async (configureAndroidBackup: boolean) => {
+      const warnings: string[] = [];
+      const origWarn = console.warn;
+      console.warn = (...args: unknown[]) => {
+        warnings.push(args.map(String).join(" "));
+      };
+      const manifest = {
+        "uses-permission": [],
+        application: [{ $: { "android:name": ".MainApplication", "android:allowBackup": "true" }, "meta-data": [] }],
+      };
+      patchAndroidManifest(manifest);
+      try {
+        const baseConfig = secureStorePlugin(
+          { name: "Test", slug: "test" },
+          { configureAndroidBackup },
+        );
+        // Wrap the real manifest mod with an in-memory base mod so evalModsAsync invokes it without touching disk.
+        const modFn = baseConfig.mods.android.manifest;
+        const result = await modFn({
+          ...baseConfig,
+          modRequest: {
+            projectRoot: os.tmpdir(),
+            platformProjectRoot: path.join(os.tmpdir(), "android"),
+            platform: "android",
+            modName: "manifest",
+            introspect: false,
+          },
+          modResults: { manifest },
+        });
+        expect(evalModsAsync).toBeTypeOf("function");
+        return { warnings, app: result.modResults.manifest.application[0].$ };
+      } finally {
+        console.warn = origWarn;
+      }
+    };
+
+    const disabled = await runManifestMod(false);
+    expect(disabled.warnings).toEqual([]);
+    expect(disabled.app["android:allowBackup"]).toBe("false");
+    expect(disabled.app["android:fullBackupContent"]).toBe("false");
+    expect(disabled.app["android:dataExtractionRules"]).toBe(DATA_EXTRACTION_RULES_RESOURCE);
+
+    // Sanity check: default (true) is what used to trigger the warning.
+    const enabled = await runManifestMod(true);
+    expect(enabled.warnings.some((w) => w.includes("Expo-secure-store tried to apply Android Auto Backup rules"))).toBe(true);
+  });
 });

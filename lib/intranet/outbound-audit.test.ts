@@ -43,6 +43,19 @@ const ALLOWED_URL_HOSTS = new Set([
   "www.w3.org",
 ]);
 
+// Build-time-only Maven repository hosts written by the Expo config plugin
+// plugins/with-gdot-maven-repos.js into the generated android/build.gradle. They are
+// used by Gradle to download dependencies and are never contacted by the running app,
+// so they are allowed in that one plugin file only.
+const BUILD_TIME_MAVEN_URL_HOSTS: Record<string, ReadonlySet<string>> = {
+  [path.join("plugins", "with-gdot-maven-repos.js")]: new Set(["www.jitpack.io", "build-artifacts.signal.org"]),
+};
+
+function isAllowedHost(rel: string, host: string): boolean {
+  if (ALLOWED_URL_HOSTS.has(host)) return true;
+  return BUILD_TIME_MAVEN_URL_HOSTS[rel]?.has(host) ?? false;
+}
+
 function walkRuntimeFiles(dir: string, out: string[] = []): string[] {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -97,7 +110,7 @@ describe("Round 5 static outbound dependency & release hygiene audit", () => {
         urlRegex.lastIndex = 0;
         while ((m = urlRegex.exec(stripped)) !== null) {
           const host = m[1].toLowerCase().replace(/\.+$/, "");
-          if (host && !ALLOWED_URL_HOSTS.has(host)) {
+          if (host && !isAllowedHost(rel, host)) {
             violations.push(`${rel}: unexpected hardcoded external URL host "${host}"`);
           }
         }

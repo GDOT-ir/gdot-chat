@@ -65,6 +65,104 @@ export const DEBUG_NETWORK_SECURITY_XML = `<?xml version="1.0" encoding="utf-8"?
  */
 export const DEBUG_SOURCE_SETS = ["debug", "debugOptimized"];
 
+/** Fully qualified Kotlin import of the native TLS pinning installer. */
+export const TLS_PINNING_IMPORT = "import expo.modules.gdottlspinning.GdotTlsPinningInstaller";
+/** Install call inserted into MainApplication.onCreate(). */
+export const TLS_PINNING_INSTALL_CALL = "GdotTlsPinningInstaller.install()";
+
+const PACKAGE_LINE = /^[ \t]*package[ \t]+[\w.]+[ \t]*;?[ \t]*$/;
+const IMPORT_LINE = /^[ \t]*import[ \t]+\S/;
+const SUPER_ON_CREATE = /^([ \t]*)super\.onCreate\(\)[ \t]*;?[ \t]*$/;
+const TLS_IMPORT_LINE = /^[ \t]*import[ \t]+expo\.modules\.gdottlspinning\.GdotTlsPinningInstaller[ \t]*;?[ \t]*$/;
+
+function countOccurrences(haystack, needle) {
+  return haystack.split(needle).length - 1;
+}
+
+/**
+ * Pure patch of MainApplication source (Kotlin or Java).
+ *
+ * - Ensures `${TLS_PINNING_IMPORT}` is present exactly once. It is inserted after the last
+ *   top-level `import ` line, or right after the `package` line when the file has no imports.
+ *   No specific Expo/React Native import is required, so the patch survives template changes
+ *   (e.g. Expo 58 / RN 0.88 dropped `import expo.modules.ReactNativeHostWrapper`).
+ * - Ensures `${TLS_PINNING_INSTALL_CALL}` is present exactly once, directly after `super.onCreate()`.
+ * - Idempotent: patching an already patched file returns it unchanged.
+ * - Throws a clear error (instead of silently writing a half-patched file) when the
+ *   `package` line or `super.onCreate()` cannot be found, when the source is not a string,
+ *   or when the result would contain the call without its import.
+ */
+export function patchMainApplication(src) {
+  if (typeof src !== "string") {
+    throw new Error(
+      "[with-gdot-tls-pinning] MainApplication source is not a string; cannot wire " + TLS_PINNING_INSTALL_CALL + ".",
+    );
+  }
+  const eol = src.includes("\r\n") ? "\r\n" : "\n";
+  let lines = src.split(/\r?\n/);
+
+  const packageIdx = lines.findIndex((line) => PACKAGE_LINE.test(line));
+  if (packageIdx === -1) {
+    throw new Error(
+      "[with-gdot-tls-pinning] Could not find the 'package' line in MainApplication; refusing to add " +
+        TLS_PINNING_INSTALL_CALL +
+        " without its import.",
+    );
+  }
+  if (!lines.some((line) => SUPER_ON_CREATE.test(line))) {
+    throw new Error(
+      "[with-gdot-tls-pinning] Could not find 'super.onCreate()' in MainApplication; cannot insert " +
+        TLS_PINNING_INSTALL_CALL +
+        ".",
+    );
+  }
+
+  // 1. Import: drop duplicates, then add it if missing.
+  let seenImport = false;
+  lines = lines.filter((line) => {
+    if (!TLS_IMPORT_LINE.test(line)) return true;
+    if (seenImport) return false;
+    seenImport = true;
+    return true;
+  });
+  if (!seenImport) {
+    let lastImportIdx = -1;
+    for (let i = packageIdx + 1; i < lines.length; i++) {
+      if (IMPORT_LINE.test(lines[i])) lastImportIdx = i;
+    }
+    const insertAt = lastImportIdx === -1 ? packageIdx + 1 : lastImportIdx + 1;
+    // Keep the file's own import style (Java templates end imports with ';').
+    const semi = lastImportIdx !== -1 && /;\s*$/.test(lines[lastImportIdx]) ? ";" : "";
+    lines.splice(insertAt, 0, TLS_PINNING_IMPORT + semi);
+  }
+
+  // 2. Install call directly after super.onCreate().
+  if (countOccurrences(lines.join("\n"), TLS_PINNING_INSTALL_CALL) === 0) {
+    const superIdx = lines.findIndex((line) => SUPER_ON_CREATE.test(line));
+    const indent = lines[superIdx].match(SUPER_ON_CREATE)[1];
+    lines.splice(superIdx + 1, 0, indent + TLS_PINNING_INSTALL_CALL);
+  }
+
+  const out = lines.join(eol);
+
+  // 3. Invariant: the call is never present without its import, and neither is duplicated.
+  const finalCalls = countOccurrences(out, TLS_PINNING_INSTALL_CALL);
+  const finalImports = out.split(/\r?\n/).filter((line) => TLS_IMPORT_LINE.test(line)).length;
+  if (finalImports !== 1 || finalCalls !== 1) {
+    throw new Error(
+      "[with-gdot-tls-pinning] Unexpected MainApplication state after patching (imports=" +
+        finalImports +
+        ", install calls=" +
+        finalCalls +
+        "); expected exactly one of each.",
+    );
+  }
+  if (out.indexOf(TLS_PINNING_IMPORT) > out.indexOf(TLS_PINNING_INSTALL_CALL)) {
+    throw new Error("[with-gdot-tls-pinning] TLS pinning import would appear after its use in MainApplication.");
+  }
+  return out;
+}
+
 function withGdotTlsPinning(config) {
   config = withDangerousMod(config, [
     "android",
@@ -92,20 +190,7 @@ function withGdotTlsPinning(config) {
   });
 
   config = withMainApplication(config, (cfg) => {
-    let src = cfg.modResults.contents;
-    if (!src.includes("expo.modules.gdottlspinning.GdotTlsPinningInstaller")) {
-      src = src.replace(
-        "import expo.modules.ReactNativeHostWrapper",
-        "import expo.modules.ReactNativeHostWrapper\nimport expo.modules.gdottlspinning.GdotTlsPinningInstaller",
-      );
-    }
-    if (!src.includes("GdotTlsPinningInstaller.install()")) {
-      src = src.replace(
-        "super.onCreate()",
-        "super.onCreate()\n    GdotTlsPinningInstaller.install()",
-      );
-    }
-    cfg.modResults.contents = src;
+    cfg.modResults.contents = patchMainApplication(cfg.modResults.contents);
     return cfg;
   });
 
