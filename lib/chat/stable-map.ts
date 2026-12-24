@@ -11,21 +11,44 @@ export function createStableMapper<TIn, TOut>(
   inputsOf: (item: TIn) => readonly unknown[],
   build: (item: TIn) => TOut,
 ): StableMapper<TIn, TOut> {
+  const contextual = createContextualStableMapper<TIn, undefined, TOut>(
+    keyOf,
+    (item) => inputsOf(item),
+    (item) => build(item),
+  );
+  return (items) => contextual(items, undefined);
+}
+
+/**
+ * Context-parameterized variant of createStableMapper for React Compiler-clean rendering:
+ * callers pass per-render context (attachments, reactions, labels) explicitly as an argument
+ * instead of mutating a ref during render.
+ */
+export type ContextualStableMapper<TIn, TCtx, TOut> = (
+  items: readonly TIn[],
+  ctx: TCtx,
+) => TOut[];
+
+export function createContextualStableMapper<TIn, TCtx, TOut>(
+  keyOf: (item: TIn) => string,
+  inputsOf: (item: TIn, ctx: TCtx) => readonly unknown[],
+  build: (item: TIn, ctx: TCtx) => TOut,
+): ContextualStableMapper<TIn, TCtx, TOut> {
   let cache = new Map<string, { inputs: readonly unknown[]; out: TOut }>();
   let last: TOut[] = [];
-  return (items) => {
+  return (items, ctx) => {
     const next = new Map<string, { inputs: readonly unknown[]; out: TOut }>();
     const outs: TOut[] = new Array(items.length);
     for (let i = 0; i < items.length; i++) {
       const item = items[i]!;
       const key = keyOf(item);
-      const inputs = inputsOf(item);
+      const inputs = inputsOf(item, ctx);
       const prev = cache.get(key);
       const reuse =
         prev !== undefined &&
         prev.inputs.length === inputs.length &&
         prev.inputs.every((v, j) => Object.is(v, inputs[j]));
-      const entry = reuse ? prev! : { inputs, out: build(item) };
+      const entry = reuse ? prev! : { inputs, out: build(item, ctx) };
       next.set(key, entry);
       outs[i] = entry.out;
     }

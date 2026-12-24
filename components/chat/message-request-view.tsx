@@ -1,0 +1,224 @@
+import React, { memo } from "react";
+import { StyleSheet, View } from "react-native";
+
+import { ThemedText } from "@/components/themed-text";
+import { ScalePressable } from "@/components/ui/scale-pressable";
+import { useColors } from "@/stores/theme-store";
+
+export type MessageRequestViewProps = {
+  contactName: string;
+  pendingCount: number | null;
+  error: string | null;
+  busy: "accept" | "reject" | "block" | null;
+  canAccept: boolean;
+  onAccept: () => void;
+  onReject: () => void;
+  onBlock: () => void;
+};
+
+/**
+ * Isolated quarantine/request mode view for unaccepted 1:1 chats.
+ */
+export const MessageRequestView = memo(function MessageRequestView({
+  contactName,
+  pendingCount,
+  error,
+  busy,
+  canAccept,
+  onAccept,
+  onReject,
+  onBlock,
+}: MessageRequestViewProps) {
+  const colors = useColors();
+
+  return (
+    <>
+      <View style={styles.requestBody}>
+        <View
+          testID="chat-request-privacy-card"
+          style={[
+            styles.requestCard,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.surfaceBorder,
+            },
+          ]}
+        >
+          <ThemedText
+            type="defaultSemiBold"
+            style={[styles.requestCardTitle, { color: colors.text }]}
+            lightColor={colors.text}
+            darkColor={colors.text}
+          >
+            Message request from {contactName}
+          </ThemedText>
+          <ThemedText
+            style={[styles.requestCardBody, { color: colors.textSecondary }]}
+            lightColor={colors.textSecondary}
+            darkColor={colors.textSecondary}
+          >
+            Messages stay encrypted until you accept — no read receipts are sent and no media is downloaded.
+          </ThemedText>
+          {pendingCount !== null ? (
+            <View
+              style={[
+                styles.requestCountPill,
+                {
+                  backgroundColor: colors.warningSurface,
+                  borderColor: colors.warningBorder,
+                },
+              ]}
+            >
+              <ThemedText
+                style={[styles.requestCountText, { color: colors.warning }]}
+                lightColor={colors.warning}
+                darkColor={colors.warning}
+              >
+                {pendingCount} pending {pendingCount === 1 ? "message" : "messages"}
+              </ThemedText>
+            </View>
+          ) : null}
+          {error ? (
+            <ThemedText
+              style={[styles.requestErrorText, { color: colors.error }]}
+              lightColor={colors.error}
+              darkColor={colors.error}
+            >
+              {error}
+            </ThemedText>
+          ) : null}
+        </View>
+      </View>
+      <View
+        testID="chat-request-action-bar"
+        style={[
+          styles.requestActionBar,
+          {
+            borderTopColor: colors.surfaceBorder,
+            backgroundColor: colors.surfaceElevated,
+          },
+        ]}
+      >
+        <ScalePressable
+          testID="chat-request-accept-button"
+          accessibilityRole="button"
+          disabled={busy !== null || !canAccept}
+          onPress={onAccept}
+          style={[
+            styles.requestActionBtn,
+            {
+              backgroundColor: colors.primary,
+              borderColor: colors.primary,
+            },
+          ]}
+        >
+          <ThemedText
+            style={[styles.requestActionBtnText, { color: colors.onPrimary }]}
+            lightColor={colors.onPrimary}
+            darkColor={colors.onPrimary}
+          >
+            {busy === "accept" ? "Accepting..." : "Accept"}
+          </ThemedText>
+        </ScalePressable>
+        <ScalePressable
+          testID="chat-request-reject-button"
+          accessibilityRole="button"
+          disabled={busy !== null}
+          onPress={onReject}
+          style={[
+            styles.requestActionBtn,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.surfaceBorder,
+            },
+          ]}
+        >
+          <ThemedText
+            style={[styles.requestActionBtnText, { color: colors.text }]}
+            lightColor={colors.text}
+            darkColor={colors.text}
+          >
+            {busy === "reject" ? "Rejecting..." : "Reject"}
+          </ThemedText>
+        </ScalePressable>
+        <ScalePressable
+          testID="chat-request-block-button"
+          accessibilityRole="button"
+          disabled={busy !== null}
+          onPress={onBlock}
+          style={[
+            styles.requestActionBtn,
+            {
+              backgroundColor: colors.errorSurface,
+              borderColor: colors.errorBorder,
+            },
+          ]}
+        >
+          <ThemedText
+            style={[styles.requestActionBtnText, { color: colors.error }]}
+            lightColor={colors.error}
+            darkColor={colors.error}
+          >
+            {busy === "block" ? "Blocking..." : "Block"}
+          </ThemedText>
+        </ScalePressable>
+      </View>
+    </>
+  );
+});
+
+const styles = StyleSheet.create({
+  requestBody: {
+    flex: 1,
+    justifyContent: "center",
+    paddingHorizontal: 20,
+  },
+  requestCard: {
+    padding: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    gap: 10,
+  },
+  requestCardTitle: {
+    fontSize: 17,
+  },
+  requestCardBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  requestCountPill: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    marginTop: 2,
+  },
+  requestCountText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  requestErrorText: {
+    fontSize: 13,
+    marginTop: 4,
+  },
+  requestActionBar: {
+    flexDirection: "row",
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  requestActionBtn: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  requestActionBtnText: {
+    fontSize: 14,
+    fontWeight: "700",
+  },
+});
