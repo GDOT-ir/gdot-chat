@@ -44,6 +44,18 @@ node scripts/security-check.mjs --skip-vitest   # static + .NET security suites
 node scripts/security-check.mjs --json          # machine-readable JSON output
 ```
 
+## Ratchet Regression Guards
+
+Five automated guards prevent known classes of security regressions from reappearing while existing tracked gaps remain ratcheted in explicit allow-lists. Every guard fails both on **any new violation** and on **any stale allow-list entry** (so fixing a bug requires removing its allow-list entry).
+
+| Guard | Test File | Allow-List / Rules |
+| --- | --- | --- |
+| SecureStore `keychainAccessible` (`SEC-34`) | `lib/security/keychain-accessibility.test.ts` | `lib/security/keychain-accessibility.allowlist.ts` — AST check requiring `WHEN_UNLOCKED_THIS_DEVICE_ONLY` or `WHEN_PASSCODE_SET_THIS_DEVICE_ONLY` |
+| AsyncStorage key allow-list & sensitivity (`SEC-32`) | `lib/security/async-storage-audit.test.ts` | `lib/security/async-storage-audit.allowlist.ts` — AST check requiring every `AsyncStorage` write to be classified (`non-sensitive`, `encrypted-envelope`, or `sensitive-violation` with tracker ID) |
+| Write endpoint body size & rate limits (`SEC-35`) | `server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs` | `WriteEndpointLimitsTests.KnownGaps` — reflection over all `GdotChat.Api` write actions (`POST`/`PUT`/`PATCH`/`DELETE`) and SignalR hubs |
+| Account deletion user-table coverage (`SEC-36`) | `server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs` | `DeleteHandledKeys` (verified against real PostgreSQL), `CascadeCoveredKeys` (verified from EF Core cascade metadata), and `AllowListedKeys` |
+| Docker image digest pinning (`SEC-37`) | `lib/deploy/docker-image-pins.test.ts` | `lib/deploy/docker-image-pins.allowlist.ts` — requires `@sha256:<64 hex>` on every Dockerfile `FROM`, `# syntax=`, external `COPY --from=`, and compose `image:` |
+
 ## Baseline Dependency Audit Status (December 2026)
 
 - **`.NET` NuGet (`server/GdotChat.*.csproj`):** **0 vulnerable packages** across all four projects (`GdotChat.Api`, `GdotChat.Application`, `GdotChat.Infrastructure`, `GdotChat.Domain`). CI fails hard on any vulnerable package. *(Note: the workflow queries each `.csproj` individually because `dotnet list <solution>.slnx package --vulnerable` throws an XML error in .NET SDK 8.0.428.)*
