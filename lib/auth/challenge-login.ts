@@ -16,6 +16,7 @@ import { ByteWriter, utf8, uuidToBytes, zeroize } from "@/lib/identity/bytes";
 import { DSK_ALIAS, type HardwareKeys } from "@/lib/identity/hardware-keys";
 
 export const LOGIN_DOMAIN = "gdot-login-v1";
+export const ACCOUNT_DELETE_DOMAIN = "gdot-account-delete-v1";
 export const LOGIN_NONCE_LENGTH = 32;
 
 export class ChallengeLoginError extends Error {
@@ -78,4 +79,69 @@ export type ChallengeTransport = Pick<AuthApi, "createChallenge" | "verifyChalle
 export async function challengeLogin(authApi: ChallengeTransport, signer: ChallengeSigner): Promise<AuthResult> {
   const ch = await authApi.createChallenge(signer.deviceId);
   return authApi.verifyChallenge(await signLoginChallenge(ch, signer));
+}
+
+
+/**
+ * SEC-24: domain-separated bytes signed by the active device to authorize permanent account
+ * deletion, twice: XEdDSA with the Signal identity key AND ECDSA P-256 with the hardware DSK.
+ *
+ *   message = "gdot-account-delete-v1" || nonce(32) || userId(16) || deviceId(16) || u16 BE len(origin) || origin || issuedAtMs (i64 BE)
+ *
+ * Twin: server/GdotChat.Application/Identity/AccountDeleteChallengeMessage.cs.
+ */
+export function accountDeleteChallengeMessage(
+  nonce: Uint8Array,
+  userId: string,
+  deviceId: string,
+  origin: string,
+  issuedAtMs: number,
+): Uint8Array {
+  if (nonce.length !== LOGIN_NONCE_LENGTH) throw new ChallengeLoginError("BAD_CHALLENGE", "nonce must be 32 bytes");
+  const o = utf8(origin);
+  if (o.length > 0xffff) throw new ChallengeLoginError("BAD_CHALLENGE", "origin too long");
+  return new ByteWriter()
+    .bytes(utf8(ACCOUNT_DELETE_DOMAIN))
+    .bytes(nonce)
+    .bytes(uuidToBytes(userId))
+    .bytes(uuidToBytes(deviceId))
+    .u16(o.length)
+    .bytes(o)
+    .i64(issuedAtMs)
+    .finish();
+}
+
+export type AccountDeleteChallengeProof = {
+  challengeId: string;
+  nonceBase64: string;
+  identitySignatureBase64: string;
+  dskSignatureBase64: string;
+};
+
+/** SEC-24: sign an account-deletion step-up challenge with identity key (XEdDSA) + hardware DSK (P-256). */
+export async function signAccountDeleteChallenge(
+  ch: LoginChallenge,
+  userId: string,
+  s: ChallengeSigner,
+): Promise<AccountDeleteChallengeProof> {
+  if (ch.origin !== s.expectedOrigin)
+    throw new ChallengeLoginError("WRONG_ORIGIN", `server asked to sign for "${ch.origin}"`);
+  const nonce = base64ToBytes(ch.nonceBase64);
+  const msg = accountDeleteChallengeMessage(nonce, userId, s.deviceId, ch.origin, ch.issuedAtMs);
+  const priv = await s.identityPrivateKey();
+  if (!priv) throw new ChallengeLoginError("NO_IDENTITY_KEY", "no identity private key on this device");
+  let identitySig: Uint8Array;
+  try {
+    identitySig = await getSignalCryptoProvider().xeddsaSign(priv, msg);
+  } finally {
+    zeroize(priv);
+  }
+  // Hardware-bound: HARDWARE_FAILED here is a hard error (decision 2026-12-06 (3)).
+  const dskSig = await s.hardwareKeys.sign(s.dskAlias ?? DSK_ALIAS, msg);
+  return {
+    challengeId: ch.challengeId,
+    nonceBase64: ch.nonceBase64,
+    identitySignatureBase64: bytesToBase64(identitySig),
+    dskSignatureBase64: bytesToBase64(dskSig),
+  };
 }

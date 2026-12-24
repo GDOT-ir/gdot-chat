@@ -1,7 +1,16 @@
 namespace GdotChat.Application.DTOs;
 
-/// <summary>SEC-22: explicit confirmation required to permanently delete the authenticated account.</summary>
-public record DeleteAccountRequest(string ConfirmUsername);
+/// <summary>
+/// SEC-22 / SEC-24: explicit confirmation and fresh single-use device-key step-up proof
+/// required to permanently delete the authenticated account.
+/// Both signatures are over AccountDeleteChallengeMessage.Build(nonce, userId, deviceId, origin, issuedAtMs).
+/// </summary>
+public record DeleteAccountRequest(
+    string ConfirmUsername,
+    Guid ChallengeId,
+    string NonceBase64,
+    string IdentitySignatureBase64,
+    string DskSignatureBase64);
 
 /// <summary>SEC-22: returned once the server has permanently scrubbed/deleted the account.</summary>
 public record DeleteAccountResponse(bool Deleted, DateTimeOffset DeletedAtUtc);

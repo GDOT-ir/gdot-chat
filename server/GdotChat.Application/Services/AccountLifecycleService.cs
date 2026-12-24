@@ -1,9 +1,15 @@
+using System.Security.Cryptography;
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
+using GdotChat.Application.Options;
+using GdotChat.Application.Security;
 using GdotChat.Domain.Entities;
+using GdotChat.Domain.Enums;
 using GdotChat.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace GdotChat.Application.Services;
 
@@ -38,17 +44,23 @@ public class AccountLifecycleService : IAccountLifecycleService
     private readonly DbContext _db;
     private readonly IAttachmentStorage _storage;
     private readonly IDeviceConnectionTerminator _connections;
+    private readonly IdentityOptions _identity;
+    private readonly IdentityClock _clock;
     private readonly ILogger<AccountLifecycleService> _logger;
 
     public AccountLifecycleService(
         DbContext db,
         IAttachmentStorage storage,
         IDeviceConnectionTerminator connections,
+        IOptions<IdentityOptions> identityOptions,
+        IdentityClock clock,
         ILogger<AccountLifecycleService> logger)
     {
         _db = db;
         _storage = storage;
         _connections = connections;
+        _identity = identityOptions.Value;
+        _clock = clock;
         _logger = logger;
     }
 
@@ -174,14 +186,92 @@ public class AccountLifecycleService : IAccountLifecycleService
 
     public async Task<DeleteAccountResponse> DeleteMyAccountAsync(
         Guid userId,
-        string? confirmUsername,
+        Guid deviceId,
+        DeleteAccountRequest? request,
         CancellationToken ct = default)
     {
-        var normalizedConfirm = (confirmUsername ?? string.Empty).Trim().TrimStart('@');
+        var normalizedConfirm = (request?.ConfirmUsername ?? string.Empty).Trim().TrimStart('@');
         if (string.IsNullOrEmpty(normalizedConfirm))
             throw new InvalidMessageRequestException("CONFIRM_USERNAME_REQUIRED: confirmUsername is required to delete your account");
 
+        if (request is null
+            || request.ChallengeId == Guid.Empty
+            || string.IsNullOrWhiteSpace(request.NonceBase64)
+            || string.IsNullOrWhiteSpace(request.IdentitySignatureBase64)
+            || string.IsNullOrWhiteSpace(request.DskSignatureBase64))
+        {
+            throw new InvalidMessageRequestException(
+                "STEP_UP_REQUIRED: challengeId, nonceBase64, identitySignatureBase64, and dskSignatureBase64 are required");
+        }
+
+        byte[] nonce, idSig, dskSig;
+        try
+        {
+            nonce = Convert.FromBase64String(request.NonceBase64);
+            idSig = Convert.FromBase64String(request.IdentitySignatureBase64);
+            dskSig = Convert.FromBase64String(request.DskSignatureBase64);
+        }
+        catch (FormatException)
+        {
+            throw new InvalidMessageRequestException("STEP_UP_MALFORMED: challenge nonce and signatures must be valid base64");
+        }
+
+        if (nonce.Length != AccountDeleteChallengeMessage.NonceLength)
+            throw new InvalidMessageRequestException("STEP_UP_MALFORMED: challenge nonce must be 32 bytes");
+
         var now = DateTimeOffset.UtcNow;
+        var identityNow = _clock.UtcNow;
+
+        // Defense in depth alongside [RequireActiveDevice]: confirm the calling device belongs to
+        // the authenticated user, is not deleted/inactive, and is not still in its pending window.
+        var callingDevice = await _db.Set<Device>()
+            .AsNoTracking()
+            .Include(d => d.User)
+            .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct);
+        if (callingDevice is null || callingDevice.User.IsDeleted)
+            throw new InvalidCredentialsException();
+        if (callingDevice.State == DeviceState.Pending
+            && !(callingDevice.ActivatesAt is { } activatesAt && activatesAt <= identityNow))
+        {
+            throw new DevicePendingException();
+        }
+        if (callingDevice.State is not (DeviceState.Active or DeviceState.Pending)
+            || callingDevice.DskPublic is null
+            || callingDevice.User.MasterIdentityKey is null)
+        {
+            throw new InvalidCredentialsException();
+        }
+
+        // Single use: atomically consume the challenge BEFORE opening the deletion transaction so
+        // it is permanently burnt on the first attempt (right or wrong) and can never be replayed.
+        var consumed = await _db.Database.ExecuteSqlAsync($"""
+            UPDATE auth_challenges
+            SET "ConsumedAt" = {now}
+            WHERE "Id" = {request.ChallengeId}
+              AND "DeviceId" = {deviceId}
+              AND "ConsumedAt" IS NULL
+              AND "ExpiresAt" > {now}
+            """, ct);
+        if (consumed != 1)
+            throw new InvalidCredentialsException();
+
+        var challenge = await _db.Set<AuthChallenge>()
+            .AsNoTracking()
+            .FirstAsync(c => c.Id == request.ChallengeId, ct);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(nonce), challenge.NonceHash))
+            throw new InvalidCredentialsException();
+
+        var stepUpMessage = AccountDeleteChallengeMessage.Build(
+            nonce,
+            userId,
+            deviceId,
+            _identity.LoginOrigin,
+            challenge.IssuedAt.ToUnixTimeMilliseconds());
+        var idOk = XEdDsa.Verify(callingDevice.IdentityKeyPublic, stepUpMessage, idSig);
+        var dskOk = P256Verify.Verify(callingDevice.DskPublic, stepUpMessage, dskSig);
+        if (!(idOk & dskOk))
+            throw new InvalidCredentialsException();
+
         Guid[] deviceIds;
         List<(Guid Id, int ChunkCount)> historyBlobsToDelete;
         List<(Guid Id, int ChunkCount)> attachmentsToDelete;
@@ -196,6 +286,17 @@ public class AccountLifecycleService : IAccountLifecycleService
 
             if (user.IsDeleted)
                 throw new UserNotFoundException();
+
+            var stillActive = await _db.Set<Device>()
+                .AsNoTracking()
+                .AnyAsync(d =>
+                    d.Id == deviceId
+                    && d.UserId == userId
+                    && (d.State == DeviceState.Active
+                        || (d.State == DeviceState.Pending && d.ActivatesAt != null && d.ActivatesAt <= identityNow)),
+                    ct);
+            if (!stillActive)
+                throw new InvalidCredentialsException();
 
             if (!string.Equals(normalizedConfirm, user.Username, StringComparison.OrdinalIgnoreCase))
             {
@@ -339,15 +440,15 @@ public class AccountLifecycleService : IAccountLifecycleService
         }
 
         // Disconnect all live SignalR connections belonging to the deleted user's devices.
-        foreach (var deviceId in deviceIds)
+        foreach (var id in deviceIds)
         {
             try
             {
-                _connections.DisconnectDevice(deviceId);
+                _connections.DisconnectDevice(id);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "SEC-22: failed to disconnect device {DeviceId} after account deletion", deviceId);
+                _logger.LogWarning(ex, "SEC-22: failed to disconnect device {DeviceId} after account deletion", id);
             }
         }
 

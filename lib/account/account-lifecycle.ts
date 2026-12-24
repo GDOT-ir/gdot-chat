@@ -1,4 +1,10 @@
 import type { AccountExportDto, AccountsApi, DeleteAccountResponse } from "@/lib/api/accounts-api";
+import type { AuthApi } from "@/lib/api/auth-api";
+import {
+  signAccountDeleteChallenge,
+  type AccountDeleteChallengeProof,
+  type ChallengeSigner,
+} from "@/lib/auth/challenge-login";
 import type { DestructiveSignOutResult } from "@/lib/session/destructive-sign-out";
 
 export const ACCOUNT_EXPORT_FILENAME = "gdot-account-export.json";
@@ -21,6 +27,26 @@ export function matchesConfirmUsername(input: string, expectedUsername: string |
 }
 
 /**
+ * SEC-24: builds a step-up proof provider that requests a fresh single-use auth challenge
+ * for the active device and signs the domain-separated gdot-account-delete-v1 message with
+ * both the Signal identity key (XEdDSA) and hardware DSK (P-256).
+ */
+export function createDeviceStepUpProofProvider(deps: {
+  authApi: Pick<AuthApi, "createChallenge">;
+  getUserId: () => Promise<string | null>;
+  getSigner: () => Promise<ChallengeSigner | null>;
+}): () => Promise<AccountDeleteChallengeProof> {
+  return async () => {
+    const [userId, signer] = await Promise.all([deps.getUserId(), deps.getSigner()]);
+    if (!userId || !signer) {
+      throw new Error("Your device signing keys are unavailable. Unlock your account and try again.");
+    }
+    const challenge = await deps.authApi.createChallenge(signer.deviceId);
+    return signAccountDeleteChallenge(challenge, userId, signer);
+  };
+}
+
+/**
  * SEC-22: fetches the authenticated user's GDPR metadata export from the server,
  * serializes it as formatted JSON, and hands it to the platform share/save sheet.
  */
@@ -35,20 +61,29 @@ export async function exportAndShareAccountData(deps: {
 }
 
 /**
- * SEC-22: deletes the account on the server FIRST and ONLY invokes local wipe
- * once the server confirms deletion. If the server call fails (offline, 400, 429, 5xx),
- * local device data is left untouched and the error is rethrown for display.
+ * SEC-22 / SEC-24: acquires a fresh device-key step-up proof, deletes the account on the server
+ * FIRST, and ONLY invokes local wipe once the server confirms deletion. If challenge fetch,
+ * signing, or the server call fails (offline, 400, 401, 403, 429, 5xx), local device data is
+ * left untouched and the error is rethrown for display.
  */
 export async function deleteAccountFlow(deps: {
   confirmUsername: string;
   accountsApi: Pick<AccountsApi, "deleteMyAccount">;
+  getStepUpProof: () => Promise<AccountDeleteChallengeProof>;
   wipeLocal: () => Promise<DestructiveSignOutResult>;
 }): Promise<{ server: DeleteAccountResponse; local: DestructiveSignOutResult }> {
   const cleaned = normalizeConfirmUsername(deps.confirmUsername);
   if (!cleaned) {
     throw new Error("Please enter your username to confirm account deletion.");
   }
-  const server = await deps.accountsApi.deleteMyAccount(cleaned);
+  const proof = await deps.getStepUpProof();
+  const server = await deps.accountsApi.deleteMyAccount({
+    confirmUsername: cleaned,
+    challengeId: proof.challengeId,
+    nonceBase64: proof.nonceBase64,
+    identitySignatureBase64: proof.identitySignatureBase64,
+    dskSignatureBase64: proof.dskSignatureBase64,
+  });
   if (!server?.deleted) {
     throw new Error("Server did not confirm account deletion.");
   }

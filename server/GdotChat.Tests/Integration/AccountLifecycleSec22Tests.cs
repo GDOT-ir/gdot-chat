@@ -5,6 +5,7 @@ using System.Text;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
+using GdotChat.Application.Security;
 using GdotChat.Application.Transparency;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
@@ -42,6 +43,33 @@ public sealed class AccountLifecycleSec22Tests
         return await client.SendAsync(req);
     }
 
+    private static DeleteAccountRequest DummyDeleteRequest(string confirmUsername) =>
+        new(
+            confirmUsername,
+            Guid.NewGuid(),
+            Convert.ToBase64String(new byte[32]),
+            Convert.ToBase64String(new byte[64]),
+            Convert.ToBase64String(new byte[64]));
+
+    private async Task<DeleteAccountRequest> SignedDeleteRequestAsync(AuthResultDto auth, string confirmUsername)
+    {
+        var (_, phone) = HttpClientExtensions.KitFor(auth.DeviceId);
+        using var anon = _factory.CreateClient();
+        var ch = await ChallengeKit.ChallengeAsync(anon, auth.DeviceId);
+        var msg = AccountDeleteChallengeMessage.Build(
+            Convert.FromBase64String(ch.NonceBase64),
+            auth.UserId,
+            auth.DeviceId,
+            ch.Origin,
+            ch.IssuedAtMs);
+        return new DeleteAccountRequest(
+            confirmUsername,
+            ch.ChallengeId,
+            ch.NonceBase64,
+            Convert.ToBase64String(SignedPreKeySignature.Sign(phone.IdentityPrivate, msg)),
+            Convert.ToBase64String(phone.SignP256(msg)));
+    }
+
     [Fact]
     public async Task ExportMe_RequiresFullSessionAuth()
     {
@@ -61,14 +89,14 @@ public sealed class AccountLifecycleSec22Tests
     public async Task DeleteMe_RequiresFullSessionAuth()
     {
         using var anon = _factory.CreateClient();
-        var anonRes = await DeleteWithBodyAsync(anon, new DeleteAccountRequest("nobody"));
+        var anonRes = await DeleteWithBodyAsync(anon, DummyDeleteRequest("nobody"));
         Assert.Equal(HttpStatusCode.Unauthorized, anonRes.StatusCode);
 
         var user = await anon.RegisterAsync(TestData.CreateRegisterRequest(UniqueUsername("delauth")));
         Assert.NotNull(user.NotifyToken);
         using var notifyClient = _factory.CreateClient();
         notifyClient.SetBearer(user.NotifyToken!);
-        var notifyRes = await DeleteWithBodyAsync(notifyClient, new DeleteAccountRequest("anything"));
+        var notifyRes = await DeleteWithBodyAsync(notifyClient, DummyDeleteRequest("anything"));
         Assert.Equal(HttpStatusCode.Forbidden, notifyRes.StatusCode);
     }
 
@@ -199,10 +227,10 @@ public sealed class AccountLifecycleSec22Tests
         var auth = await setup.RegisterAsync(TestData.CreateRegisterRequest(username));
         using var client = TestFlows.ClientFor(_factory, auth);
 
-        var emptyRes = await DeleteWithBodyAsync(client, new DeleteAccountRequest(""));
+        var emptyRes = await DeleteWithBodyAsync(client, await SignedDeleteRequestAsync(auth, ""));
         Assert.Equal(HttpStatusCode.BadRequest, emptyRes.StatusCode);
 
-        var wrongRes = await DeleteWithBodyAsync(client, new DeleteAccountRequest(username + "_wrong"));
+        var wrongRes = await DeleteWithBodyAsync(client, await SignedDeleteRequestAsync(auth, username + "_wrong"));
         Assert.Equal(HttpStatusCode.BadRequest, wrongRes.StatusCode);
 
         // Account and token remain fully intact.
@@ -319,7 +347,7 @@ public sealed class AccountLifecycleSec22Tests
         }
 
         // Delete User A using leading '@' and uppercase to verify normalization.
-        var deleteRes = await DeleteWithBodyAsync(clientA1, new DeleteAccountRequest("@" + usernameA.ToUpperInvariant()));
+        var deleteRes = await DeleteWithBodyAsync(clientA1, await SignedDeleteRequestAsync(authA1, "@" + usernameA.ToUpperInvariant()));
         Assert.Equal(HttpStatusCode.OK, deleteRes.StatusCode);
         var deletedPayload = await deleteRes.Content.ReadFromJsonAsync<DeleteAccountResponse>();
         Assert.NotNull(deletedPayload);

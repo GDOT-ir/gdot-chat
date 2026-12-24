@@ -36,6 +36,15 @@ export type RecoveryLookupDto = {
   signedDeviceListBase64: string;
 };
 
+/** SEC-22 / SEC-24: signed request body for DELETE /v1/accounts/me. */
+export type DeleteAccountRequest = {
+  confirmUsername: string;
+  challengeId: string;
+  nonceBase64: string;
+  identitySignatureBase64: string;
+  dskSignatureBase64: string;
+};
+
 /** SEC-22: response from DELETE /v1/accounts/me. */
 export type DeleteAccountResponse = {
   deleted: boolean;
@@ -167,8 +176,8 @@ export class AccountsApi {
     return this.client.get<AccountExportDto>("/accounts/me/export");
   }
 
-  /** SEC-22: permanently delete the authenticated account on the server. */
-  deleteMyAccount(confirmUsername: string): Promise<DeleteAccountResponse> {
-    return this.client.delete<DeleteAccountResponse>("/accounts/me", { confirmUsername });
+  /** SEC-22 / SEC-24: permanently delete the authenticated account using username + device-key step-up proof. */
+  deleteMyAccount(body: DeleteAccountRequest): Promise<DeleteAccountResponse> {
+    return this.client.delete<DeleteAccountResponse>("/accounts/me", body);
   }
 }

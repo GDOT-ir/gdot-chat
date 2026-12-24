@@ -9,6 +9,7 @@ import {
   DELETE_ACCOUNT_WARNING_TITLE,
 } from "@/components/account/delete-account-modal";
 import type { AccountExportDto } from "@/lib/api/accounts-api";
+import type { AccountDeleteChallengeProof } from "@/lib/auth/challenge-login";
 import { useThemeStore } from "@/stores/theme-store";
 
 jest.mock("@/lib/providers/auth-provider", () => ({
@@ -41,7 +42,14 @@ const sampleExport: AccountExportDto = {
   attachments: [],
 };
 
-describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
+const sampleProof: AccountDeleteChallengeProof = {
+  challengeId: "22222222-2222-2222-2222-222222222222",
+  nonceBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+  identitySignatureBase64: "aWRzaWc=",
+  dskSignatureBase64: "ZHNrc2ln",
+};
+
+describe("SEC-22 / SEC-24 AccountDataCard & DeleteAccountModal", () => {
   beforeEach(() => {
     useThemeStore.setState({ themeId: "smashPulse", mode: "light", ready: true });
   });
@@ -68,7 +76,8 @@ describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
     });
   });
 
-  it("requires typing the matching username and wipes local only on server success", async () => {
+  it("requires typing the matching username, sends step-up proof, and wipes local only on server success", async () => {
+    const getStepUpProof = jest.fn(async () => sampleProof);
     const deleteMyAccount = jest.fn(async () => ({
       deleted: true,
       deletedAtUtc: "2026-12-24T12:05:00Z",
@@ -83,6 +92,7 @@ describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
         accountsApi={{ exportMyAccountData: jest.fn(), deleteMyAccount }}
         fileIo={{ shareJsonFile: jest.fn() }}
         fetchCurrentUsername={async () => "alice"}
+        getStepUpProof={getStepUpProof}
         onAccountDeleted={onAccountDeleted}
       />,
     );
@@ -101,16 +111,55 @@ describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
     // Wrong username keeps button disabled.
     await fireEvent.changeText(input, "wrong");
     await fireEvent.press(confirmBtn);
+    expect(getStepUpProof).not.toHaveBeenCalled();
     expect(deleteMyAccount).not.toHaveBeenCalled();
 
-    // Exact match (case-insensitive with optional @) enables delete.
+    // Exact match (case-insensitive with optional @) fetches step-up proof and deletes.
     await fireEvent.changeText(input, "@ALICE");
     await fireEvent.press(confirmBtn);
 
     await waitFor(() => {
-      expect(deleteMyAccount).toHaveBeenCalledWith("ALICE");
+      expect(getStepUpProof).toHaveBeenCalledTimes(1);
+      expect(deleteMyAccount).toHaveBeenCalledWith({
+        confirmUsername: "ALICE",
+        ...sampleProof,
+      });
       expect(onAccountDeleted).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("shows error and never calls delete or wipes local data when challenge signing fails", async () => {
+    const getStepUpProof = jest.fn(async () => {
+      throw new Error("Hardware signing failed");
+    });
+    const deleteMyAccount = jest.fn();
+    const onAccountDeleted = jest.fn(async () => ({
+      server: "no-session" as const,
+      failures: [],
+    }));
+
+    await render(
+      <AccountDataCard
+        accountsApi={{ exportMyAccountData: jest.fn(), deleteMyAccount }}
+        fileIo={{ shareJsonFile: jest.fn() }}
+        fetchCurrentUsername={async () => "alice"}
+        getStepUpProof={getStepUpProof}
+        onAccountDeleted={onAccountDeleted}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-delete-account-button"));
+    await waitFor(() => expect(screen.getByText(/Type @alice to confirm/)).toBeTruthy());
+
+    await fireEvent.changeText(screen.getByTestId("delete-account-username-input"), "alice");
+    await fireEvent.press(screen.getByTestId("delete-account-confirm-button"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("delete-account-error")).toBeTruthy();
+      expect(screen.getByText("Hardware signing failed")).toBeTruthy();
+    });
+    expect(deleteMyAccount).not.toHaveBeenCalled();
+    expect(onAccountDeleted).not.toHaveBeenCalled();
   });
 
   it("shows error and keeps local data when server deletion fails", async () => {
@@ -127,6 +176,7 @@ describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
         accountsApi={{ exportMyAccountData: jest.fn(), deleteMyAccount }}
         fileIo={{ shareJsonFile: jest.fn() }}
         fetchCurrentUsername={async () => "alice"}
+        getStepUpProof={async () => sampleProof}
         onAccountDeleted={onAccountDeleted}
       />,
     );

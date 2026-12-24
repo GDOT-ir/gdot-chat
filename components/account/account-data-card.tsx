@@ -7,11 +7,15 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { accountExportFileIo } from "@/lib/account/account-export-io";
 import {
+  createDeviceStepUpProofProvider,
   deleteAccountFlow,
   exportAndShareAccountData,
   type AccountExportFileIo,
 } from "@/lib/account/account-lifecycle";
 import type { AccountsApi } from "@/lib/api/accounts-api";
+import type { AccountDeleteChallengeProof } from "@/lib/auth/challenge-login";
+import { localChallengeSigner } from "@/lib/auth/registration";
+import { LOGIN_ORIGIN } from "@/lib/config";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { DestructiveSignOutResult } from "@/lib/session/destructive-sign-out";
@@ -21,6 +25,7 @@ export type AccountDataCardProps = {
   accountsApi?: Pick<AccountsApi, "exportMyAccountData" | "deleteMyAccount">;
   fileIo?: AccountExportFileIo;
   fetchCurrentUsername?: () => Promise<string | null>;
+  getStepUpProof?: () => Promise<AccountDeleteChallengeProof>;
   onAccountDeleted?: () => Promise<DestructiveSignOutResult>;
 };
 
@@ -32,6 +37,7 @@ export function AccountDataCard({
   accountsApi: accountsApiProp,
   fileIo = accountExportFileIo,
   fetchCurrentUsername,
+  getStepUpProof: getStepUpProofProp,
   onAccountDeleted,
 }: AccountDataCardProps) {
   const colors = useColors();
@@ -83,9 +89,24 @@ export function AccountDataCard({
     setDeleteError(null);
     setDeleting(true);
     const wipeLocal = onAccountDeleted ?? completeAccountDeletion ?? signOut;
+    const getStepUpProof =
+      getStepUpProofProp ??
+      createDeviceStepUpProofProvider({
+        authApi: services.authApi,
+        getUserId: () => services.authStore.getUserId(),
+        getSigner: () =>
+          localChallengeSigner({
+            identityStore: services.identityStore,
+            cryptoKeyStore: services.cryptoKeyStore,
+            ownIdentityStore: services.ownIdentityStore,
+            hardwareKeys: services.hardwareKeys,
+            loginOrigin: LOGIN_ORIGIN,
+          }),
+      });
     void deleteAccountFlow({
       confirmUsername: typedUsername,
       accountsApi,
+      getStepUpProof,
       wipeLocal,
     })
       .then(({ local }) => {

@@ -38,7 +38,11 @@ public interface IAccountLifecycleService
     /// Scrubs PII, deletes all devices/prekeys/tokens/challenges/link sessions/envelopes/memberships/
     /// history blobs/owned attachments, leaves append-only KT/device-list records intact, and disconnects SignalR.
     /// </summary>
-    Task<DeleteAccountResponse> DeleteMyAccountAsync(Guid userId, string? confirmUsername, CancellationToken ct = default);
+    Task<DeleteAccountResponse> DeleteMyAccountAsync(
+        Guid userId,
+        Guid deviceId,
+        DeleteAccountRequest? request,
+        CancellationToken ct = default);
 }
 
 public interface IDeviceService

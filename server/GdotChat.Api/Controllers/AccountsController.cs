@@ -50,8 +50,9 @@ public class AccountsController : ControllerBase
     public async Task<ActionResult<RecoveryLookupDto>> RecoveryLookupAsync([FromQuery] string? mik, CancellationToken ct) =>
         Ok(await _lists.LookupByMikAsync(mik, ct));
 
-    /// <summary>SEC-22: downloadable JSON export of all server-side data for the authenticated user.</summary>
+    /// <summary>SEC-22 / SEC-24: downloadable JSON export of all server-side data for the authenticated active device.</summary>
     [Authorize]
+    [RequireActiveDevice]
     [EnableRateLimiting("account-export")]
     [HttpGet("me/export")]
     public async Task<ActionResult<AccountExportDto>> ExportMeAsync(CancellationToken ct)
@@ -62,15 +63,16 @@ public class AccountsController : ControllerBase
         return Ok(export);
     }
 
-    /// <summary>SEC-22: permanently delete the authenticated user's account (requires explicit username confirmation).</summary>
+    /// <summary>SEC-22 / SEC-24: permanently delete the authenticated user's account (active device + username confirmation + fresh device-key challenge signature).</summary>
     [Authorize]
+    [RequireActiveDevice]
     [EnableRateLimiting("account-delete")]
     [HttpDelete("me")]
     public async Task<ActionResult<DeleteAccountResponse>> DeleteMeAsync(
         [FromBody] DeleteAccountRequest? request,
         CancellationToken ct)
     {
-        var result = await _lifecycle.DeleteMyAccountAsync(User.GetUserId(), request?.ConfirmUsername, ct);
+        var result = await _lifecycle.DeleteMyAccountAsync(User.GetUserId(), User.GetDeviceId(), request, ct);
         return Ok(result);
     }
 
