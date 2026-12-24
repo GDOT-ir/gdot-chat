@@ -45,11 +45,11 @@ describe.each(["ci.yml", "android.yml"])(".github/workflows/%s", (file) => {
     expect(wf.concurrency?.group).toContain("github.ref");
   });
 
-  it("pins every action to a major version and runs on ubuntu-latest", () => {
+  it("pins every action to a full commit SHA and runs on ubuntu-latest", () => {
     for (const job of Object.values(wf.jobs)) {
       expect(job["runs-on"]).toBe("ubuntu-latest");
       for (const step of job.steps) {
-        if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+$/);
+        if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
       }
     }
   });
@@ -147,12 +147,12 @@ describe.each(["security.yml", "codeql.yml"])(".github/workflows/%s", (file) => 
     expect(wf.concurrency?.["cancel-in-progress"]).toBe("${{ github.ref != 'refs/heads/main' }}");
   });
 
-  it("never uses pull_request_target and pins every action to a version tag", () => {
+  it("never uses pull_request_target and pins every action to a full commit SHA", () => {
     expect(wf.on).not.toHaveProperty("pull_request_target");
     for (const job of Object.values(wf.jobs)) {
       expect(job["runs-on"]).toBe("ubuntu-latest");
       for (const step of job.steps) {
-        if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+(?:\.\d+\.\d+)?$/);
+        if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
       }
     }
   });
@@ -182,7 +182,7 @@ describe("security.yml jobs", () => {
     const semgrep = wf.jobs["semgrep"]!;
     expect(semgrep.permissions).toEqual({ contents: "read", "security-events": "write" });
     expect(runsOf(semgrep)).toContain(".semgrep/gdot-security.yml");
-    expect(usesOf(semgrep, "github/codeql-action/upload-sarif")?.uses).toContain("@v4");
+    expect(usesOf(semgrep, "github/codeql-action/upload-sarif")?.uses).toMatch(/@[0-9a-f]{40}$/);
 
     const trivy = wf.jobs["container-and-iac-scan"]!;
     expect(trivy.permissions).toEqual({ contents: "read", "security-events": "write" });
@@ -207,8 +207,8 @@ describe("codeql.yml", () => {
     expect(raw).toContain("csharp");
     expect(raw).toContain("server/GdotChat.Api/GdotChat.Api.csproj");
     const job = wf.jobs["analyze"]!;
-    expect(usesOf(job, "github/codeql-action/init")?.uses).toBe("github/codeql-action/init@v4");
-    expect(usesOf(job, "github/codeql-action/analyze")?.uses).toBe("github/codeql-action/analyze@v4");
+    expect(usesOf(job, "github/codeql-action/init")?.uses).toMatch(/^github\/codeql-action\/init@[0-9a-f]{40}$/);
+    expect(usesOf(job, "github/codeql-action/analyze")?.uses).toMatch(/^github\/codeql-action\/analyze@[0-9a-f]{40}$/);
   });
 });
 
@@ -223,7 +223,7 @@ describe("ai-security-review.yml", () => {
     expect(job.permissions).toEqual({ contents: "read", "pull-requests": "write", models: "read" });
     expect(runsOf(job)).toContain("node scripts/ai-pr-security-review.mjs");
     for (const step of job.steps) {
-      if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@v\d+$/);
+      if (step.uses) expect(step.uses).toMatch(/^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/);
     }
   });
 });
