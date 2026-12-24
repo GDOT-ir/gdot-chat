@@ -72,3 +72,64 @@ describe(".NET 11: pruned framework refs and patched transitive pins", () => {
     expect(cmp(match![1]!, "11.0.1")).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe("SEC-23: transitive npm audit fixes stay in place", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+    overrides: Record<string, unknown>;
+  };
+
+  it("keeps the SEC-23 overrides and the existing overrides", () => {
+    expect(pkg.overrides["decode-uri-component"]).toBe("$decode-uri-component");
+    expect(pkg.overrides["@expo/metro-config"]).toEqual({ postcss: "^8.5.34" });
+    for (const key of [
+      "terser",
+      "uuid",
+      "semver@6",
+      "semver@7",
+      "zod",
+      "test-exclude@7",
+      "minimatch@^10.2.6",
+      "minimatch@^10.2.2",
+      "glob@^13.0.6",
+      "parse5",
+      "domutils",
+      "css-what",
+    ]) {
+      expect(pkg.overrides[key], `overrides[${key}]`).toBeDefined();
+    }
+    expect(pkg.overrides["zod"]).toBe("$zod");
+    expect(pkg.dependencies["zod"]).toBe("^4.6.6");
+  });
+
+  it.each([
+    ["terser", "5.51.3"],
+    ["uuid", "13.0.1"],
+    ["zod", "4.6.6"],
+    ["parse5", "8.1.1"],
+    ["domutils", "4.1.0"],
+    ["css-what", "8.1.0"],
+  ] as const)("every %s copy is >= %s", (name, min) => {
+    const all = copies(name).filter((c) => !c.link);
+    expect(all.length).toBeGreaterThan(0);
+    for (const c of all) expect(cmp(c.version, min), `${c.at}@${c.version}`).toBeGreaterThanOrEqual(0);
+  });
+
+  it("every semver 6.x copy is >= 6.3.2 and every semver 7.x copy is >= 7.8.6", () => {
+    const all = copies("semver").filter((c) => !c.link);
+    expect(all.length).toBeGreaterThan(0);
+    for (const c of all) {
+      const major = c.version.split(".")[0];
+      if (major === "6") expect(cmp(c.version, "6.3.2"), `${c.at}@${c.version}`).toBeGreaterThanOrEqual(0);
+      if (major === "7") expect(cmp(c.version, "7.8.6"), `${c.at}@${c.version}`).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("no minimatch 9.x or 10.x copy remains (patched line is >= 11.0.8)", () => {
+    const stale = copies("minimatch").filter((c) => ["9", "10"].includes(c.version.split(".")[0]!));
+    expect(stale.map((c) => `${c.at}@${c.version}`)).toEqual([]);
+    for (const c of copies("minimatch").filter((c) => c.version.split(".")[0] === "11")) {
+      expect(cmp(c.version, "11.0.8"), `${c.at}@${c.version}`).toBeGreaterThanOrEqual(0);
+    }
+  });
+});

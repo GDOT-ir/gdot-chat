@@ -96,3 +96,45 @@ In **Settings → Secrets and variables → Actions**:
 ## Known Review Notes
 
 - `server/GdotChat.Application/Transparency/KtService.cs:56` calls `ExecuteSqlRawAsync($"SELECT pg_advisory_xact_lock({AppendLockKey})")` where `AppendLockKey` is a compile-time `const long`. The custom Semgrep rule `gdot-dotnet-raw-sql-interpolation` flags it as `WARNING` (informational) while `gdot-dotnet-unsafe-sql-concat` enforces `ERROR` on string concatenation.
+
+## SEC-23: Transitive `npm audit` Advisories (2026-12-24)
+
+`docs/SECURITY.md` does not exist, so the SEC-23 record lives here next to the dependency-audit baseline.
+
+### Before / after
+
+| Scan | Before (2026-12-24) | After (2026-12-24) |
+| --- | --- | --- |
+| `npm audit --omit=dev` | 27 total: 0 critical, **2 high**, 25 moderate | 17 total: 0 critical, **0 high**, 17 moderate |
+| `npm audit` (incl. dev) | 46 total: 0 critical, **9 high**, 37 moderate | 22 total: 0 critical, **0 high**, 22 moderate |
+
+No major versions of `expo`, `react-native`, `react-native-svg`, `jest-expo`, `detox`, or `@signalapp/libsignal-client` were changed, and `npm audit fix --force` was not used.
+
+### Overrides and pins added (`package.json`)
+
+The existing `decode-uri-component` and `@expo/metro-config.postcss` overrides are unchanged.
+
+| Override / pin | Installed before -> after | Why | Remove when |
+| --- | --- | --- | --- |
+| `terser: ^5.51.3` | 5.51.2 -> 5.51.4 | GHSA-6jpm-p5cq-9q44 (sourcemap `sourcesContent` leak), Metro/Vite minifier | Metro / Vite depend on `terser >= 5.51.3` |
+| `uuid: ^13.0.1` | 13.0.0 -> 13.0.2 | GHSA-w5hq-g745-h8pq (missing buffer bounds check), via `@signalapp/types` | `@signalapp/types` depends on `uuid >= 13.0.1` |
+| `semver@6: 6.3.2` | 6.3.1 -> 6.3.2 | GHSA-rfgr-cjwv-66j6 (ReDoS in range parsing), Babel / ESLint plugins | Those parents depend on `semver >= 6.3.2` |
+| `semver@7: ^7.8.6` | 7.7.4 / 7.8.5 -> 7.8.6 | GHSA-rfgr-cjwv-66j6, React Native / libsignal / ESLint tooling | Those parents depend on `semver >= 7.8.6` |
+| `zod: $zod` + direct `zod` raised `^4.4.3` -> `^4.6.6` | nested `@signalapp/types` copy 4.3.6 -> 4.6.7 (deduped) | GHSA-mrhx-c7xc-m3w5 (memory exhaustion), **high**, dev-only. npm rejects a plain `zod` override that differs from the direct dependency spec, so the direct range was raised and the override points at it with `$zod` | `@signalapp/types` depends on `zod >= 4.6.6` |
+| `minimatch@^10.2.6: ^11.0.8`, `minimatch@^10.2.2: ^11.0.8`, `test-exclude@7.minimatch: ^11.0.8` | minimatch 9.0.9 / 10.2.6 -> 11.0.22 | GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4. No patched 9.x/10.x exists. minimatch 3.x (ESLint) and 5.x (Detox) are not affected and are left alone | Jest / `@expo/fingerprint` / typescript-eslint move to minimatch >= 11.0.8 |
+| `test-exclude@7.glob: ^14.0.6` | glob 10.5.0 -> 14.0.9 for most copies | Glob advisories GHSA-3g3m-2fjr-6pw4, GHSA-qxr8-q827-836c | `test-exclude` depends on `glob >= 14.0.6` |
+| `glob@^13.0.6: ^14.0.6` | top-level glob 10.5.0 -> 14.0.9; three nested glob 13.0.7 copies did **not** change (see below) | Same glob advisories | Jest depends on `glob >= 14.0.6` |
+| `parse5: ^8.1.1` | 7.3.0 -> 8.1.1 | GHSA-wp8c-jm64-5g84 (DoS via low-surrogate pairing), **high**, dev-only via jsdom. jsdom 26 `require()`s parse5; Node 22 can `require()` the ESM-only parse5 8 and jsdom parsing/serialization was checked | jsdom depends on `parse5 >= 8.1.1` |
+| `domutils: ^4.1.0` | 3.2.2 -> 4.1.2 (pulls `domhandler` 6, `dom-serializer` 3, `entities` 9) | Several domutils DoS advisories (e.g. GHSA-42h4-gpjh-8xhf), **high**, production via `react-native-svg` -> `css-select` 5. No patched 3.x exists | `react-native-svg` / `css-select` depend on `domutils >= 4.1.0` |
+| `css-what: ^8.1.0` | 6.2.2 -> 8.1.0 | GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff, via `react-native-svg` -> `css-select` 5 | `css-select` depends on `css-what >= 8.1.0` |
+
+`react-native-svg` passes its own css-select adapter, so `css-select` does not call into `domutils` for SVG `<style>` inlining. A probe of `react-native-svg`'s `inlineStyles` gave identical results before and after the `domutils` 4 / `css-what` 8 overrides.
+
+### Remaining advisories (accepted risk for now)
+
+All remaining advisories are **moderate**, and all of them come from tooling that runs on developer machines / CI, not from code that handles untrusted input on users' phones. Even the entries that `npm audit --omit=dev` counts as production come from `jest`, which the lockfile marks `devOptional` but which is reachable from the production tree.
+
+1. **`glob` 13.0.7** (`@jest/reporters`, `jest-config`, `jest-runtime`) and **`glob` 10.5.0** (`@jest/reporters/node_modules/test-exclude`): GHSA-3g3m-2fjr-6pw4 (glob 10.5.0) and GHSA-qxr8-q827-836c (`ignore` patterns without the braceExpandMax limit). npm 10.9.9 records these overrides (`npm ls` shows `invalid: ... overridden`) but keeps the old versions installed; deleting those nested folders and reinstalling put the same old versions back. Every Jest package that is flagged moderate is flagged only because it depends on these `glob` copies (or on packages that do). Risk: these run only inside the Jest test runner on local glob patterns from the repo. Re-check when Jest or `test-exclude` publishes a release that depends on `glob >= 14.0.6`, or after an npm upgrade that applies these overrides.
+2. **`stream-json` 1.9.1** (Detox -> `bunyamin` / `jest-environment-emit`): GHSA-528h-pc64-c93x, GHSA-hqr4-qq8f-hg3x, GHSA-mjw6-4jj6-33hc. The fix is `stream-json >= 3.6.0`, which is ESM-only and moved its file layout: Detox's `require('stream-json/jsonl/Parser')` fails with `MODULE_NOT_FOUND` on 3.9.1, so the override was reverted. Risk: Detox E2E tooling only, parsing Detox's own JSONL logs. Re-check on the next Detox release.
+
+Regression guard: `lib/deploy/dependency-pins.test.ts` asserts the SEC-23 overrides and the patched lockfile versions.
