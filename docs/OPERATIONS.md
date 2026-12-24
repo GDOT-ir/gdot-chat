@@ -237,6 +237,30 @@ Production, makes the api refuse to start.
   key. Overwriting it makes existing SSE-encrypted attachments unreadable. Change it only with a KMS
   re-encryption/migration procedure and an offline backup of the old value and the `rustfskms` volume.
 
+## 6A. Pinned Proxy & Metrics IPs (SEC-21)
+
+Before SEC-21, the `api` trusted `X-Forwarded-For` from every private IPv4 range (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), so any container or private-network neighbor that could reach the api could forge the client IP and dodge per-IP rate limits. `/metrics` was also readable by any private IP (`Observability__AllowPrivateNetworkMetrics: "true"`).
+
+Now the trust lists are pinned to exact `/32` container addresses:
+
+- `gdot-edge` uses the fixed subnet `${GDOT_EDGE_SUBNET:-172.30.10.0/24}`; `gdot-internal` uses `${GDOT_INTERNAL_SUBNET:-172.30.20.0/24}`.
+- `caddy` has static IPs `GDOT_CADDY_EDGE_IP` (default `172.30.10.2`) and `GDOT_CADDY_INTERNAL_IP` (default `172.30.20.2`).
+- `prometheus` has static IPs `GDOT_PROMETHEUS_EDGE_IP` (default `172.30.10.10`) and `GDOT_PROMETHEUS_INTERNAL_IP` (default `172.30.20.10`).
+- `api` keeps a dynamic IP, so it can still be scaled (`--scale api=N`).
+- `api` sets `ReverseProxy__KnownProxies__0/1` to caddy's two IPs and no `ReverseProxy__KnownNetworks__*`. A forwarded header from any other address (for example grafana or glitchtip-web on the same bridge) is ignored, and the TCP peer address is used instead.
+- `api` sets `Observability__AllowPrivateNetworkMetrics: "false"` and `Observability__AllowedMetricsCidrs__0/1` to prometheus's two IPs with `/32`. Loopback stays allowed for the container's own health checks. Requests carrying `X-Forwarded-For` or `Forwarded` are always refused.
+
+**Why two IPs per service:** `caddy`, `prometheus`, and `api` are each attached to BOTH `gdot-edge` and `gdot-internal`. When caddy proxies to `api:8080`, or prometheus scrapes `api:8080`, Docker's embedded DNS can return api's address on either bridge, so the source address the api sees can be the caller's address on either bridge. Pinning both addresses means proxied requests keep the real client IP and Prometheus never gets a random `403`, whichever bridge is used. No other container on either bridge is trusted.
+
+**If a subnet conflicts with the host LAN, a VPN, or another Docker network:**
+
+1. Pick unused `/24` ranges and set `GDOT_EDGE_SUBNET` / `GDOT_INTERNAL_SUBNET` in `deploy/.env.prod`.
+2. If you also change static IPs, set `GDOT_CADDY_EDGE_IP`, `GDOT_CADDY_INTERNAL_IP`, `GDOT_PROMETHEUS_EDGE_IP`, and `GDOT_PROMETHEUS_INTERNAL_IP` to addresses inside the matching subnet. The api reads the same variables, so the trust lists follow automatically.
+3. Docker cannot change the subnet of an existing network. Recreate the stack networks with `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod down` (named volumes are kept), then `up -d` again with the same profiles.
+4. Verify the pinned addresses with `docker compose ... config`, and check that the Prometheus target `gdot-api` is `UP`.
+
+---
+
 ## 7. Enabling & Monitoring the S2S Mesh Relay (D-04)
 
 1. **Migrate:** deploy the new image; migration `20261223054133_AddFederationMeshRelay` (table `relay_seen_entries` + relay columns) is applied with your normal migration step.

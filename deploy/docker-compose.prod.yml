@@ -6,12 +6,21 @@ networks:
   gdot-internal:
     driver: bridge
     internal: true
+    # SEC-21: fixed, overridable subnet so caddy/prometheus can hold static IPs that the api pins as
+    # exact /32 trusted addresses. Override GDOT_INTERNAL_SUBNET if it overlaps the host LAN/VPN.
+    ipam:
+      config:
+        - subnet: "${GDOT_INTERNAL_SUBNET:-172.30.20.0/24}"
   # SEC-17: outbound-capable bridge for services that need internet egress or published host ports:
   # caddy (ACME + public 80/443), api (outbound push/federation), and the loopback-published
   # observability UIs (prometheus, grafana, glitchtip-web).
   gdot-edge:
     driver: bridge
     internal: false
+    # SEC-21: fixed, overridable subnet (see gdot-internal above). Override GDOT_EDGE_SUBNET on conflict.
+    ipam:
+      config:
+        - subnet: "${GDOT_EDGE_SUBNET:-172.30.10.0/24}"
 
 volumes:
   caddy_data:
@@ -58,9 +67,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    # SEC-21: caddy is on BOTH bridges, and Docker DNS may hand it api's address on either one, so the
+    # source IP the api sees can be caddy's gdot-edge OR gdot-internal address. Pin both so the api can
+    # trust exactly these two /32 addresses for X-Forwarded-For.
     networks:
-      - gdot-edge
-      - gdot-internal
+      gdot-edge:
+        ipv4_address: "${GDOT_CADDY_EDGE_IP:-172.30.10.2}"
+      gdot-internal:
+        ipv4_address: "${GDOT_CADDY_INTERNAL_IP:-172.30.20.2}"
     deploy:
       resources:
         limits:
@@ -104,10 +118,14 @@ services:
       Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN:-https://chat.example.com}
       ReverseProxy__Enabled: "true"
       ReverseProxy__ForwardLimit: "1"
-      ReverseProxy__KnownNetworks__0: "10.0.0.0/8"
-      ReverseProxy__KnownNetworks__1: "172.16.0.0/12"
-      ReverseProxy__KnownNetworks__2: "192.168.0.0/16"
-      Observability__AllowPrivateNetworkMetrics: "true"
+      # SEC-21: trust X-Forwarded-For ONLY from caddy's two pinned /32 addresses (both bridges), not
+      # from whole RFC1918 ranges. Indices 0 and 1 also replace the appsettings loopback defaults.
+      ReverseProxy__KnownProxies__0: "${GDOT_CADDY_EDGE_IP:-172.30.10.2}"
+      ReverseProxy__KnownProxies__1: "${GDOT_CADDY_INTERNAL_IP:-172.30.20.2}"
+      # SEC-21: /metrics only from loopback (container health checks) and prometheus's two pinned /32s.
+      Observability__AllowPrivateNetworkMetrics: "false"
+      Observability__AllowedMetricsCidrs__0: "${GDOT_PROMETHEUS_INTERNAL_IP:-172.30.20.10}/32"
+      Observability__AllowedMetricsCidrs__1: "${GDOT_PROMETHEUS_EDGE_IP:-172.30.10.10}/32"
     depends_on:
       postgres:
         condition: service_healthy
@@ -388,9 +406,14 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    # SEC-21: prometheus is on BOTH bridges and scrapes "api:8080", which Docker DNS may resolve to
+    # api's address on either bridge, so the scrape's source IP can be prometheus's address on either
+    # bridge. Pin both; the api allows /metrics only from these two /32 addresses (+ loopback).
     networks:
-      - gdot-edge
-      - gdot-internal
+      gdot-edge:
+        ipv4_address: "${GDOT_PROMETHEUS_EDGE_IP:-172.30.10.10}"
+      gdot-internal:
+        ipv4_address: "${GDOT_PROMETHEUS_INTERNAL_IP:-172.30.20.10}"
     deploy:
       resources:
         limits:

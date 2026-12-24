@@ -104,6 +104,29 @@ public class ComposeHardeningSec17Tests
         return result;
     }
 
+    /// <summary>
+    /// SEC-21: network names a service attaches to, accepting both the list form ("- gdot-edge") and the
+    /// mapping form ("gdot-edge:" with ipv4_address) used to pin static IPs.
+    /// </summary>
+    private static List<string> NetworkNames(List<string> service)
+    {
+        var list = ListItems(service, "networks");
+        if (list.Count > 0) return list;
+        var result = new List<string>();
+        var start = service.FindIndex(l => l == "    networks:");
+        if (start < 0) return result;
+        for (var i = start + 1; i < service.Count; i++)
+        {
+            var line = service[i];
+            if (line.Trim().Length == 0 || line.TrimStart().StartsWith('#')) continue;
+            var indent = line.Length - line.TrimStart().Length;
+            if (indent <= 4) break;
+            if (indent == 6 && line.TrimEnd().EndsWith(':'))
+                result.Add(Unquote(line.Trim()[..^1]));
+        }
+        return result;
+    }
+
     private static string Unquote(string v) =>
         v.Length >= 2 && ((v[0] == '"' && v[^1] == '"') || (v[0] == '\'' && v[^1] == '\'')) ? v[1..^1] : v;
 
@@ -282,7 +305,7 @@ public class ComposeHardeningSec17Tests
     [InlineData("glitchtip-migrate")]
     public void Storage_and_internal_services_attach_only_to_gdot_internal(string service)
     {
-        var nets = ListItems(Code(service), "networks");
+        var nets = NetworkNames(Code(service));
         Assert.Equal(["gdot-internal"], nets);
         Assert.DoesNotContain(Code(service), l => l.Trim() == "ports:");
     }
@@ -295,7 +318,7 @@ public class ComposeHardeningSec17Tests
     [InlineData("glitchtip-web")]
     public void Edge_services_attach_to_gdot_edge_and_gdot_internal(string service)
     {
-        var nets = ListItems(Code(service), "networks");
+        var nets = NetworkNames(Code(service));
         Assert.Contains("gdot-edge", nets);
         Assert.Contains("gdot-internal", nets);
         Assert.Equal(2, nets.Count);
@@ -308,7 +331,7 @@ public class ComposeHardeningSec17Tests
         {
             var code = Code(service);
             if (code.Any(l => l == "    ports:"))
-                Assert.Contains("gdot-edge", ListItems(code, "networks"));
+                Assert.Contains("gdot-edge", NetworkNames(code));
         }
         Assert.Equal(InternalOnlyServices.Length + EdgeServices.Length, AllServices.Length);
     }

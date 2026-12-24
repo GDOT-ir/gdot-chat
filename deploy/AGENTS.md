@@ -30,6 +30,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers production infrastruc
    - Keep encrypted backup scripts idempotent and testable with `restore-postgres.sh` and `restore-minio.sh`. Backups must always use `age` (authenticated encryption); never reintroduce an `openssl enc` fallback or plaintext temp files.
    - Do not expose Prometheus, Grafana, or internal Redis/Postgres/MinIO ports publicly in `docker-compose.prod.yml` or `Caddyfile`.
    - SEC-17: keep every service on `cap_drop: [ALL]` + `no-new-privileges:true` + `read_only: true`; keep storage/cache services attached only to `gdot-internal` (`internal: true`); keep `glitchtip-redis` password-protected; keep `GLITCHTIP_DOMAIN` a bare hostname.
+   - SEC-21: keep the fixed IPAM subnets on `gdot-edge`/`gdot-internal` and the static `ipv4_address` pins on `caddy` and `prometheus` (both bridges each). Keep `api` trusting only `ReverseProxy__KnownProxies__0/1` = caddy's two IPs (never re-add RFC1918 `ReverseProxy__KnownNetworks__*`), and keep `Observability__AllowPrivateNetworkMetrics: "false"` with `Observability__AllowedMetricsCidrs__0/1` = prometheus's two `/32` IPs. Both bridges are pinned because caddy, prometheus, and api are each on both networks. If you change a subnet or IP, change it through the `GDOT_*` variables so Compose and the api stay consistent (see ../docs/OPERATIONS.md section 6A).
 
 ## Verification commands
 
