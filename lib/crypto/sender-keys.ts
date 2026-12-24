@@ -5,6 +5,7 @@ import { getRandomBytes } from "expo-crypto";
 
 import { bytesToBase64, base64ToBytes } from "@/lib/crypto/encoding";
 import { getSignalCryptoProvider } from "@/lib/crypto/resolve-signal-provider";
+import { zeroize } from "@/lib/identity/bytes";
 
 /** Wire message type for group SenderKey ciphertext (server fan-out). */
 export const SENDER_KEY_MESSAGE_TYPE = 4;
@@ -32,6 +33,16 @@ const SIGNATURE_DOMAIN_BYTE = 0x02;
 /** libsignal DJB-encoded Curve25519 public key: 0x05 ‖ 32 bytes. */
 export const SIGNING_PUBLIC_KEY_LENGTH = 33;
 const SIGNATURE_LENGTH = 64;
+
+/**
+ * SEC-19: default max forward ratchet steps a single received group message may
+ * force (each step = 2 HKDF-like HMACs + 2 chain ratchets' worth of HMAC work).
+ * Out-of-order bursts larger than this are reported as TOO_OLD; the group
+ * sender-key service then recovers by adopting the sender's fresh distribution.
+ */
+export const DEFAULT_MAX_SKIP = 500;
+/** SEC-19: absolute ceiling; a caller-supplied maxSkip can never exceed this. */
+export const MAX_HARD_SKIP = 2000;
 
 export type SenderKeyState = {
   keyId: number;
@@ -80,9 +91,18 @@ export type ParsedDistribution =
   | { kind: "unsupported"; version: unknown };
 
 function hkdfLike(seed: Uint8Array, info: Uint8Array, len: number): Uint8Array {
-  const prk = hmac(sha256, new Uint8Array(32), seed);
-  const out = hmac(sha256, prk, info);
-  return out.slice(0, len);
+  // SEC-19: the intermediate PRK (and the full HKDF output once sliced) are
+  // transient key material — wipe them even if HMAC throws.
+  let prk: Uint8Array | null = null;
+  let out: Uint8Array | null = null;
+  try {
+    prk = hmac(sha256, new Uint8Array(32), seed);
+    out = hmac(sha256, prk, info);
+    // slice() always copies, so the full output is never handed to the caller.
+    return out.slice(0, len);
+  } finally {
+    zeroize(prk, out);
+  }
 }
 
 function ratchetChainKey(chainKey: Uint8Array): {
@@ -94,11 +114,57 @@ function ratchetChainKey(chainKey: Uint8Array): {
   return { nextChain, messageKey };
 }
 
-/** Advance a chain key `steps` times (used to check distribution consistency). */
-export function advanceChainKey(chainKey: Uint8Array, steps: number): Uint8Array {
-  let ck = new Uint8Array(chainKey);
-  for (let i = 0; i < steps; i++) ck = new Uint8Array(ratchetChainKey(ck).nextChain);
-  return ck;
+/**
+ * Advance a chain key `steps` times (used to check distribution consistency).
+ *
+ * SEC-19: `steps` must be a non-negative integer and may not exceed
+ * `min(maxSteps, MAX_HARD_SKIP)`, so no caller (or crafted distribution) can
+ * make this loop unbounded. Every intermediate chain key and every discarded
+ * message key is wiped, including when a step throws.
+ */
+export function advanceChainKey(
+  chainKey: Uint8Array,
+  steps: number,
+  maxSteps: number = DEFAULT_MAX_SKIP,
+): Uint8Array {
+  if (!Number.isInteger(steps) || steps < 0) {
+    throw new SenderKeyError(
+      "INTERNAL",
+      "Sender key advance steps must be a non-negative integer",
+    );
+  }
+  const limit = Number.isInteger(maxSteps) && maxSteps >= 0
+    ? Math.min(maxSteps, MAX_HARD_SKIP)
+    : DEFAULT_MAX_SKIP;
+  if (steps > limit) {
+    throw new SenderKeyError("TOO_OLD", "Sender key advance steps exceed maximum bound");
+  }
+  let ck: Uint8Array = new Uint8Array(chainKey);
+  let done = false;
+  try {
+    for (let i = 0; i < steps; i++) {
+      const stepped = ratchetChainKey(ck);
+      zeroize(ck, stepped.messageKey);
+      ck = stepped.nextChain;
+    }
+    done = true;
+    return ck;
+  } finally {
+    if (!done) zeroize(ck);
+  }
+}
+
+/**
+ * SEC-19: resolve the effective max skip. Default {@link DEFAULT_MAX_SKIP};
+ * a supplied value must be a non-negative integer and is capped at
+ * {@link MAX_HARD_SKIP}.
+ */
+export function resolveMaxSkip(requested: number | undefined): number {
+  if (requested === undefined) return DEFAULT_MAX_SKIP;
+  if (!Number.isInteger(requested) || requested < 0) {
+    throw new SenderKeyError("INTERNAL", "maxSkip must be a non-negative integer");
+  }
+  return Math.min(requested, MAX_HARD_SKIP);
 }
 
 function randomKeyId(): number {
@@ -283,29 +349,39 @@ export async function encryptSenderKey(
     throw new SenderKeyError("INTERNAL", "Cannot send with a receive-only sender key");
   }
   const { nextChain, messageKey } = ratchetChainKey(state.chainKey);
-  const nonce = getRandomBytes(12);
-  const aes = gcm(new Uint8Array(messageKey), new Uint8Array(nonce));
-  const ciphertext = aes.encrypt(new Uint8Array(plaintext));
-  const iteration = state.iteration;
-  const signature = await signPayload(
-    state.signingPrivateKey,
-    senderKeySignaturePayload(state.keyId, iteration, nonce, ciphertext),
-  );
-  return {
-    wire: {
-      v: SENDER_KEY_PROTOCOL_VERSION,
-      keyId: state.keyId,
-      iteration,
-      ciphertextB64: bytesToBase64(ciphertext),
-      nonceB64: bytesToBase64(nonce),
-      signatureB64: bytesToBase64(signature),
-    },
-    nextState: {
-      ...state,
-      iteration: iteration + 1,
-      chainKey: new Uint8Array(nextChain),
-    },
-  };
+  let returned = false;
+  try {
+    const nonce = getRandomBytes(12);
+    // SEC-19: use the derived key directly (no extra copies left in RAM).
+    const ciphertext = gcm(messageKey, nonce).encrypt(plaintext);
+    const iteration = state.iteration;
+    const signature = await signPayload(
+      state.signingPrivateKey,
+      senderKeySignaturePayload(state.keyId, iteration, nonce, ciphertext),
+    );
+    const result = {
+      wire: {
+        v: SENDER_KEY_PROTOCOL_VERSION,
+        keyId: state.keyId,
+        iteration,
+        ciphertextB64: bytesToBase64(ciphertext),
+        nonceB64: bytesToBase64(nonce),
+        signatureB64: bytesToBase64(signature),
+      },
+      nextState: {
+        ...state,
+        iteration: iteration + 1,
+        chainKey: nextChain,
+      },
+    };
+    returned = true;
+    return result;
+  } finally {
+    // Wipe the one-time message key on success and failure; wipe the next chain
+    // key only if it is not being returned as part of nextState.
+    zeroize(messageKey);
+    if (!returned) zeroize(nextChain);
+  }
 }
 
 export function serializeSenderKeyCiphertext(wire: SenderKeyCiphertextWire): string {
@@ -381,7 +457,7 @@ export async function decryptSenderKey(
     throw new SenderKeyError("BAD_SIGNATURE", "Sender key signature invalid");
   }
 
-  const maxSkip = opts?.maxSkip ?? 2000;
+  const maxSkip = resolveMaxSkip(opts?.maxSkip);
   if (wire.iteration < state.iteration) {
     throw new SenderKeyError("DUPLICATE", "Sender key iteration already used");
   }
@@ -389,23 +465,37 @@ export async function decryptSenderKey(
     throw new SenderKeyError("TOO_OLD", "Sender key iteration too far ahead");
   }
 
-  let chainKey = new Uint8Array(state.chainKey);
-  let iteration = state.iteration;
+  // SEC-19: every intermediate chain key, every skipped message key and the
+  // final message key are wiped in the finally block — on success and on
+  // DECRYPT_FAILED / any other error. The final chain key is wiped unless it is
+  // handed back (as a copy) inside nextState.
+  let chainKey: Uint8Array = new Uint8Array(state.chainKey);
   let messageKey: Uint8Array | null = null;
-  while (iteration <= wire.iteration) {
-    const stepped = ratchetChainKey(chainKey);
-    chainKey = new Uint8Array(stepped.nextChain);
-    if (iteration === wire.iteration) messageKey = new Uint8Array(stepped.messageKey);
-    iteration += 1;
-  }
-  if (!messageKey) {
-    throw new SenderKeyError("INTERNAL", "Failed to derive message key");
-  }
-
+  let returned = false;
   try {
-    const aes = gcm(new Uint8Array(messageKey), new Uint8Array(nonce));
-    const plaintext = aes.decrypt(ciphertext);
-    return {
+    let iteration = state.iteration;
+    while (iteration <= wire.iteration) {
+      const stepped = ratchetChainKey(chainKey);
+      zeroize(chainKey);
+      chainKey = stepped.nextChain;
+      if (iteration === wire.iteration) {
+        messageKey = stepped.messageKey;
+      } else {
+        zeroize(stepped.messageKey);
+      }
+      iteration += 1;
+    }
+    if (!messageKey) {
+      throw new SenderKeyError("INTERNAL", "Failed to derive message key");
+    }
+
+    let plaintext: Uint8Array;
+    try {
+      plaintext = gcm(messageKey, nonce).decrypt(ciphertext);
+    } catch {
+      throw new SenderKeyError("DECRYPT_FAILED", "Sender key AES-GCM decrypt failed");
+    }
+    const result = {
       plaintext: new Uint8Array(plaintext),
       nextState: {
         ...state,
@@ -413,8 +503,11 @@ export async function decryptSenderKey(
         chainKey: new Uint8Array(chainKey),
       },
     };
-  } catch {
-    throw new SenderKeyError("DECRYPT_FAILED", "Sender key AES-GCM decrypt failed");
+    returned = true;
+    return result;
+  } finally {
+    zeroize(messageKey);
+    if (!returned) zeroize(chainKey);
   }
 }
 
@@ -427,8 +520,18 @@ export function deriveMessageKeyForTests(
   state: Pick<SenderKeyState, "chainKey" | "iteration">,
   iteration: number,
 ): Uint8Array {
-  const ck = advanceChainKey(state.chainKey, iteration - state.iteration);
-  return new Uint8Array(ratchetChainKey(ck).messageKey);
+  const ck = advanceChainKey(
+    state.chainKey,
+    iteration - state.iteration,
+    MAX_HARD_SKIP,
+  );
+  let stepped: { nextChain: Uint8Array; messageKey: Uint8Array } | null = null;
+  try {
+    stepped = ratchetChainKey(ck);
+    return new Uint8Array(stepped.messageKey);
+  } finally {
+    zeroize(ck, stepped?.nextChain, stepped?.messageKey);
+  }
 }
 
 export class SenderKeyError extends Error {

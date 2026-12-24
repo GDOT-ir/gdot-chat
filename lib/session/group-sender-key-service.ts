@@ -16,6 +16,8 @@ import {
   stateFromDistribution,
   toDistribution,
   SenderKeyError,
+  DEFAULT_MAX_SKIP,
+  MAX_HARD_SKIP,
   SENDER_KEY_MESSAGE_TYPE,
   type SenderKeyDistribution,
   type SenderKeyState,
@@ -29,6 +31,7 @@ import {
 import type { IGroupStore } from "@/lib/db/group-store";
 import { membershipHash } from "@/lib/identity/group-membership";
 import type { ISenderKeyStore, StoredSenderKey } from "@/lib/db/sender-key-store";
+import { zeroize } from "@/lib/identity/bytes";
 import type { IMessageStore } from "@/lib/db/message-store";
 import type { LocalMessage } from "@/lib/db/types";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -875,9 +878,24 @@ export class GroupSenderKeyService {
       d.keyId,
     );
     if (existing) {
-      return this.isSameKey(existing, d)
-        ? { accepted: true } // re-share of a key we already hold: keep ours
-        : { accepted: false, reason: "conflicting_key" };
+      if (this.isSameKey(existing, d)) {
+        // Re-share of a key we already hold: keep ours (never rewind) — unless we
+        // fell more than DEFAULT_MAX_SKIP behind it (SEC-19), see below.
+        await this.adoptForwardDistributionIfTooFarBehind(existing, d);
+        return { accepted: true };
+      }
+      // SEC-19: same signing key and the distribution is more than
+      // MAX_DISTRIBUTION_CHAIN_GAP ahead, so the chain walk cannot prove it, but
+      // the sender has moved far past us. Treat like the verified case below.
+      if (
+        !existing.isOwn &&
+        bytesEqual(existing.signingPublicKey, d.signingPublicKey) &&
+        d.iteration - existing.iteration > MAX_DISTRIBUTION_CHAIN_GAP &&
+        (await this.adoptForwardDistributionIfTooFarBehind(existing, d))
+      ) {
+        return { accepted: true };
+      }
+      return { accepted: false, reason: "conflicting_key" };
     }
 
     const state = stateFromDistribution(d);
@@ -901,10 +919,48 @@ export class GroupSenderKeyService {
     if (!bytesEqual(existing.signingPublicKey, d.signingPublicKey)) return false;
     const gap = d.iteration - existing.iteration;
     if (Math.abs(gap) > MAX_DISTRIBUTION_CHAIN_GAP) return false;
-    if (gap >= 0) {
-      return bytesEqual(advanceChainKey(existing.chainKey, gap), d.chainKey);
+    // Distribution consistency may legitimately walk up to
+    // MAX_DISTRIBUTION_CHAIN_GAP (2000) steps, above the 500 default (SEC-19).
+    let advanced: Uint8Array | null = null;
+    try {
+      if (gap >= 0) {
+        advanced = advanceChainKey(existing.chainKey, gap, MAX_HARD_SKIP);
+        return bytesEqual(advanced, d.chainKey);
+      }
+      advanced = advanceChainKey(d.chainKey, -gap, MAX_HARD_SKIP);
+      return bytesEqual(advanced, existing.chainKey);
+    } catch {
+      return false;
+    } finally {
+      zeroize(advanced);
     }
-    return bytesEqual(advanceChainKey(d.chainKey, -gap), existing.chainKey);
+  }
+
+  /**
+   * SEC-19: Sender Keys ratchet forward only, so a sender's fresh distribution
+   * carries its CURRENT chain position. If we are more than DEFAULT_MAX_SKIP
+   * messages behind that position, every new message from this sender fails with
+   * TOO_OLD. The distribution arrived over the sender's authenticated 1:1 Signal
+   * session and was proven (or, beyond the walk bound, matched by signing key +
+   * keyId and strictly newer) to be the same sender key, so move our stored
+   * receiving state forward to it. Never rewinds; never touches our own keys.
+   * Messages between our old position and the new one can no longer be opened
+   * (they were already beyond the skip bound).
+   */
+  private async adoptForwardDistributionIfTooFarBehind(
+    existing: StoredSenderKey,
+    d: SenderKeyDistribution,
+  ): Promise<boolean> {
+    if (existing.isOwn) return false;
+    if (d.iteration - existing.iteration <= DEFAULT_MAX_SKIP) return false;
+    await this.deps.store.upsert({
+      ...existing,
+      iteration: d.iteration,
+      chainKey: new Uint8Array(d.chainKey),
+      signingPrivateKey: null,
+      updatedAt: this.clock(),
+    });
+    return true;
   }
 
   private async isActiveMember(
@@ -1137,6 +1193,15 @@ export class GroupSenderKeyService {
       return { text };
     } catch (e) {
       if (e instanceof SenderKeyError && e.code === "UNKNOWN_KEY_ID") {
+        this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);
+        return "missing_key";
+      }
+      if (e instanceof SenderKeyError && e.code === "TOO_OLD") {
+        // SEC-19: we are > DEFAULT_MAX_SKIP messages behind this sender key.
+        // The signature was already verified, so this is the real sender. Ask
+        // (throttled) for its fresh distribution, which moves our state forward
+        // (see adoptForwardDistributionIfTooFarBehind), and hold the envelope on
+        // the server instead of dropping it as a permanent failure.
         this.autoRequestSenderKey(args.groupId, args.senderUserId, args.senderDeviceId);
         return "missing_key";
       }
