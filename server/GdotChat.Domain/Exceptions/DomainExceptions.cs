@@ -167,3 +167,9 @@ public class InvalidUploadTokenException : Exception
 {
     public InvalidUploadTokenException() : base("Invalid or expired upload token") { }
 }
+
+/// <summary>SEC-26: pre-key upload violated per-request or per-device limits (400).</summary>
+public class InvalidPreKeyUploadException : Exception
+{
+    public InvalidPreKeyUploadException(string message) : base(message) { }
+}

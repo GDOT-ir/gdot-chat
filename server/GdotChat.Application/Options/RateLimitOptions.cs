@@ -101,4 +101,8 @@ public class RateLimitOptions
     /// <summary>SEC-22: permanent account deletion attempts per user.</summary>
     public int AccountDeletePermitLimit { get; set; } = 5;
     public int AccountDeleteWindowSeconds { get; set; } = 3600;
+
+    /// <summary>SEC-26: pre-key batch uploads per device.</summary>
+    public int PreKeyUploadPermitLimit { get; set; } = 20;
+    public int PreKeyUploadWindowSeconds { get; set; } = 3600;
 }

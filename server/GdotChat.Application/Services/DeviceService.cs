@@ -14,6 +14,18 @@ namespace GdotChat.Application.Services;
 
 public class DeviceService : IDeviceService
 {
+    /// <summary>SEC-26: maximum EC one-time pre-keys accepted in a single upload request.</summary>
+    public const int MaxOneTimePreKeysPerRequest = 100;
+
+    /// <summary>SEC-26: maximum one-time Kyber-1024 pre-keys accepted in a single upload request.</summary>
+    public const int MaxOneTimeKyberPreKeysPerRequest = 100;
+
+    /// <summary>SEC-26: maximum unconsumed EC one-time pre-keys stored per device.</summary>
+    public const int MaxUnconsumedOneTimePreKeysPerDevice = 500;
+
+    /// <summary>SEC-26: maximum unconsumed one-time Kyber-1024 pre-keys stored per device (excludes last-resort).</summary>
+    public const int MaxUnconsumedOneTimeKyberPreKeysPerDevice = 500;
+
     private readonly GdotChat.Application.Identity.IdentityClock _identityClock;
     private readonly DbContext _db;
     private readonly IMessageNotifier _notifier;
@@ -40,12 +52,99 @@ public class DeviceService : IDeviceService
         if (callerDeviceId != deviceId)
             throw new ForbiddenDeviceException();
 
+        // SEC-26: enforce per-request caps before touching the database or running any signature checks.
+        if (request.SignedPreKey is null)
+            throw new InvalidPreKeyUploadException("Signed pre-key is required.");
+
+        if (request.OneTimePreKeys is null)
+            throw new InvalidPreKeyUploadException("One-time pre-keys list is required.");
+
+        if (request.OneTimePreKeys.Count > MaxOneTimePreKeysPerRequest)
+        {
+            throw new InvalidPreKeyUploadException(
+                $"At most {MaxOneTimePreKeysPerRequest} one-time pre-keys may be uploaded per request.");
+        }
+
+        if (request.OneTimeKyberPreKeys is { Count: > MaxOneTimeKyberPreKeysPerRequest })
+        {
+            throw new InvalidPreKeyUploadException(
+                $"At most {MaxOneTimeKyberPreKeysPerRequest} one-time Kyber pre-keys may be uploaded per request.");
+        }
+
         var device = await _db.Set<Device>()
             .AsNoTracking()
             .Where(d => d.Id == deviceId)
             .Select(d => new { d.Id, d.IdentityKeyPublic })
             .FirstOrDefaultAsync(ct)
             ?? throw new DeviceNotFoundException();
+
+        // SEC-26: deduplicate incoming key IDs (first occurrence wins) and query only those IDs
+        // instead of loading all historical pre-key rows for this device into RAM.
+        var dedupedOtks = new List<OneTimePreKeyDto>(request.OneTimePreKeys.Count);
+        var seenOtkIds = new HashSet<int>(request.OneTimePreKeys.Count);
+        foreach (var otk in request.OneTimePreKeys)
+        {
+            if (seenOtkIds.Add(otk.KeyId))
+                dedupedOtks.Add(otk);
+        }
+
+        var existingOtkIds = seenOtkIds.Count == 0
+            ? new HashSet<int>()
+            : (await _db.Set<OneTimePreKey>()
+                    .Where(k => k.DeviceId == device.Id && seenOtkIds.Contains(k.KeyId))
+                    .Select(k => k.KeyId)
+                    .ToListAsync(ct))
+                .ToHashSet();
+
+        var newOtks = dedupedOtks.Where(k => !existingOtkIds.Contains(k.KeyId)).ToList();
+        if (newOtks.Count > 0)
+        {
+            var unconsumedOtkCount = await _db.Set<OneTimePreKey>()
+                .CountAsync(k => k.DeviceId == device.Id && !k.IsConsumed, ct);
+            if (unconsumedOtkCount + newOtks.Count > MaxUnconsumedOneTimePreKeysPerDevice)
+            {
+                throw new InvalidPreKeyUploadException(
+                    $"Device unconsumed one-time pre-key limit of {MaxUnconsumedOneTimePreKeysPerDevice} exceeded "
+                    + $"(current: {unconsumedOtkCount}, new: {newOtks.Count}).");
+            }
+        }
+
+        var newKybers = new List<KyberPreKeyDto>();
+        if (request.OneTimeKyberPreKeys is { Count: > 0 })
+        {
+            var dedupedKybers = new List<KyberPreKeyDto>(request.OneTimeKyberPreKeys.Count);
+            var seenKyberIds = new HashSet<int>(request.OneTimeKyberPreKeys.Count);
+            var lastResortKeyId = request.LastResortKyberPreKey?.KeyId;
+
+            foreach (var kpk in request.OneTimeKyberPreKeys)
+            {
+                if (lastResortKeyId.HasValue && kpk.KeyId == lastResortKeyId.Value)
+                    continue;
+                if (seenKyberIds.Add(kpk.KeyId))
+                    dedupedKybers.Add(kpk);
+            }
+
+            var existingKyberIds = seenKyberIds.Count == 0
+                ? new HashSet<int>()
+                : (await _db.Set<KyberPreKey>()
+                        .Where(k => k.DeviceId == device.Id && seenKyberIds.Contains(k.KeyId))
+                        .Select(k => k.KeyId)
+                        .ToListAsync(ct))
+                    .ToHashSet();
+
+            newKybers = dedupedKybers.Where(k => !existingKyberIds.Contains(k.KeyId)).ToList();
+            if (newKybers.Count > 0)
+            {
+                var unconsumedKyberCount = await _db.Set<KyberPreKey>()
+                    .CountAsync(k => k.DeviceId == device.Id && !k.IsLastResort && !k.IsConsumed, ct);
+                if (unconsumedKyberCount + newKybers.Count > MaxUnconsumedOneTimeKyberPreKeysPerDevice)
+                {
+                    throw new InvalidPreKeyUploadException(
+                        $"Device unconsumed one-time Kyber pre-key limit of {MaxUnconsumedOneTimeKyberPreKeysPerDevice} exceeded "
+                        + $"(current: {unconsumedKyberCount}, new: {newKybers.Count}).");
+                }
+            }
+        }
 
         var now = DateTimeOffset.UtcNow;
 
@@ -79,17 +178,8 @@ public class DeviceService : IDeviceService
             existingSpk.CreatedAt = now;
         }
 
-        var existingOtkIds = (await _db.Set<OneTimePreKey>()
-                .Where(k => k.DeviceId == device.Id)
-                .Select(k => k.KeyId)
-                .ToListAsync(ct))
-            .ToHashSet();
-
-        foreach (var otk in request.OneTimePreKeys)
+        foreach (var otk in newOtks)
         {
-            if (existingOtkIds.Contains(otk.KeyId))
-                continue;
-
             _db.Set<OneTimePreKey>().Add(new OneTimePreKey
             {
                 Id = Guid.NewGuid(),
@@ -134,39 +224,23 @@ public class DeviceService : IDeviceService
             }
         }
 
-        if (request.OneTimeKyberPreKeys is { Count: > 0 })
+        foreach (var kpk in newKybers)
         {
-            var existingKyberIds = (await _db.Set<KyberPreKey>()
-                    .Where(k => k.DeviceId == device.Id)
-                    .Select(k => k.KeyId)
-                    .ToListAsync(ct))
-                .ToHashSet();
+            var kpkPub = DtoMapper.FromBase64(kpk.PublicKeyBase64);
+            var kpkSig = DtoMapper.FromBase64(kpk.SignatureBase64);
+            SignedPreKeySignature.EnsureValidKyberPreKey(device.IdentityKeyPublic, kpkPub, kpkSig);
 
-            if (request.LastResortKyberPreKey is not null)
-                existingKyberIds.Add(request.LastResortKyberPreKey.KeyId);
-
-            foreach (var kpk in request.OneTimeKyberPreKeys)
+            _db.Set<KyberPreKey>().Add(new KyberPreKey
             {
-                if (existingKyberIds.Contains(kpk.KeyId))
-                    continue;
-
-                var kpkPub = DtoMapper.FromBase64(kpk.PublicKeyBase64);
-                var kpkSig = DtoMapper.FromBase64(kpk.SignatureBase64);
-                SignedPreKeySignature.EnsureValidKyberPreKey(device.IdentityKeyPublic, kpkPub, kpkSig);
-
-                existingKyberIds.Add(kpk.KeyId);
-                _db.Set<KyberPreKey>().Add(new KyberPreKey
-                {
-                    Id = Guid.NewGuid(),
-                    DeviceId = device.Id,
-                    KeyId = kpk.KeyId,
-                    PublicKey = kpkPub,
-                    Signature = kpkSig,
-                    IsLastResort = false,
-                    IsConsumed = false,
-                    CreatedAt = now,
-                });
-            }
+                Id = Guid.NewGuid(),
+                DeviceId = device.Id,
+                KeyId = kpk.KeyId,
+                PublicKey = kpkPub,
+                Signature = kpkSig,
+                IsLastResort = false,
+                IsConsumed = false,
+                CreatedAt = now,
+            });
         }
 
         await _db.SaveChangesAsync(ct);

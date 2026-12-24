@@ -58,6 +58,9 @@ public class ExceptionHandlingMiddleware
         InvalidAttachmentRequestException => (400, ex.Message),
         InvalidMessageRequestException => (400, ex.Message),
         InvalidSignedPreKeySignatureException => (400, ex.Message),
+        InvalidPreKeyUploadException => (400, ex.Message),
+        BadHttpRequestException badHttp when badHttp.StatusCode == StatusCodes.Status413PayloadTooLarge =>
+            (413, "Request body exceeds the maximum allowed size"),
         SessionResetRateLimitedException => (429, ex.Message),
         DeviceLinkRateLimitedException => (429, ex.Message),
         WeakPasswordException => (400, ex.Message),

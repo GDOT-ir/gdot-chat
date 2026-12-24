@@ -646,6 +646,17 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AccountDeleteWindowSeconds)),
                 QueueLimit = 0,
             }));
+
+    // SEC-26: per-device limit for pre-key batch uploads.
+    options.AddPolicy("prekey-upload", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.PreKeyUploadPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.PreKeyUploadWindowSeconds)),
+                QueueLimit = 0,
+            }));
 });
 
 // P2-07: fail fast on a Client:MinVersion below the 0.4.0 protocol floor (or not a version).
