@@ -168,8 +168,8 @@ export class ApiClient {
 
   }
 
-  async delete<T>(path: string): Promise<T> {
-    return this.request<T>("DELETE", path, undefined, false, "priority");
+  async delete<T>(path: string, body?: unknown): Promise<T> {
+    return this.request<T>("DELETE", path, body, false, "priority");
   }
 
   /** Round 6: anonymous JSON POST — NEVER attaches an Authorization header. */

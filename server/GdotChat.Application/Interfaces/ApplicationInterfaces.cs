@@ -28,6 +28,19 @@ public interface IUserService
     Task<IReadOnlyList<UserSummaryDto>> SearchByUsernameAsync(string query, int limit, CancellationToken ct = default);
 }
 
+public interface IAccountLifecycleService
+{
+    /// <summary>SEC-22: export all server-side metadata stored for the authenticated user (no secrets/hashes).</summary>
+    Task<AccountExportDto> ExportMyDataAsync(Guid userId, CancellationToken ct = default);
+
+    /// <summary>
+    /// SEC-22: permanently delete the authenticated user's account after confirming their username.
+    /// Scrubs PII, deletes all devices/prekeys/tokens/challenges/link sessions/envelopes/memberships/
+    /// history blobs/owned attachments, leaves append-only KT/device-list records intact, and disconnects SignalR.
+    /// </summary>
+    Task<DeleteAccountResponse> DeleteMyAccountAsync(Guid userId, string? confirmUsername, CancellationToken ct = default);
+}
+
 public interface IDeviceService
 {
     Task UploadPreKeysAsync(Guid callerDeviceId, Guid deviceId, UploadPreKeysRequest request, CancellationToken ct = default);

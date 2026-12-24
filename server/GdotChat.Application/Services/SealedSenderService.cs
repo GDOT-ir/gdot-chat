@@ -162,7 +162,7 @@ public sealed class SealedSenderService : ISealedSenderService
         var rows = await _db.Set<Device>()
             .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(now))
-            .Where(d => d.UserId == targetUserId)
+            .Where(d => d.UserId == targetUserId && !d.User.IsDeleted)
             .Select(d => new DeviceSealedCapabilityDto(
                 d.Id,
                 d.SealedSenderSupported,

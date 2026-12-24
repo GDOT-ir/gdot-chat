@@ -14,11 +14,11 @@ public class UserService : IUserService
     public UserService(DbContext db) => _db = db;
 
     public Task<User?> FindByUsernameAsync(string username, CancellationToken ct = default) =>
-        _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Username == username, ct);
+        _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Username == username && !u.IsDeleted, ct);
 
     public async Task<User> GetByIdAsync(Guid userId, CancellationToken ct = default)
     {
-        var user = await _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, ct);
+        var user = await _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId && !u.IsDeleted, ct);
         return user ?? throw new UserNotFoundException();
     }
 
@@ -33,7 +33,7 @@ public class UserService : IUserService
         limit = Math.Clamp(limit, 1, 30);
         return await _db.Set<User>()
             .AsNoTracking()
-            .Where(u => u.Username.StartsWith(q))
+            .Where(u => !u.IsDeleted && u.Username.StartsWith(q))
             .OrderBy(u => u.Username)
             .Take(limit)
             .Select(u => new UserSummaryDto(u.Id, u.Username))

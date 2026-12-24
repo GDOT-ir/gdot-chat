@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { AccountDataCard } from "@/components/account/account-data-card";
 import { BackupCard } from "@/components/backup/backup-card";
 import { KtWitnessCard } from "@/components/identity/kt-witness-card";
 import { MeshCard } from "@/components/mesh/mesh-card";
@@ -173,6 +174,8 @@ export default function SettingsScreen() {
             <SettingsSection section={section} onToggle={handleToggle} />
           </View>
         ))}
+
+        <AccountDataCard />
 
         <ScalePressable
           accessibilityRole="button"

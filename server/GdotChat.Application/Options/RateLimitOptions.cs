@@ -93,4 +93,12 @@ public class RateLimitOptions
     /// <summary>SEC-08: outbound FCM/APNs push reachability probes per device.</summary>
     public int PushProbePermitLimit { get; set; } = 5;
     public int PushProbeWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-22: GDPR account data export per user.</summary>
+    public int AccountExportPermitLimit { get; set; } = 10;
+    public int AccountExportWindowSeconds { get; set; } = 3600;
+
+    /// <summary>SEC-22: permanent account deletion attempts per user.</summary>
+    public int AccountDeletePermitLimit { get; set; } = 5;
+    public int AccountDeleteWindowSeconds { get; set; } = 3600;
 }

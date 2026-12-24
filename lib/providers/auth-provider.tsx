@@ -38,6 +38,11 @@ type AuthContextValue = {
    * deletes everything local — DB, KEK, media, tokens, stores. Callers must confirm with the user first.
    */
   signOut: () => Promise<DestructiveSignOutResult>;
+  /**
+   * SEC-22: wipes local state after DELETE /v1/accounts/me already succeeded on the server.
+   * Skips self-removal and server logout (all server tokens/devices are already gone).
+   */
+  completeAccountDeletion?: () => Promise<DestructiveSignOutResult>;
 };
 
 /**
@@ -121,6 +126,19 @@ export async function signOutApp(services: AppServices): Promise<DestructiveSign
   return result;
 }
 
+/** SEC-22: local-only wipe after the server confirmed permanent account deletion. */
+export async function completeAccountDeletionApp(services: AppServices): Promise<DestructiveSignOutResult> {
+  const scope: WipeScope = (await otherProfilesExist()) ? "profile" : "all";
+  const baseDeps = signOutDeps(services, scope);
+  const result = await destructiveSignOut({
+    ...baseDeps,
+    signSelfRemoval: undefined,
+    authApi: { logout: async () => undefined },
+  });
+  await services.profiles?.markAccountGone(activeProfileId()).catch(() => undefined);
+  return result;
+}
+
 /**
  * Round 3: the wipe after the Nth wrong app PIN (KekManager already destroyed the DB key).
  * Round 4 decision 5: this (and the duress PIN) erases EVERY server profile on the phone.
@@ -174,6 +192,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     try {
       return await signOutApp(services);
+    } finally {
+      setIsLoggedIn(false);
+    }
+  }, [services]);
+
+  const completeAccountDeletion = useCallback(async () => {
+    try {
+      return await completeAccountDeletionApp(services);
     } finally {
       setIsLoggedIn(false);
     }
@@ -242,7 +268,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [isLoading, isLoggedIn, segments, router]);
 
   return (
-    <AuthContext.Provider value={{ isLoading, isLoggedIn, refresh, signOut }}>
+    <AuthContext.Provider value={{ isLoading, isLoggedIn, refresh, signOut, completeAccountDeletion }}>
       {children}
     </AuthContext.Provider>
   );

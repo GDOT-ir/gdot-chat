@@ -79,7 +79,7 @@ public class AuthService : IAuthService
 
             // SEC-14: a logged-out, vetoed or revoked device never gets new tokens — and its whole
             // token family dies (a pending device may still refresh; it just cannot talk to anyone).
-            if (!DeviceDelivery.IsLive(device))
+            if (device.User.IsDeleted || !DeviceDelivery.IsLive(device))
             {
                 await RevokeAllActiveForDeviceAsync(device.Id, now, ct);
                 stored.SuccessorCiphertext = null;
@@ -262,6 +262,7 @@ public class AuthService : IAuthService
             .FirstOrDefaultAsync(d => d.Id == request.DeviceId, ct);
         // Only MIK devices (with a DSK) that are ACTIVE or PENDING; same error for every failure.
         if (device is null
+            || device.User.IsDeleted
             || device.DskPublic is null
             || device.User.MasterIdentityKey is null
             || !DeviceDelivery.IsLive(device))
@@ -330,7 +331,7 @@ public class AuthService : IAuthService
             .Include(d => d.User)
             .FirstOrDefaultAsync(d => d.Id == deviceId && d.UserId == userId, ct);
 
-        if (device is null || !DeviceDelivery.IsLive(device))
+        if (device is null || device.User.IsDeleted || !DeviceDelivery.IsLive(device))
             throw new InvalidCredentialsException();
 
         var token = _jwtTokenService.CreateNotifyToken(device.User, device);

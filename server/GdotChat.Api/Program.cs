@@ -233,7 +233,7 @@ builder.Services
                 var db = context.HttpContext.RequestServices.GetRequiredService<DbContext>();
                 var device = await db.Set<Device>()
                     .AsNoTracking()
-                    .Where(d => d.Id == deviceId && d.UserId == userId && (d.State == GdotChat.Domain.Enums.DeviceState.Active || d.State == GdotChat.Domain.Enums.DeviceState.Pending))
+                    .Where(d => d.Id == deviceId && d.UserId == userId && !d.User.IsDeleted && (d.State == GdotChat.Domain.Enums.DeviceState.Active || d.State == GdotChat.Domain.Enums.DeviceState.Pending))
                     .Select(d => new { d.State, d.ActivatesAt, d.AppVersion })
                     .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
                 if (device is null)
@@ -623,6 +623,27 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = rateLimitOptions.FederationMediaPermitLimit,
                 Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.FederationMediaWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    // SEC-22: per-user rate limits for GDPR data export and permanent account deletion.
+    options.AddPolicy("account-export", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            UserPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.AccountExportPermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AccountExportWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("account-delete", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            UserPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = rateLimitOptions.AccountDeletePermitLimit,
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AccountDeleteWindowSeconds)),
                 QueueLimit = 0,
             }));
 });

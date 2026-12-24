@@ -1,0 +1,158 @@
+import React from "react";
+import { readFileSync } from "fs";
+import { join } from "path";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+
+import { AccountDataCard } from "@/components/account/account-data-card";
+import {
+  DELETE_ACCOUNT_WARNING_BODY,
+  DELETE_ACCOUNT_WARNING_TITLE,
+} from "@/components/account/delete-account-modal";
+import type { AccountExportDto } from "@/lib/api/accounts-api";
+import { useThemeStore } from "@/stores/theme-store";
+
+jest.mock("@/lib/providers/auth-provider", () => ({
+  useAuth: () => ({
+    refresh: jest.fn(async () => undefined),
+    isLoggedIn: true,
+    isLoading: false,
+    signOut: jest.fn(async () => ({ server: "revoked", failures: [] })),
+    completeAccountDeletion: jest.fn(async () => ({ server: "no-session", failures: [] })),
+  }),
+}));
+
+const sampleExport: AccountExportDto = {
+  schemaVersion: 1,
+  exportedAtUtc: "2026-12-24T12:00:00Z",
+  e2eeNotice: "GDOT Chat uses end-to-end encryption.",
+  account: {
+    userId: "u-1",
+    username: "alice",
+    createdAtUtc: "2026-12-01T00:00:00Z",
+    currentDeviceListVersion: 1,
+    hasMasterIdentityKey: true,
+    hasUserSigningKey: true,
+  },
+  devices: [],
+  deviceLists: [],
+  groups: [],
+  pendingEnvelopesCount: 0,
+  historyBlobs: [],
+  attachments: [],
+};
+
+describe("SEC-22 AccountDataCard & DeleteAccountModal", () => {
+  beforeEach(() => {
+    useThemeStore.setState({ themeId: "smashPulse", mode: "light", ready: true });
+  });
+
+  it("exports and shares JSON data when Export My Data is pressed", async () => {
+    const exportMyAccountData = jest.fn(async () => sampleExport);
+    const shareJsonFile = jest.fn(async () => undefined);
+
+    await render(
+      <AccountDataCard
+        accountsApi={{ exportMyAccountData, deleteMyAccount: jest.fn() }}
+        fileIo={{ shareJsonFile }}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-export-data-button"));
+
+    await waitFor(() => {
+      expect(exportMyAccountData).toHaveBeenCalledTimes(1);
+      expect(shareJsonFile).toHaveBeenCalledWith(
+        "gdot-account-export.json",
+        JSON.stringify(sampleExport, null, 2),
+      );
+    });
+  });
+
+  it("requires typing the matching username and wipes local only on server success", async () => {
+    const deleteMyAccount = jest.fn(async () => ({
+      deleted: true,
+      deletedAtUtc: "2026-12-24T12:05:00Z",
+    }));
+    const onAccountDeleted = jest.fn(async () => ({
+      server: "no-session" as const,
+      failures: [],
+    }));
+
+    await render(
+      <AccountDataCard
+        accountsApi={{ exportMyAccountData: jest.fn(), deleteMyAccount }}
+        fileIo={{ shareJsonFile: jest.fn() }}
+        fetchCurrentUsername={async () => "alice"}
+        onAccountDeleted={onAccountDeleted}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-delete-account-button"));
+
+    await waitFor(() => {
+      expect(screen.getByText(DELETE_ACCOUNT_WARNING_TITLE)).toBeTruthy();
+      expect(screen.getByText(DELETE_ACCOUNT_WARNING_BODY)).toBeTruthy();
+      expect(screen.getByText(/Type @alice to confirm/)).toBeTruthy();
+    });
+
+    const input = screen.getByTestId("delete-account-username-input");
+    const confirmBtn = screen.getByTestId("delete-account-confirm-button");
+
+    // Wrong username keeps button disabled.
+    await fireEvent.changeText(input, "wrong");
+    await fireEvent.press(confirmBtn);
+    expect(deleteMyAccount).not.toHaveBeenCalled();
+
+    // Exact match (case-insensitive with optional @) enables delete.
+    await fireEvent.changeText(input, "@ALICE");
+    await fireEvent.press(confirmBtn);
+
+    await waitFor(() => {
+      expect(deleteMyAccount).toHaveBeenCalledWith("ALICE");
+      expect(onAccountDeleted).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("shows error and keeps local data when server deletion fails", async () => {
+    const deleteMyAccount = jest.fn(async () => {
+      throw new Error("Server unreachable");
+    });
+    const onAccountDeleted = jest.fn(async () => ({
+      server: "no-session" as const,
+      failures: [],
+    }));
+
+    await render(
+      <AccountDataCard
+        accountsApi={{ exportMyAccountData: jest.fn(), deleteMyAccount }}
+        fileIo={{ shareJsonFile: jest.fn() }}
+        fetchCurrentUsername={async () => "alice"}
+        onAccountDeleted={onAccountDeleted}
+      />,
+    );
+
+    await fireEvent.press(screen.getByTestId("settings-delete-account-button"));
+    await waitFor(() => expect(screen.getByText(/Type @alice to confirm/)).toBeTruthy());
+
+    await fireEvent.changeText(screen.getByTestId("delete-account-username-input"), "alice");
+    await fireEvent.press(screen.getByTestId("delete-account-confirm-button"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("delete-account-error")).toBeTruthy();
+      expect(screen.getByText("Server unreachable")).toBeTruthy();
+    });
+    expect(onAccountDeleted).not.toHaveBeenCalled();
+  });
+
+  it("uses only theme tokens with zero hardcoded hex/rgb/rgba literals", () => {
+    const files = [
+      join(process.cwd(), "components/account/account-data-card.tsx"),
+      join(process.cwd(), "components/account/delete-account-modal.tsx"),
+    ];
+    for (const file of files) {
+      const content = readFileSync(file, "utf8");
+      expect(content).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+      expect(content).not.toMatch(/rgba?\s*\(/);
+    }
+  });
+});

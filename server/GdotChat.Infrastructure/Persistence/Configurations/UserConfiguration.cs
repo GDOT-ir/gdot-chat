@@ -17,6 +17,8 @@ public class UserConfiguration : IEntityTypeConfiguration<User>
         builder.Property(u => u.MasterIdentityKey).HasMaxLength(32);
         builder.Property(u => u.UserSigningKey).HasMaxLength(32);
         builder.Property(u => u.CurrentDeviceListVersion).HasDefaultValue(0L);
+        builder.Property(u => u.IsDeleted).HasDefaultValue(false).IsRequired();
+        builder.Property(u => u.DeletedAt);
         builder.Property(u => u.CreatedAt).IsRequired();
     }
 }

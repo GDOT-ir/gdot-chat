@@ -36,6 +36,97 @@ export type RecoveryLookupDto = {
   signedDeviceListBase64: string;
 };
 
+/** SEC-22: response from DELETE /v1/accounts/me. */
+export type DeleteAccountResponse = {
+  deleted: boolean;
+  deletedAtUtc: string;
+};
+
+/** SEC-22: server-side GDPR export DTO from GET /v1/accounts/me/export (no secrets or hashes). */
+export type AccountExportAccountDto = {
+  userId: string;
+  username: string;
+  createdAtUtc: string;
+  currentDeviceListVersion: number;
+  hasMasterIdentityKey: boolean;
+  hasUserSigningKey: boolean;
+};
+
+export type AccountExportDeviceDto = {
+  deviceId: string;
+  name: string;
+  registrationId: number;
+  identityKeyPublicBase64: string;
+  dskPublicBase64: string | null;
+  hardwareLevel: string | null;
+  state: string;
+  activatesAtUtc: string | null;
+  addedInVersion: number | null;
+  createdAtUtc: string;
+  lastSeenAtUtc: string;
+  sealedSenderSupported: boolean;
+  allowUnidentifiedFromAnyone: boolean;
+  hasDeliveryAccessKey: boolean;
+  hasPushToken: boolean;
+  pushPlatform: string | null;
+  pushTokenUpdatedAtUtc: string | null;
+  appVersion: string | null;
+};
+
+export type AccountExportDeviceListDto = {
+  version: number;
+  signerKind: number;
+  issuedAtMs: number;
+  createdAtUtc: string;
+  listHashBase64: string;
+};
+
+export type AccountExportGroupDto = {
+  groupId: string;
+  role: string;
+  joinedAtUtc: string;
+  leftAtUtc: string | null;
+};
+
+export type AccountExportHistoryBlobDto = {
+  blobId: string;
+  senderDeviceId: string;
+  recipientDeviceId: string;
+  sizeBytes: number;
+  chunkCount: number;
+  status: string;
+  createdAtUtc: string;
+  expiresAtUtc: string;
+  completedAtUtc: string | null;
+};
+
+export type AccountExportAttachmentDto = {
+  attachmentId: string;
+  senderDeviceId: string | null;
+  recipientUserId: string | null;
+  groupId: string | null;
+  plainSizeBytes: number;
+  chunkCount: number;
+  status: string;
+  createdAtUtc: string;
+  expiresAtUtc: string;
+  completedAtUtc: string | null;
+  downloadedAtUtc: string | null;
+};
+
+export type AccountExportDto = {
+  schemaVersion: number;
+  exportedAtUtc: string;
+  e2eeNotice: string;
+  account: AccountExportAccountDto;
+  devices: AccountExportDeviceDto[];
+  deviceLists: AccountExportDeviceListDto[];
+  groups: AccountExportGroupDto[];
+  pendingEnvelopesCount: number;
+  historyBlobs: AccountExportHistoryBlobDto[];
+  attachments: AccountExportAttachmentDto[];
+};
+
 /** Phase 1 MIK accounts + signed device lists (server: AccountsController). */
 export class AccountsApi {
   constructor(private readonly client: ApiClient) {}
@@ -69,5 +160,15 @@ export class AccountsApi {
 
   getDeviceLists(userId: string, fromVersion = 1): Promise<StoredDeviceListDto[]> {
     return this.client.get<StoredDeviceListDto[]>(`/accounts/${userId}/device-lists?fromVersion=${fromVersion}`);
+  }
+
+  /** SEC-22: download all server-side metadata stored for the authenticated account. */
+  exportMyAccountData(): Promise<AccountExportDto> {
+    return this.client.get<AccountExportDto>("/accounts/me/export");
+  }
+
+  /** SEC-22: permanently delete the authenticated account on the server. */
+  deleteMyAccount(confirmUsername: string): Promise<DeleteAccountResponse> {
+    return this.client.delete<DeleteAccountResponse>("/accounts/me", { confirmUsername });
   }
 }

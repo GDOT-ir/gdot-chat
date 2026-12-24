@@ -71,7 +71,7 @@ public class GroupService : IGroupService
         {
             var existingUserCount = await _db.Set<User>()
                 .AsNoTracking()
-                .CountAsync(u => memberIds.Contains(u.Id), ct);
+                .CountAsync(u => memberIds.Contains(u.Id) && !u.IsDeleted, ct);
             if (existingUserCount != memberIds.Count)
                 throw new UserNotFoundException();
         }
@@ -241,7 +241,7 @@ public class GroupService : IGroupService
         var distinctIds = ids.Distinct().ToList();
         var existingUserCount = await _db.Set<User>()
             .AsNoTracking()
-            .CountAsync(u => distinctIds.Contains(u.Id), ct);
+            .CountAsync(u => distinctIds.Contains(u.Id) && !u.IsDeleted, ct);
         if (existingUserCount != distinctIds.Count)
             throw new UserNotFoundException();
 

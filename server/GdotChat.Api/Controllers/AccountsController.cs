@@ -1,6 +1,8 @@
 using GdotChat.Api.Authorization;
+using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
+using GdotChat.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -10,14 +12,20 @@ namespace GdotChat.Api.Controllers;
 /// <summary>
 /// Phase 1 MIK accounts and signed device lists.
 /// Submissions are unauthenticated on purpose: the MIK / device-key signatures are the authentication.
+/// Authenticated self-service endpoints (SEC-22) require a full session token.
 /// </summary>
 [ApiController]
 [Route("v1/accounts")]
 public class AccountsController : ControllerBase
 {
     private readonly IDeviceListService _lists;
+    private readonly IAccountLifecycleService _lifecycle;
 
-    public AccountsController(IDeviceListService lists) => _lists = lists;
+    public AccountsController(IDeviceListService lists, IAccountLifecycleService lifecycle)
+    {
+        _lists = lists;
+        _lifecycle = lifecycle;
+    }
 
     [AllowAnonymous]
     [EnableRateLimiting("auth-register")]
@@ -41,6 +49,30 @@ public class AccountsController : ControllerBase
     [HttpGet("recovery")]
     public async Task<ActionResult<RecoveryLookupDto>> RecoveryLookupAsync([FromQuery] string? mik, CancellationToken ct) =>
         Ok(await _lists.LookupByMikAsync(mik, ct));
+
+    /// <summary>SEC-22: downloadable JSON export of all server-side data for the authenticated user.</summary>
+    [Authorize]
+    [EnableRateLimiting("account-export")]
+    [HttpGet("me/export")]
+    public async Task<ActionResult<AccountExportDto>> ExportMeAsync(CancellationToken ct)
+    {
+        var export = await _lifecycle.ExportMyDataAsync(User.GetUserId(), ct);
+        Response.Headers.CacheControl = "no-store";
+        Response.Headers.ContentDisposition = "attachment; filename=\"gdot-account-export.json\"";
+        return Ok(export);
+    }
+
+    /// <summary>SEC-22: permanently delete the authenticated user's account (requires explicit username confirmation).</summary>
+    [Authorize]
+    [EnableRateLimiting("account-delete")]
+    [HttpDelete("me")]
+    public async Task<ActionResult<DeleteAccountResponse>> DeleteMeAsync(
+        [FromBody] DeleteAccountRequest? request,
+        CancellationToken ct)
+    {
+        var result = await _lifecycle.DeleteMyAccountAsync(User.GetUserId(), request?.ConfirmUsername, ct);
+        return Ok(result);
+    }
 
     [AllowAnonymous]
     [EnableRateLimiting("auth-login")]

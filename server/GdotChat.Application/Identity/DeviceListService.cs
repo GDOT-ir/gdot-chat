@@ -169,7 +169,7 @@ public class DeviceListService : IDeviceListService
         try { mik = Convert.FromBase64String(mikPublicBase64 ?? ""); }
         catch (FormatException) { throw new InvalidDeviceListException("BAD_BASE64", "mik is not base64"); }
         if (mik.Length != 32) throw new InvalidDeviceListException("BAD_MIK", "mik must be 32 bytes");
-        var user = await _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.MasterIdentityKey == mik, ct)
+        var user = await _db.Set<User>().AsNoTracking().FirstOrDefaultAsync(u => u.MasterIdentityKey == mik && !u.IsDeleted, ct)
             ?? throw new KtNotFoundException("No account for this recovery code");
         var row = await _db.Set<StoredDeviceList>().AsNoTracking()
             .FirstAsync(l => l.UserId == user.Id && l.Version == user.CurrentDeviceListVersion, ct);
@@ -194,6 +194,8 @@ public class DeviceListService : IDeviceListService
                 .AsTracking()
                 .FirstOrDefaultAsync(ct)
                 ?? throw new UserNotFoundException();
+            if (user.IsDeleted)
+                throw new UserNotFoundException();
             if (user.CurrentDeviceListVersion == 0 || user.MasterIdentityKey is null)
                 throw new DeviceListConflictException("NO_DEVICE_LIST", "legacy account without a device list");
             if (next.List.Version <= user.CurrentDeviceListVersion)
@@ -337,6 +339,8 @@ public class DeviceListService : IDeviceListService
 
     public async Task<IReadOnlyList<StoredDeviceListDto>> GetListsAsync(Guid userId, long fromVersion, int limit, CancellationToken ct = default)
     {
+        var isDeleted = await _db.Set<User>().AsNoTracking().AnyAsync(u => u.Id == userId && u.IsDeleted, ct);
+        if (isDeleted) throw new UserNotFoundException();
         limit = Math.Clamp(limit, 1, 100);
         var rows = await _db.Set<StoredDeviceList>().AsNoTracking()
             .Where(l => l.UserId == userId && l.Version >= fromVersion)

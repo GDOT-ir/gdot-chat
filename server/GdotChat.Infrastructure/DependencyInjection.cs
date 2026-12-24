@@ -69,6 +69,7 @@ public static class DependencyInjection
 
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IUserService, UserService>();
+        services.AddScoped<IAccountLifecycleService, AccountLifecycleService>();
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IMessageRelayService, MessageRelayService>();
         services.AddScoped<ISealedSenderService, SealedSenderService>();
