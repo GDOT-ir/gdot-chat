@@ -53,6 +53,13 @@ public interface IDeviceService
     Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default);
 }
 
+public sealed record AuthStatePurgeResult(int RefreshTokensDeleted, int LinkSessionsDeleted);
+
+public interface IAuthStatePurgeService
+{
+    Task<AuthStatePurgeResult> PurgeExpiredAsync(CancellationToken ct = default);
+}
+
 public interface IMessageRelayService
 {
     Task<Guid> EnqueueAsync(Guid senderDeviceId, SendMessageRequest request, CancellationToken ct = default);

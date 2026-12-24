@@ -68,6 +68,8 @@ public static class DependencyInjection
         services.AddScoped<DbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
         services.AddScoped<IAuthService, AuthService>();
+        services.Configure<AuthStatePurgeOptions>(configuration.GetSection(AuthStatePurgeOptions.SectionName));
+        services.AddScoped<IAuthStatePurgeService, AuthStatePurgeService>();
         services.AddScoped<IUserService, UserService>();
         services.AddScoped<IAccountLifecycleService, AccountLifecycleService>();
         services.AddScoped<IPendingObjectDeletionProcessor, PendingObjectDeletionProcessor>();
@@ -162,6 +164,7 @@ public static class DependencyInjection
         services.AddHostedService<AttachmentPurgeWorker>();
         services.AddHostedService<HistoryBlobPurgeWorker>();
         services.AddHostedService<PendingObjectDeletionWorker>();
+        services.AddHostedService<AuthStatePurgeWorker>();
         services.AddHostedService<EnvelopeNotifyWorker>();
 
         RegisterAttachmentStorage(services, configuration, isTesting);

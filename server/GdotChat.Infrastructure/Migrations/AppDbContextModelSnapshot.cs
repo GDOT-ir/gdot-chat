@@ -919,6 +919,48 @@ namespace GdotChat.Infrastructure.Migrations
                     b.ToTable("one_time_pre_keys", (string)null);
                 });
 
+            modelBuilder.Entity("GdotChat.Domain.Entities.PendingObjectDeletion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
+                    b.Property<int>("ChunkCount")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<DateTimeOffset>("NextRetryAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("ObjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectId")
+                        .IsUnique();
+
+                    b.HasIndex("NextRetryAt", "CreatedAt");
+
+                    b.ToTable("pending_object_deletions", (string)null);
+                });
+
             modelBuilder.Entity("GdotChat.Domain.Entities.RefreshToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -948,6 +990,8 @@ namespace GdotChat.Infrastructure.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DeviceId");
+
+                    b.HasIndex("ExpiresAt");
 
                     b.HasIndex("TokenHash");
 
