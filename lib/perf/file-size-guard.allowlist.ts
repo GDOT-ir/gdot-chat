@@ -11,15 +11,14 @@
  *   - components/chat/room-composer.tsx (1,109 -> 218)
  *   - lib/db/kek-manager.ts (1,173 -> 548)
  *   - lib/session/sync-service.ts (2,012 -> 679)
+ *
+ * Refactored in PERF-29 Option 1 (no longer allow-listed):
+ *   - lib/session/inbound/inbound-envelope-processor.ts (1,762 -> 290)
+ *   - lib/services/app-services.ts (991 -> 235)
  */
 import type { FileSizeAllowlistEntry } from "./file-size-guard";
 
 export const FILE_SIZE_ALLOWLIST: Readonly<Record<string, FileSizeAllowlistEntry>> = Object.freeze({
-  "lib/session/inbound/inbound-envelope-processor.ts": {
-    trackerId: "PERF-29",
-    maxLines: 1762,
-    reason: "Pre-existing large inbound processor; left intact under PERF-20 Option 1; tracked as PERF-29.",
-  },
   "lib/session/group-sender-key-service.ts": {
     trackerId: "PERF-29",
     maxLines: 1379,
@@ -45,13 +44,8 @@ export const FILE_SIZE_ALLOWLIST: Readonly<Record<string, FileSizeAllowlistEntry
     maxLines: 1012,
     reason: "Pre-existing large E2E helper stack under lib/test/.",
   },
-  "lib/services/app-services.ts": {
-    trackerId: "PERF-29",
-    maxLines: 991,
-    reason: "Pre-existing large app services composition root.",
-  },
 });
 
 export const FILE_SIZE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "PERF-29": 7,
+  "PERF-29": 5,
 });
