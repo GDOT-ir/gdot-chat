@@ -133,3 +133,30 @@ describe("SEC-23: transitive npm audit fixes stay in place", () => {
     }
   });
 });
+
+describe("FEAT-23: Metro can resolve the Node `buffer` module for native expo export", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+  };
+
+  it("declares buffer as a direct runtime dependency", () => {
+    expect(pkg.dependencies["buffer"], "dependencies.buffer").toBeDefined();
+    const range = pkg.dependencies["buffer"]!.replace(/^[~^]/, "");
+    expect(cmp(range, "6.0.3")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("lockfile pins buffer at the root node_modules/buffer with no nested copies", () => {
+    const all = copies("buffer");
+    expect(all.map((c) => c.at)).toContain("node_modules/buffer");
+    const rootCopy = all.find((c) => c.at === "node_modules/buffer")!;
+    expect(rootCopy.link).toBe(false);
+    expect(cmp(rootCopy.version, "6.0.3")).toBeGreaterThanOrEqual(0);
+  });
+
+  it("buffer is installed at the project root so Metro resolves require('buffer') from safe-buffer", () => {
+    const installed = JSON.parse(
+      readFileSync(path.join(root, "node_modules/buffer/package.json"), "utf8"),
+    ) as { version: string };
+    expect(cmp(installed.version, "6.0.3")).toBeGreaterThanOrEqual(0);
+  });
+});

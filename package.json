@@ -40,6 +40,7 @@
     "@scure/bip39": "1.6.0",
     "@shopify/flash-list": "~2.3.2",
     "@shopify/react-native-skia": "2.14.0",
+    "buffer": "^6.0.3",
     "decode-uri-component": "file:vendor/decode-uri-component",
     "expo": "~58.1.5",
     "expo-asset": "~58.0.21",
