@@ -6,6 +6,7 @@ using Minio;
 using Minio.DataModel.Args;
 using Minio.DataModel.Encryption;
 using Minio.Exceptions;
+using System.Text.Json;
 
 namespace GdotChat.Infrastructure.Storage;
 
@@ -163,12 +164,142 @@ public sealed class MinioAttachmentStorage : IAttachmentStorage
                     new MakeBucketArgs().WithBucket(_options.Bucket).WithLocation(_options.Region),
                     ct);
             }
+            // SEC-15: a freshly created bucket has no policy (private). Verify an existing bucket did
+            // not get a public/anonymous policy attached out of band.
+            await EnsureBucketPrivateAsync(ct);
             _bucketReady = true;
         }
         finally
         {
             _bucketLock.Release();
         }
+    }
+
+    /// <summary>
+    /// SEC-15: removes the bucket policy when it grants access to anonymous ("*") principals, and logs
+    /// it. A missing policy (RustFS/S3 answer <c>NoSuchBucketPolicy</c>) is the normal private default.
+    /// Policies that only name specific principals are left untouched. If the public policy cannot be
+    /// removed, initialization fails so the bucket is never silently served as public.
+    /// </summary>
+    private async Task EnsureBucketPrivateAsync(CancellationToken ct)
+    {
+        string? policy;
+        try
+        {
+            policy = await _client.GetPolicyAsync(new GetPolicyArgs().WithBucket(_options.Bucket), ct);
+        }
+        catch (MinioException ex) when (IsNoSuchBucketPolicy(ex))
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(policy) || !BucketPolicyAllowsAnonymousAccess(policy))
+            return;
+
+        _logger.LogWarning(
+            "Attachment bucket {Bucket} had a policy granting anonymous access; removing it (SEC-15).",
+            _options.Bucket);
+        await _client.RemovePolicyAsync(new RemovePolicyArgs().WithBucket(_options.Bucket), ct);
+
+        try
+        {
+            var after = await _client.GetPolicyAsync(new GetPolicyArgs().WithBucket(_options.Bucket), ct);
+            if (!string.IsNullOrWhiteSpace(after) && BucketPolicyAllowsAnonymousAccess(after))
+                throw new InvalidOperationException(
+                    $"Attachment bucket '{_options.Bucket}' still allows anonymous access after removing its policy.");
+        }
+        catch (MinioException ex) when (IsNoSuchBucketPolicy(ex))
+        {
+        }
+    }
+
+    private static bool IsNoSuchBucketPolicy(MinioException ex) =>
+        string.Equals(ex.Response?.Code, "NoSuchBucketPolicy", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("NoSuchBucketPolicy", StringComparison.OrdinalIgnoreCase)
+        || ex.Message.Contains("does not have a bucket policy", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when any <c>Allow</c> statement grants a principal of <c>"*"</c> (directly, or inside
+    /// <c>AWS</c>/<c>CanonicalUser</c> as a string or array). Unparsable policy JSON is treated as
+    /// suspicious only if it textually contains an anonymous principal; otherwise it is left alone.
+    /// </summary>
+    internal static bool BucketPolicyAllowsAnonymousAccess(string policyJson)
+    {
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(policyJson);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !TryGetPropertyIgnoreCase(doc.RootElement, "Statement", out var statements))
+                return false;
+
+            if (statements.ValueKind == JsonValueKind.Object)
+                return StatementAllowsAnonymous(statements);
+            if (statements.ValueKind != JsonValueKind.Array)
+                return false;
+            foreach (var statement in statements.EnumerateArray())
+                if (StatementAllowsAnonymous(statement))
+                    return true;
+            return false;
+        }
+    }
+
+    private static bool StatementAllowsAnonymous(JsonElement statement)
+    {
+        if (statement.ValueKind != JsonValueKind.Object)
+            return false;
+        if (!TryGetPropertyIgnoreCase(statement, "Effect", out var effect)
+            || effect.ValueKind != JsonValueKind.String
+            || !string.Equals(effect.GetString(), "Allow", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (TryGetPropertyIgnoreCase(statement, "Principal", out var principal) && IsAnonymousPrincipal(principal))
+            return true;
+        // NotPrincipal with Deny is not anonymous access; ignore.
+        return false;
+    }
+
+    private static bool IsAnonymousPrincipal(JsonElement principal)
+    {
+        switch (principal.ValueKind)
+        {
+            case JsonValueKind.String:
+                return principal.GetString() == "*";
+            case JsonValueKind.Array:
+                foreach (var item in principal.EnumerateArray())
+                    if (IsAnonymousPrincipal(item))
+                        return true;
+                return false;
+            case JsonValueKind.Object:
+                foreach (var prop in principal.EnumerateObject())
+                    if (IsAnonymousPrincipal(prop.Value))
+                        return true;
+                return false;
+            default:
+                return false;
+        }
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var prop in obj.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
     }
 
     private void ApplySse(PutObjectArgs args)

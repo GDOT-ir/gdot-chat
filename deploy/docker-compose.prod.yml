@@ -10,6 +10,9 @@ volumes:
   caddy_config:
   pgdata:
   miniodata:
+  # SEC-15: RustFS local KMS key files (encrypted with RUSTFS_KMS_LOCAL_MASTER_KEY). Back this up
+  # together with the master key; losing either makes SSE-encrypted attachments unreadable.
+  rustfskms:
   redisdata:
   prometheus_data:
   grafana_data:
@@ -64,6 +67,9 @@ services:
       Minio__SecretKey: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in deploy/.env.prod}
       Minio__Bucket: ${MINIO_BUCKET:-gdot-attachments}
       Minio__UseSsl: "false"
+      # SEC-15: every attachment chunk is written with SSE-S3 (x-amz-server-side-encryption: AES256),
+      # encrypted at rest by the RustFS local KMS configured on the minio service.
+      Minio__UseServerSideEncryption: "true"
       SignalR__RedisConnectionString: ${SIGNALR_REDIS_CONNECTION_STRING:-}
       Cors__AllowedOrigins__0: ${CORS_ALLOWED_ORIGIN:-https://chat.example.com}
       ReverseProxy__Enabled: "true"
@@ -77,6 +83,9 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      # SEC-15: do not accept uploads until the SSE-S3 default KMS key exists.
+      minio-kms-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
       interval: 30s
@@ -167,8 +176,20 @@ services:
       RUSTFS_CONSOLE_ENABLE: "false"
       RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in deploy/.env.prod}
       RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in deploy/.env.prod}
+      # SEC-15: local KMS backend. SSE-S3 and SSE-KMS both require the KMS service to be running.
+      # RUSTFS_KMS_ALLOW_INSECURE_DEV_DEFAULTS is deliberately left unset (defaults to false).
+      RUSTFS_KMS_ENABLE: "true"
+      RUSTFS_KMS_BACKEND: "local"
+      RUSTFS_KMS_KEY_DIR: /kms
+      RUSTFS_KMS_LOCAL_MASTER_KEY: ${RUSTFS_KMS_LOCAL_MASTER_KEY:?set RUSTFS_KMS_LOCAL_MASTER_KEY in deploy/.env.prod}
+      # SSE-S3 wraps object keys with this KMS key; minio-kms-init creates it idempotently.
+      RUSTFS_KMS_DEFAULT_KEY_ID: gdot-sse-default
     volumes:
       - miniodata:/data
+      - rustfskms:/kms
+    depends_on:
+      minio-kms-perms:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health/ready"]
       interval: 30s
@@ -182,6 +203,49 @@ services:
         limits:
           cpus: "1.0"
           memory: 512M
+
+  # SEC-15: one-shot. Fixes ownership/permissions of the rustfskms volume before RustFS starts.
+  minio-kms-perms:
+    image: rustfs/rustfs:1.1.0
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/gdot/rustfs-kms-bootstrap.sh"]
+    volumes:
+      - rustfskms:/kms
+      - ./scripts/rustfs-kms-bootstrap.sh:/opt/gdot/rustfs-kms-bootstrap.sh:ro
+    networks:
+      - gdot-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M
+
+  # SEC-15: one-shot. Creates the SSE-S3 default KMS key "gdot-sse-default" if it does not exist.
+  minio-kms-init:
+    image: rustfs/rustfs:1.1.0
+    restart: "no"
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/opt/gdot/rustfs-kms-bootstrap.sh", "ensure-default-key"]
+    environment:
+      RUSTFS_KMS_KEY_DIR: /kms
+      RUSTFS_KMS_DEFAULT_KEY_ID: gdot-sse-default
+      RUSTFS_ENDPOINT: "http://minio:9000"
+      RUSTFS_ACCESS_KEY: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in deploy/.env.prod}
+      RUSTFS_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in deploy/.env.prod}
+    volumes:
+      - rustfskms:/kms
+      - ./scripts/rustfs-kms-bootstrap.sh:/opt/gdot/rustfs-kms-bootstrap.sh:ro
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - gdot-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
 
   # --- Optional Scale Profile: Redis SignalR Backplane ---
   redis:

@@ -176,13 +176,15 @@ PostgreSQL stores only attachment lifecycle metadata (ids, sizes, chunk layout, 
 
 E2EE does **not** depend on MinIO SSE.
 
-Local docker-compose leaves SSE off by default so development does not require a KMS. Production should enable MinIO SSE-KMS (KES or equivalent) with secrets from the environment, for example:
+Local docker-compose leaves SSE off by default so development does not require a KMS. Production (SEC-15) runs RustFS with its **local KMS backend** and SSE-S3:
 
-```
-MINIO_KMS_SECRET_KEY=gdot-dev:<base64-32-bytes>
-```
+- `deploy/docker-compose.prod.yml` sets `RUSTFS_KMS_ENABLE=true`, `RUSTFS_KMS_BACKEND=local`, `RUSTFS_KMS_KEY_DIR=/kms` (dedicated `rustfskms` volume), `RUSTFS_KMS_LOCAL_MASTER_KEY` (required from `deploy/.env.prod`; generate with `openssl rand -base64 32`) and `RUSTFS_KMS_DEFAULT_KEY_ID=gdot-sse-default` on the `minio` service. `RUSTFS_KMS_ALLOW_INSECURE_DEV_DEFAULTS` is never enabled.
+- The one-shot `minio-kms-perms` service makes `/kms` owned by uid 10001 with mode 0700 before RustFS starts (a fresh named volume is root-owned 0755, which RustFS rejects), and the one-shot `minio-kms-init` service creates the default KMS key if missing. The `api` waits for it.
+- The `api` sets `Minio__UseServerSideEncryption: "true"`, so every chunk upload uses SSE-S3 via `SSES3()` (`x-amz-server-side-encryption: AES256`).
+- On bucket initialization the API checks the bucket policy and removes it if it grants anonymous (`*`) access; a missing policy (`NoSuchBucketPolicy`) is the normal private default.
+- Back up `RUSTFS_KMS_LOCAL_MASTER_KEY` and the `rustfskms` volume together; losing either makes SSE-encrypted attachments unreadable. A wrong master key makes RustFS refuse to start.
 
-and set `Minio:UseServerSideEncryption=true` on the API. Do not put KMS secrets in source control. SSE-S3 via `SSES3()` is used when that flag is true.
+Do not put KMS secrets in source control.
 
 ## 14. TTL / deletion
 

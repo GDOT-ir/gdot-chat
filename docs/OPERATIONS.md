@@ -104,6 +104,20 @@ Copy the **public key** (`age1...`) into `BACKUP_AGE_RECIPIENT` in `deploy/.env.
 30 3 * * * root /opt/gdot-chat/deploy/scripts/backup-minio.sh >> /var/log/gdot-backup.log 2>&1
 ```
 
+### SEC-15: RustFS KMS key backup (required)
+
+Attachment chunks are encrypted at rest with SSE-S3 using the RustFS local KMS. The KMS key files live in the `rustfskms` volume and are encrypted with `RUSTFS_KMS_LOCAL_MASTER_KEY` from `deploy/.env.prod`. `backup-minio.sh` only archives the bucket data in `miniodata`, so also keep, offline and separate from the data backups:
+
+1. the value of `RUSTFS_KMS_LOCAL_MASTER_KEY` (password manager / offline copy);
+2. a copy of the `rustfskms` volume, for example:
+   ```bash
+   docker run --rm -v gdot-prod_rustfskms:/kms:ro -v /root/gdot-kms-backup:/backup --entrypoint tar rustfs/rustfs:1.1.0 \
+     -czf /backup/rustfskms-$(date -u +%Y%m%dT%H%M%SZ).tar.gz -C /kms .
+   ```
+   then encrypt that archive (age / openssl) the same way as the other backups.
+
+Losing either one makes SSE-encrypted attachments unreadable; a master key that does not match the stored key files makes RustFS refuse to start.
+
 ### Or schedule with a systemd timer
 Create `/etc/systemd/system/gdot-backup.service` running `/opt/gdot-chat/deploy/scripts/backup-postgres.sh` and a companion `gdot-backup.timer` with `OnCalendar=*-*-* 03:00:00` and `Persistent=true`, then run `systemctl enable --now gdot-backup.timer`.
 
