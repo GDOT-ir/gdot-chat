@@ -81,3 +81,16 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
     reason: "App theme palette and color scheme preference.",
   },
 });
+
+/** Strict per-tracker-ID ratchet caps for sensitive-violation entries. */
+export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  "SEC-32": 4,
+  "SEC-45": 2,
+});
+
+/** Strict count caps per classification so reviewed entries cannot grow silently. */
+export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  "encrypted-envelope": 1,
+  "non-sensitive": 7,
+  "sensitive-violation": 6,
+});

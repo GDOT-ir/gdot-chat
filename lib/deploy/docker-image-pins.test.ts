@@ -1,7 +1,11 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { auditDockerImagePins, collectDockerFiles, type VirtualFile } from "./docker-image-pins";
-import { DOCKER_IMAGE_PINS_ALLOWLIST } from "./docker-image-pins.allowlist";
+import { checkAllowlistCaps, formatAllowlistCapIssues } from "../security/allowlist-caps";
+import {
+  DOCKER_IMAGE_PINS_ALLOWLIST,
+  DOCKER_IMAGE_PINS_ALLOWLIST_CAPS,
+} from "./docker-image-pins.allowlist";
 
 const repoRoot = path.resolve(__dirname, "../..");
 const VALID_DIGEST = "sha256:" + "a".repeat(64);
@@ -16,6 +20,11 @@ describe("SEC-37 regression guard: Docker images pinned by SHA-256 digest", () =
       result.unexpectedViolations.map((v) => v.id + " (" + v.source + "): " + v.reason),
     ).toEqual([]);
     expect(result.staleAllowlistIds).toEqual([]);
+  });
+
+  it("allow-list matches exact per-tracker-ID caps", () => {
+    const trackerIds = Object.values(DOCKER_IMAGE_PINS_ALLOWLIST).map((e) => e.trackerId);
+    expect(formatAllowlistCapIssues(checkAllowlistCaps(trackerIds, DOCKER_IMAGE_PINS_ALLOWLIST_CAPS))).toEqual([]);
   });
 
   it("allows digest-pinned FROM, ARG defaults, multi-stage aliases, scratch, and compose images", () => {

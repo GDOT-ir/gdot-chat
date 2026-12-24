@@ -5,7 +5,12 @@ import {
   collectAsyncStorageSourceFiles,
   type VirtualSourceFile,
 } from "./async-storage-audit";
-import { ASYNC_STORAGE_ALLOWLIST } from "./async-storage-audit.allowlist";
+import { checkAllowlistCaps, formatAllowlistCapIssues } from "./allowlist-caps";
+import {
+  ASYNC_STORAGE_ALLOWLIST,
+  ASYNC_STORAGE_ALLOWLIST_CAPS,
+  ASYNC_STORAGE_CLASSIFICATION_CAPS,
+} from "./async-storage-audit.allowlist";
 
 const repoRoot = path.resolve(__dirname, "../..");
 
@@ -18,6 +23,15 @@ describe("SEC-32 regression guard: AsyncStorage key allow-list and sensitivity a
     ).toEqual([]);
     expect(result.misclassifiedFindings.map((m) => m.finding.id + ": " + m.reason)).toEqual([]);
     expect(result.staleAllowlistIds).toEqual([]);
+  });
+
+  it("allow-list matches exact per-tracker-ID and classification caps", () => {
+    const trackerIds = Object.values(ASYNC_STORAGE_ALLOWLIST)
+      .map((e) => e.trackerId)
+      .filter((id): id is string => typeof id === "string");
+    expect(formatAllowlistCapIssues(checkAllowlistCaps(trackerIds, ASYNC_STORAGE_ALLOWLIST_CAPS))).toEqual([]);
+    const classes = Object.values(ASYNC_STORAGE_ALLOWLIST).map((e) => e.classification);
+    expect(formatAllowlistCapIssues(checkAllowlistCaps(classes, ASYNC_STORAGE_CLASSIFICATION_CAPS))).toEqual([]);
   });
 
   it("catches new sensitive setItem, multiSet, defaulted adapter wrapper, and Zustand persist writes", () => {

@@ -75,3 +75,8 @@ export const DOCKER_IMAGE_PINS_ALLOWLIST: Readonly<Record<string, DockerPinAllow
     reason: "Prod compose glitchtip image pinned by tag only, not @sha256 digest.",
   },
 });
+
+/** Strict per-tracker-ID ratchet caps. Adding unpinned images fails; pinning requires lowering the cap. */
+export const DOCKER_IMAGE_PINS_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  "SEC-37": 14,
+});

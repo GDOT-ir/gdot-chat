@@ -163,3 +163,9 @@ export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST: Readonly<Record<string, KeychainA
     reason: "Unused legacy providers/auth-provider.tsx write omits keychainAccessible (*_THIS_DEVICE_ONLY).",
   },
 });
+
+/** Strict per-tracker-ID ratchet caps. Adding entries fails; removing entries requires lowering the cap. */
+export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
+  "SEC-34": 32,
+  "SEC-44": 5,
+});

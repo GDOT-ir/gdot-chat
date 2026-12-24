@@ -1,5 +1,5 @@
 /**
- * SEC-34 regression guard: every expo-secure-store write (setItemAsync) must specify
+ * SEC-34 regression guard: every expo-secure-store write (setItemAsync and synchronous setItem) must specify
  * keychainAccessible as WHEN_UNLOCKED_THIS_DEVICE_ONLY or WHEN_PASSCODE_SET_THIS_DEVICE_ONLY
  * (directly or via a resolved options constant, local or imported from another module in-repo).
  *
@@ -9,6 +9,8 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+
+export const SECURE_STORE_WRITE_APIS = new Set(["setItemAsync", "setItem"]);
 
 export const ALLOWED_KEYCHAIN_ACCESSIBILITY = new Set([
   "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
@@ -157,7 +159,7 @@ function parseSecureStoreImports(sf: ts.SourceFile): SecureStoreImports {
           if (el.isTypeOnly) continue;
           const exported = (el.propertyName ?? el.name).text;
           const local = el.name.text;
-          if (exported === "setItemAsync") setItemNames.add(local);
+          if (SECURE_STORE_WRITE_APIS.has(exported)) setItemNames.add(local);
           accessibilityAliases.set(local, exported);
         }
       }
@@ -354,10 +356,10 @@ function enclosingName(node: ts.Node): string {
   return parts.length > 0 ? parts.join(".") : "<module>";
 }
 
-function isSetItemAsyncCall(node: ts.CallExpression, imports: SecureStoreImports): boolean {
+function isSetItemCall(node: ts.CallExpression, imports: SecureStoreImports): boolean {
   const callee = node.expression;
   if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
-    return imports.namespaces.has(callee.expression.text) && callee.name.text === "setItemAsync";
+    return imports.namespaces.has(callee.expression.text) && SECURE_STORE_WRITE_APIS.has(callee.name.text);
   }
   if (ts.isIdentifier(callee)) {
     return imports.setItemNames.has(callee.text);
@@ -390,7 +392,7 @@ export function auditKeychainAccessibility(
     const ordinalCounter = new Map<string, number>();
 
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && isSetItemAsyncCall(node, imports)) {
+      if (ts.isCallExpression(node) && isSetItemCall(node, imports)) {
         const enclosing = enclosingName(node);
         const keyExpr = node.arguments[0] ? node.arguments[0].getText(sf).replace(/\s+/g, " ").trim() : "<missing>";
         const baseId = `${f.file}::${enclosing}::${keyExpr}`;

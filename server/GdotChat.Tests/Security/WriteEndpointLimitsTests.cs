@@ -222,6 +222,17 @@ public sealed class WriteEndpointLimitsTests
                 "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
         };
 
+    /// <summary>Strict per-tracker-ID ratchet caps for KnownGaps.</summary>
+    public static readonly IReadOnlyDictionary<string, int> KnownGapCaps =
+        new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["S2S-FILTER-COVERED"] = 5,
+            ["SEC-35"] = 1,
+            ["SEC-42"] = 13,
+            ["SEC-43"] = 29,
+            ["SEC-47"] = 3,
+            ["TEST-ONLY"] = 5,
+        };
     private static readonly HashSet<string> WriteHttpMethods =
         new(StringComparer.OrdinalIgnoreCase) { "POST", "PUT", "PATCH", "DELETE" };
 
@@ -340,6 +351,11 @@ public sealed class WriteEndpointLimitsTests
         Assert.NotEmpty(result.AllWriteActions);
         Assert.Empty(result.UnexpectedViolations);
         Assert.Empty(result.StaleAllowlistEntries);
+
+        var capIssues = EndpointSecurityGuardsTests.CheckAllowlistCaps(
+            KnownGaps.Values.Select(v => v.TrackerId),
+            KnownGapCaps);
+        Assert.Empty(capIssues);
     }
 
     [Fact]

@@ -17,12 +17,14 @@ namespace GdotChat.Tests.Integration;
 
 /// <summary>
 /// SEC-36 regression guard: automatically inspects the EF Core model of AppDbContext so every
-/// entity with a UserId / *UserId column or a FK referencing User MUST be classified as:
-///   - DeleteHandled (verified by real PostgreSQL integration test below),
-///   - CascadeCovered (verified from EF Core DeleteBehavior.Cascade to User or Device->User), or
-///   - AllowListed (explicit trackerId + justification, e.g., append-only KT triggers or SEC-36).
+/// entity with a User-linked column (UserId / *UserId / FK to User) OR a Device-linked column
+/// (DeviceId / *DeviceId / FK to Device) — WITH OR WITHOUT a foreign-key constraint — MUST be
+/// classified as:
+///   - DeleteHandled (actively deleted or nulled out; verified against real PostgreSQL below),
+///   - CascadeCovered (verified from EF Core DeleteBehavior.Cascade path to User or Device->User), or
+///   - AllowListed (explicit trackerId + justification + exact per-tracker-ID cap ratchet).
 ///
-/// Any future entity referencing users fails this test immediately until handled or allow-listed.
+/// Any future entity referencing users or devices fails immediately until handled or allow-listed.
 /// Any stale entry (removed entity/property or downgraded cascade) also fails.
 /// </summary>
 [Collection("Integration")]
@@ -30,41 +32,57 @@ public sealed class AccountDeletionCoverageTests
 {
     public sealed record AllowlistEntry(string TrackerId, string Reason);
 
-    public sealed record UserLink(string EntityName, string PropertyName)
+    public sealed record EntityLink(string EntityName, string PropertyName, string LinkKind, bool HasForeignKey)
     {
         public string Key => $"{EntityName}.{PropertyName}";
     }
 
     public sealed record ModelAuditResult(
-        IReadOnlyList<UserLink> DiscoveredLinks,
+        IReadOnlyList<EntityLink> DiscoveredLinks,
         IReadOnlyList<string> UncoveredLinks,
         IReadOnlyList<string> BrokenCascadeClaims,
         IReadOnlyList<string> StaleEntries);
 
     /// <summary>
-    /// User-linked columns actively deleted by AccountLifecycleService.DeleteMyAccountAsync
-    /// and verified against real PostgreSQL by DeleteMe_RemovesEveryDeleteHandledAndCascadeEntity.
+    /// User- and device-linked columns actively deleted (or nulled out) by
+    /// AccountLifecycleService.DeleteMyAccountAsync and verified against real PostgreSQL below.
     /// </summary>
     public static readonly IReadOnlySet<string> DeleteHandledKeys = new HashSet<string>(StringComparer.Ordinal)
     {
+        // User-linked
         "Device.UserId",
         "GroupMember.UserId",
         "HistoryBlob.UserId",
         "LinkSession.CosignUserId",
         "LinkSession.ApprovedUserId",
+
+        // Device-linked (with RESTRICT FK or NO FK)
+        "Attachment.SenderDeviceId",
+        "AuthChallenge.DeviceId",           // No FK by design (prevents device enumeration)
+        "HistoryBlob.SenderDeviceId",
+        "HistoryBlob.RecipientDeviceId",
+        "LinkSession.NewDeviceId",          // No FK (device may not exist yet)
+        "LinkSession.CosignFirstDeviceId",  // No FK
+        "MessageEnvelope.RecipientDeviceId",
+        "MessageEnvelope.SenderDeviceId",   // Nulled out to preserve recipient delivery
+        "RefreshToken.DeviceId",            // Also cascades from Device
+        "SignedPreKey.DeviceId",            // Also cascades from Device
+        "OneTimePreKey.DeviceId",           // Also cascades from Device
+        "KyberPreKey.DeviceId",             // Also cascades from Device
     };
 
     /// <summary>
-    /// User-linked columns removed via verified EF Core DeleteBehavior.Cascade path to User
-    /// (direct FK to User, or FK to Device which cascades from User).
+    /// User- and device-linked columns removed via verified EF Core DeleteBehavior.Cascade path to
+    /// User or Device->User.
     /// </summary>
     public static readonly IReadOnlySet<string> CascadeCoveredKeys = new HashSet<string>(StringComparer.Ordinal)
     {
         "AttachmentDownload.UserId",
+        "AttachmentDownload.DeviceId",
     };
 
     /// <summary>
-    /// Explicitly retained or known-gap user-linked columns.
+    /// Explicitly retained or known-gap user-/device-linked columns.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> AllowListedKeys =
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
@@ -84,12 +102,24 @@ public sealed class AccountDeletionCoverageTests
             ["GroupMembershipOpRecord.SignerUserId"] = new(
                 "SEC-22",
                 "Append-only group membership op chain preserved for other members."),
+            ["GroupMembershipOpRecord.SignerDeviceId"] = new(
+                "SEC-22",
+                "No FK; append-only group membership op chain signer device preserved for other members."),
             ["Attachment.RecipientUserId"] = new(
                 "SEC-22",
                 "Incoming attachments uploaded by other users retain RecipientUserId FK to tombstoned User row."),
             ["AnonymousUploadToken.RecipientUserId"] = new(
                 "SEC-46",
                 "Short-lived upload token purged on expiry by AttachmentService.PurgeExpiredAsync; not deleted on account deletion."),
+        };
+
+    /// <summary>Strict per-tracker-ID ratchet caps for AllowListedKeys.</summary>
+    public static readonly IReadOnlyDictionary<string, int> AllowListCaps =
+        new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["SEC-22"] = 6,
+            ["SEC-36"] = 1,
+            ["SEC-46"] = 1,
         };
 
     private readonly GdotChatWebApplicationFactory _factory;
@@ -102,14 +132,12 @@ public sealed class AccountDeletionCoverageTests
         IReadOnlySet<string> cascadeCovered,
         IReadOnlyDictionary<string, AllowlistEntry> allowListed)
     {
-        var discovered = new List<UserLink>();
+        var discovered = new List<EntityLink>();
         var entitiesByClr = model.GetEntityTypes()
             .ToDictionary(e => e.ClrType, e => e);
 
         foreach (var entity in model.GetEntityTypes().OrderBy(e => e.ClrType.Name, StringComparer.Ordinal))
         {
-            if (entity.ClrType == typeof(User))
-                continue;
             if (entity.IsOwned())
                 continue;
 
@@ -119,15 +147,40 @@ public sealed class AccountDeletionCoverageTests
                 .Select(p => p.Name)
                 .ToHashSet(StringComparer.Ordinal);
 
+            var deviceFkProps = entity.GetForeignKeys()
+                .Where(fk => fk.PrincipalEntityType.ClrType == typeof(Device))
+                .SelectMany(fk => fk.Properties)
+                .Select(p => p.Name)
+                .ToHashSet(StringComparer.Ordinal);
+
+            var allFkProps = entity.GetForeignKeys()
+                .SelectMany(fk => fk.Properties)
+                .Select(p => p.Name)
+                .ToHashSet(StringComparer.Ordinal);
+
             foreach (var prop in entity.GetProperties().OrderBy(p => p.Name, StringComparer.Ordinal))
             {
+                if (entity.ClrType == typeof(User))
+                    continue;
+
                 var isUserIdName =
                     string.Equals(prop.Name, "UserId", StringComparison.Ordinal)
                     || prop.Name.EndsWith("UserId", StringComparison.Ordinal);
 
-                if (isUserIdName || userFkProps.Contains(prop.Name))
+                var isDeviceIdName =
+                    string.Equals(prop.Name, "DeviceId", StringComparison.Ordinal)
+                    || prop.Name.EndsWith("DeviceId", StringComparison.Ordinal);
+
+                var isUserLink = isUserIdName || userFkProps.Contains(prop.Name);
+                var isDeviceLink = entity.ClrType != typeof(Device) && (isDeviceIdName || deviceFkProps.Contains(prop.Name));
+
+                if (isUserLink)
                 {
-                    discovered.Add(new UserLink(entity.ClrType.Name, prop.Name));
+                    discovered.Add(new EntityLink(entity.ClrType.Name, prop.Name, "User", allFkProps.Contains(prop.Name)));
+                }
+                else if (isDeviceLink)
+                {
+                    discovered.Add(new EntityLink(entity.ClrType.Name, prop.Name, "Device", allFkProps.Contains(prop.Name)));
                 }
             }
         }
@@ -146,7 +199,7 @@ public sealed class AccountDeletionCoverageTests
                 continue; // Reported as stale.
             var parts = key.Split('.');
             var entity = model.GetEntityTypes().FirstOrDefault(e => e.ClrType.Name == parts[0]);
-            if (entity is null || !HasCascadePathToUser(entity, entitiesByClr))
+            if (entity is null || !HasCascadePathToUserOrDevice(entity, entitiesByClr))
                 brokenCascades.Add($"{key}: no EF DeleteBehavior.Cascade path to User or Device->User");
         }
 
@@ -161,7 +214,7 @@ public sealed class AccountDeletionCoverageTests
         return new ModelAuditResult(discovered, uncovered, brokenCascades, stale);
     }
 
-    private static bool HasCascadePathToUser(IEntityType entity, Dictionary<Type, IEntityType> entitiesByClr)
+    private static bool HasCascadePathToUserOrDevice(IEntityType entity, Dictionary<Type, IEntityType> entitiesByClr)
     {
         var visited = new HashSet<Type>();
         var queue = new Queue<IEntityType>();
@@ -184,16 +237,22 @@ public sealed class AccountDeletionCoverageTests
     }
 
     [Fact]
-    public void RealAppDbContext_CoversEveryUserLinkedColumn_WithNoStaleEntries()
+    public void RealAppDbContext_CoversEveryUserAndDeviceLinkedColumn_WithNoStaleEntriesAndExactCaps()
     {
         using var scope = _factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var result = AuditModel(db.Model, DeleteHandledKeys, CascadeCoveredKeys, AllowListedKeys);
 
         Assert.NotEmpty(result.DiscoveredLinks);
+        Assert.Contains(result.DiscoveredLinks, l => l.LinkKind == "Device" && !l.HasForeignKey);
         Assert.Empty(result.UncoveredLinks);
         Assert.Empty(result.BrokenCascadeClaims);
         Assert.Empty(result.StaleEntries);
+
+        var capIssues = Security.EndpointSecurityGuardsTests.CheckAllowlistCaps(
+            AllowListedKeys.Values.Select(v => v.TrackerId),
+            AllowListCaps);
+        Assert.Empty(capIssues);
     }
 
     [Fact]
@@ -217,13 +276,23 @@ public sealed class AccountDeletionCoverageTests
         var historyBlobId = Guid.NewGuid();
         var linkSessionCosignId = Guid.NewGuid();
         var linkSessionApprovedId = Guid.NewGuid();
-        var attachmentId = Guid.NewGuid();
+        var linkSessionNewDeviceId = Guid.NewGuid();
+        var linkSessionCosignDeviceId = Guid.NewGuid();
+        var attachmentFromBId = Guid.NewGuid();
+        var attachmentFromAId = Guid.NewGuid();
+        var authChallengeId = Guid.NewGuid();
+        var refreshTokenId = Guid.NewGuid();
+        var signedPreKeyId = Guid.NewGuid();
+        var otpId = Guid.NewGuid();
+        var kyberId = Guid.NewGuid();
+        var incomingEnvId = Guid.NewGuid();
+        var outgoingEnvId = Guid.NewGuid();
 
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-            // Seed HistoryBlob.UserId for user A.
+            // HistoryBlob.UserId + SenderDeviceId + RecipientDeviceId
             db.HistoryBlobs.Add(new HistoryBlob
             {
                 Id = historyBlobId,
@@ -238,42 +307,16 @@ public sealed class AccountDeletionCoverageTests
                 ExpiresAt = now.AddHours(24),
             });
 
-            // Seed LinkSession.CosignUserId and LinkSession.ApprovedUserId for user A.
-            db.LinkSessions.Add(new LinkSession
-            {
-                Id = linkSessionCosignId,
-                SecretHash = RandomNumberGenerator.GetBytes(32),
-                NewDeviceId = Guid.NewGuid(),
-                RegistrationId = 1,
-                IdentityKey = RandomNumberGenerator.GetBytes(33),
-                DskPublic = RandomNumberGenerator.GetBytes(65),
-                HardwareLevel = 1,
-                EphemeralPublic = RandomNumberGenerator.GetBytes(32),
-                BundleJson = "{}",
-                CreatedAt = now,
-                ExpiresAt = now.AddMinutes(10),
-                CosignUserId = authA.UserId,
-            });
-            db.LinkSessions.Add(new LinkSession
-            {
-                Id = linkSessionApprovedId,
-                SecretHash = RandomNumberGenerator.GetBytes(32),
-                NewDeviceId = Guid.NewGuid(),
-                RegistrationId = 2,
-                IdentityKey = RandomNumberGenerator.GetBytes(33),
-                DskPublic = RandomNumberGenerator.GetBytes(65),
-                HardwareLevel = 1,
-                EphemeralPublic = RandomNumberGenerator.GetBytes(32),
-                BundleJson = "{}",
-                CreatedAt = now,
-                ExpiresAt = now.AddMinutes(10),
-                ApprovedUserId = authA.UserId,
-            });
+            // LinkSession: CosignUserId, ApprovedUserId, NewDeviceId (no FK), CosignFirstDeviceId (no FK)
+            db.LinkSessions.Add(CreateLinkSession(linkSessionCosignId, Guid.NewGuid(), 1, now, cosignUserId: authA.UserId));
+            db.LinkSessions.Add(CreateLinkSession(linkSessionApprovedId, Guid.NewGuid(), 2, now, approvedUserId: authA.UserId));
+            db.LinkSessions.Add(CreateLinkSession(linkSessionNewDeviceId, authA.DeviceId, 3, now));
+            db.LinkSessions.Add(CreateLinkSession(linkSessionCosignDeviceId, Guid.NewGuid(), 4, now, cosignFirstDeviceId: authA.DeviceId));
 
-            // Seed AttachmentDownload.UserId for user A's device (covered by Device -> AttachmentDownload cascade).
+            // Attachment sent by B to A + AttachmentDownload for A's device (cascade)
             db.Attachments.Add(new Attachment
             {
-                Id = attachmentId,
+                Id = attachmentFromBId,
                 SenderDeviceId = authB.DeviceId,
                 RecipientUserId = authA.UserId,
                 PlainSizeBytes = 128,
@@ -285,10 +328,93 @@ public sealed class AccountDeletionCoverageTests
             });
             db.AttachmentDownloads.Add(new AttachmentDownload
             {
-                AttachmentId = attachmentId,
+                AttachmentId = attachmentFromBId,
                 DeviceId = authA.DeviceId,
                 UserId = authA.UserId,
                 CreatedAt = now,
+            });
+
+            // Attachment sent by A to B (SenderDeviceId deleted explicitly)
+            db.Attachments.Add(new Attachment
+            {
+                Id = attachmentFromAId,
+                SenderDeviceId = authA.DeviceId,
+                RecipientUserId = authB.UserId,
+                PlainSizeBytes = 128,
+                ChunkSizeBytes = 128,
+                ChunkCount = 1,
+                Status = AttachmentStatus.Ready,
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7),
+            });
+
+            // AuthChallenge.DeviceId (no FK)
+            db.AuthChallenges.Add(new AuthChallenge
+            {
+                Id = authChallengeId,
+                DeviceId = authA.DeviceId,
+                NonceHash = RandomNumberGenerator.GetBytes(32),
+                IssuedAt = now,
+                ExpiresAt = now.AddMinutes(5),
+            });
+
+            // RefreshToken, SignedPreKey, OneTimePreKey, KyberPreKey for device A
+            db.RefreshTokens.Add(new RefreshToken
+            {
+                Id = refreshTokenId,
+                DeviceId = authA.DeviceId,
+                TokenHash = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)),
+                ExpiresAt = now.AddDays(30),
+            });
+            db.SignedPreKeys.Add(new SignedPreKey
+            {
+                Id = signedPreKeyId,
+                DeviceId = authA.DeviceId,
+                KeyId = 9001,
+                PublicKey = RandomNumberGenerator.GetBytes(33),
+                Signature = RandomNumberGenerator.GetBytes(64),
+                CreatedAt = now,
+            });
+            db.OneTimePreKeys.Add(new OneTimePreKey
+            {
+                Id = otpId,
+                DeviceId = authA.DeviceId,
+                KeyId = 9002,
+                PublicKey = RandomNumberGenerator.GetBytes(33),
+                IsConsumed = false,
+            });
+            db.KyberPreKeys.Add(new KyberPreKey
+            {
+                Id = kyberId,
+                DeviceId = authA.DeviceId,
+                KeyId = 9003,
+                PublicKey = RandomNumberGenerator.GetBytes(64),
+                Signature = RandomNumberGenerator.GetBytes(64),
+                IsLastResort = false,
+                IsConsumed = false,
+                CreatedAt = now,
+            });
+
+            // MessageEnvelope: incoming to A (deleted) and outgoing from A to B (SenderDeviceId nulled out)
+            db.MessageEnvelopes.Add(new MessageEnvelope
+            {
+                Id = incomingEnvId,
+                SenderDeviceId = authB.DeviceId,
+                RecipientDeviceId = authA.DeviceId,
+                MessageType = 1,
+                Ciphertext = RandomNumberGenerator.GetBytes(32),
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7),
+            });
+            db.MessageEnvelopes.Add(new MessageEnvelope
+            {
+                Id = outgoingEnvId,
+                SenderDeviceId = authA.DeviceId,
+                RecipientDeviceId = authB.DeviceId,
+                MessageType = 1,
+                Ciphertext = RandomNumberGenerator.GetBytes(32),
+                CreatedAt = now,
+                ExpiresAt = now.AddDays(7),
             });
 
             await db.SaveChangesAsync();
@@ -303,7 +429,17 @@ public sealed class AccountDeletionCoverageTests
             Assert.True(await db.HistoryBlobs.AnyAsync(b => b.Id == historyBlobId));
             Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionCosignId));
             Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionApprovedId));
-            Assert.True(await db.AttachmentDownloads.AnyAsync(d => d.AttachmentId == attachmentId && d.UserId == authA.UserId));
+            Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionNewDeviceId));
+            Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionCosignDeviceId));
+            Assert.True(await db.Attachments.AnyAsync(a => a.Id == attachmentFromAId));
+            Assert.True(await db.AttachmentDownloads.AnyAsync(d => d.AttachmentId == attachmentFromBId && d.DeviceId == authA.DeviceId));
+            Assert.True(await db.AuthChallenges.AnyAsync(c => c.Id == authChallengeId));
+            Assert.True(await db.RefreshTokens.AnyAsync(t => t.Id == refreshTokenId));
+            Assert.True(await db.SignedPreKeys.AnyAsync(k => k.Id == signedPreKeyId));
+            Assert.True(await db.OneTimePreKeys.AnyAsync(k => k.Id == otpId));
+            Assert.True(await db.KyberPreKeys.AnyAsync(k => k.Id == kyberId));
+            Assert.True(await db.MessageEnvelopes.AnyAsync(e => e.Id == incomingEnvId));
+            Assert.True(await db.MessageEnvelopes.AnyAsync(e => e.Id == outgoingEnvId && e.SenderDeviceId == authA.DeviceId));
         }
 
         // Perform real dual-key step-up account deletion.
@@ -330,20 +466,60 @@ public sealed class AccountDeletionCoverageTests
         var res = await clientA.SendAsync(httpReq);
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
 
-        // Verify zero rows remain for user A across every DeleteHandled and CascadeCovered entity.
+        // Verify zero rows remain for user A and device A across every DeleteHandled & CascadeCovered entity.
         using (var scope = _factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.False(await db.Devices.AnyAsync(d => d.UserId == authA.UserId));
             Assert.False(await db.GroupMembers.AnyAsync(m => m.UserId == authA.UserId));
-            Assert.False(await db.HistoryBlobs.AnyAsync(b => b.UserId == authA.UserId));
-            Assert.False(await db.LinkSessions.AnyAsync(s => s.CosignUserId == authA.UserId || s.ApprovedUserId == authA.UserId));
-            Assert.False(await db.AttachmentDownloads.AnyAsync(d => d.UserId == authA.UserId));
+            Assert.False(await db.HistoryBlobs.AnyAsync(b => b.UserId == authA.UserId || b.SenderDeviceId == authA.DeviceId || b.RecipientDeviceId == authA.DeviceId));
+            Assert.False(await db.LinkSessions.AnyAsync(s =>
+                s.CosignUserId == authA.UserId
+                || s.ApprovedUserId == authA.UserId
+                || s.NewDeviceId == authA.DeviceId
+                || s.CosignFirstDeviceId == authA.DeviceId));
+            Assert.False(await db.Attachments.AnyAsync(a => a.Id == attachmentFromAId));
+            Assert.False(await db.AttachmentDownloads.AnyAsync(d => d.UserId == authA.UserId || d.DeviceId == authA.DeviceId));
+            Assert.False(await db.AuthChallenges.AnyAsync(c => c.DeviceId == authA.DeviceId));
+            Assert.False(await db.RefreshTokens.AnyAsync(t => t.DeviceId == authA.DeviceId));
+            Assert.False(await db.SignedPreKeys.AnyAsync(k => k.DeviceId == authA.DeviceId));
+            Assert.False(await db.OneTimePreKeys.AnyAsync(k => k.DeviceId == authA.DeviceId));
+            Assert.False(await db.KyberPreKeys.AnyAsync(k => k.DeviceId == authA.DeviceId));
+            Assert.False(await db.MessageEnvelopes.AnyAsync(e => e.Id == incomingEnvId));
+
+            // Outgoing envelope to B is preserved with SenderDeviceId nulled out.
+            var outgoing = await db.MessageEnvelopes.AsNoTracking().SingleAsync(e => e.Id == outgoingEnvId);
+            Assert.Null(outgoing.SenderDeviceId);
         }
     }
 
+    private static LinkSession CreateLinkSession(
+        Guid id,
+        Guid newDeviceId,
+        int registrationId,
+        DateTimeOffset now,
+        Guid? cosignUserId = null,
+        Guid? approvedUserId = null,
+        Guid? cosignFirstDeviceId = null) => new()
+    {
+        Id = id,
+        SecretHash = RandomNumberGenerator.GetBytes(32),
+        NewDeviceId = newDeviceId,
+        RegistrationId = registrationId,
+        IdentityKey = RandomNumberGenerator.GetBytes(33),
+        DskPublic = RandomNumberGenerator.GetBytes(65),
+        HardwareLevel = 1,
+        EphemeralPublic = RandomNumberGenerator.GetBytes(32),
+        BundleJson = "{}",
+        CreatedAt = now,
+        ExpiresAt = now.AddMinutes(10),
+        CosignUserId = cosignUserId,
+        ApprovedUserId = approvedUserId,
+        CosignFirstDeviceId = cosignFirstDeviceId,
+    };
+
     [Fact]
-    public void Fixture_DetectsNewUserLinkedEntity_StaleEntries_AndBrokenCascade()
+    public void Fixture_DetectsNewUserAndNonFkDeviceLinkedEntities_StaleEntries_AndBrokenCascade()
     {
         var opts = new DbContextOptionsBuilder<SyntheticDbContext>()
             .UseNpgsql("Host=localhost;Database=unused_model_only")
@@ -356,7 +532,8 @@ public sealed class AccountDeletionCoverageTests
             cascadeCovered: new HashSet<string>(StringComparer.Ordinal) { "CascadeChild.OwnerUserId", "RestrictChild.UserId" },
             allowListed: new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal));
 
-        Assert.Equal(["UnhandledEntity.UserId"], result.UncoveredLinks);
+        Assert.Equal(["UnhandledDeviceEntity.RecipientDeviceId", "UnhandledEntity.UserId"], result.UncoveredLinks);
+        Assert.Contains(result.DiscoveredLinks, l => l.Key == "UnhandledDeviceEntity.RecipientDeviceId" && l.LinkKind == "Device" && !l.HasForeignKey);
         Assert.Equal(["RestrictChild.UserId: no EF DeleteBehavior.Cascade path to User or Device->User"], result.BrokenCascadeClaims);
         Assert.Equal(["RemovedEntity.UserId"], result.StaleEntries);
     }
@@ -370,6 +547,7 @@ public sealed class AccountDeletionCoverageTests
         public DbSet<CascadeChild> CascadeChildren => Set<CascadeChild>();
         public DbSet<RestrictChild> RestrictChildren => Set<RestrictChild>();
         public DbSet<UnhandledEntity> UnhandledEntities => Set<UnhandledEntity>();
+        public DbSet<UnhandledDeviceEntity> UnhandledDeviceEntities => Set<UnhandledDeviceEntity>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -385,6 +563,7 @@ public sealed class AccountDeletionCoverageTests
                 b.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Restrict);
             });
             modelBuilder.Entity<UnhandledEntity>().HasKey(x => x.Id);
+            modelBuilder.Entity<UnhandledDeviceEntity>().HasKey(x => x.Id);
         }
     }
 
@@ -404,5 +583,11 @@ public sealed class AccountDeletionCoverageTests
     {
         public Guid Id { get; set; }
         public Guid UserId { get; set; }
+    }
+
+    private sealed class UnhandledDeviceEntity
+    {
+        public Guid Id { get; set; }
+        public Guid RecipientDeviceId { get; set; }
     }
 }

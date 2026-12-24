@@ -61,3 +61,30 @@ updates:
       - "dependencies"
       - "docker"
       - "security"
+
+  # Dependabot uses the dedicated docker-compose ecosystem (not docker) for Compose files.
+  - package-ecosystem: "docker-compose"
+    directory: "/server"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:50"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+      - "security"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/deploy"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:55"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+      - "security"
