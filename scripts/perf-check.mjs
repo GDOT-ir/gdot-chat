@@ -17,6 +17,7 @@ const DEFAULT_REPO_ROOT = path.resolve(__dirname, "..");
 export const VITEST_PERF_SUITES = Object.freeze([
   "lib/perf/sqlite-query-plans.test.ts",
   "lib/perf/flatlist-ban.test.ts",
+  "lib/perf/file-size-guard.test.ts",
   "lib/perf/perf-budget.test.ts",
   "lib/perf/perf-ci.test.ts",
 ]);
