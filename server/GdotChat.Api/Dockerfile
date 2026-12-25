@@ -1,5 +1,5 @@
-# syntax=docker/dockerfile:1.7
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+FROM mcr.microsoft.com/dotnet/sdk:11.0@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 WORKDIR /src
 
 # Restore using project files first for Docker layer caching
@@ -20,7 +20,7 @@ RUN dotnet publish GdotChat.Api/GdotChat.Api.csproj \
     --no-restore \
     /p:UseAppHost=false
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9 AS runtime
 WORKDIR /app
 
 # Install curl for container HEALTHCHECK, then drop root privileges

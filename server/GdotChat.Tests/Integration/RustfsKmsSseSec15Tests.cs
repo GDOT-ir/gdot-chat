@@ -178,7 +178,7 @@ public class RustfsKmsSseSec15Tests
     public void Kms_one_shot_services_use_pinned_rustfs_image_and_bootstrap_script(string service)
     {
         var block = Service(service);
-        Assert.Contains(block, l => l.Trim() == "image: rustfs/rustfs:1.1.0");
+        Assert.Contains(block, l => System.Text.RegularExpressions.Regex.IsMatch(l.Trim(), @"^image: rustfs/rustfs:1\.1\.0@sha256:[0-9a-f]{64}$"));
         Assert.Contains(block, l => l.Trim() == "restart: \"no\"");
         Assert.Contains(ListItems(block, "volumes"), v => v.StartsWith("rustfskms:", StringComparison.Ordinal));
         Assert.Contains(ListItems(block, "volumes"), v => v == "./scripts/rustfs-kms-bootstrap.sh:/opt/gdot/rustfs-kms-bootstrap.sh:ro");

@@ -37,7 +37,7 @@ volumes:
 
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     # SEC-17: drop all Linux capabilities; NET_BIND_SERVICE is kept so Caddy (running as root) can
     # bind ports 80/443 on hosts where net.ipv4.ip_unprivileged_port_start is the default 1024.
@@ -150,7 +150,7 @@ services:
           memory: 1G
 
   postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     restart: unless-stopped
     # SEC-17: the entrypoint starts as root only to fix data-dir ownership and then execs
     # "gosu postgres"; these five capabilities are the minimal set it needs for that.
@@ -233,7 +233,7 @@ services:
   minio:
     # S3-compatible object store (RustFS, Apache-2.0 drop-in replacement for archived minio/minio).
     # Keeps the service name "minio" so Minio__Endpoint and deploy scripts stay unchanged.
-    image: rustfs/rustfs:1.1.0
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: unless-stopped
     # SEC-17: runs as the unprivileged rustfs user (uid 10001). /logs is the only path outside the
     # data/KMS volumes that RustFS writes (telemetry log dir); backup/restore scripts stage in /tmp.
@@ -281,7 +281,7 @@ services:
 
   # SEC-15: one-shot. Fixes ownership/permissions of the rustfskms volume before RustFS starts.
   minio-kms-perms:
-    image: rustfs/rustfs:1.1.0
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: "no"
     user: "0:0"
     # SEC-17: root only to chown/chmod the KMS volume; CHOWN + FOWNER is the minimal set (verified live).
@@ -309,7 +309,7 @@ services:
 
   # SEC-15: one-shot. Creates the SSE-S3 default KMS key "gdot-sse-default" if it does not exist.
   minio-kms-init:
-    image: rustfs/rustfs:1.1.0
+    image: rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620
     restart: "no"
     user: "0:0"
     # SEC-17: root only to chown/chmod the KMS volume; CHOWN + FOWNER is the minimal set (verified live).
@@ -347,7 +347,7 @@ services:
 
   # --- Optional Scale Profile: Redis SignalR Backplane ---
   redis:
-    image: redis:8.6.10-alpine
+    image: redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
     profiles: ["scale"]
     restart: unless-stopped
     # SEC-17: run directly as the redis user (the image's /data is owned by redis), so the
@@ -383,7 +383,7 @@ services:
 
   # --- Optional Observability Profile: Prometheus + Grafana + Self-Hosted GlitchTip ---
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     profiles: ["observability"]
     restart: unless-stopped
     # SEC-17
@@ -424,7 +424,7 @@ services:
   # Uses the dedicated pg_monitor-only role created by postgres/init-monitoring.sh,
   # never the application superuser. Internal network only, no published ports.
   postgres_exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     profiles: ["observability"]
     restart: unless-stopped
     user: "65534:65534"
@@ -454,7 +454,7 @@ services:
           memory: 64M
 
   grafana:
-    image: grafana/grafana:13.3.4
+    image: grafana/grafana:13.3.4@sha256:c6919b5b2ffb5faddc76c9080460a7048ae24b88978458248756841e510121b5
     profiles: ["observability"]
     restart: unless-stopped
     # SEC-17
@@ -489,7 +489,7 @@ services:
           memory: 384M
 
   glitchtip-postgres:
-    image: postgres:18-alpine
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
     profiles: ["observability"]
     restart: unless-stopped
     # SEC-17: same minimal capability set as postgres (root entrypoint -> gosu postgres).
@@ -527,7 +527,7 @@ services:
           memory: 384M
 
   glitchtip-redis:
-    image: redis:8.6.10-alpine
+    image: redis:8.6.10-alpine@sha256:5624857f9a20b7d187dcf8d14b2aa7a5e4bf853ffb8658ceb83b6dfa74d6ab22
     profiles: ["observability"]
     restart: unless-stopped
     # SEC-17: run as the redis user with no capabilities, read-only root filesystem.
@@ -562,7 +562,7 @@ services:
           memory: 128M
 
   glitchtip-migrate:
-    image: glitchtip/glitchtip:7.0.3
+    image: glitchtip/glitchtip:7.0.3@sha256:c25e1eb4cfdab78e58a9a32e6a91e2ba883151c3424ae82673b275318436150a
     profiles: ["observability"]
     restart: "no"
     # SEC-17
@@ -595,7 +595,7 @@ services:
   # GlitchTip 7 runs HTTP, task worker, and scheduler in a single process (./bin/start.sh);
   # the legacy separate celery glitchtip-worker service is no longer supported.
   glitchtip-web:
-    image: glitchtip/glitchtip:7.0.3
+    image: glitchtip/glitchtip:7.0.3@sha256:c25e1eb4cfdab78e58a9a32e6a91e2ba883151c3424ae82673b275318436150a
     profiles: ["observability"]
     restart: unless-stopped
     # SEC-17
