@@ -50,6 +50,7 @@ public sealed class AccountDeletionCoverageTests
     public static readonly IReadOnlySet<string> DeleteHandledKeys = new HashSet<string>(StringComparer.Ordinal)
     {
         // User-linked
+        "AnonymousUploadToken.RecipientUserId", // SEC-46: deleted in DeleteMyAccountAsync transaction
         "Device.UserId",
         "FederatedGroupRoute.RemoteUserId",
         "GroupMember.UserId",
@@ -89,27 +90,25 @@ public sealed class AccountDeletionCoverageTests
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
         {
             // SEC-36 cleared: FederatedGroupRoute.RemoteUserId is now deleted atomically in DeleteMyAccountAsync.
+            // SEC-46 cleared: AnonymousUploadToken.RecipientUserId is now deleted atomically in DeleteMyAccountAsync.
             ["KtLeaf.UserId"] = new(
                 "SEC-22",
-                "Append-only Key Transparency Merkle tree enforced by DB trigger; preserved by design."),
+                "Deliberate retention: append-only Key Transparency Merkle tree enforced by DB trigger; removing leaves breaks cryptographic log proofs for all users."),
             ["StoredDeviceList.UserId"] = new(
                 "SEC-22",
-                "Append-only signed device list history enforced by DB trigger; preserved by design."),
+                "Deliberate retention: append-only signed device list history enforced by DB trigger; required for hash-chain verification by peers."),
             ["ChatGroup.CreatedByUserId"] = new(
                 "SEC-22",
-                "Restrict FK retained intentionally so existing groups remain valid for other members (User row is tombstoned)."),
+                "Deliberate retention: Restrict FK to tombstoned User row (keys scrubbed) so existing groups remain intact for other members."),
             ["GroupMembershipOpRecord.SignerUserId"] = new(
                 "SEC-22",
-                "Append-only group membership op chain preserved for other members."),
+                "Deliberate retention: append-only signed group membership op chain required so remaining members can verify historical epochs."),
             ["GroupMembershipOpRecord.SignerDeviceId"] = new(
                 "SEC-22",
-                "No FK; append-only group membership op chain signer device preserved for other members."),
+                "Deliberate retention: no FK; append-only signed group membership op chain signer device required for historical epoch verification."),
             ["Attachment.RecipientUserId"] = new(
                 "SEC-22",
-                "Incoming attachments uploaded by other users retain RecipientUserId FK to tombstoned User row."),
-            ["AnonymousUploadToken.RecipientUserId"] = new(
-                "SEC-46",
-                "Short-lived upload token purged on expiry by AttachmentService.PurgeExpiredAsync; not deleted on account deletion."),
+                "Deliberate retention: incoming 1:1 attachments uploaded by another sender keep their Restrict FK to the tombstoned User row until normal expiry (nulling it would make them look like federated null-recipient descriptors and alter the sender's export)."),
         };
 
     /// <summary>Strict per-tracker-ID ratchet caps for AllowListedKeys.</summary>
@@ -117,7 +116,6 @@ public sealed class AccountDeletionCoverageTests
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["SEC-22"] = 6,
-            ["SEC-46"] = 1,
         };
 
     private readonly GdotChatWebApplicationFactory _factory;
@@ -286,6 +284,8 @@ public sealed class AccountDeletionCoverageTests
         var incomingEnvId = Guid.NewGuid();
         var outgoingEnvId = Guid.NewGuid();
         var fedRouteId = Guid.NewGuid();
+        var anonTokenAId = Guid.NewGuid();
+        var anonTokenBId = Guid.NewGuid();
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -428,6 +428,27 @@ public sealed class AccountDeletionCoverageTests
                 JoinedAt = now,
             });
 
+            // AnonymousUploadToken.RecipientUserId (SEC-46): A's token must be deleted; B's must stay untouched.
+            db.AnonymousUploadTokens.AddRange(
+                new AnonymousUploadToken
+                {
+                    Id = anonTokenAId,
+                    TokenHash = SHA256.HashData(RandomNumberGenerator.GetBytes(32)),
+                    RecipientUserId = authA.UserId,
+                    MaxSizeBytes = 1024,
+                    CreatedAt = now,
+                    ExpiresAt = now.AddMinutes(30),
+                },
+                new AnonymousUploadToken
+                {
+                    Id = anonTokenBId,
+                    TokenHash = SHA256.HashData(RandomNumberGenerator.GetBytes(32)),
+                    RecipientUserId = authB.UserId,
+                    MaxSizeBytes = 1024,
+                    CreatedAt = now,
+                    ExpiresAt = now.AddMinutes(30),
+                });
+
             await db.SaveChangesAsync();
         }
 
@@ -437,6 +458,8 @@ public sealed class AccountDeletionCoverageTests
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.True(await db.Devices.AnyAsync(d => d.UserId == authA.UserId));
             Assert.True(await db.FederatedGroupRoutes.AnyAsync(r => r.Id == fedRouteId));
+            Assert.True(await db.AnonymousUploadTokens.AnyAsync(t => t.Id == anonTokenAId));
+            Assert.True(await db.AnonymousUploadTokens.AnyAsync(t => t.Id == anonTokenBId));
             Assert.True(await db.GroupMembers.AnyAsync(m => m.UserId == authA.UserId && m.GroupId == group.Id));
             Assert.True(await db.HistoryBlobs.AnyAsync(b => b.Id == historyBlobId));
             Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionCosignId));
@@ -484,6 +507,8 @@ public sealed class AccountDeletionCoverageTests
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.False(await db.Devices.AnyAsync(d => d.UserId == authA.UserId));
             Assert.False(await db.FederatedGroupRoutes.AnyAsync(r => r.Id == fedRouteId || r.RemoteUserId == authA.UserId));
+            Assert.False(await db.AnonymousUploadTokens.AnyAsync(t => t.Id == anonTokenAId || t.RecipientUserId == authA.UserId));
+            Assert.True(await db.AnonymousUploadTokens.AnyAsync(t => t.Id == anonTokenBId && t.RecipientUserId == authB.UserId));
             Assert.False(await db.GroupMembers.AnyAsync(m => m.UserId == authA.UserId));
             Assert.False(await db.HistoryBlobs.AnyAsync(b => b.UserId == authA.UserId || b.SenderDeviceId == authA.DeviceId || b.RecipientDeviceId == authA.DeviceId));
             Assert.False(await db.LinkSessions.AnyAsync(s =>

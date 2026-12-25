@@ -757,6 +757,11 @@ public class AccountLifecycleService : IAccountLifecycleService
                 }
             }
 
+            // 7b. SEC-46: delete any pending anonymous (sealed-sender) upload tokens addressed to this user.
+            await _db.Set<AnonymousUploadToken>()
+                .Where(t => t.RecipientUserId == userId)
+                .ExecuteDeleteAsync(ct);
+
             // 8. Delete devices (wipes push tokens, identity keys, DSKs, delivery access key hashes).
             if (deviceIds.Length > 0)
             {
