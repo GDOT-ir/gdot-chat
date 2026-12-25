@@ -1,9 +1,11 @@
+using System.Globalization;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Mapping;
 using GdotChat.Application.Security;
+using GdotChat.Domain.Exceptions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
@@ -62,15 +64,23 @@ public class UsersController : ControllerBase
 
     [Authorize(Policy = ScopePolicies.Prekeys)]
     [RequireActiveDevice]
+    [EnableRateLimiting("prekey-fetch")]
     [HttpGet("{userId:guid}/devices/{deviceId:guid}/prekey-bundle")]
     public async Task<ActionResult<PreKeyBundleDto>> GetPreKeyBundleAsync(
         Guid userId,
         Guid deviceId,
         CancellationToken ct)
     {
-        var callerUserId = User.GetUserId().ToString("D");
-        if (!_preKeyBundleRateLimiter.TryAcquire(callerUserId, userId, deviceId))
+        // SEC-33: verify user/device exists and is deliverable before creating per-target limiter state.
+        // Returns the exact same DeviceNotFoundException (404) as GetPreKeyBundleAsync (no new oracle).
+        if (!await _deviceService.IsDeliverableDeviceAsync(userId, deviceId, ct))
+            throw new DeviceNotFoundException();
+
+        if (!_preKeyBundleRateLimiter.TryAcquireTarget(userId, deviceId, out var retryAfter))
+        {
+            Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
             return StatusCode(StatusCodes.Status429TooManyRequests);
+        }
 
         return Ok(await _deviceService.GetPreKeyBundleAsync(userId, deviceId, ct));
     }

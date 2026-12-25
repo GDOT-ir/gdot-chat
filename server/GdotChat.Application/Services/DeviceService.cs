@@ -246,6 +246,12 @@ public class DeviceService : IDeviceService
         await _db.SaveChangesAsync(ct);
     }
 
+    public Task<bool> IsDeliverableDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default) =>
+        _db.Set<Device>()
+            .AsNoTracking()
+            .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
+            .AnyAsync(d => d.Id == deviceId && d.UserId == userId, ct);
+
     public async Task<PreKeyBundleDto> GetPreKeyBundleAsync(
         Guid userId,
         Guid deviceId,

@@ -227,8 +227,8 @@ public sealed class SealedSenderService : ISealedSenderService
         if (!VerifyDeviceAccess(recipient, request.AccessKeyBase64))
             throw new SealedAccessDeniedException();
 
-        if (!_recipientLimiter.TryAcquire(recipient.Id))
-            throw new SealedRateLimitedException("Recipient sealed-delivery rate limit exceeded");
+        if (!_recipientLimiter.TryAcquire(recipient.Id, out var retryAfter))
+            throw new SealedRateLimitedException("Recipient sealed-delivery rate limit exceeded", retryAfter);
 
         var pendingSealedCount = await _db.Set<MessageEnvelope>()
             .CountAsync(e => e.RecipientDeviceId == recipient.Id && e.Sealed && e.ExpiresAt > now, ct);
@@ -308,8 +308,8 @@ public sealed class SealedSenderService : ISealedSenderService
             if (!groupKeyAuthorized && !VerifyDeviceAccess(dev, item.AccessKeyBase64))
                 throw new SealedAccessDeniedException();
 
-            if (!_recipientLimiter.TryAcquire(dev.Id))
-                throw new SealedRateLimitedException("Recipient sealed-delivery rate limit exceeded");
+            if (!_recipientLimiter.TryAcquire(dev.Id, out var retryAfter))
+                throw new SealedRateLimitedException("Recipient sealed-delivery rate limit exceeded", retryAfter);
 
             toInsert.Add((dev.Id, bytes));
         }

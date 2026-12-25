@@ -171,8 +171,11 @@ public sealed class S2SFederationController : ControllerBase
         var bundles = new List<PreKeyBundleDto>(devices.Count);
         foreach (var dev in devices)
         {
-            if (!_preKeyRateLimiter.TryAcquire(callerKey, userId, dev.Id))
+            if (!_preKeyRateLimiter.TryAcquire(callerKey, userId, dev.Id, out var retryAfter))
+            {
+                Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
                 return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "PREKEY_RATE_LIMITED" });
+            }
 
             var bundle = await _deviceService.GetPreKeyBundleAsync(userId, dev.Id, ct);
             bundles.Add(bundle);

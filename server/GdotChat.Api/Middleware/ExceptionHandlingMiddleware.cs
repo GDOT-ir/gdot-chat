@@ -1,3 +1,4 @@
+using System.Globalization;
 using GdotChat.Domain.Exceptions;
 
 namespace GdotChat.Api.Middleware;
@@ -27,6 +28,11 @@ public class ExceptionHandlingMiddleware
             else
                 _logger.LogWarning("Request failed: {Message}", message);
 
+            if (status == StatusCodes.Status429TooManyRequests && ex is IRateLimitedException { RetryAfter: { } retryAfter })
+            {
+                var retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+                context.Response.Headers.RetryAfter = retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+            }
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json";
             await context.Response.WriteAsJsonAsync(new { error = message });

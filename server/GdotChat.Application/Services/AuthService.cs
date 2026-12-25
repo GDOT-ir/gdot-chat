@@ -197,7 +197,7 @@ public class AuthService : IAuthService
     public async Task<LoginChallengeDto> CreateChallengeAsync(Guid deviceId, CancellationToken ct = default)
     {
         if (deviceId == Guid.Empty) throw new InvalidMessageRequestException("deviceId is required");
-        if (!_challengeLimiter.TryAcquire(deviceId)) throw new DeviceLinkRateLimitedException();
+        if (!_challengeLimiter.TryAcquire(deviceId, out var retryAfter)) throw new DeviceLinkRateLimitedException(retryAfter);
 
         var now = DateTimeOffset.UtcNow;
         // Millisecond precision so the signed issuedAt equals the stored one exactly.

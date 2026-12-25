@@ -812,6 +812,18 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.ProfileReadWindowSeconds)),
                 QueueLimit = 0,
             }));
+
+    // SEC-33: per-caller pre-key bundle fetch budget (partitioned by userId to match prior semantics).
+    // Process-local per instance; Redis-backed distributed limiting is a future Backlog item.
+    options.AddPolicy("prekey-fetch", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            UserPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.PreKeyFetchCallerPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.PreKeyFetchCallerWindowSeconds)),
+                QueueLimit = 0,
+            }));
 });
 
 // P2-07: fail fast on a Client:MinVersion below the 0.4.0 protocol floor (or not a version).

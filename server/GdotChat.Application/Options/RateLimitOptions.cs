@@ -161,4 +161,19 @@ public class RateLimitOptions
     /// <summary>SEC-48: user profile and sealed-sender capability reads per device.</summary>
     public int ProfileReadPermitLimit { get; set; } = 120;
     public int ProfileReadWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-33: per-deviceId budget for unauthenticated login challenge requests.</summary>
+    public int LoginChallengePermitLimit { get; set; } = 30;
+    public int LoginChallengeWindowSeconds { get; set; } = 900;
+
+    /// <summary>
+    /// SEC-33: hard upper bound on live partition entries inside each bounded in-memory limiter
+    /// (minimum clamp: 1). Process-local per instance; Redis-backed limiting is future work.
+    /// </summary>
+    public int LimiterMaxPartitions { get; set; } = 10_000;
+
+    /// <summary>
+    /// SEC-33: idle partition eviction timeout in seconds (0 = match each limiter window).
+    /// </summary>
+    public int LimiterIdleTimeoutSeconds { get; set; } = 0;
 }

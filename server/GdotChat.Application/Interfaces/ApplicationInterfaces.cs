@@ -57,6 +57,7 @@ public interface IAccountLifecycleService
 public interface IDeviceService
 {
     Task UploadPreKeysAsync(Guid callerDeviceId, Guid deviceId, UploadPreKeysRequest request, CancellationToken ct = default);
+    Task<bool> IsDeliverableDeviceAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
     Task<PreKeyBundleDto> GetPreKeyBundleAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
     Task<IReadOnlyList<OwnDeviceSummaryDto>> ListDevicesForUserAsync(Guid userId, CancellationToken ct = default);
     Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default);

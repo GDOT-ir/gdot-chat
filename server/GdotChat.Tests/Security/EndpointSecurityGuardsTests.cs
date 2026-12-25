@@ -147,9 +147,6 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> SensitiveGetAllowlist =
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
         {
-            // Custom in-memory limiter with unbounded dictionaries (tracked in SEC-33).
-            ["UsersController.GetPreKeyBundleAsync"] = new("SEC-33", "Uses custom unbounded in-memory IPreKeyBundleRateLimiter instead of ASP.NET Core [EnableRateLimiting]."),
-
             // S2S GET endpoints gated by S2SAuthFilter per-peer rate limiter.
             ["S2SFederationController.LookupUserAsync"] = new("S2S-FILTER-COVERED", "Per-peer rate limiting enforced by class-level S2SAuthFilter."),
             ["S2SFederationController.GetPreKeysAsync"] = new("S2S-FILTER-COVERED", "Per-peer rate limiting enforced by class-level S2SAuthFilter."),
@@ -162,7 +159,6 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["S2S-FILTER-COVERED"] = 4,
-            ["SEC-33"] = 1,
         };
 
     // --- Helper: strict per-tracker-ID cap ratchet ---

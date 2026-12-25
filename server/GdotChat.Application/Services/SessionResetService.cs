@@ -34,15 +34,15 @@ public class SessionResetService : ISessionResetService
         if (targetDeviceId == callerDeviceId)
             throw new InvalidMessageRequestException("Cannot request session reset to self");
 
-        if (!_rateLimiter.TryAcquire(callerDeviceId, targetDeviceId))
-            throw new SessionResetRateLimitedException();
-
         var targetExists = await _db.Set<Device>()
             .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
             .AnyAsync(d => d.Id == targetDeviceId, ct);
         if (!targetExists)
             throw new DeviceNotFoundException();
+
+        if (!_rateLimiter.TryAcquire(callerDeviceId, targetDeviceId, out var retryAfter))
+            throw new SessionResetRateLimitedException(retryAfter);
 
         await _notifier.NotifySessionResetRequestedAsync(
             targetDeviceId,

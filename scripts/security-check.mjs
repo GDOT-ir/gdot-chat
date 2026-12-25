@@ -76,6 +76,7 @@ export const DOTNET_SECURITY_FILTER = [
   "FullyQualifiedName~JwtScopeTests",
   "FullyQualifiedName~JwtSigningKeyResolverTests",
   "FullyQualifiedName~PreKeyBundleRateLimitTests",
+  "FullyQualifiedName~BoundedSecurityRateLimitersTests",
   "FullyQualifiedName~PushHardeningTests",
   "FullyQualifiedName~RateLimitPartitionTests",
   "FullyQualifiedName~RefreshRateLimitTests",

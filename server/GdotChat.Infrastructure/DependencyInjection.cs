@@ -76,7 +76,7 @@ public static class DependencyInjection
         services.AddScoped<IDeviceService, DeviceService>();
         services.AddScoped<IMessageRelayService, MessageRelayService>();
         services.AddScoped<ISealedSenderService, SealedSenderService>();
-        services.AddSingleton<ISealedRecipientRateLimiter, SealedRecipientRateLimiter>();
+        services.AddSingleton<ISealedRecipientRateLimiter, GdotChat.Infrastructure.Security.PartitionedSealedRecipientRateLimiter>();
         services.AddScoped<IGroupService, GroupService>();
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();
@@ -127,9 +127,9 @@ public static class DependencyInjection
         services.AddSingleton<EnvelopeNotifyMetrics>();
         services.AddSingleton<ChannelEnvelopeNotifyQueue>();
         services.AddSingleton<IEnvelopeNotifyQueue>(sp => sp.GetRequiredService<ChannelEnvelopeNotifyQueue>());
-        services.AddSingleton<IPreKeyBundleRateLimiter, PreKeyBundleRateLimiter>();
-        services.AddSingleton<ILoginChallengeRateLimiter>(_ => new LoginChallengeRateLimiter());
-        services.AddSingleton<ISessionResetRateLimiter, SessionResetRateLimiter>();
+        services.AddSingleton<IPreKeyBundleRateLimiter, GdotChat.Infrastructure.Security.PartitionedPreKeyBundleRateLimiter>();
+        services.AddSingleton<ILoginChallengeRateLimiter, GdotChat.Infrastructure.Security.PartitionedLoginChallengeRateLimiter>();
+        services.AddSingleton<ISessionResetRateLimiter, GdotChat.Infrastructure.Security.PartitionedSessionResetRateLimiter>();
         services.Configure<SignalROptions>(configuration.GetSection(SignalROptions.SectionName));
         var signalROptions = configuration.GetSection(SignalROptions.SectionName).Get<SignalROptions>() ?? new SignalROptions();
         var federationOptions = configuration.GetSection(FederationOptions.SectionName).Get<FederationOptions>() ?? new FederationOptions();

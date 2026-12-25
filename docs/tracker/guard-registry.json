@@ -260,13 +260,13 @@
     },
     {
       "id": "SEC-32",
-      "status": "Open",
-      "guard": "guard: lib/security/async-storage-audit.test.ts"
+      "status": "Open (fixed, uncommitted)",
+      "guard": "guard: lib/security/async-storage-audit.test.ts, lib/db/sealed-sender-store-035.sqlite.test.ts"
     },
     {
       "id": "SEC-33",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+      "status": "Open (fixed, uncommitted)",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs, server/GdotChat.Tests/Security/BoundedSecurityRateLimitersTests.cs"
     },
     {
       "id": "SEC-34",

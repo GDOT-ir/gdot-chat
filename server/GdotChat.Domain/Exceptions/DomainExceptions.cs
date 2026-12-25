@@ -70,9 +70,16 @@ public class InvalidMessageRequestException : Exception
     public InvalidMessageRequestException(string message) : base(message) { }
 }
 
-public class SessionResetRateLimitedException : Exception
+public interface IRateLimitedException
 {
-    public SessionResetRateLimitedException() : base("Session reset rate limit exceeded") { }
+    TimeSpan? RetryAfter { get; }
+}
+
+public class SessionResetRateLimitedException : Exception, IRateLimitedException
+{
+    public TimeSpan? RetryAfter { get; }
+    public SessionResetRateLimitedException(TimeSpan? retryAfter = null) : base("Session reset rate limit exceeded")
+        => RetryAfter = retryAfter;
 }
 
 public class InvalidSignedPreKeySignatureException : Exception
@@ -81,9 +88,11 @@ public class InvalidSignedPreKeySignatureException : Exception
         : base("Signed pre-key signature is invalid") { }
 }
 
-public class DeviceLinkRateLimitedException : Exception
+public class DeviceLinkRateLimitedException : Exception, IRateLimitedException
 {
-    public DeviceLinkRateLimitedException() : base("Too many device link or new-device login attempts.") { }
+    public TimeSpan? RetryAfter { get; }
+    public DeviceLinkRateLimitedException(TimeSpan? retryAfter = null) : base("Too many device link or new-device login attempts.")
+        => RetryAfter = retryAfter;
 }
 
 public class GroupNotFoundException : Exception
@@ -157,9 +166,11 @@ public class SealedAccessDeniedException : Exception
 }
 
 /// <summary>Per-recipient sealed delivery rate limit or pending inbox cap exceeded (429).</summary>
-public class SealedRateLimitedException : Exception
+public class SealedRateLimitedException : Exception, IRateLimitedException
 {
-    public SealedRateLimitedException(string detail) : base(detail) { }
+    public TimeSpan? RetryAfter { get; }
+    public SealedRateLimitedException(string detail, TimeSpan? retryAfter = null) : base(detail)
+        => RetryAfter = retryAfter;
 }
 
 /// <summary>Missing, invalid, expired, or already-used anonymous attachment upload token (401).</summary>
