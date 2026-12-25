@@ -37,6 +37,19 @@ export function wirePushAndUpdates(deps: {
     fcmAdapter: createExpoApnsAdapter(),
     onSwitchoverSync: () => syncService.pullPending(),
   });
+  // SEC-31: load this profile's saved push mode (running the one-time legacy gdot_push_mode_v1
+  // migration) and apply it to the transport, the same way setMode() does via reconcile().
+  // The active profile is resolved synchronously before services are built and the mode lives in
+  // AsyncStorage (not the locked database), so this can run at construction. Deferred to a
+  // microtask so startup is never blocked, runs once per JS runtime (= once per profile, since a
+  // profile switch restarts the runtime), and never throws into startup.
+  void Promise.resolve()
+    .then(async () => {
+      await pushController.loadSavedMode();
+      await pushController.reconcile();
+    })
+    .catch(() => undefined);
+
   // N4-09 Option 3: always zeroize KEK-unwrapped full session tokens on lock; notify token remains
   // readable in SecureStore for background wake alerts while locked.
   appLockStore.onLock(() => authStore.lock());

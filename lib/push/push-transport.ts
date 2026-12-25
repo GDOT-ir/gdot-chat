@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import nativeBgSync, { type GdotBackgroundSyncNative } from "gdot-background-sync";
+import { activeNames } from "@/lib/servers/active-profile";
 
 export type PushMode = "auto" | "direct" | "off";
 export type ActiveTransportKind = "fcm" | "direct_ws" | "off";
@@ -217,10 +218,24 @@ export type PushFallbackControllerDeps = {
   fcmAdapter?: OptionalFcmAdapter;
   probeTimeoutMs?: number;
   storageKey?: string;
-  storage?: Pick<typeof AsyncStorage, "getItem" | "setItem">;
+  /** Override legacy global key for one-time SEC-31 migration (defaults to gdot_push_mode_v1 when storageKey is omitted). */
+  legacyStorageKey?: string | null;
+  storage?: Pick<typeof AsyncStorage, "getItem" | "setItem"> & Partial<Pick<typeof AsyncStorage, "removeItem">>;
 };
 
-const DEFAULT_STORAGE_KEY = "gdot_push_mode_v1";
+export const LEGACY_PUSH_MODE_STORAGE_KEY = "gdot_push_mode_v1";
+export const PUSH_MODE_STORAGE_PREFIX = "gdot.push.mode.";
+
+/** SEC-31: per-profile AsyncStorage key for push transport mode (auto/direct/off). */
+export function pushModeStorageKey(
+  profilePrefix: string = activeNames().asyncPrefix(PUSH_MODE_STORAGE_PREFIX),
+): string {
+  return `${profilePrefix}v1`;
+}
+
+function isPushMode(value: string | null | undefined): value is PushMode {
+  return value === "auto" || value === "direct" || value === "off";
+}
 const RECOVERY_STEPS_MS = [15 * 60_000, 30 * 60_000, 60 * 60_000];
 
 export class PushFallbackController {
@@ -228,7 +243,11 @@ export class PushFallbackController {
   private readonly directTransport: DirectWebSocketTransport;
   private readonly fcmTransport: OptionalFcmTransport;
   private readonly storageKey: string;
-  private readonly storage: Pick<typeof AsyncStorage, "getItem" | "setItem">;
+  private readonly legacyStorageKey: string | null;
+  private migrationChecked = false;
+  /** SEC-31: set once setMode() ran, so a startup loadSavedMode() that is still reading storage cannot overwrite the user's newer choice. */
+  private modeSetSinceStart = false;
+  private readonly storage: Pick<typeof AsyncStorage, "getItem" | "setItem"> & Partial<Pick<typeof AsyncStorage, "removeItem">>;
   private readonly probeTimeoutMs: number;
   private readonly listeners = new Set<(state: PushTransportState) => void>();
 
@@ -238,7 +257,12 @@ export class PushFallbackController {
 
   constructor(private readonly deps: PushFallbackControllerDeps) {
     this.native = deps.nativeModule !== undefined ? deps.nativeModule : nativeBgSync;
-    this.storageKey = deps.storageKey ?? DEFAULT_STORAGE_KEY;
+    this.storageKey = deps.storageKey ?? pushModeStorageKey();
+    this.legacyStorageKey = deps.legacyStorageKey !== undefined
+      ? deps.legacyStorageKey
+      : deps.storageKey === undefined
+        ? LEGACY_PUSH_MODE_STORAGE_KEY
+        : null;
     this.storage = deps.storage ?? AsyncStorage;
     this.probeTimeoutMs = deps.probeTimeoutMs ?? 8_000;
 
@@ -287,10 +311,32 @@ export class PushFallbackController {
     }
   }
 
+  /** SEC-31: one-time idempotent migration from legacy global gdot_push_mode_v1 into this profile key. */
+  private async migrateLegacyModeOnce(): Promise<void> {
+    if (this.migrationChecked || !this.legacyStorageKey || this.legacyStorageKey === this.storageKey) return;
+    this.migrationChecked = true;
+    try {
+      const legacy = await this.storage.getItem(this.legacyStorageKey);
+      if (legacy === null) return;
+      if (isPushMode(legacy)) {
+        const existing = await this.storage.getItem(this.storageKey);
+        if (!isPushMode(existing)) {
+          await this.storage.setItem(this.storageKey, legacy);
+        }
+      }
+      await this.storage.removeItem?.(this.legacyStorageKey);
+    } catch {
+      // Retry next launch if storage read/write failed transiently.
+      this.migrationChecked = false;
+    }
+  }
+
   async loadSavedMode(): Promise<PushMode> {
+    await this.migrateLegacyModeOnce();
     try {
       const saved = await this.storage.getItem(this.storageKey);
-      if (saved === "auto" || saved === "direct" || saved === "off") {
+      if (this.modeSetSinceStart) return this.state.mode;
+      if (isPushMode(saved)) {
         this.emit({ mode: saved });
         return saved;
       }
@@ -301,6 +347,7 @@ export class PushFallbackController {
   }
 
   async setMode(mode: PushMode): Promise<PushTransportState> {
+    this.modeSetSinceStart = true;
     try {
       await this.storage.setItem(this.storageKey, mode);
     } catch {
@@ -412,6 +459,7 @@ export class PushFallbackController {
     await this.directTransport.stop();
     await this.fcmTransport.stop();
     await this.safeClearPushToken();
+    await this.storage.removeItem?.(this.storageKey)?.catch(() => undefined);
     if (this.native?.isSupported()) {
       await this.native.cancelAllNotifications().catch(() => undefined);
     }

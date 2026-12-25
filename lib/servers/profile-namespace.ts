@@ -53,7 +53,7 @@ export const ACCOUNT_SECURE_KEYS = [
 ] as const;
 
 /** Per-account AsyncStorage prefixes. */
-export const ACCOUNT_ASYNC_PREFIXES = ["gdot.sk.share.", "gdot.link.groupsCaughtUp."] as const;
+export const ACCOUNT_ASYNC_PREFIXES = ["gdot.sk.share.", "gdot.link.groupsCaughtUp.", "gdot.push.mode."] as const;
 
 export function namesFor(profileId: string): ProfileNames {
   if (!isValidProfileId(profileId)) throw new Error("bad profile id");

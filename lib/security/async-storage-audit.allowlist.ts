@@ -24,9 +24,13 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
     classification: "non-sensitive",
     reason: "Boolean 1 marker per deviceId (matches identity via directory name only); wiped by profile-wipe.",
   },
+  "lib/push/push-transport.ts::PushFallbackController.migrateLegacyModeOnce::setItem::this.storageKey": {
+    classification: "non-sensitive",
+    reason: "One-time SEC-31 migration of push transport enum (auto/direct/off) from gdot_push_mode_v1 into per-profile gdot.push.mode.* key (wiped by profile-wipe and stopAndClear).",
+  },
   "lib/push/push-transport.ts::PushFallbackController.setMode::setItem::this.storageKey": {
     classification: "non-sensitive",
-    reason: "Stores push transport enum (auto/direct/off) under gdot_push_mode_v1 (matches key via field name).",
+    reason: "Stores push transport enum (auto/direct/off) under per-profile gdot.push.mode.* key (wiped by profile-wipe and stopAndClear).",
   },
   "lib/session/sender-key-share-log.ts::keyValueSenderKeyShareLog.update.next::setItem::keyOf(dev, groupId)": {
     classification: "non-sensitive",
@@ -56,5 +60,5 @@ export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Ob
 /** Strict count caps per classification so reviewed entries cannot grow silently. */
 export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
   "encrypted-envelope": 1,
-  "non-sensitive": 7,
+  "non-sensitive": 8,
 });

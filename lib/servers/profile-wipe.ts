@@ -43,6 +43,7 @@ export async function wipeProfileStorage(profileId: string, d: ProfileWipeDeps):
     const mine = keys.filter((k) =>
       exact.has(k) ||
       k.startsWith(legacySealedPrefix) ||
+      (profileId === DEFAULT_PROFILE_ID && k === "gdot_push_mode_v1") ||
       ACCOUNT_ASYNC_PREFIXES.some((base) => {
         const prefix = n.asyncPrefix(base);
         if (!k.startsWith(prefix)) return false;
