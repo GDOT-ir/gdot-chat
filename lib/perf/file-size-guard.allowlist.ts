@@ -12,27 +12,19 @@
  *   - lib/db/kek-manager.ts (1,173 -> 548)
  *   - lib/session/sync-service.ts (2,012 -> 679)
  *
- * Refactored in PERF-29 Option 1 (no longer allow-listed):
+ * Refactored in PERF-29 (no longer allow-listed):
  *   - lib/session/inbound/inbound-envelope-processor.ts (1,762 -> 290)
  *   - lib/services/app-services.ts (991 -> 235)
+ *   - lib/session/group-sender-key-service.ts (1,379 -> 323)
+ *   - lib/identity/device-linking.ts (1,114 -> 68)
  */
 import type { FileSizeAllowlistEntry } from "./file-size-guard";
 
 export const FILE_SIZE_ALLOWLIST: Readonly<Record<string, FileSizeAllowlistEntry>> = Object.freeze({
-  "lib/session/group-sender-key-service.ts": {
-    trackerId: "PERF-29",
-    maxLines: 1379,
-    reason: "Pre-existing large group crypto service; deferred under PERF-20 Option 1; tracked as PERF-29.",
-  },
   "lib/mesh/mesh-relay-service.ts": {
     trackerId: "PERF-29",
     maxLines: 1126,
     reason: "Pre-existing large mesh relay service; deferred under PERF-20 Option 1; tracked as PERF-29.",
-  },
-  "lib/identity/device-linking.ts": {
-    trackerId: "PERF-29",
-    maxLines: 1114,
-    reason: "Pre-existing large device linking module; deferred under PERF-20 Option 1; tracked as PERF-29.",
   },
   "lib/media/media-transfer.ts": {
     trackerId: "PERF-29",
@@ -47,5 +39,5 @@ export const FILE_SIZE_ALLOWLIST: Readonly<Record<string, FileSizeAllowlistEntry
 });
 
 export const FILE_SIZE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "PERF-29": 5,
+  "PERF-29": 3,
 });
