@@ -420,17 +420,17 @@
     },
     {
       "id": "SEC-53",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs, server/GdotChat.Tests/Security/FederationProxyAuthzSec53To55Tests.cs"
     },
     {
       "id": "SEC-54",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs, server/GdotChat.Tests/Security/FederationProxyAuthzSec53To55Tests.cs"
     },
     {
       "id": "SEC-55",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs, server/GdotChat.Tests/Security/FederationProxyAuthzSec53To55Tests.cs"
     },
     {
