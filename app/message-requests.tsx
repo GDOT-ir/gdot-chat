@@ -1,6 +1,7 @@
 import { Stack, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
@@ -91,7 +92,7 @@ export default function MessageRequestsScreen() {
           <ActivityIndicator color={colors.tint} />
         </View>
       ) : (
-        <FlatList
+        <FlashList
           data={groupedRequests}
           keyExtractor={(item) => item.senderKey}
           contentContainerStyle={styles.list}

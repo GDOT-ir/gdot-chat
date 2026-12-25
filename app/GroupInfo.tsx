@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
+import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
@@ -91,7 +92,7 @@ export default function GroupInfoScreen() {
       <Stack.Screen options={{ title: name ? `${name} info` : "Group info" }} />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
         <ThemedText style={styles.heading}>Members</ThemedText>
-        <FlatList
+        <FlashList
           testID="group-members-list"
           data={members.filter((m) => !m.leftAt)}
           keyExtractor={(m) => m.userId}

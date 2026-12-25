@@ -1,8 +1,8 @@
+import { FlashList } from "@shopify/flash-list";
 import { Stack, useRouter } from "expo-router";
 import React, { useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
   StyleSheet,
 } from "react-native";
 
@@ -143,7 +143,7 @@ export default function CreateGroupScreen() {
           Selected: {selected.map((s) => s.username).join(", ") || "none"}
         </ThemedText>
 
-        <FlatList
+        <FlashList
           data={results}
           keyExtractor={(i) => i.userId}
           style={styles.list}

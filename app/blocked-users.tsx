@@ -1,7 +1,8 @@
 import { Stack } from "expo-router";
 import { useFocusEffect } from "@react-navigation/native";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ThemedText } from "@/components/themed-text";
@@ -78,7 +79,7 @@ export default function BlockedUsersScreen() {
           <ActivityIndicator color={colors.tint} />
         </View>
       ) : (
-        <FlatList
+        <FlashList
           data={items}
           keyExtractor={(item) => item.senderKey}
           contentContainerStyle={styles.list}

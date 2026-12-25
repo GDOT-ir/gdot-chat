@@ -1,9 +1,9 @@
+import { FlashList } from "@shopify/flash-list";
 import { Stack, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  FlatList,
   StyleSheet,
   View,
 } from "react-native";
@@ -303,7 +303,7 @@ export default function AddContactScreen() {
           </ScalePressable>
         ) : null}
 
-        <FlatList
+        <FlashList
           data={results}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"
