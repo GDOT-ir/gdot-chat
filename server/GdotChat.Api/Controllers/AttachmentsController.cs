@@ -58,12 +58,14 @@ public class AttachmentsController : ControllerBase
         return NoContent();
     }
 
+    [EnableRateLimiting("attachment-lifecycle")]
     [HttpGet("{attachmentId:guid}")]
     public async Task<ActionResult<AttachmentStatusDto>> GetStatusAsync(
         Guid attachmentId,
         CancellationToken ct) =>
         Ok(await _attachments.GetStatusAsync(User.GetDeviceId(), attachmentId, ct));
 
+    [EnableRateLimiting("attachment-lifecycle")]
     [HttpPost("{attachmentId:guid}/complete")]
     public async Task<IActionResult> CompleteAsync(Guid attachmentId, CancellationToken ct)
     {
@@ -79,6 +81,7 @@ public class AttachmentsController : ControllerBase
         await _attachments.GetChunkAsync(User.GetDeviceId(), attachmentId, index, Response.Body, ct);
     }
 
+    [EnableRateLimiting("attachment-lifecycle")]
     [HttpPost("{attachmentId:guid}/download-complete")]
     public async Task<IActionResult> DownloadCompleteAsync(Guid attachmentId, CancellationToken ct)
     {
@@ -86,6 +89,7 @@ public class AttachmentsController : ControllerBase
         return NoContent();
     }
 
+    [EnableRateLimiting("attachment-lifecycle")]
     [HttpDelete("{attachmentId:guid}")]
     public async Task<IActionResult> DeleteAsync(Guid attachmentId, CancellationToken ct)
     {

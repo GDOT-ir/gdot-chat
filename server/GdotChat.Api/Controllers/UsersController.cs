@@ -40,6 +40,7 @@ public class UsersController : ControllerBase
         CancellationToken ct = default) =>
         Ok(await _userService.SearchByUsernameAsync(q, limit, ct));
 
+    [EnableRateLimiting("profile-read")]
     [HttpGet("{userId:guid}")]
     public async Task<ActionResult<UserSummaryDto>> GetProfileAsync(Guid userId, CancellationToken ct)
     {
@@ -52,6 +53,7 @@ public class UsersController : ControllerBase
     /// they accept unidentified sends from anyone. Never exposes delivery access key hashes.
     /// Clients intersect these ids with their MIK-verified device list.
     /// </summary>
+    [EnableRateLimiting("profile-read")]
     [HttpGet("{userId:guid}/sealed-capabilities")]
     public async Task<ActionResult<IReadOnlyList<DeviceSealedCapabilityDto>>> GetSealedCapabilitiesAsync(
         Guid userId,

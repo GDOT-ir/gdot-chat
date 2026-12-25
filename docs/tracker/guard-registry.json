@@ -335,8 +335,8 @@
     },
     {
       "id": "SEC-42",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs, server/GdotChat.Tests/Integration/RateLimitsSec42Sec48Tests.cs"
     },
     {
       "id": "SEC-43",
@@ -365,8 +365,8 @@
     },
     {
       "id": "SEC-48",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs, server/GdotChat.Tests/Integration/RateLimitsSec42Sec48Tests.cs"
     },
     {
       "id": "SEC-49",

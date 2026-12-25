@@ -130,6 +130,7 @@ public class AccountsController : ControllerBase
         Ok(await _lists.SubmitAsync(userId, request, ct));
 
     [Authorize(Policy = ScopePolicies.Users)]
+    [EnableRateLimiting("account-read")]
     [HttpGet("{userId:guid}/device-lists")]
     public async Task<ActionResult<IReadOnlyList<StoredDeviceListDto>>> GetAsync(
         Guid userId,

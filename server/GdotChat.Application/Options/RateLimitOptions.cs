@@ -105,4 +105,60 @@ public class RateLimitOptions
     /// <summary>SEC-26: pre-key batch uploads per device.</summary>
     public int PreKeyUploadPermitLimit { get; set; } = 20;
     public int PreKeyUploadWindowSeconds { get; set; } = 3600;
+
+    /// <summary>
+    /// SEC-42 / SEC-48: global safety-net rate limit applied across endpoints (exempts /health,
+    /// /ready, /metrics and /v1/s2s/*). Sized far above peak legitimate client traffic.
+    /// Partitioned per device (or user if no device_id) when authenticated, else per hashed IP.
+    /// </summary>
+    public int GlobalPermitLimit { get; set; } = 2000;
+    public int GlobalWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42: message acks per device (client acks envelopes individually, not batched).</summary>
+    public int MessageAckPermitLimit { get; set; } = 600;
+    public int MessageAckWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-48: pending message inbox fetches per device (steady poll is 30 s + reconnect bursts).</summary>
+    public int MessagesPendingPermitLimit { get; set; } = 120;
+    public int MessagesPendingWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42/SEC-48: attachment lifecycle (status, complete, download-complete, delete) per device.</summary>
+    public int AttachmentLifecyclePermitLimit { get; set; } = 240;
+    public int AttachmentLifecycleWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42: history-blob lifecycle (complete, download-complete, delete) per device.</summary>
+    public int HistoryBlobLifecyclePermitLimit { get; set; } = 600;
+    public int HistoryBlobLifecycleWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42: device-link approve / cosign-draft / cosign per user (expensive sig checks + device-list writes).</summary>
+    public int LinkSessionApprovePermitLimit { get; set; } = 15;
+    public int LinkSessionApproveWindowSeconds { get; set; } = 3600;
+
+    /// <summary>SEC-48: device-link status and cosign-requests reads per device.</summary>
+    public int LinkSessionReadPermitLimit { get; set; } = 60;
+    public int LinkSessionReadWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42: authenticated session endpoints (logout, notify-token) per device.</summary>
+    public int AuthSessionPermitLimit { get; set; } = 20;
+    public int AuthSessionWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-42: sealed-sender delivery-access updates per device.</summary>
+    public int DeliveryAccessUpdatePermitLimit { get; set; } = 30;
+    public int DeliveryAccessUpdateWindowSeconds { get; set; } = 3600;
+
+    /// <summary>SEC-48: group member list and membership op log reads per device.</summary>
+    public int GroupReadPermitLimit { get; set; } = 120;
+    public int GroupReadWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-48: account device-list reads per device.</summary>
+    public int AccountReadPermitLimit { get; set; } = 120;
+    public int AccountReadWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-48: authenticated Key Transparency reads (head, checkpoint, inclusion, consistency) per device.</summary>
+    public int KtReadPermitLimit { get; set; } = 120;
+    public int KtReadWindowSeconds { get; set; } = 60;
+
+    /// <summary>SEC-48: user profile and sealed-sender capability reads per device.</summary>
+    public int ProfileReadPermitLimit { get; set; } = 120;
+    public int ProfileReadWindowSeconds { get; set; } = 60;
 }

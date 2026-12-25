@@ -47,6 +47,7 @@ public class AuthController : ControllerBase
     /// deactivates the device and closes its SignalR connections. Idempotent.
     /// </summary>
     [Authorize]
+    [EnableRateLimiting("auth-session")]
     [HttpPost("logout")]
     public async Task<IActionResult> LogoutAsync(CancellationToken ct)
     {
@@ -59,6 +60,7 @@ public class AuthController : ControllerBase
     /// Requires a full-session token (scope:session); notify-only tokens are rejected with 403.
     /// </summary>
     [Authorize(Policy = ScopePolicies.Session)]
+    [EnableRateLimiting("auth-session")]
     [HttpPost("notify-token")]
     public async Task<ActionResult<NotifyTokenDto>> IssueNotifyTokenAsync(CancellationToken ct) =>
         Ok(await _authService.IssueNotifyTokenAsync(User.GetUserId(), User.GetDeviceId(), ct));

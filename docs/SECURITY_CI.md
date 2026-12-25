@@ -175,3 +175,25 @@ All remaining advisories are **moderate**, and all of them come from tooling tha
 2. **`stream-json` 1.9.1** (Detox -> `bunyamin` / `jest-environment-emit`): GHSA-528h-pc64-c93x, GHSA-hqr4-qq8f-hg3x, GHSA-mjw6-4jj6-33hc. The fix is `stream-json >= 3.6.0`, which is ESM-only and moved its file layout: Detox's `require('stream-json/jsonl/Parser')` fails with `MODULE_NOT_FOUND` on 3.9.1, so the override was reverted. Risk: Detox E2E tooling only, parsing Detox's own JSONL logs. Re-check on the next Detox release.
 
 Regression guard: `lib/deploy/dependency-pins.test.ts` asserts the SEC-23 overrides and the patched lockfile versions.
+
+## Rate-Limit Policies (`SEC-42` / `SEC-48`)
+
+Every write endpoint and every sensitive GET endpoint carries an explicit `[EnableRateLimiting]` attribute (or `S2SAuthFilter` for `/v1/s2s/*`). In addition, `Program.cs` configures:
+- A shared `OnRejected` handler returning `429 Too Many Requests` with an integer `Retry-After` header (in seconds).
+- A generous `GlobalLimiter` safety net (`RateLimits:GlobalPermitLimit = 2000`, `GlobalWindowSeconds = 60`) partitioned per authenticated device (or user if `device_id` is absent) and per privacy-hashed HMAC-SHA256 IP for anonymous callers. It exempts `/health`, `/ready`, `/metrics`, and `/v1/s2s/*` (already limited per peer by `S2SAuthFilter`). `WriteEndpointLimitsTests` and `EndpointSecurityGuardsTests` intentionally do **not** treat `GlobalLimiter` as substituting for per-endpoint policies.
+- All `SEC-42`/`SEC-48` permit limits and window lengths are clamped to `>= 1` so misconfiguration cannot throw or disable limiting.
+
+| Policy | Default | Partition | Endpoints |
+|---|---|---|---|
+| `message-ack` | 600 / 60s | device | `POST /v1/messages/{id}/ack` (client acks envelopes individually) |
+| `messages-pending` | 120 / 60s | device | `GET /v1/messages/pending` (30s steady poll + reconnect bursts) |
+| `attachment-lifecycle` | 240 / 60s | device | `GET /v1/attachments/{id}`, `POST .../complete`, `POST .../download-complete`, `DELETE /v1/attachments/{id}` |
+| `history-blob-lifecycle` | 600 / 60s | device | `POST /v1/history-blobs/{id}/complete`, `POST .../download-complete`, `DELETE /v1/history-blobs/{id}` |
+| `link-session-approve` | 15 / 3600s | user | `POST /v1/link-sessions/{id}/approve`, `.../cosign-draft`, `.../cosign` |
+| `link-session-read` | 60 / 60s | device | `GET /v1/link-sessions/{id}`, `GET /v1/link-sessions/cosign-requests` |
+| `auth-session` | 20 / 60s | device | `POST /v1/auth/logout`, `POST /v1/auth/notify-token` |
+| `delivery-access-update` | 30 / 3600s | device | `PUT /v1/devices/me/delivery-access` |
+| `group-read` | 120 / 60s | device | `GET /v1/groups/{id}/members`, `GET /v1/groups/{id}/membership` |
+| `account-read` | 120 / 60s | device | `GET /v1/accounts/{userId}/device-lists` |
+| `kt-read` | 120 / 60s | device | `GET /v1/kt/{head,checkpoint,inclusion,consistency}` (authenticated; anonymous `public-*` remain on `kt-public` per hashed IP) |
+| `profile-read` | 120 / 60s | device | `GET /v1/users/{userId}`, `GET /v1/users/{userId}/sealed-capabilities` |

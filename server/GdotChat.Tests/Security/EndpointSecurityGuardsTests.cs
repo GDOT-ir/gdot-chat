@@ -28,6 +28,7 @@ namespace GdotChat.Tests.Security;
 ///       PublicEndpointAllowlist with exact per-tracker-ID caps.
 ///   (d) Sensitive GET endpoints (documented criteria below) must declare [EnableRateLimiting]
 ///       (or S2SAuthFilter) unless explicitly ratcheted in SensitiveGetAllowlist with exact caps.
+///       The Program.cs GlobalLimiter safety net does NOT satisfy this requirement.
 /// </summary>
 public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurityGuardsTests.NoDbApiFactory>
 {
@@ -155,20 +156,6 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
             ["S2SFederationController.GetAttachmentAsync"] = new("S2S-FILTER-COVERED", "Per-peer rate limiting enforced by class-level S2SAuthFilter."),
             ["S2SFederationController.GetGroupOpsAsync"] = new("S2S-FILTER-COVERED", "Per-peer rate limiting enforced by class-level S2SAuthFilter."),
 
-            // Authenticated sensitive GETs missing [EnableRateLimiting] (SEC-48).
-            ["AccountsController.GetAsync"] = new("SEC-48", "Device-list lookup GET lacks [EnableRateLimiting]."),
-            ["AttachmentsController.GetStatusAsync"] = new("SEC-48", "Attachment metadata/status GET lacks [EnableRateLimiting]."),
-            ["GroupsController.ListMembersAsync"] = new("SEC-48", "Group membership list GET lacks [EnableRateLimiting]."),
-            ["GroupsController.ListOpsAsync"] = new("SEC-48", "Group membership ops history GET lacks [EnableRateLimiting]."),
-            ["KtController.HeadAsync"] = new("SEC-48", "Key Transparency tree head GET lacks [EnableRateLimiting]."),
-            ["KtController.CheckpointAsync"] = new("SEC-48", "Key Transparency checkpoint GET lacks [EnableRateLimiting]."),
-            ["KtController.InclusionAsync"] = new("SEC-48", "Key Transparency inclusion proof GET lacks [EnableRateLimiting]."),
-            ["KtController.ConsistencyAsync"] = new("SEC-48", "Key Transparency consistency proof GET lacks [EnableRateLimiting]."),
-            ["LinkSessionsController.GetAsync"] = new("SEC-48", "Link session status GET lacks [EnableRateLimiting]."),
-            ["LinkSessionsController.CosignRequestsAsync"] = new("SEC-48", "Link cosign requests GET lacks [EnableRateLimiting]."),
-            ["MessagesController.GetPendingAsync"] = new("SEC-48", "Pending message inbox fetch GET lacks [EnableRateLimiting]."),
-            ["UsersController.GetProfileAsync"] = new("SEC-48", "User profile lookup GET lacks [EnableRateLimiting]."),
-            ["UsersController.GetSealedCapabilitiesAsync"] = new("SEC-48", "User sealed-sender capabilities GET lacks [EnableRateLimiting]."),
         };
 
     public static readonly IReadOnlyDictionary<string, int> SensitiveGetAllowlistCaps =
@@ -176,7 +163,6 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         {
             ["S2S-FILTER-COVERED"] = 4,
             ["SEC-33"] = 1,
-            ["SEC-48"] = 13,
         };
 
     // --- Helper: strict per-tracker-ID cap ratchet ---
@@ -510,8 +496,10 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
     public void RealApiControllers_EveryRateLimitPolicyName_ExistsInRealRateLimiterOptions()
     {
         var limiterOpts = _factory.Services.GetRequiredService<IOptions<RateLimiterOptions>>().Value;
+        Assert.NotNull(limiterOpts.GlobalLimiter);
+        Assert.NotNull(limiterOpts.OnRejected);
         var policies = ExtractRegisteredRateLimitPolicies(limiterOpts);
-        Assert.True(policies.Count >= 20, $"Expected >= 20 registered rate-limit policies, got {policies.Count}");
+        Assert.True(policies.Count >= 32, $"Expected >= 32 registered rate-limit policies, got {policies.Count}");
 
         var violations = AuditRateLimitPolicyNames(GetRealControllers(), policies.Keys.ToHashSet(StringComparer.Ordinal));
         Assert.Empty(violations);

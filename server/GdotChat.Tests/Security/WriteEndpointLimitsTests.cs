@@ -14,7 +14,9 @@ namespace GdotChat.Tests.Security;
 /// every write action must declare both a body size limit and a rate limit.
 ///
 /// Reality check against Program.cs:
-///  - There is NO global ASP.NET Core GlobalLimiter; rate limiting requires [EnableRateLimiting]
+///  - Program.cs configures a generous ASP.NET Core GlobalLimiter safety net (SEC-42/SEC-48),
+///    but this guard intentionally does NOT treat GlobalLimiter as satisfying the per-endpoint
+///    rate-limit requirement: every write action must still declare [EnableRateLimiting]
 ///    (or [ServiceFilter(typeof(S2SAuthFilter))] which enforces per-peer limits for /v1/s2s/*).
 ///  - Kestrel sets a ~30 MB global MaxRequestBodySize, which is acceptable only for bodiless
 ///    DELETE actions (no [FromBody]/[FromForm], no [DisableRequestSizeLimit]). Actions with bodies
@@ -74,46 +76,42 @@ public sealed class WriteEndpointLimitsTests
                 "SEC-47",
                 "Uses [DisableRequestSizeLimit] and sets IHttpMaxRequestBodySizeFeature at runtime (has rate limit)."),
 
-            // --- Actions missing [EnableRateLimiting] (and declarative body size limit unless bodiless DELETE) ---
+            // --- SEC-42 cleared: all 13 actions now have explicit [EnableRateLimiting].
+            //     The 2 bodiless DELETEs (AttachmentsController.DeleteAsync, HistoryBlobsController.DeleteAsync)
+            //     are fully compliant; the 11 actions below still lack declarative body size limits (SEC-43). ---
             ["AttachmentsController.CompleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AttachmentsController.DownloadCompleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
-            ["AttachmentsController.DeleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] (bodiless DELETE covered by Kestrel global MaxRequestBodySize)."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AuthController.LogoutAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AuthController.IssueNotifyTokenAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["DevicesController.UpdateDeliveryAccessAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["HistoryBlobsController.CompleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["HistoryBlobsController.DownloadCompleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
-            ["HistoryBlobsController.DeleteAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] (bodiless DELETE covered by Kestrel global MaxRequestBodySize)."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.ApproveAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.CosignDraftAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.CosignAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["MessagesController.AckAsync"] = new(
-                "SEC-42",
-                "Missing [EnableRateLimiting] and declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "SEC-43",
+                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
 
             // --- Test-only controller (returns 404 unless Testing AND GDOT_TEST_HOOKS=1) ---
             ["TestHooksController.HideMembership"] = new(
@@ -228,8 +226,7 @@ public sealed class WriteEndpointLimitsTests
         {
             ["S2S-FILTER-COVERED"] = 5,
             ["SEC-35"] = 1,
-            ["SEC-42"] = 13,
-            ["SEC-43"] = 29,
+            ["SEC-43"] = 40,
             ["SEC-47"] = 3,
             ["TEST-ONLY"] = 5,
         };

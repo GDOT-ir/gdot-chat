@@ -128,5 +128,18 @@ public sealed class GdotChatWebApplicationFactory : WebApplicationFactory<Progra
         builder.UseSetting("RateLimits:PushTokenPermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:PushProbePermitLimit", int.MaxValue.ToString());
         builder.UseSetting("RateLimits:PreKeyUploadPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:GlobalPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:MessageAckPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:MessagesPendingPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:AttachmentLifecyclePermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:HistoryBlobLifecyclePermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:LinkSessionApprovePermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:LinkSessionReadPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:AuthSessionPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:DeliveryAccessUpdatePermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:GroupReadPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:AccountReadPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:KtReadPermitLimit", int.MaxValue.ToString());
+        builder.UseSetting("RateLimits:ProfileReadPermitLimit", int.MaxValue.ToString());
     }
 }

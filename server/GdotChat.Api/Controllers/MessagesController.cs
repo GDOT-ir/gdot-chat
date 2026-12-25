@@ -30,6 +30,7 @@ public class MessagesController : ControllerBase
         return Created(string.Empty, new SendMessageResponse(envelopeId));
     }
 
+    [EnableRateLimiting("messages-pending")]
     [HttpGet("pending")]
     public async Task<ActionResult<IReadOnlyList<MessageEnvelopeDto>>> GetPendingAsync(
         [FromQuery] int limit = 50,
@@ -39,6 +40,7 @@ public class MessagesController : ControllerBase
         return Ok(await _messageRelayService.GetPendingForDeviceAsync(deviceId, limit, ct));
     }
 
+    [EnableRateLimiting("message-ack")]
     [HttpPost("{envelopeId:guid}/ack")]
     public async Task<IActionResult> AckAsync(Guid envelopeId, CancellationToken ct)
     {

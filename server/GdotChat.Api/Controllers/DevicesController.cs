@@ -51,6 +51,7 @@ public class DevicesController : ControllerBase
 
     /// <summary>Round 6: register/rotate this device's sealed-delivery access key hash and policy.</summary>
     [RequireActiveDevice]
+    [EnableRateLimiting("delivery-access-update")]
     [HttpPut("me/delivery-access")]
     public async Task<IActionResult> UpdateDeliveryAccessAsync(
         [FromBody] UpdateDeliveryAccessRequest request,

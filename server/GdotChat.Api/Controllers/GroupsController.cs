@@ -40,6 +40,7 @@ public class GroupsController : ControllerBase
         CancellationToken ct) =>
         Ok(await _groups.ListMyGroupsAsync(User.GetUserId(), limit, after, ct));
 
+    [EnableRateLimiting("group-read")]
     [HttpGet("{groupId:guid}/members")]
     public async Task<ActionResult<IReadOnlyList<GroupMemberDto>>> ListMembersAsync(
         Guid groupId,
@@ -83,6 +84,7 @@ public class GroupsController : ControllerBase
         return NoContent();
     }
 
+    [EnableRateLimiting("group-read")]
     [HttpGet("{groupId:guid}/membership")]
     public async Task<ActionResult<IReadOnlyList<GroupMembershipOpDto>>> ListOpsAsync(
         Guid groupId,

@@ -1,4 +1,5 @@
 using StackExchange.Redis;
+using System.Globalization;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -313,6 +314,38 @@ var rateLimitOptions = builder.Configuration.GetSection(RateLimitOptions.Section
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    // SEC-42 / SEC-48: return Retry-After (integer seconds) on every 429 from GlobalLimiter or named policies.
+    options.OnRejected = (context, _) =>
+    {
+        var retryAfterSeconds = 1;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+            retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
+
+        context.HttpContext.Response.Headers.RetryAfter =
+            retryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        return ValueTask.CompletedTask;
+    };
+
+    // SEC-42 / SEC-48: generous global safety-net limiter. Composes with named endpoint policies
+    // (ASP.NET Core acquires both). Exempts internal ops paths (/health, /ready, /metrics) and
+    // /v1/s2s/* (already rate-limited per peer by S2SAuthFilter).
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+    {
+        var path = httpContext.Request.Path;
+        if (IsInternalOpsPath(path) || path.StartsWithSegments("/v1/s2s", StringComparison.OrdinalIgnoreCase))
+            return RateLimitPartition.GetNoLimiter("exempt");
+
+        return RateLimitPartition.GetFixedWindowLimiter(
+            GlobalPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.GlobalPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.GlobalWindowSeconds)),
+                QueueLimit = 0,
+            });
+    });
 
     options.AddPolicy("auth-register", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
@@ -657,6 +690,128 @@ builder.Services.AddRateLimiter(options =>
                 Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.PreKeyUploadWindowSeconds)),
                 QueueLimit = 0,
             }));
+
+    // SEC-42 / SEC-48: explicit policies for previously unprotected write and sensitive GET endpoints.
+    // All permit limits and windows are clamped to >= 1 so misconfiguration cannot disable limiting or throw.
+    options.AddPolicy("message-ack", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.MessageAckPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.MessageAckWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("messages-pending", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.MessagesPendingPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.MessagesPendingWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("attachment-lifecycle", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.AttachmentLifecyclePermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AttachmentLifecycleWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("history-blob-lifecycle", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.HistoryBlobLifecyclePermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.HistoryBlobLifecycleWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("link-session-approve", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            UserPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.LinkSessionApprovePermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.LinkSessionApproveWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("link-session-read", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.LinkSessionReadPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.LinkSessionReadWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("auth-session", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.AuthSessionPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AuthSessionWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("delivery-access-update", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.DeliveryAccessUpdatePermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.DeliveryAccessUpdateWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("group-read", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.GroupReadPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.GroupReadWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("account-read", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.AccountReadPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.AccountReadWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("kt-read", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.KtReadPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.KtReadWindowSeconds)),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("profile-read", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, rateLimitOptions.ProfileReadPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, rateLimitOptions.ProfileReadWindowSeconds)),
+                QueueLimit = 0,
+            }));
 });
 
 // P2-07: fail fast on a Client:MinVersion below the 0.4.0 protocol floor (or not a version).
@@ -794,6 +949,13 @@ static string DevicePartition(HttpContext ctx) =>
     UserIdOf(ctx) is { Length: > 0 } userId && ctx.User.FindFirstValue("device_id") is { Length: > 0 } deviceId
         ? $"user:{userId}:device:{deviceId}"
         : IpPartition(ctx);
+
+static string GlobalPartition(HttpContext ctx) =>
+    UserIdOf(ctx) is { Length: > 0 } userId
+        ? (ctx.User.FindFirstValue("device_id") is { Length: > 0 } deviceId
+            ? $"global:user:{userId}:device:{deviceId}"
+            : $"global:user:{userId}")
+        : "global:" + IpPartition(ctx);
 
 static bool IsInternalOpsPath(PathString path) =>
     path.Equals("/health", StringComparison.OrdinalIgnoreCase)

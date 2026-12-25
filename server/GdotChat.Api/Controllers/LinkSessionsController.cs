@@ -41,6 +41,7 @@ public class LinkSessionsController : ControllerBase
     /// <summary>Approving (ACTIVE) device after scanning: the new device's keys to check against the QR.</summary>
     [Authorize(Policy = ScopePolicies.Devices)]
     [RequireActiveDevice]
+    [EnableRateLimiting("link-session-read")]
     [HttpGet("{linkId:guid}")]
     public async Task<ActionResult<LinkSessionDto>> GetAsync(Guid linkId, CancellationToken ct) =>
         Ok(await _links.GetForApproverAsync(linkId, Secret, ct));
@@ -48,6 +49,7 @@ public class LinkSessionsController : ControllerBase
     /// <summary>Approve with a signed list: pending (own DSK) or instant (MIK).</summary>
     [Authorize(Policy = ScopePolicies.Devices)]
     [RequireActiveDevice]
+    [EnableRateLimiting("link-session-approve")]
     [HttpPost("{linkId:guid}/approve")]
     public async Task<ActionResult<SubmitDeviceListResult>> ApproveAsync(Guid linkId, [FromBody] ApproveLinkSessionRequest request, CancellationToken ct) =>
         Ok(await _links.ApproveAsync(linkId, request, User.GetUserId(), User.GetDeviceId(), ct));
@@ -55,6 +57,7 @@ public class LinkSessionsController : ControllerBase
     /// <summary>Instant with two devices, step 1: this device signs; another own device must co-sign.</summary>
     [Authorize(Policy = ScopePolicies.Devices)]
     [RequireActiveDevice]
+    [EnableRateLimiting("link-session-approve")]
     [HttpPost("{linkId:guid}/cosign-draft")]
     public async Task<IActionResult> CosignDraftAsync(Guid linkId, [FromBody] CosignDraftRequest request, CancellationToken ct)
     {
@@ -64,6 +67,7 @@ public class LinkSessionsController : ControllerBase
 
     [Authorize(Policy = ScopePolicies.Devices)]
     [RequireActiveDevice]
+    [EnableRateLimiting("link-session-read")]
     [HttpGet("cosign-requests")]
     public async Task<ActionResult<IReadOnlyList<CosignRequestDto>>> CosignRequestsAsync(CancellationToken ct) =>
         Ok(await _links.ListCosignRequestsAsync(User.GetUserId(), User.GetDeviceId(), ct));
@@ -71,6 +75,7 @@ public class LinkSessionsController : ControllerBase
     /// <summary>Instant with two devices, step 2: the second device's signature → DSK2 list.</summary>
     [Authorize(Policy = ScopePolicies.Devices)]
     [RequireActiveDevice]
+    [EnableRateLimiting("link-session-approve")]
     [HttpPost("{linkId:guid}/cosign")]
     public async Task<ActionResult<SubmitDeviceListResult>> CosignAsync(Guid linkId, [FromBody] CosignRequest request, CancellationToken ct) =>
         Ok(await _links.CosignAsync(linkId, request, User.GetUserId(), User.GetDeviceId(), ct));

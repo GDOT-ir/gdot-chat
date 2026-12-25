@@ -27,6 +27,7 @@ public class KtController : ControllerBase
         _options = options.Value;
     }
 
+    [EnableRateLimiting("kt-read")]
     [HttpGet("head")]
     public async Task<ActionResult<KtTreeHeadDto>> HeadAsync(CancellationToken ct)
     {
@@ -34,12 +35,14 @@ public class KtController : ControllerBase
     }
 
     /// <summary>Round 6 Part 6b: signed tree head bundled with all verified witness cosignatures.</summary>
+    [EnableRateLimiting("kt-read")]
     [HttpGet("checkpoint")]
     public async Task<ActionResult<KtCheckpointDto>> CheckpointAsync(CancellationToken ct)
     {
         return Ok(await _kt.GetCheckpointAsync(User.GetUserId(), ct));
     }
 
+    [EnableRateLimiting("kt-read")]
     [HttpGet("inclusion")]
     public async Task<ActionResult<KtInclusionDto>> InclusionAsync(
         [FromQuery] Guid userId,
@@ -50,6 +53,7 @@ public class KtController : ControllerBase
         return Ok(await _kt.GetInclusionAsync(User.GetUserId(), userId, version, treeSize, ct));
     }
 
+    [EnableRateLimiting("kt-read")]
     [HttpGet("consistency")]
     public async Task<ActionResult<KtConsistencyDto>> ConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
     {

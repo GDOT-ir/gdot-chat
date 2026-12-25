@@ -41,6 +41,10 @@ export const unlimitedRateLimitEnv: Record<string, string> = {
   RateLimits__UpdatesApkPermitLimit: UNLIMITED,
   RateLimits__PushTokenPermitLimit: UNLIMITED,
   RateLimits__PushProbePermitLimit: UNLIMITED,
+  // pumpAll() in server-e2e (e.g. history-transfer drive loop) calls GET /v1/messages/pending
+  // hundreds of times per second; all other SEC-42/SEC-48 limits and GlobalLimiter stay at
+  // production defaults in server-e2e so real-client throttling would still be caught.
+  RateLimits__MessagesPendingPermitLimit: UNLIMITED,
 };
 
 /**

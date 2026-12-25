@@ -50,6 +50,7 @@ public class HistoryBlobsController : ControllerBase
         return NoContent();
     }
 
+    [EnableRateLimiting("history-blob-lifecycle")]
     [HttpPost("{blobId:guid}/complete")]
     public async Task<IActionResult> CompleteAsync(Guid blobId, CancellationToken ct)
     {
@@ -65,6 +66,7 @@ public class HistoryBlobsController : ControllerBase
         await _blobs.GetChunkAsync(User.GetDeviceId(), blobId, index, Response.Body, ct);
     }
 
+    [EnableRateLimiting("history-blob-lifecycle")]
     [HttpPost("{blobId:guid}/download-complete")]
     public async Task<IActionResult> DownloadCompleteAsync(Guid blobId, CancellationToken ct)
     {
@@ -72,6 +74,7 @@ public class HistoryBlobsController : ControllerBase
         return NoContent();
     }
 
+    [EnableRateLimiting("history-blob-lifecycle")]
     [HttpDelete("{blobId:guid}")]
     public async Task<IActionResult> DeleteAsync(Guid blobId, CancellationToken ct)
     {
