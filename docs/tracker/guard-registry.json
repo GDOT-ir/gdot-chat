@@ -310,8 +310,8 @@
     },
     {
       "id": "PERF-21",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs, server/GdotChat.Tests/Integration/RefreshTokenPerf21Tests.cs"
     },
     {
       "id": "PERF-22",
@@ -320,13 +320,13 @@
     },
     {
       "id": "PERF-23",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AuthChallengePurgePerf23Tests.cs"
     },
     {
       "id": "PERF-24",
-      "status": "Open",
-      "guard": "guard: lib/perf/perf-budget.test.ts"
+      "status": "Done",
+      "guard": "guard: lib/perf/perf-budget.test.ts, __tests__/ui/voice-waveform-svg.test.tsx"
     },
     {
       "id": "PERF-25",
@@ -415,8 +415,8 @@
     },
     {
       "id": "PERF-31",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: lib/crypto/fast-crypto.test.ts"
     },
     {
       "id": "SEC-53",
