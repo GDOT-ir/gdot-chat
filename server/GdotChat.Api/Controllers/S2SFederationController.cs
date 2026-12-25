@@ -665,6 +665,42 @@ public sealed class S2SFederationController : ControllerBase
     /// allow-listed peer server, deduplicates by idempotency key, persists them with <c>GroupId</c>
     /// and <c>OriginServerDomain</c>, and notifies local recipient devices via SignalR.
     /// </summary>
+    /// <summary>
+    /// SEC-36: retires FederatedGroupRoute rows for a deleted user on peer servers.
+    /// Signed by the deleted user's home server via S2SAuthFilter; spoofed requests from any
+    /// other server are rejected with 403.
+    /// </summary>
+    [HttpPost("groups/{groupId:guid}/routes/retire")]
+    public async Task<ActionResult<S2SGroupRouteRetireResponse>> RetireGroupRouteAsync(
+        Guid groupId,
+        [FromBody] S2SGroupRouteRetireRequest request,
+        CancellationToken ct)
+    {
+        var origin = HttpContext.Items[S2SAuthFilter.OriginDomainItemKey] as string;
+        if (string.IsNullOrWhiteSpace(origin))
+            return Unauthorized(new { error = "MISSING_S2S_ORIGIN" });
+
+        if (request.GroupId != Guid.Empty && request.GroupId != groupId)
+            return BadRequest(new { error = "GROUP_ID_MISMATCH" });
+
+        if (request.UserId == Guid.Empty)
+            return BadRequest(new { error = "INVALID_USER_ID" });
+
+        if (!FederationDomain.TryNormalize(request.UserHomeServerDomain, out var userHomeDomain))
+            return BadRequest(new { error = "INVALID_USER_HOME_SERVER_DOMAIN" });
+
+        if (!string.Equals(origin, userHomeDomain, StringComparison.Ordinal))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_USER_HOME_SERVER_MAY_RETIRE_ROUTE" });
+
+        var removed = await _db.FederatedGroupRoutes
+            .Where(r => r.GroupId == groupId
+                && r.RemoteUserId == request.UserId
+                && r.RemoteServerDomain == userHomeDomain)
+            .ExecuteDeleteAsync(ct);
+
+        return Ok(new S2SGroupRouteRetireResponse(groupId, request.UserId, removed));
+    }
+
     [HttpPost("groups/{groupId:guid}/messages")]
     public Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesAsync(
         Guid groupId,

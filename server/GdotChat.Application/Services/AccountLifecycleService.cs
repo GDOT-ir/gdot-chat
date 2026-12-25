@@ -1,7 +1,9 @@
 using System.Data;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
@@ -51,6 +53,7 @@ public class AccountLifecycleService : IAccountLifecycleService
     private readonly IDeviceConnectionTerminator _connections;
     private readonly IdentityOptions _identity;
     private readonly IdentityClock _clock;
+    private readonly IOptionsMonitor<FederationOptions>? _federation;
     private readonly ILogger<AccountLifecycleService> _logger;
 
     public AccountLifecycleService(
@@ -59,7 +62,8 @@ public class AccountLifecycleService : IAccountLifecycleService
         IDeviceConnectionTerminator connections,
         IOptions<IdentityOptions> identityOptions,
         IdentityClock clock,
-        ILogger<AccountLifecycleService> logger)
+        ILogger<AccountLifecycleService> logger,
+        IOptionsMonitor<FederationOptions>? federationOptions = null)
     {
         _db = db;
         _pendingDeletions = pendingDeletions;
@@ -67,6 +71,7 @@ public class AccountLifecycleService : IAccountLifecycleService
         _identity = identityOptions.Value;
         _clock = clock;
         _logger = logger;
+        _federation = federationOptions;
     }
 
     public async Task StreamMyDataExportAsync(
@@ -602,6 +607,90 @@ public class AccountLifecycleService : IAccountLifecycleService
             await _db.Set<GroupMember>()
                 .Where(m => m.UserId == userId)
                 .ExecuteDeleteAsync(ct);
+
+            // 5b. SEC-36: delete FederatedGroupRoute rows for this user in the same transaction
+            //     and durably enqueue signed S2S route-retire notifications for participating peers.
+            string? localDomain = null;
+            var fedOpts = _federation?.CurrentValue;
+            if (fedOpts is { Enabled: true } && FederationDomain.TryNormalize(fedOpts.ServerDomain, out var normalizedLocal))
+                localDomain = normalizedLocal;
+
+            var userRoutes = await _db.Set<FederatedGroupRoute>()
+                .AsNoTracking()
+                .Where(r => r.RemoteUserId == userId && (localDomain == null || r.RemoteServerDomain == localDomain))
+                .Select(r => new { r.GroupId, r.HomeServerDomain, r.RemoteServerDomain })
+                .ToListAsync(ct);
+
+            if (userRoutes.Count > 0)
+            {
+                if (localDomain is not null)
+                {
+                    var groupIds = userRoutes.Select(r => r.GroupId).Distinct().ToArray();
+                    var peerRoutes = await _db.Set<FederatedGroupRoute>()
+                        .AsNoTracking()
+                        .Where(r => groupIds.Contains(r.GroupId))
+                        .Select(r => new { r.GroupId, r.HomeServerDomain, r.RemoteServerDomain })
+                        .ToListAsync(ct);
+
+                    var targets = new HashSet<(Guid GroupId, string PeerDomain)>();
+                    foreach (var r in peerRoutes)
+                    {
+                        if (FederationDomain.TryNormalize(r.HomeServerDomain, out var home) && !string.Equals(home, localDomain, StringComparison.Ordinal))
+                            targets.Add((r.GroupId, home));
+                        if (FederationDomain.TryNormalize(r.RemoteServerDomain, out var peer) && !string.Equals(peer, localDomain, StringComparison.Ordinal))
+                            targets.Add((r.GroupId, peer));
+                    }
+
+                    if (targets.Count > 0)
+                    {
+                        var outboxItems = targets
+                            .Select(t =>
+                            {
+                                var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes($"{t.GroupId:N}:{userId:N}:{t.PeerDomain}"));
+                                var suffix = Convert.ToHexString(hashBytes).ToLowerInvariant()[..16];
+                                var idemKey = $"route-retire:{t.GroupId:N}:{userId:N}:{suffix}";
+                                var payload = JsonSerializer.Serialize(new S2SGroupRouteRetireRequest(
+                                    t.GroupId,
+                                    userId,
+                                    localDomain,
+                                    now));
+                                return new { t.GroupId, t.PeerDomain, IdemKey = idemKey, Payload = payload };
+                            })
+                            .ToList();
+
+                        var candidateKeys = outboxItems.Select(x => x.IdemKey).ToArray();
+                        var existingKeys = (await _db.Set<FederatedOutboxItem>()
+                            .AsNoTracking()
+                            .Where(o => candidateKeys.Contains(o.IdempotencyKey))
+                            .Select(o => o.IdempotencyKey)
+                            .ToListAsync(ct))
+                            .ToHashSet(StringComparer.Ordinal);
+
+                        foreach (var item in outboxItems)
+                        {
+                            if (existingKeys.Contains(item.IdemKey))
+                                continue;
+                            _db.Set<FederatedOutboxItem>().Add(new FederatedOutboxItem
+                            {
+                                Id = Guid.NewGuid(),
+                                IdempotencyKey = item.IdemKey,
+                                TargetServerDomain = item.PeerDomain,
+                                EndpointPath = $"/v1/s2s/groups/{item.GroupId:D}/routes/retire",
+                                PayloadJson = item.Payload,
+                                Status = "pending",
+                                AttemptCount = 0,
+                                CreatedAt = now,
+                                NextAttemptAt = now,
+                                ExpiresAt = now.AddDays(7),
+                            });
+                        }
+                    }
+                }
+
+                await _db.Set<FederatedGroupRoute>()
+                    .Where(r => r.RemoteUserId == userId && (localDomain == null || r.RemoteServerDomain == localDomain))
+                    .ExecuteDeleteAsync(ct);
+            }
 
             // 6. Delete history blob rows (including any referencing user's devices).
             if (historyBlobsToDelete.Count > 0)

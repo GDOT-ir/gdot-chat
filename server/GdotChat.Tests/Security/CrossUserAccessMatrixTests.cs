@@ -188,6 +188,7 @@ public sealed class CrossUserAccessMatrixTests
             ["S2SFederationController.DeliverGroupMessagesAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint checking origin and group route authorization."),
             ["S2SFederationController.RelayEnvelopeAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S relay endpoint behind S2SAuthFilter."),
             ["S2SFederationController.ReceiveRelayReceipt"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S relay receipt endpoint behind S2SAuthFilter."),
+            ["S2SFederationController.RetireGroupRouteAsync"] = new(AccessClass.S2SOnly, "SEC-36 Ed25519 peer-signed S2S route-retire endpoint restricting retirement to the user's home server."),
 
             // SealedSenderController
             ["SealedSenderController.SendSealedMessageAsync"] = new(AccessClass.PublicByDesign, "Anonymous sealed-sender dropbox gated by recipient delivery access key."),

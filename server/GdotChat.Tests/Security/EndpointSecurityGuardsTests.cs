@@ -126,6 +126,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
             ["S2SFederationController.ReceiveRouteAnnouncement"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.RelayEnvelopeAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.ReceiveRelayReceipt"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
+            ["S2SFederationController.RetireGroupRouteAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
 
             // Test-only hooks (return 404 unless ASPNETCORE_ENVIRONMENT=Testing AND GDOT_TEST_HOOKS=1).
             ["TestHooksController.HideMembership"] = new("TEST-ONLY", "Returns 404 outside Testing + GDOT_TEST_HOOKS=1."),
@@ -139,7 +140,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["PUBLIC-BY-DESIGN"] = 25,
-            ["S2S-FILTER-COVERED"] = 10,
+            ["S2S-FILTER-COVERED"] = 11,
             ["TEST-ONLY"] = 5,
         };
 

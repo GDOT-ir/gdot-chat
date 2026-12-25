@@ -65,6 +65,9 @@ public sealed class WriteEndpointLimitsTests
             ["S2SFederationController.ReceiveRelayReceipt"] = new(
                 "S2S-FILTER-COVERED",
                 "No [RequestSizeLimit]/[EnableRateLimiting] attribute; enforced by S2SAuthFilter (streamed cap + per-peer limiter)."),
+            ["S2SFederationController.RetireGroupRouteAsync"] = new(
+                "S2S-FILTER-COVERED",
+                "SEC-36 route-retire endpoint; enforced by S2SAuthFilter (streamed cap + per-peer limiter)."),
 
             // --- Chunk uploads using [DisableRequestSizeLimit] + runtime IHttpMaxRequestBodySizeFeature ---
             ["AttachmentsController.PutChunkAsync"] = new(
@@ -225,7 +228,7 @@ public sealed class WriteEndpointLimitsTests
     public static readonly IReadOnlyDictionary<string, int> KnownGapCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["S2S-FILTER-COVERED"] = 6,
+            ["S2S-FILTER-COVERED"] = 7,
             ["SEC-43"] = 40,
             ["SEC-47"] = 3,
             ["TEST-ONLY"] = 5,

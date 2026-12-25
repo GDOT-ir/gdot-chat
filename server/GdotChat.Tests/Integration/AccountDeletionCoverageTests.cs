@@ -51,6 +51,7 @@ public sealed class AccountDeletionCoverageTests
     {
         // User-linked
         "Device.UserId",
+        "FederatedGroupRoute.RemoteUserId",
         "GroupMember.UserId",
         "HistoryBlob.UserId",
         "LinkSession.CosignUserId",
@@ -87,9 +88,7 @@ public sealed class AccountDeletionCoverageTests
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> AllowListedKeys =
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
         {
-            ["FederatedGroupRoute.RemoteUserId"] = new(
-                "SEC-36",
-                "Known gap: AccountLifecycleService.DeleteMyAccountAsync does not remove FederatedGroupRoute rows for deleted users."),
+            // SEC-36 cleared: FederatedGroupRoute.RemoteUserId is now deleted atomically in DeleteMyAccountAsync.
             ["KtLeaf.UserId"] = new(
                 "SEC-22",
                 "Append-only Key Transparency Merkle tree enforced by DB trigger; preserved by design."),
@@ -118,7 +117,6 @@ public sealed class AccountDeletionCoverageTests
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["SEC-22"] = 6,
-            ["SEC-36"] = 1,
             ["SEC-46"] = 1,
         };
 
@@ -287,6 +285,7 @@ public sealed class AccountDeletionCoverageTests
         var kyberId = Guid.NewGuid();
         var incomingEnvId = Guid.NewGuid();
         var outgoingEnvId = Guid.NewGuid();
+        var fedRouteId = Guid.NewGuid();
 
         using (var scope = _factory.Services.CreateScope())
         {
@@ -417,6 +416,18 @@ public sealed class AccountDeletionCoverageTests
                 ExpiresAt = now.AddDays(7),
             });
 
+            // FederatedGroupRoute.RemoteUserId (SEC-36)
+            db.FederatedGroupRoutes.Add(new FederatedGroupRoute
+            {
+                Id = fedRouteId,
+                GroupId = group.Id,
+                HomeServerDomain = "home.delcov.test",
+                RemoteUserId = authA.UserId,
+                RemoteServerDomain = "home.delcov.test",
+                Role = "member",
+                JoinedAt = now,
+            });
+
             await db.SaveChangesAsync();
         }
 
@@ -425,6 +436,7 @@ public sealed class AccountDeletionCoverageTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.True(await db.Devices.AnyAsync(d => d.UserId == authA.UserId));
+            Assert.True(await db.FederatedGroupRoutes.AnyAsync(r => r.Id == fedRouteId));
             Assert.True(await db.GroupMembers.AnyAsync(m => m.UserId == authA.UserId && m.GroupId == group.Id));
             Assert.True(await db.HistoryBlobs.AnyAsync(b => b.Id == historyBlobId));
             Assert.True(await db.LinkSessions.AnyAsync(s => s.Id == linkSessionCosignId));
@@ -471,6 +483,7 @@ public sealed class AccountDeletionCoverageTests
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             Assert.False(await db.Devices.AnyAsync(d => d.UserId == authA.UserId));
+            Assert.False(await db.FederatedGroupRoutes.AnyAsync(r => r.Id == fedRouteId || r.RemoteUserId == authA.UserId));
             Assert.False(await db.GroupMembers.AnyAsync(m => m.UserId == authA.UserId));
             Assert.False(await db.HistoryBlobs.AnyAsync(b => b.UserId == authA.UserId || b.SenderDeviceId == authA.DeviceId || b.RecipientDeviceId == authA.DeviceId));
             Assert.False(await db.LinkSessions.AnyAsync(s =>

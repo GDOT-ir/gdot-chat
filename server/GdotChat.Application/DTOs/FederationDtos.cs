@@ -96,6 +96,17 @@ public sealed record S2SGroupSyncResponse(
     int SyncedRoutes,
     int SyncedOps);
 
+public sealed record S2SGroupRouteRetireRequest(
+    Guid GroupId,
+    Guid UserId,
+    string UserHomeServerDomain,
+    DateTimeOffset RetiredAtUtc);
+
+public sealed record S2SGroupRouteRetireResponse(
+    Guid GroupId,
+    Guid UserId,
+    int RetiredRoutes);
+
 public sealed record S2SGroupOpsResponse(
     Guid GroupId,
     string HomeServerDomain,
