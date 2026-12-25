@@ -858,6 +858,8 @@ public sealed class S2SFederationController : ControllerBase
     }
 
     [HttpPost("relay")]
+    [RequestSizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
+    [EnforceBodySizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
     public async Task<ActionResult<S2SRelayResponse>> RelayEnvelopeAsync(
         [FromBody] RelayOuterEnvelope envelope,
         CancellationToken ct)

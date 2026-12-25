@@ -43,12 +43,13 @@ public sealed class WriteEndpointLimitsTests
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> KnownGaps =
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
         {
-            // --- SEC-35: S2S federation relay ---
-            ["S2SFederationController.RelayEnvelopeAsync"] = new(
-                "SEC-35",
-                "Protected by S2SAuthFilter (2 MB default streamed cap + per-peer limiter), but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] for its tighter EffectiveMaxRelayBodyBytes cap."),
-
+            // --- SEC-35 cleared: RelayEnvelopeAsync now has declarative [RequestSizeLimit]/[EnforceBodySizeLimit]
+            //     (1 MiB default) and S2SAuthFilter enforces the tighter cap before buffering/deserialization.
+            //     Rate limiting remains enforced by S2SAuthFilter + _meshRateLimiters.Relay. ---
             // --- S2S federation actions covered by S2SAuthFilter (streamed MaxS2SRequestBodyBytes + per-peer limiter) ---
+            ["S2SFederationController.RelayEnvelopeAsync"] = new(
+                "S2S-FILTER-COVERED",
+                "Has declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (SEC-35); rate limit enforced by S2SAuthFilter + _meshRateLimiters.Relay rather than [EnableRateLimiting]."),
             ["S2SFederationController.DeliverMessageAsync"] = new(
                 "S2S-FILTER-COVERED",
                 "No [RequestSizeLimit]/[EnableRateLimiting] attribute; enforced by S2SAuthFilter (streamed cap + per-peer limiter)."),
@@ -224,8 +225,7 @@ public sealed class WriteEndpointLimitsTests
     public static readonly IReadOnlyDictionary<string, int> KnownGapCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["S2S-FILTER-COVERED"] = 5,
-            ["SEC-35"] = 1,
+            ["S2S-FILTER-COVERED"] = 6,
             ["SEC-43"] = 40,
             ["SEC-47"] = 3,
             ["TEST-ONLY"] = 5,

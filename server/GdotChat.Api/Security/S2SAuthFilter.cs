@@ -55,6 +55,16 @@ public sealed class S2SAuthFilter : IAsyncResourceFilter
         }
 
         var maxBodyBytes = opts.EffectiveMaxS2SRequestBodyBytes;
+        // SEC-35: honor tighter per-endpoint declarative limits and the configured relay cap
+        // BEFORE buffering/streaming the body and before [FromBody] deserialization.
+        foreach (var metadata in context.ActionDescriptor.EndpointMetadata)
+        {
+            if (metadata is EnforceBodySizeLimitAttribute enforce && enforce.MaxBytes < maxBodyBytes)
+                maxBodyBytes = (int)Math.Max(1, enforce.MaxBytes);
+        }
+        if (req.Path.Equals("/v1/s2s/relay", StringComparison.OrdinalIgnoreCase))
+            maxBodyBytes = Math.Min(maxBodyBytes, opts.Relay.EffectiveMaxRelayBodyBytes);
+
         if (req.ContentLength is long cl && cl > maxBodyBytes)
         {
             context.Result = TooLarge(maxBodyBytes);

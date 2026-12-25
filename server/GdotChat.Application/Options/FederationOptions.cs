@@ -115,6 +115,7 @@ public sealed class FederationOptions
 public sealed class FederationRelayOptions
 {
     public const int AbsoluteMaxHopsCap = 5;
+    public const int DefaultMaxRelayBodyBytes = 1024 * 1024;
 
     public bool Enabled { get; set; } = false;
 
@@ -136,7 +137,7 @@ public sealed class FederationRelayOptions
     public int SeenEntryRetentionHours { get; set; } = 72;
     public int RelayRateLimitPerMinute { get; set; } = 120;
     public int RouteRateLimitPerMinute { get; set; } = 30;
-    public int MaxRelayBodyBytes { get; set; } = 1024 * 1024;
+    public int MaxRelayBodyBytes { get; set; } = DefaultMaxRelayBodyBytes;
     public int MaxRouteAnnouncementDestinations { get; set; } = 200;
     public int MaxDisjointFailoverPaths { get; set; } = 2;
     public int BlackHoleThreshold { get; set; } = 3;
