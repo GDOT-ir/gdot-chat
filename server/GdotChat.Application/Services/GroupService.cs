@@ -454,11 +454,26 @@ public class GroupService : IGroupService
         var now = DateTimeOffset.UtcNow;
         var expires = now.AddDays(_relayOptions.EnvelopeTtlDays);
         var envelopeIds = new List<Guid>();
+        var deliveredDeviceIds = new List<Guid>();
+
+        // SEC-38: batch check per-recipient count/byte quota + per-sender sub-quota in one query.
+        // Skip full devices so one offline member cannot DoS the entire group; throw 507 only if all fail.
+        var usageMap = await PendingInboxQuota.GetBatchUsageAsync(_db, recipientDevices, callerDeviceId, now, ct);
+        string? lastQuotaError = null;
 
         foreach (var recipientDeviceId in recipientDevices)
         {
+            var usage = PendingInboxQuota.GetOrCreate(usageMap, recipientDeviceId);
+            var quotaError = PendingInboxQuota.Check(usage, ciphertext.Length, _relayOptions, checkSenderSubQuota: true);
+            if (quotaError is not null)
+            {
+                lastQuotaError = quotaError;
+                continue;
+            }
+            usage.RecordAccepted(ciphertext.Length, isIdentifiedSender: true, isSealed: false);
             var id = Guid.NewGuid();
             envelopeIds.Add(id);
+            deliveredDeviceIds.Add(recipientDeviceId);
             _db.Set<MessageEnvelope>().Add(new MessageEnvelope
             {
                 Id = id,
@@ -472,15 +487,18 @@ public class GroupService : IGroupService
             });
         }
 
+        if (recipientDevices.Count > 0 && envelopeIds.Count == 0 && lastQuotaError is not null)
+            throw new RecipientInboxFullException(lastQuotaError);
+
         var group = await _db.Set<ChatGroup>().FirstAsync(g => g.Id == groupId, ct);
         group.LastActivityAt = now;
 
         await _db.SaveChangesAsync(ct);
 
         // Return immediately; background worker wakes devices in batches.
-        var notifyItems = new List<EnvelopeNotifyItem>(recipientDevices.Count);
-        for (var i = 0; i < recipientDevices.Count; i++)
-            notifyItems.Add(new EnvelopeNotifyItem(recipientDevices[i], envelopeIds[i]));
+        var notifyItems = new List<EnvelopeNotifyItem>(deliveredDeviceIds.Count);
+        for (var i = 0; i < deliveredDeviceIds.Count; i++)
+            notifyItems.Add(new EnvelopeNotifyItem(deliveredDeviceIds[i], envelopeIds[i]));
 
         if (!_notifyQueue.TryEnqueueMany(notifyItems))
         {

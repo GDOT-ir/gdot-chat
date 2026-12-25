@@ -30,7 +30,7 @@ import {
   OUTBOX_TTL_MS,
 } from "@/lib/session/outbox-constants";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
-import type { SendRetryService } from "@/lib/session/send-retry";
+import { isPermanentSendError, type SendRetryService } from "@/lib/session/send-retry";
 import {
   isSkippableDeviceError,
   type FanOutDevice,
@@ -648,6 +648,10 @@ export class SyncOutgoingSender {
       return;
     }
     await this.host.messageStore.updateStatus(id, "failed");
+    if (isPermanentSendError(e)) {
+      await this.host.sendRetry?.markDelivered(clientId);
+      throw e instanceof Error ? e : new Error(fallbackMsg);
+    }
     if (this.host.sendRetry) {
       const now = this.host.clock();
       await this.host.sendRetry.enqueueFailed({

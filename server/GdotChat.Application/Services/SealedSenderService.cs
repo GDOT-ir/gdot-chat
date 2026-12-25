@@ -230,10 +230,18 @@ public sealed class SealedSenderService : ISealedSenderService
         if (!_recipientLimiter.TryAcquire(recipient.Id, out var retryAfter))
             throw new SealedRateLimitedException("Recipient sealed-delivery rate limit exceeded", retryAfter);
 
-        var pendingSealedCount = await _db.Set<MessageEnvelope>()
-            .CountAsync(e => e.RecipientDeviceId == recipient.Id && e.Sealed && e.ExpiresAt > now, ct);
-        if (pendingSealedCount >= Math.Max(1, _sealedOptions.MaxPendingSealedPerDevice))
-            throw new SealedRateLimitedException("Recipient sealed inbox is full");
+        // SEC-38: enforce overall per-recipient count/byte quota + sealed count cap in one query.
+        // Never apply per-sender sub-quota on sealed sends because sender identity is hidden.
+        var sealedUsage = await PendingInboxQuota.GetUsageAsync(
+            _db, recipient.Id, senderDeviceId: null, now, ct, includeSealedCount: true);
+        var sealedQuotaError = PendingInboxQuota.Check(
+            sealedUsage,
+            sealedBytes.Length,
+            _relayOptions,
+            checkSenderSubQuota: false,
+            sealedMaxCount: _sealedOptions.MaxPendingSealedPerDevice);
+        if (sealedQuotaError is not null)
+            throw new RecipientInboxFullException(sealedQuotaError);
 
         var envelope = new MessageEnvelope
         {
@@ -314,25 +322,30 @@ public sealed class SealedSenderService : ISealedSenderService
             toInsert.Add((dev.Id, bytes));
         }
 
-        // Check pending sealed cap per recipient device in one query.
-        var targetIds = toInsert.Select(x => x.DeviceId).ToList();
-        var pendingCounts = await _db.Set<MessageEnvelope>()
-            .Where(e => targetIds.Contains(e.RecipientDeviceId) && e.Sealed && e.ExpiresAt > now)
-            .GroupBy(e => e.RecipientDeviceId)
-            .Select(g => new { DeviceId = g.Key, Count = g.Count() })
-            .ToDictionaryAsync(x => x.DeviceId, x => x.Count, ct);
-
-        var maxPending = Math.Max(1, _sealedOptions.MaxPendingSealedPerDevice);
-        foreach (var (deviceId, _) in toInsert)
-        {
-            if (pendingCounts.TryGetValue(deviceId, out var c) && c >= maxPending)
-                throw new SealedRateLimitedException("Recipient sealed inbox is full");
-        }
+        // SEC-38: batch check overall per-recipient count/byte quota + sealed count cap in one query.
+        var targetIds = toInsert.Select(x => x.DeviceId).Distinct().ToList();
+        var usageMap = await PendingInboxQuota.GetBatchUsageAsync(
+            _db, targetIds, senderDeviceId: null, now, ct, includeSealedCount: true);
 
         var expiresAt = now.AddDays(_relayOptions.EnvelopeTtlDays);
         var envelopes = new List<MessageEnvelope>(toInsert.Count);
+        string? lastQuotaError = null;
         foreach (var (deviceId, bytes) in toInsert)
         {
+            var usage = PendingInboxQuota.GetOrCreate(usageMap, deviceId);
+            var quotaError = PendingInboxQuota.Check(
+                usage,
+                bytes.Length,
+                _relayOptions,
+                checkSenderSubQuota: false,
+                sealedMaxCount: _sealedOptions.MaxPendingSealedPerDevice);
+            if (quotaError is not null)
+            {
+                lastQuotaError = quotaError;
+                _logger.LogWarning("SEC-38: skipping sealed group fan-out to device {DeviceId}: {Reason}", deviceId, quotaError);
+                continue;
+            }
+            usage.RecordAccepted(bytes.Length, isIdentifiedSender: false, isSealed: true);
             envelopes.Add(new MessageEnvelope
             {
                 Id = Guid.NewGuid(),
@@ -346,6 +359,9 @@ public sealed class SealedSenderService : ISealedSenderService
                 ExpiresAt = expiresAt,
             });
         }
+
+        if (envelopes.Count == 0 && lastQuotaError is not null)
+            throw new RecipientInboxFullException(lastQuotaError);
 
         _db.Set<MessageEnvelope>().AddRange(envelopes);
         group.LastActivityAt = now;

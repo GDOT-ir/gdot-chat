@@ -320,7 +320,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, null, item.RelayId);
             }
 
-            var nonRetryable = directResult.StatusCode is 400 or 401 or 403 or 404 or 422;
+            var nonRetryable = directResult.StatusCode is 400 or 401 or 403 or 404 or 422 or 507;
             if (nonRetryable)
             {
                 var err = Truncate(directResult.ErrorMessage ?? $"HTTP {directResult.StatusCode}", 1024);

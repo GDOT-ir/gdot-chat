@@ -21,4 +21,18 @@ public class RelayOptions
     /// Values &lt;= 0 fall back to 1000.
     /// </summary>
     public int PurgeBatchSize { get; set; } = 1000;
+
+    /// <summary>SEC-38: maximum pending envelopes stored for a single recipient device across all senders.</summary>
+    public int MaxPendingPerRecipientDevice { get; set; } = 5000;
+
+    /// <summary>SEC-38: maximum total pending ciphertext bytes stored for a single recipient device (default 256 MiB).</summary>
+    public long MaxPendingBytesPerRecipientDevice { get; set; } = 256L * 1024 * 1024;
+
+    /// <summary>SEC-38: maximum pending envelopes from a single identified sender device to a single recipient device.</summary>
+    public int MaxPendingPerSenderToRecipientDevice { get; set; } = 500;
+
+    public int EffectiveMaxPendingPerRecipientDevice => Math.Max(1, MaxPendingPerRecipientDevice);
+    public long EffectiveMaxPendingBytesPerRecipientDevice => Math.Max(1024L, MaxPendingBytesPerRecipientDevice);
+    public int EffectiveMaxPendingPerSenderToRecipientDevice =>
+        Math.Clamp(MaxPendingPerSenderToRecipientDevice, 1, EffectiveMaxPendingPerRecipientDevice);
 }

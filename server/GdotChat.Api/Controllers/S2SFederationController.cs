@@ -14,6 +14,7 @@ using GdotChat.Application.Services;
 using GdotChat.Application.Transparency;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
+using GdotChat.Domain.Exceptions;
 using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -289,6 +290,23 @@ public sealed class S2SFederationController : ControllerBase
         }
 
         var now = DateTimeOffset.UtcNow;
+
+        // SEC-38: enforce overall per-recipient count/byte quota on federated inbound delivery.
+        var fedUsage = await PendingInboxQuota.GetUsageAsync(
+            _db, recipient.Id, senderDeviceId: null, now, ct, includeSealedCount: request.Sealed);
+        var fedQuotaError = PendingInboxQuota.Check(
+            fedUsage,
+            ciphertext.Length,
+            _relayOptions,
+            checkSenderSubQuota: false,
+            sealedMaxCount: request.Sealed ? _sealedSender.MaxPendingSealedPerDevice : null);
+        if (fedQuotaError is not null)
+        {
+            return StatusCode(
+                StatusCodes.Status507InsufficientStorage,
+                new { error = RecipientInboxFullException.DefaultCode, message = fedQuotaError });
+        }
+
         var envelope = new MessageEnvelope
         {
             Id = Guid.NewGuid(),
@@ -771,6 +789,9 @@ public sealed class S2SFederationController : ControllerBase
         }
 
         var recipientDeviceIds = request.Envelopes.Select(e => e.RecipientDeviceId).Distinct().ToList();
+        // SEC-38: batch check overall per-recipient count/byte quota across all target devices in one query.
+        var fedUsageMap = await PendingInboxQuota.GetBatchUsageAsync(
+            _db, recipientDeviceIds, senderDeviceId: null, now, ct, includeSealedCount: true);
         var deliverableRecipients = (await _db.Devices
                 .AsNoTracking()
                 .Where(d => recipientDeviceIds.Contains(d.Id))
@@ -824,6 +845,20 @@ public sealed class S2SFederationController : ControllerBase
                 results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, "INVALID_MESSAGE_TYPE"));
                 continue;
             }
+
+            var devUsage = PendingInboxQuota.GetOrCreate(fedUsageMap, item.RecipientDeviceId);
+            var itemQuotaError = PendingInboxQuota.Check(
+                devUsage,
+                ciphertext.Length,
+                _relayOptions,
+                checkSenderSubQuota: false,
+                sealedMaxCount: item.Sealed ? _sealedSender.MaxPendingSealedPerDevice : null);
+            if (itemQuotaError is not null)
+            {
+                results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, RecipientInboxFullException.DefaultCode));
+                continue;
+            }
+            devUsage.RecordAccepted(ciphertext.Length, isIdentifiedSender: false, isSealed: item.Sealed);
 
             var envelope = new MessageEnvelope
             {

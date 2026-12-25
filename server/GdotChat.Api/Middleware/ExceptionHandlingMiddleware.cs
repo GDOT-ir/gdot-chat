@@ -75,6 +75,7 @@ public class ExceptionHandlingMiddleware
         SealedAccessDeniedException => (401, ex.Message),
         InvalidUploadTokenException => (401, ex.Message),
         SealedRateLimitedException => (429, ex.Message),
+        RecipientInboxFullException => (StatusCodes.Status507InsufficientStorage, RecipientInboxFullException.DefaultCode),
         UnauthorizedAccessException => (401, ex.Message),
         _ => (500, "An unexpected error occurred"),
     };

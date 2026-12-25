@@ -184,3 +184,14 @@ public class InvalidPreKeyUploadException : Exception
 {
     public InvalidPreKeyUploadException(string message) : base(message) { }
 }
+
+/// <summary>SEC-38: raised when a recipient device's pending inbox quota is exceeded (HTTP 507).</summary>
+public class RecipientInboxFullException : Exception
+{
+    public const string DefaultCode = "RECIPIENT_INBOX_FULL";
+
+    public string ErrorCode { get; } = DefaultCode;
+
+    public RecipientInboxFullException(string? detail = null)
+        : base(string.IsNullOrWhiteSpace(detail) ? DefaultCode : $"{DefaultCode}: {detail}") { }
+}

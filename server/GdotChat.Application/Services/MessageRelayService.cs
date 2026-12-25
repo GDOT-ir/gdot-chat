@@ -93,6 +93,13 @@ public class MessageRelayService : IMessageRelayService
 
         var recipientDeviceId = request.RecipientDeviceId;
         var now = DateTimeOffset.UtcNow;
+
+        // SEC-38: enforce per-recipient count/byte quotas and per-sender sub-quota in one query.
+        var usage = await PendingInboxQuota.GetUsageAsync(_db, recipientDeviceId, senderDeviceId, now, ct);
+        var quotaError = PendingInboxQuota.Check(usage, ciphertext.Length, _relayOptions, checkSenderSubQuota: true);
+        if (quotaError is not null)
+            throw new RecipientInboxFullException(quotaError);
+
         var envelope = new MessageEnvelope
         {
             Id = Guid.NewGuid(),

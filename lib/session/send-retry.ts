@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api/api-client";
 import type { Conversation } from "@/lib/db/types";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import { exponentialBackoffMs } from "@/lib/session/backoff";
@@ -11,6 +12,16 @@ import {
 } from "@/lib/session/send-retry-constants";
 
 export type SendRetryRandom = () => number;
+
+/**
+ * SEC-38: errors that retrying cannot resolve (e.g. HTTP 507 RECIPIENT_INBOX_FULL).
+ */
+export function isPermanentSendError(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    (err.status === 507 || err.message.includes("RECIPIENT_INBOX_FULL"))
+  );
+}
 
 export type PendingOutgoingSend = {
   clientMessageId: string;
@@ -208,6 +219,11 @@ export class SendRetryService {
       } catch (e) {
         if (isQuietDbCancel(e)) {
           // Lock race: keep queued item untouched for unlock flush.
+          continue;
+        }
+        if (isPermanentSendError(e)) {
+          await this.deps.store.remove([row.clientMessageId]);
+          await this.deps.onGiveUp?.(row.localMessageId);
           continue;
         }
         const nextAttempt = row.attemptCount + 1;
