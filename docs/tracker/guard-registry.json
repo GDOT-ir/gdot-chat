@@ -340,17 +340,17 @@
     },
     {
       "id": "SEC-43",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
     },
     {
       "id": "SEC-44",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: lib/security/keychain-accessibility.test.ts"
     },
     {
       "id": "SEC-45",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: lib/security/async-storage-audit.test.ts"
     },
     {
