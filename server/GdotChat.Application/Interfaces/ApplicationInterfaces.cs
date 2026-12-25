@@ -63,7 +63,7 @@ public interface IDeviceService
     Task<int> CountAvailableOneTimePreKeysAsync(Guid deviceId, CancellationToken ct = default);
 }
 
-public sealed record AuthStatePurgeResult(int RefreshTokensDeleted, int LinkSessionsDeleted);
+public sealed record AuthStatePurgeResult(int RefreshTokensDeleted, int LinkSessionsDeleted, int AuthChallengesDeleted = 0);
 
 public interface IAuthStatePurgeService
 {

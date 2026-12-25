@@ -8,8 +8,8 @@ using Microsoft.Extensions.Options;
 namespace GdotChat.Infrastructure.Background;
 
 /// <summary>
-/// PERF-18: periodically invokes <see cref="IAuthStatePurgeService"/> in a fresh DI scope to
-/// remove expired <c>refresh_tokens</c> and <c>link_sessions</c> past their retention margins.
+/// PERF-18 / PERF-23: periodically invokes <see cref="IAuthStatePurgeService"/> in a fresh DI scope to
+/// remove expired <c>refresh_tokens</c>, <c>link_sessions</c>, and <c>auth_challenges</c> past their retention margins.
 /// </summary>
 public sealed class AuthStatePurgeWorker : BackgroundService
 {

@@ -213,9 +213,7 @@ public class AuthService : IAuthService
         };
         _db.Set<AuthChallenge>().Add(challenge);
         await _db.SaveChangesAsync(ct);
-        // Housekeeping: drop long-expired challenges.
-        var cutoff = now.AddHours(-1);
-        await _db.Set<AuthChallenge>().Where(c => c.ExpiresAt < cutoff).ExecuteDeleteAsync(ct);
+        // PERF-23: expired auth_challenges are purged in bounded batches by AuthStatePurgeWorker.
 
         return new LoginChallengeDto(
             challenge.Id,

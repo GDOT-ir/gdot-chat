@@ -1,8 +1,8 @@
 namespace GdotChat.Application.Options;
 
 /// <summary>
-/// PERF-18: retention, interval, and batching settings for background purging of expired
-/// <c>refresh_tokens</c> and <c>link_sessions</c>. Hard minimums are always enforced by the
+/// PERF-18 / PERF-23: retention, interval, and batching settings for background purging of expired
+/// <c>refresh_tokens</c>, <c>link_sessions</c>, and <c>auth_challenges</c>. Hard minimums are always enforced by the
 /// <c>Effective*</c> properties so misconfiguration (0 or negative values) can never delete
 /// unexpired refresh tokens and break reuse/theft detection.
 /// </summary>
@@ -12,6 +12,7 @@ public class AuthStatePurgeOptions
 
     public const int MinRefreshTokenRetentionDays = 1;
     public const int MinLinkSessionRetentionHours = 1;
+    public const int MinAuthChallengeRetentionHours = 1;
     public const int MinIntervalMinutes = 5;
     public const int DefaultBatchSize = 1000;
 
@@ -27,6 +28,12 @@ public class AuthStatePurgeOptions
     /// </summary>
     public int LinkSessionRetentionHours { get; set; } = 24;
 
+    /// <summary>
+    /// Hours past <c>ExpiresAt</c> to retain auth challenge rows before purging (default 1, min 1).
+    /// Expired challenges are already rejected by <c>VerifyChallengeAsync</c>.
+    /// </summary>
+    public int AuthChallengeRetentionHours { get; set; } = 1;
+
     /// <summary>Minutes between purge sweeps (default 60, min 5).</summary>
     public int IntervalMinutes { get; set; } = 60;
 
@@ -38,6 +45,9 @@ public class AuthStatePurgeOptions
 
     public int EffectiveLinkSessionRetentionHours =>
         Math.Max(MinLinkSessionRetentionHours, LinkSessionRetentionHours);
+
+    public int EffectiveAuthChallengeRetentionHours =>
+        Math.Max(MinAuthChallengeRetentionHours, AuthChallengeRetentionHours);
 
     public int EffectiveIntervalMinutes =>
         Math.Max(MinIntervalMinutes, IntervalMinutes);

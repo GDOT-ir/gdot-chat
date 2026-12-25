@@ -46,7 +46,7 @@ public sealed class EfIndexGuardsTests
         new("Attachment", ["ExpiresAt"], "AttachmentService.cs: a.ExpiresAt < now"),
         new("MessageEnvelope", ["ExpiresAt"], "MessageRelayService.cs: x.ExpiresAt < now"),
         new("HistoryBlob", ["ExpiresAt"], "HistoryBlobService.cs: b.ExpiresAt <= now"),
-        new("AuthChallenge", ["ExpiresAt"], "AuthService.cs: c.ExpiresAt < cutoff"),
+        new("AuthChallenge", ["ExpiresAt"], "AuthStatePurgeService.cs: c.ExpiresAt < challengeCutoff"),
         new("PendingObjectDeletion", ["NextRetryAt"], "PendingObjectDeletionProcessor.cs: NextRetryAt <= now"),
         new("FederatedOutboxItem", ["Status", "CompletedAt"], "FederatedOutboxWorker.cs: Status in (delivered, dead_letter) && CompletedAt < cutoff"),
         new("RelaySeenEntry", ["ExpiresAtUtc"], "FederatedOutboxWorker.cs: r.ExpiresAtUtc < now"),
@@ -63,11 +63,10 @@ public sealed class EfIndexGuardsTests
 
     private static readonly (string RelativePath, string MethodMarker, string[] RequiredTokens)[] PurgeSourceSyncSpecs =
     [
-        ("server/GdotChat.Application/Services/AuthStatePurgeService.cs", "PurgeExpiredAsync", ["RefreshToken", "ExpiresAt", "LinkSession"]),
+        ("server/GdotChat.Application/Services/AuthStatePurgeService.cs", "PurgeExpiredAsync", ["RefreshToken", "ExpiresAt", "LinkSession", "AuthChallenge"]),
         ("server/GdotChat.Application/Services/AttachmentService.cs", "PurgeExpiredAsync", ["Attachment", "ExpiresAt"]),
         ("server/GdotChat.Application/Services/MessageRelayService.cs", "PurgeExpiredAsync", ["MessageEnvelope", "ExpiresAt"]),
         ("server/GdotChat.Application/Services/HistoryBlobService.cs", "PurgeExpiredAsync", ["HistoryBlob", "ExpiresAt"]),
-        ("server/GdotChat.Application/Services/AuthService.cs", "ExecuteDeleteAsync", ["AuthChallenge", "ExpiresAt"]),
         ("server/GdotChat.Application/Services/PendingObjectDeletionProcessor.cs", "ProcessDueBatchAsync", ["NextRetryAt"]),
         ("server/GdotChat.Infrastructure/Federation/FederatedOutboxWorker.cs", "PurgeCompletedAsync", ["FederatedOutbox", "Status", "CompletedAt", "CreatedAt", "RelaySeenEntries", "ExpiresAtUtc"]),
     ];

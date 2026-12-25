@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace GdotChat.Application.Services;
 
 /// <summary>
-/// PERF-18: purges expired <c>refresh_tokens</c> and <c>link_sessions</c> in bounded SQL batches.
+/// PERF-18 / PERF-23: purges expired <c>refresh_tokens</c>, <c>link_sessions</c>, and <c>auth_challenges</c> in bounded SQL batches.
 /// Refresh tokens are filtered by <c>ExpiresAt</c> ONLY (never <c>RevokedAt</c>) so rotated
 /// tokens stay available for reuse/theft detection throughout their entire lifetime plus the
 /// retention safety margin.
@@ -45,6 +45,8 @@ public sealed class AuthStatePurgeService : IAuthStatePurgeService
             .AddDays(-_options.EffectiveRefreshTokenRetentionDays);
         var linkCutoff = _linkClock.UtcNow
             .AddHours(-_options.EffectiveLinkSessionRetentionHours);
+        var challengeCutoff = _refreshTimeProvider.GetUtcNow()
+            .AddHours(-_options.EffectiveAuthChallengeRetentionHours);
 
         var refreshDeleted = 0;
         // CRITICAL (theft detection): filter ONLY by ExpiresAt, never by RevokedAt.
@@ -77,14 +79,29 @@ public sealed class AuthStatePurgeService : IAuthStatePurgeService
                 break;
         }
 
-        if (refreshDeleted > 0 || linkDeleted > 0)
+        var challengeDeleted = 0;
+        while (true)
         {
-            _logger.LogInformation(
-                "Auth state purge removed {RefreshTokenCount} refresh tokens and {LinkSessionCount} link sessions",
-                refreshDeleted,
-                linkDeleted);
+            ct.ThrowIfCancellationRequested();
+            var deleted = await _db.Set<AuthChallenge>()
+                .Where(c => c.ExpiresAt < challengeCutoff)
+                .OrderBy(c => c.Id)
+                .Take(batchSize)
+                .ExecuteDeleteAsync(ct);
+            challengeDeleted += deleted;
+            if (deleted < batchSize)
+                break;
         }
 
-        return new AuthStatePurgeResult(refreshDeleted, linkDeleted);
+        if (refreshDeleted > 0 || linkDeleted > 0 || challengeDeleted > 0)
+        {
+            _logger.LogInformation(
+                "Auth state purge removed {RefreshTokenCount} refresh tokens, {LinkSessionCount} link sessions, and {AuthChallengeCount} auth challenges",
+                refreshDeleted,
+                linkDeleted,
+                challengeDeleted);
+        }
+
+        return new AuthStatePurgeResult(refreshDeleted, linkDeleted, challengeDeleted);
     }
 }
