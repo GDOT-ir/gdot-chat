@@ -25,7 +25,9 @@ export async function clearLegacyAccountAsyncStorage(): Promise<void> {
         (LEGACY_ACCOUNT_ASYNC_STORAGE_KEYS as readonly string[]).includes(k) ||
         k.startsWith("gdot_messages") ||
         k.startsWith("gdot_input") ||
-        k.startsWith("gdot_sealed_v1_"),
+        k.startsWith("gdot_sealed_v1_") ||
+        k === "smash_auth_v1" ||
+        k.startsWith("smash_auth_v1.p."),
     );
     if (toRemove.length > 0) {
       await AsyncStorage.multiRemove(toRemove);

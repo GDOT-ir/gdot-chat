@@ -1,6 +1,5 @@
 import { clearLegacyAccountAsyncStorage } from "@/lib/db/clear-legacy-storage";
 import { resetZustandStores, type ResettableStore } from "@/lib/session/reset-zustand-stores";
-import { useAuthStore } from "@/stores/auth-store";
 import { useInputStore } from "@/stores/input-store";
 import { useMediaStore } from "@/stores/media-store";
 import { useRecordingStore } from "@/stores/recording-store";
@@ -9,7 +8,6 @@ import { useThemeStore } from "@/stores/theme-store";
 
 /** Every zustand store in the app. A new store must be added here (a test enforces it). */
 export const ALL_STORES: Record<string, ResettableStore> = {
-  auth: useAuthStore as unknown as ResettableStore,
   input: useInputStore as unknown as ResettableStore,
   media: useMediaStore as unknown as ResettableStore,
   recording: useRecordingStore as unknown as ResettableStore,
@@ -28,7 +26,7 @@ export async function resetAllStores(): Promise<void> {
 }
 
 /** Stores that hold one account’s data (app-wide preferences such as theme and settings stay). */
-export const ACCOUNT_STORE_NAMES = ["auth", "recording"] as const;
+export const ACCOUNT_STORE_NAMES = ["recording"] as const;
 
 /**
  * Round 4: signing out of one server profile while others stay — reset only the account stores,

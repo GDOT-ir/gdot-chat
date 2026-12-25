@@ -1,5 +1,5 @@
 /**
- * SEC-34 / SEC-44 allow-list of pre-existing SecureStore writes lacking *_THIS_DEVICE_ONLY accessibility.
+ * Ratchet allow-list for lib/security/keychain-accessibility.test.ts.
  *
  * Rules:
  *   - Every SecureStore.setItemAsync / setItem call not listed here MUST pass keychainAccessible set to
@@ -11,23 +11,12 @@
  *   - Entries use stable IDs: "<file>::<enclosingFunction>::<keyExpr>#<ordinal>" (no line numbers).
  *
  * Note: SEC-34 (lib/db/kek-manager.ts) and SEC-44 (lib/session/auth-store.ts,
- * lib/session/lock-prefs.ts) are fixed. The 2 remaining legacy entries belong to
- * stores/auth-store.ts and providers/auth-provider.tsx, which are retired/deleted by SEC-45.
+ * lib/session/lock-prefs.ts) are fixed; legacy stores/auth-store.ts and providers/auth-provider.tsx
+ * are retired/deleted by SEC-45.
  */
 import type { KeychainAllowlistEntry } from "./keychain-accessibility";
 
-export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST: Readonly<Record<string, KeychainAllowlistEntry>> = Object.freeze({
-  "stores/auth-store.ts::saveAuthJson::AUTH_KEY#0": {
-    trackerId: "SEC-44",
-    reason: "Legacy profile auth store write omits keychainAccessible (*_THIS_DEVICE_ONLY); deleted in SEC-45.",
-  },
-  "providers/auth-provider.tsx::saveAuthJson::AUTH_KEY#0": {
-    trackerId: "SEC-44",
-    reason: "Unused legacy providers/auth-provider.tsx write omits keychainAccessible (*_THIS_DEVICE_ONLY); deleted in SEC-45.",
-  },
-});
+export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST: Readonly<Record<string, KeychainAllowlistEntry>> = Object.freeze({});
 
 /** Strict per-tracker-ID ratchet caps. Adding entries fails; removing entries requires lowering the cap. */
-export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "SEC-44": 2,
-});
+export const KEYCHAIN_ACCESSIBILITY_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({});

@@ -9,7 +9,6 @@ import {
 } from "@/lib/profile/display";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
-import { useAuthStore } from "@/stores/auth-store";
 
 import { useProfilePrefs } from "./use-profile-prefs";
 
@@ -56,7 +55,6 @@ export function useLocalProfile(): LocalProfileView {
   const { isUnlocked, dbReady } = useAppLock();
   const active = isUnlocked && dbReady;
   const prefs = useProfilePrefs();
-  const legacyUser = useAuthStore((s) => s.user);
   const [view, setView] = useState<LocalProfileView>(EMPTY_VIEW);
   /** Bumped on every lock / unlock change: a read that started before it is discarded. */
   const epochRef = useRef(0);
@@ -68,9 +66,6 @@ export function useLocalProfile(): LocalProfileView {
   useEffect(() => {
     epochRef.current += 1;
   }, [active]);
-
-  const legacyMethod = legacyUser?.method;
-  const legacyIdentifier = legacyUser?.identifier;
 
   const reload = useCallback(async () => {
     if (!activeRef.current) return;
@@ -90,10 +85,6 @@ export function useLocalProfile(): LocalProfileView {
       const displayName =
         prefs.displayName.trim() || displayNameFromUsername(username);
       const notSet = "Not set";
-      const legacyPhone =
-        legacyMethod === "phone" && legacyIdentifier
-          ? legacyIdentifier
-          : "";
 
       setView({
         username,
@@ -108,7 +99,7 @@ export function useLocalProfile(): LocalProfileView {
         memberSince: formatMemberSince(identity?.createdAt),
         conversationCount,
         bio: prefs.bio.trim() || notSet,
-        phoneE164: prefs.phoneE164.trim() || legacyPhone || notSet,
+        phoneE164: prefs.phoneE164.trim() || notSet,
         birthday: prefs.birthday.trim() || notSet,
         loading: false,
       });
@@ -124,8 +115,6 @@ export function useLocalProfile(): LocalProfileView {
     prefs.bio,
     prefs.phoneE164,
     prefs.birthday,
-    legacyIdentifier,
-    legacyMethod,
   ]);
 
   useFocusEffect(

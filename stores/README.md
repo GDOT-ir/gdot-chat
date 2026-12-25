@@ -21,10 +21,10 @@ Chat lists, contacts, messages, reactions, and unsent drafts **must never** be c
 | `stores/media-store.ts` | `AsyncStorage` (`smash_media_prefs_v1`) | Auto-download, autoplay, image/video quality prefs |
 | `stores/input-store.ts` | `AsyncStorage` (`gdot_composer_prefs_v1`) | `recordMode` (`"voice" \| "video"`) and `recordHintSeen` only (drafts live in SQLCipher; `focusedChatId` is memory-only) |
 | `stores/recording-store.ts` | Memory only (not persisted) | Ephemeral hold-to-record UI state (`recordingChatId`, `recordingElapsedMs`, `recordingLocked`) |
-| `stores/auth-store.ts` | `SecureStore` (web fallback `AsyncStorage`) | Legacy profile auth state compatibility |
 | `stores/reset-all-stores.ts` | — | Registry (`ALL_STORES`) that resets every Zustand store on sign-out/wipe and purges legacy plaintext `AsyncStorage` keys (`smash_chats_v1`, `smash_contacts_v1`, `gdot_messages_store_v1`, etc.) |
 
 > `stores/profile-prefs-store.ts` is kept as a deprecated type-only re-export (`ProfilePrefs`).
+> `stores/auth-store.ts` and unused `providers/auth-provider.tsx` were retired in SEC-45; any leftover `smash_auth_v1` phone identifier is migrated into SQLCipher `local_profile` on unlock by `lib/session/legacy-auth-migration.ts` and wiped.
 
 ## Rules for Adding a Store
 

@@ -20,7 +20,7 @@ describe("SEC-04: every zustand store is reset", () => {
       const src = fs.readFileSync(path.join(dir, file), "utf8");
       for (const m of src.matchAll(/export const (use\w+Store)\s*=\s*create/g)) defined.add(m[1]!);
     }
-    expect(defined.size).toBeGreaterThan(5);
+    expect(defined.size).toBeGreaterThanOrEqual(5);
     const modules = Object.values(ALL_STORES);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".ts") && f !== "reset-all-stores.ts")) {
       const mod = require(path.join(dir, file)) as Record<string, unknown>;

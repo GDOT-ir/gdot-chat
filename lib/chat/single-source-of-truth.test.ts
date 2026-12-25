@@ -55,7 +55,6 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
     for (const file of storeFiles) {
       const src = fs.readFileSync(path.join(STORES_DIR, file), "utf8");
       if (!src.includes("persist(")) continue;
-      if (file === "auth-store.ts") continue; // uses SecureStore on native
 
       // Every persisted UI store must use one of the explicitly audited non-sensitive keys.
       const keyMatches = [...src.matchAll(/["']([a-z0-9_]+_v\d+)["']/g)].map((m) => m[1]!);

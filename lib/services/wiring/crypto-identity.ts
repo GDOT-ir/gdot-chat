@@ -29,6 +29,7 @@ import {
 } from "@/lib/notifications/message-notifications";
 import { LibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
+import { ProfileStore } from "@/lib/db/profile-store";
 
 import { SessionStore } from "@/lib/db/session-store";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
@@ -58,6 +59,7 @@ import type { MediaTransferService } from "@/lib/media/media-transfer";
 import { activeProfile } from "@/lib/servers/active-profile";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { authStore } from "@/lib/session/auth-store";
+import { migrateLegacySmashAuthIfNeeded } from "@/lib/session/legacy-auth-migration";
 import { migrateLockPrefsAccessibility } from "@/lib/session/lock-prefs";
 import { installMembershipSigning } from "@/lib/session/group-membership-sign";
 import { MEMBERSHIP_REJECTED_TEXT, memberLeftNotice, membershipWarningNotice } from "@/lib/session/group-membership-notices";
@@ -546,9 +548,11 @@ export function wireSealedSenderAndCutover(deps: {
     clearCryptoCache: () => crypto.clearCache(),
     replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
   });
+  const legacyProfileStore = new ProfileStore(sqlCipherDatabase);
   appLockStore.onUnlock(() => {
     void authStore.migrateAccessibilityIfNeeded().catch(() => undefined);
     void migrateLockPrefsAccessibility().catch(() => undefined);
+    void migrateLegacySmashAuthIfNeeded({ profileStore: legacyProfileStore }).catch(() => undefined);
     void libSignalCutover.runIfNeeded().catch(() => undefined);
   });
   appLockStore.onUnlock(() =>

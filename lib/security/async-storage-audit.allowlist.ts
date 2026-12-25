@@ -13,18 +13,6 @@
 import type { AsyncStorageAllowlistEntry } from "./async-storage-audit";
 
 export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowlistEntry>> = Object.freeze({
-  // --- Known sensitive violations (ratchet) ---
-  'stores/auth-store.ts::writeToFallback::setItem::activeNames().secureKey("smash_auth_v1")': {
-    classification: "sensitive-violation",
-    trackerId: "SEC-45",
-    reason: "Legacy profile auth store falls back to plaintext AsyncStorage (smash_auth_v1) on SecureStore errors or web.",
-  },
-  "providers/auth-provider.tsx::writeToFallback::setItem::smash_auth_v1": {
-    classification: "sensitive-violation",
-    trackerId: "SEC-45",
-    reason: "Unused legacy providers/auth-provider.tsx falls back to plaintext AsyncStorage (smash_auth_v1).",
-  },
-
   // --- Encrypted envelope (AES-256-GCM; key in Keychain/Keystore WHEN_UNLOCKED_THIS_DEVICE_ONLY) ---
   "lib/telemetry/crash-storage.ts::createEncryptedCrashStorage.setItem::setItem::gdot_crash_reports_enc_v2": {
     classification: "encrypted-envelope",
@@ -63,13 +51,10 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
 });
 
 /** Strict per-tracker-ID ratchet caps for sensitive-violation entries. */
-export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "SEC-45": 2,
-});
+export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({});
 
 /** Strict count caps per classification so reviewed entries cannot grow silently. */
 export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
   "encrypted-envelope": 1,
   "non-sensitive": 7,
-  "sensitive-violation": 2,
 });
