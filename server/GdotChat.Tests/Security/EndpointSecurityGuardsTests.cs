@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -487,6 +488,65 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         var fedOpts = new FederationOptions();
         Assert.True(fedOpts.EffectiveMaxS2SRequestBodyBytes <= MaxAllowedDeclarativeBodyBytes);
         Assert.True(fedOpts.Relay.EffectiveMaxRelayBodyBytes <= MaxAllowedDeclarativeBodyBytes);
+    }
+
+    [Fact]
+    public async Task RealApi_GlobalMaxRequestBodySize_IsAtMost2MiB_AndRejectsOverLimitWith413()
+    {
+        var kestrelOpts = _factory.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value;
+        Assert.NotNull(kestrelOpts.Limits.MaxRequestBodySize);
+        Assert.InRange(kestrelOpts.Limits.MaxRequestBodySize!.Value, 1L, MaxAllowedDeclarativeBodyBytes);
+        Assert.Equal(
+            GlobalRequestBodySizeMiddleware.GlobalMaxRequestBodyBytes,
+            kestrelOpts.Limits.MaxRequestBodySize.Value);
+
+        using var client = _factory.CreateClient();
+        var oversizedBytes = new byte[GlobalRequestBodySizeMiddleware.GlobalMaxRequestBodyBytes + 1];
+        Array.Fill(oversizedBytes, (byte)'a');
+
+        // 1. Declared Content-Length > 2 MiB on a GLOBAL-CAP-COVERED endpoint -> 413 before deserialization.
+        using (var declaredContent = new ByteArrayContent(oversizedBytes))
+        {
+            declaredContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            using var declaredRes = await client.PostAsync("/v1/auth/login", declaredContent);
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, declaredRes.StatusCode);
+        }
+
+        // 2. Chunked (unknown Content-Length) > 2 MiB -> 413 before deserialization.
+        using (var chunkedContent = new PushStreamOnlyContent(oversizedBytes))
+        {
+            chunkedContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+            using var chunkedRes = await client.PostAsync("/v1/auth/login", chunkedContent);
+            Assert.Equal(System.Net.HttpStatusCode.RequestEntityTooLarge, chunkedRes.StatusCode);
+        }
+
+        // 3. Normal small request is NOT rejected with 413.
+        using (var smallContent = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"))
+        {
+            using var smallRes = await client.PostAsync("/v1/auth/login", smallContent);
+            Assert.NotEqual(System.Net.HttpStatusCode.RequestEntityTooLarge, smallRes.StatusCode);
+        }
+
+        // 4. Chunk upload endpoint with [DisableRequestSizeLimit] bypasses the 2 MiB global middleware cap (gets 401, not 413).
+        using (var chunkContent = new ByteArrayContent(oversizedBytes))
+        {
+            chunkContent.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            using var chunkRes = await client.PutAsync($"/v1/attachments/{Guid.NewGuid()}/chunks/0", chunkContent);
+            Assert.NotEqual(System.Net.HttpStatusCode.RequestEntityTooLarge, chunkRes.StatusCode);
+        }
+    }
+
+    private sealed class PushStreamOnlyContent : HttpContent
+    {
+        private readonly byte[] _data;
+        public PushStreamOnlyContent(byte[] data) => _data = data;
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            stream.WriteAsync(_data).AsTask();
     }
 
     [Fact]

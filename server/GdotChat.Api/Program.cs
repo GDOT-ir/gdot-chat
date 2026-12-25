@@ -127,9 +127,9 @@ builder.WebHost.ConfigureKestrel(kestrel =>
     KestrelTlsConfigurator.Configure(kestrel, tlsOptions);
     // SEC-05: never advertise "Server: Kestrel".
     kestrel.AddServerHeader = false;
-    kestrel.Limits.MaxRequestBodySize = Math.Max(
-        30_000_000,
-        attachmentOptions.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 1_048_576);
+    // SEC-43 Option 3: global 2 MiB body-size cap. Chunk-upload endpoints opt out with
+    // [DisableRequestSizeLimit] and enforce their own runtime IHttpMaxRequestBodySizeFeature limit.
+    kestrel.Limits.MaxRequestBodySize = GlobalRequestBodySizeMiddleware.GlobalMaxRequestBodyBytes;
 });
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
@@ -889,6 +889,8 @@ if (!app.Environment.IsDevelopment() && !app.Environment.IsEnvironment("Testing"
         branch => branch.UseHttpsRedirection());
 }
 app.UseRouting();
+// SEC-43 Option 3: enforce the 2 MiB global cap across non-Kestrel hosts (e.g. TestServer) as well.
+app.UseMiddleware<GlobalRequestBodySizeMiddleware>();
 if (app.Environment.IsDevelopment())
     app.UseCors("DevCors");
 else if (corsAllowedOrigins.Length > 0)

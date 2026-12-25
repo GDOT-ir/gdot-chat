@@ -50,7 +50,7 @@ public sealed class EnforceBodySizeLimitAttribute : Attribute, IAsyncResourceFil
             StatusCode = StatusCodes.Status413PayloadTooLarge,
         };
 
-    private sealed class BoundedReadStream : Stream
+    internal sealed class BoundedReadStream : Stream
     {
         private readonly Stream _inner;
         private readonly long _maxBytes;

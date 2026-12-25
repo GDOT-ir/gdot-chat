@@ -18,9 +18,10 @@ namespace GdotChat.Tests.Security;
 ///    but this guard intentionally does NOT treat GlobalLimiter as satisfying the per-endpoint
 ///    rate-limit requirement: every write action must still declare [EnableRateLimiting]
 ///    (or [ServiceFilter(typeof(S2SAuthFilter))] which enforces per-peer limits for /v1/s2s/*).
-///  - Kestrel sets a ~30 MB global MaxRequestBodySize, which is acceptable only for bodiless
-///    DELETE actions (no [FromBody]/[FromForm], no [DisableRequestSizeLimit]). Actions with bodies
-///    must declare [RequestSizeLimit] or [EnforceBodySizeLimit] (SEC-26).
+///  - Kestrel and GlobalRequestBodySizeMiddleware enforce a 2 MiB global MaxRequestBodySize
+///    (SEC-43 Option 3). Bodiless DELETE actions need no per-action attribute, and the 40 endpoints
+///    reclassified to GLOBAL-CAP-COVERED inherit that 2 MiB cap while SEC-47 chunk uploads use
+///    [DisableRequestSizeLimit] + runtime IHttpMaxRequestBodySizeFeature limits.
 ///  - SignalR hubs (MessageRelayHub, NotifyHub) expose zero client-invocable methods.
 ///
 /// Ratchet allow-list:
@@ -84,37 +85,37 @@ public sealed class WriteEndpointLimitsTests
             //     The 2 bodiless DELETEs (AttachmentsController.DeleteAsync, HistoryBlobsController.DeleteAsync)
             //     are fully compliant; the 11 actions below still lack declarative body size limits (SEC-43). ---
             ["AttachmentsController.CompleteAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AttachmentsController.DownloadCompleteAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AuthController.LogoutAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AuthController.IssueNotifyTokenAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["DevicesController.UpdateDeliveryAccessAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["HistoryBlobsController.CompleteAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["HistoryBlobsController.DownloadCompleteAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.ApproveAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.CosignDraftAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["LinkSessionsController.CosignAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["MessagesController.AckAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
 
             // --- Test-only controller (returns 404 unless Testing AND GDOT_TEST_HOOKS=1) ---
@@ -134,94 +135,94 @@ public sealed class WriteEndpointLimitsTests
                 "TEST-ONLY",
                 "Returns 404 outside Testing+GDOT_TEST_HOOKS=1; missing rate and declarative size limit attributes."),
 
-            // --- Rate-limited endpoints relying on Kestrel ~30 MB global MaxRequestBodySize (no declarative per-action limit) ---
+            // --- Rate-limited endpoints covered by the lowered 2 MiB global MaxRequestBodySize (SEC-43 Option 3) ---
             ["AccountsController.CreateAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AccountsController.DeleteMeAsync"] = new(
-                "SEC-43",
+                "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] but takes [FromBody] without declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
             ["AccountsController.SubmitAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["AttachmentsController.CreateAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["AuthController.RefreshAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["AuthController.CreateChallengeAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["AuthController.VerifyChallengeAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["FederationProxyController.SendMessageAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["FederationProxyController.SyncGroupAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["FederationProxyController.SendGroupMessagesAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.CreateAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.AddMembersAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.RemoveMemberAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.LeaveAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.ConfirmAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.SendAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["GroupsController.UpdateDeliveryAccessAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["HistoryBlobsController.CreateAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["KtController.SubmitCosignatureAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["LinkSessionsController.CreateAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["MessagesController.SendAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["PushController.SetMyPushTokenAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["PushController.ProbeAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SealedSenderController.SendSealedMessageAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SealedSenderController.SendSealedGroupMessageAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SealedSenderController.IssueUploadTokenAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SealedSenderController.CreateAnonymousAttachmentAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SealedSenderController.CompleteAnonymousAttachmentAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
             ["SessionResetsController.RequestAsync"] = new(
-                "SEC-43",
-                "Has [EnableRateLimiting] but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit]."),
+                "GLOBAL-CAP-COVERED",
+                "Covered by 2 MiB global MaxRequestBodySize + GlobalRequestBodySizeMiddleware (SEC-43 Option 3)."),
         };
 
     /// <summary>Strict per-tracker-ID ratchet caps for KnownGaps.</summary>
@@ -229,7 +230,7 @@ public sealed class WriteEndpointLimitsTests
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["S2S-FILTER-COVERED"] = 7,
-            ["SEC-43"] = 40,
+            ["GLOBAL-CAP-COVERED"] = 40,
             ["SEC-47"] = 3,
             ["TEST-ONLY"] = 5,
         };
