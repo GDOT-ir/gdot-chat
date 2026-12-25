@@ -3,7 +3,7 @@
  * on this phone" and the ApiClient re-login hook. Every test builds its own phone (memory stores,
  * simulated hardware, real libsignal keys), its own fake identity server and a fresh recovery code.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import * as SecureStore from "expo-secure-store";
 import {
@@ -36,6 +36,7 @@ import { MemorySecretStorage, SoftwareKeyBackend } from "@/lib/identity/software
 import { base64ToBytes } from "@/lib/crypto/encoding";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
 
@@ -84,6 +85,16 @@ function newPhone(server: FakeIdentityServer) {
   };
   return { phone, hardwareKeys, cryptoKeyStore, authStore, kekManager, deps };
 }
+
+// Real Argon2id takes seconds per PIN on a busy machine and pushed these tests past the 5 s
+// timeout; the real KDF has its own tests (pin-argon2, kek-manager-argon2).
+beforeEach(() => {
+  useFastPinKdf();
+});
+
+afterEach(() => {
+  useRealPinKdf();
+});
 
 describe("ensureKek (app lock; PIN required since round 5)", () => {
   beforeEach(() => {

@@ -3,7 +3,7 @@
  * httpFetch), with httpFetch routed to an in-process fake identity server that validates device
  * lists and challenge signatures like the real one. Each test: fresh phone, server, recovery code.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as SecureStore from "expo-secure-store";
 import { __resetBiometricStub, __setBiometricStub, SecurityLevel } from "expo-local-authentication";
@@ -25,6 +25,7 @@ import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 
 vi.mock("@/lib/api/http-fetch", () => ({ httpFetch: vi.fn() }));
 
@@ -57,6 +58,16 @@ function setup() {
 }
 
 const calls = () => httpFetchMock.mock.calls.map(([url, init]) => `${init.method} ${new URL(url).pathname}`);
+
+// Real Argon2id takes seconds per PIN on a busy machine and pushed these tests past the 5 s
+// timeout; the real KDF has its own tests (pin-argon2, kek-manager-argon2).
+beforeEach(() => {
+  useFastPinKdf();
+});
+
+afterEach(() => {
+  useRealPinKdf();
+});
 
 describe("registration over HTTP (E2E with fake identity server)", () => {
   beforeEach(async () => {

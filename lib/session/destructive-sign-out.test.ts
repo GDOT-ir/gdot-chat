@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as stubFs from "@/lib/test/expo-file-system-stub";
 
 import * as SecureStore from "expo-secure-store";
@@ -28,6 +28,7 @@ import {
   SecureStorePendingRevokeStore,
 } from "@/lib/session/pending-revoke-store";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 import { secureStoreSecretStorage } from "@/lib/identity/app-hardware-keys";
 import { DSK_ALIAS, HardwareKeys, IDENTITY_WRAP_ALIAS } from "@/lib/identity/hardware-keys";
 import { HardwareWrappedCryptoKeyStore, IdentityKeyProtector } from "@/lib/identity/identity-key-protector";
@@ -98,6 +99,16 @@ function recordingDeps(overrides: Partial<DestructiveSignOutDeps> = {}) {
   };
   return { deps, calls, pendingRevokes, refresh };
 }
+
+// Real Argon2id takes seconds per PIN on a busy machine and pushed these tests past the 5 s
+// timeout; the real KDF has its own tests (pin-argon2, kek-manager-argon2).
+beforeEach(() => {
+  useFastPinKdf();
+});
+
+afterEach(() => {
+  useRealPinKdf();
+});
 
 describe("destructiveSignOut — orchestration", () => {
   it("online: revokes on the server first, then wipes everything in order", async () => {

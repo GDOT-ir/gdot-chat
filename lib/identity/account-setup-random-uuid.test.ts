@@ -20,6 +20,7 @@ import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
 import { MemoryNativeKeyBackend } from "@/lib/test/hardware-keys-stub";
 import { hideGlobalRandomUUID, UUID_V4 } from "@/lib/test/hide-global-random-uuid";
 import { createMemoryPhone } from "@/lib/test/memory-phone";
+import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 
 function newPhone(server: FakeIdentityServer) {
   const phone = createMemoryPhone();
@@ -46,6 +47,16 @@ function newPhone(server: FakeIdentityServer) {
 }
 
 const unique = () => Math.random().toString(36).slice(2, 10);
+
+// Real Argon2id takes seconds per PIN on a busy machine and pushed these tests past the 5 s
+// timeout; the real KDF has its own tests (pin-argon2, kek-manager-argon2).
+beforeEach(() => {
+  useFastPinKdf();
+});
+
+afterEach(() => {
+  useRealPinKdf();
+});
 
 describe("account setup without global crypto.randomUUID (Hermes)", () => {
   let restore: (() => void) | undefined;
