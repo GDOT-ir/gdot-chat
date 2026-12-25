@@ -471,7 +471,7 @@ public sealed class FederationProxyController : ControllerBase
         var localUserIds = localCandidateIds.Count == 0
             ? new HashSet<Guid>()
             : (await _db.Users.AsNoTracking()
-                .Where(u => localCandidateIds.Contains(u.Id))
+                .Where(u => localCandidateIds.Contains(u.Id) && !u.IsDeleted)
                 .Select(u => u.Id)
                 .ToListAsync(ct)).ToHashSet();
         var localGroupMembers = localUserIds.Count == 0

@@ -157,7 +157,7 @@ public sealed class S2SFederationController : ControllerBase
         Guid userId,
         CancellationToken ct)
     {
-        var userExists = await _db.Users.AnyAsync(u => u.Id == userId, ct);
+        var userExists = await _db.Users.AnyAsync(u => u.Id == userId && !u.IsDeleted, ct);
         if (!userExists)
             return NotFound(new { error = "USER_NOT_FOUND" });
 
@@ -253,7 +253,7 @@ public sealed class S2SFederationController : ControllerBase
         var recipient = await _db.Devices
             .AsNoTracking()
             .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
-            .FirstOrDefaultAsync(d => d.Id == request.RecipientDeviceId && d.UserId == request.RecipientUserId, ct);
+            .FirstOrDefaultAsync(d => d.Id == request.RecipientDeviceId && d.UserId == request.RecipientUserId && !d.User.IsDeleted, ct);
         if (recipient is null)
             return NotFound(new { error = "RECIPIENT_DEVICE_NOT_FOUND" });
 
@@ -519,7 +519,7 @@ public sealed class S2SFederationController : ControllerBase
         var existingLocalUsers = localMemberIds.Count > 0
             ? await _db.Users
                 .AsNoTracking()
-                .Where(u => localMemberIds.Select(m => m.UserId).Contains(u.Id))
+                .Where(u => localMemberIds.Select(m => m.UserId).Contains(u.Id) && !u.IsDeleted)
                 .Select(u => u.Id)
                 .ToListAsync(ct)
             : new List<Guid>();
@@ -698,8 +698,9 @@ public sealed class S2SFederationController : ControllerBase
     /// </summary>
     /// <summary>
     /// SEC-36: retires FederatedGroupRoute rows for a deleted user on peer servers.
-    /// Signed by the deleted user's home server via S2SAuthFilter; spoofed requests from any
-    /// other server are rejected with 403.
+    /// SEC-30 intentional exception: this endpoint explicitly targets a deleted user's route
+    /// rows and is authenticated by the deleted user's home server via S2SAuthFilter; spoofed
+    /// requests from any other server are rejected with 403.
     /// </summary>
     [HttpPost("groups/{groupId:guid}/routes/retire")]
     public async Task<ActionResult<S2SGroupRouteRetireResponse>> RetireGroupRouteAsync(
@@ -807,7 +808,7 @@ public sealed class S2SFederationController : ControllerBase
             _db, recipientDeviceIds, senderDeviceId: null, now, ct, includeSealedCount: true);
         var deliverableRecipients = (await _db.Devices
                 .AsNoTracking()
-                .Where(d => recipientDeviceIds.Contains(d.Id))
+                .Where(d => recipientDeviceIds.Contains(d.Id) && !d.User.IsDeleted)
                 .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
                 .Select(d => new { d.Id, d.UserId })
                 .ToListAsync(ct))
