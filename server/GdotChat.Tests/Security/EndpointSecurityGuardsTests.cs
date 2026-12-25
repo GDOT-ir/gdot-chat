@@ -8,7 +8,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Routing;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using System.Net;
+using System.Security.Claims;
+using GdotChat.Application.Security;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -587,7 +592,98 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         Assert.Empty(capIssues);
     }
 
-    // --- Isolated synthetic fixture tests (positive & negative) ---
+    // --- SEC-49 Option 2: deny-all FallbackPolicy & full EndpointDataSource audit ---
+
+    public static readonly IReadOnlySet<string> UnmarkedEndpointAllowlist =
+        new HashSet<string>(StringComparer.Ordinal);
+
+    [Fact]
+    public async Task RealApi_FallbackPolicy_IsDenyAll_EvenForAuthenticatedSessionUser()
+    {
+        var authOpts = _factory.Services.GetRequiredService<IOptions<AuthorizationOptions>>().Value;
+        Assert.NotNull(authOpts.FallbackPolicy);
+
+        using var scope = _factory.Services.CreateScope();
+        var authz = scope.ServiceProvider.GetRequiredService<IAuthorizationService>();
+
+        var anonymous = new ClaimsPrincipal(new ClaimsIdentity());
+        var anonResult = await authz.AuthorizeAsync(anonymous, resource: null, authOpts.FallbackPolicy!);
+        Assert.False(anonResult.Succeeded);
+
+        var sessionUser = new ClaimsPrincipal(new ClaimsIdentity(
+        [
+            new Claim("sub", Guid.NewGuid().ToString()),
+            new Claim("device_id", Guid.NewGuid().ToString()),
+            new Claim("scope", AuthScopes.Session),
+        ], authenticationType: "Bearer"));
+        var userResult = await authz.AuthorizeAsync(sessionUser, resource: null, authOpts.FallbackPolicy!);
+        Assert.False(userResult.Succeeded);
+    }
+
+    [Fact]
+    public void RealApi_AllMappedEndpoints_HaveExplicitAuthMetadata()
+    {
+        var dataSource = _factory.Services.GetRequiredService<EndpointDataSource>();
+        var endpoints = dataSource.Endpoints;
+        Assert.NotEmpty(endpoints);
+
+        var missing = new List<string>();
+        var names = new List<string>();
+        foreach (var ep in endpoints)
+        {
+            var display = ep.DisplayName ?? ep.ToString() ?? "<unnamed>";
+            names.Add(display);
+
+            var hasAuthorize = ep.Metadata.GetOrderedMetadata<IAuthorizeData>().Count > 0;
+            var hasAllowAnon = ep.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+            if (!hasAuthorize && !hasAllowAnon && !UnmarkedEndpointAllowlist.Contains(display))
+                missing.Add(display);
+        }
+
+        Assert.Empty(missing);
+        Assert.Contains(names, n => n.Contains("/health", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("/ready", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("/metrics", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("/hubs/messages", StringComparison.Ordinal));
+        Assert.Contains(names, n => n.Contains("/hubs/notify", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RealApi_OpsAndHubEndpoints_KeepExpectedBehavior_UnderDenyAllFallback()
+    {
+        using var client = _factory.CreateClient();
+
+        using (var health = await client.GetAsync("/health"))
+            Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+
+        using (var ready = await client.GetAsync("/ready"))
+        {
+            Assert.NotEqual(HttpStatusCode.Unauthorized, ready.StatusCode);
+            Assert.NotEqual(HttpStatusCode.Forbidden, ready.StatusCode);
+        }
+
+        using (var metricsOk = await client.GetAsync("/metrics"))
+            Assert.Equal(HttpStatusCode.OK, metricsOk.StatusCode);
+
+        using (var metricsFwd = new HttpRequestMessage(HttpMethod.Get, "/metrics"))
+        {
+            metricsFwd.Headers.TryAddWithoutValidation("X-Forwarded-For", "203.0.113.10");
+            using var res = await client.SendAsync(metricsFwd);
+            Assert.Equal(HttpStatusCode.Forbidden, res.StatusCode);
+        }
+
+        client.DefaultRequestHeaders.Add(
+            GdotChat.Api.Middleware.ClientVersionGateMiddleware.HeaderName,
+            GdotChat.Tests.Integration.GdotChatWebApplicationFactory.CurrentClientVersion);
+
+        using (var msgNeg = await client.PostAsync("/hubs/messages/negotiate?negotiateVersion=1", content: null))
+            Assert.Equal(HttpStatusCode.Unauthorized, msgNeg.StatusCode);
+
+        using (var notifyNeg = await client.PostAsync("/hubs/notify/negotiate?negotiateVersion=1", content: null))
+            Assert.Equal(HttpStatusCode.Unauthorized, notifyNeg.StatusCode);
+    }
+
+        // --- Isolated synthetic fixture tests (positive & negative) ---
 
     [Fact]
     public void Fixture_SizeLimitValues_AllowsUpTo2MiB_AndFlagsOversizedOrZero()

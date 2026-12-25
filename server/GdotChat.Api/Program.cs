@@ -930,6 +930,9 @@ app.MapGet("/ready", async (
         : Results.Json(payload, statusCode: StatusCodes.Status503ServiceUnavailable);
 }).AllowAnonymous();
 
+// SEC-49: explicit .AllowAnonymous() because /metrics uses non-JWT network protection:
+// MetricsAccessGuard rejects forwarded headers and restricts access to loopback/private/configured
+// CIDRs, and Caddy blocks external /metrics requests with 404.
 app.MapGet("/metrics", (
     HttpContext ctx,
     GdotMetricsCollector metrics,

@@ -26,6 +26,15 @@ public static class ScopePolicies
             .AddRequirements(new ScopeRequirement(AuthScopes.Session))
             .Build();
 
+        // SEC-49 Option 2: deny-all fallback policy for any matched endpoint lacking explicit
+        // authorization metadata ([Authorize], [AllowAnonymous], .RequireAuthorization(), or
+        // .AllowAnonymous()). Unmatched routes (GetEndpoint() is null) pass through so ASP.NET Core
+        // continues returning 404 Not Found rather than 401/403 (no catch-all middleware runs after
+        // UseAuthorization). Direct evaluation without an HttpContext resource also denies.
+        options.FallbackPolicy = new AuthorizationPolicyBuilder()
+            .RequireAssertion(ctx => ctx.Resource is HttpContext http && http.GetEndpoint() is null)
+            .Build();
+
         Add(Messages, AuthScopes.Messages);
         Add(Prekeys, AuthScopes.Prekeys);
         Add(Attachments, AuthScopes.Attachments);
