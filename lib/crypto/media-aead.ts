@@ -1,4 +1,4 @@
-import { gcm } from "@noble/ciphers/aes.js";
+import { aes256GcmDecrypt, aes256GcmEncrypt } from "@/lib/crypto/fast-crypto";
 
 import {
   MEDIA_ALGORITHM,
@@ -87,8 +87,7 @@ export function encryptChunk(params: {
   assertKey(params.key);
   const nonce = chunkNonce(params.noncePrefix, params.chunkIndex);
   const aad = buildChunkAad(params);
-  const cipher = gcm(params.key, nonce, aad);
-  return cipher.encrypt(params.plaintext);
+  return aes256GcmEncrypt(params.key, nonce, params.plaintext, aad);
 }
 
 export function decryptChunk(params: {
@@ -106,9 +105,8 @@ export function decryptChunk(params: {
   }
   const nonce = chunkNonce(params.noncePrefix, params.chunkIndex);
   const aad = buildChunkAad(params);
-  const cipher = gcm(params.key, nonce, aad);
   try {
-    return cipher.decrypt(params.ciphertext);
+    return aes256GcmDecrypt(params.key, nonce, params.ciphertext, aad);
   } catch {
     throw new MediaAeadError("authentication failed");
   }

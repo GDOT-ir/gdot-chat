@@ -1,8 +1,11 @@
-import { gcm } from "@noble/ciphers/aes.js";
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { hmac } from "@noble/hashes/hmac.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import { randomBytes } from "@noble/hashes/utils.js";
+import {
+  aes256GcmDecrypt,
+  aes256GcmEncrypt,
+  fastHkdfSha256,
+  fastHmacSha256,
+  fastSha256,
+  secureRandomBytes,
+} from "@/lib/crypto/fast-crypto";
 
 import type { MeshEnvelope } from "./mesh-types";
 
@@ -184,7 +187,7 @@ export function computeRoutingTag(
   }
   const epoch = Math.floor(timestampSeconds / MESH_TAG_EPOCH_SECONDS);
   const msg = TEXT_ENCODER.encode("gdot-mesh-tag-v1:" + String(epoch));
-  const mac = hmac(sha256, sharedSecret, msg);
+  const mac = fastHmacSha256(sharedSecret, msg);
   return mac.slice(0, MESH_ROUTING_TAG_BYTES);
 }
 
@@ -241,11 +244,10 @@ export function sealMeshOuterPayload(
   plaintext: Uint8Array,
   version: number = MESH_ENVELOPE_VERSION,
 ): Uint8Array {
-  const key = hkdf(sha256, sharedSecret, envelopeId, OUTER_INFO, 32);
-  const nonce = randomBytes(12);
+  const key = fastHkdfSha256(sharedSecret, envelopeId, OUTER_INFO, 32);
+  const nonce = secureRandomBytes(12);
   const aad = buildOuterAad(version, flags, envelopeId, routingTag);
-  const cipher = gcm(key, nonce, aad);
-  const ciphertext = cipher.encrypt(plaintext);
+  const ciphertext = aes256GcmEncrypt(key, nonce, plaintext, aad);
   const out = new Uint8Array(12 + ciphertext.length);
   out.set(nonce, 0);
   out.set(ciphertext, 12);
@@ -263,18 +265,17 @@ export function openMeshOuterPayload(
   if (sealed.length < 12 + 16) {
     throw new Error("Sealed mesh outer payload is too short");
   }
-  const key = hkdf(sha256, sharedSecret, envelopeId, OUTER_INFO, 32);
+  const key = fastHkdfSha256(sharedSecret, envelopeId, OUTER_INFO, 32);
   const nonce = sealed.slice(0, 12);
   const ciphertext = sealed.slice(12);
   const aad = buildOuterAad(version, flags, envelopeId, routingTag);
-  const cipher = gcm(key, nonce, aad);
-  return cipher.decrypt(ciphertext);
+  return aes256GcmDecrypt(key, nonce, ciphertext, aad);
 }
 
 function buildPowPrefix(
   envelope: Pick<MeshEnvelope, "envelopeId" | "routingTag" | "createdAt" | "payload">,
 ): Uint8Array {
-  const payloadHash = sha256(envelope.payload);
+  const payloadHash = fastSha256(envelope.payload);
   const buf = new Uint8Array(
     POW_DOMAIN.length +
       MESH_ENVELOPE_ID_BYTES +
@@ -324,12 +325,12 @@ export function computeMeshPowNonce(
   const nonceOffset = buf.length - MESH_POW_NONCE_BYTES;
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
 
-  const seed = randomBytes(4);
+  const seed = secureRandomBytes(4);
   buf.set(seed, nonceOffset);
 
   for (let counter = 0; counter < maxIterations; counter++) {
     view.setUint32(nonceOffset + 4, counter >>> 0, false);
-    const digest = sha256(buf);
+    const digest = fastSha256(buf);
     if (hasLeadingZeroBits(digest, difficultyBits)) {
       return buf.slice(nonceOffset);
     }
@@ -345,7 +346,7 @@ export function verifyMeshPow(
   const buf = buildPowPrefix(envelope);
   const nonceOffset = buf.length - MESH_POW_NONCE_BYTES;
   buf.set(envelope.powNonce, nonceOffset);
-  const digest = sha256(buf);
+  const digest = fastSha256(buf);
   return hasLeadingZeroBits(digest, difficultyBits);
 }
 
@@ -359,7 +360,7 @@ export function createMeshEnvelope(params: {
   difficultyBits?: number;
 }): MeshEnvelope {
   const createdAt = params.createdAt ?? Math.floor(Date.now() / 1000);
-  const envelopeId = randomBytes(MESH_ENVELOPE_ID_BYTES);
+  const envelopeId = secureRandomBytes(MESH_ENVELOPE_ID_BYTES);
   const routingTag = computeRoutingTag(params.sharedSecret, createdAt);
   const payload = sealMeshOuterPayload(
     params.sharedSecret,
@@ -413,7 +414,7 @@ export function crc32(data: Uint8Array): number {
 export function fragmentBlePacket(
   packet: Uint8Array,
   mtu: number = DEFAULT_BLE_MTU,
-  packetId: Uint8Array = randomBytes(4),
+  packetId: Uint8Array = secureRandomBytes(4),
 ): Uint8Array[] {
   if (packetId.length !== 4) {
     throw new Error("BLE packetId must be 4 bytes");

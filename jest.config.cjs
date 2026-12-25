@@ -15,6 +15,7 @@ module.exports = {
     "^gdot-tls-pinning$": "<rootDir>/__mocks__/gdot-tls-pinning.ts",
     "^gdot-apk-updater$": "<rootDir>/__mocks__/gdot-apk-updater.ts",
     "^gdot-background-sync$": "<rootDir>/__mocks__/gdot-background-sync.ts",
+    "^react-native-quick-crypto$": "<rootDir>/lib/test/quick-crypto-stub.ts",
   },
   testTimeout: 20000,
   clearMocks: true,

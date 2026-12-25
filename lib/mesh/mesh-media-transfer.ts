@@ -1,5 +1,9 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
+import {
+  bytesToHex,
+  createFastSha256,
+  fastSha256,
+  hexToBytes,
+} from "@/lib/crypto/fast-crypto";
 
 import type {
   MeshMediaAck,
@@ -148,7 +152,7 @@ export async function computeStreamedFileSha256Hex(
   chunkSize: number = MESH_MEDIA_DEFAULT_CHUNK_SIZE,
 ): Promise<{ sha256Hex: string; totalBytes: number }> {
   const totalBytes = await fileIO.getSize(uri);
-  const hasher = sha256.create();
+  const hasher = createFastSha256();
   let offset = 0;
   while (offset < totalBytes) {
     const len = Math.min(chunkSize, totalBytes - offset);
@@ -483,7 +487,7 @@ export class MeshMediaTransferManager {
       length > 0
         ? await this.fileIO.readChunk(state.sourceUri, offset, length)
         : new Uint8Array(0);
-    const chunkSha256Hex = bytesToHex(sha256(data));
+    const chunkSha256Hex = bytesToHex(fastSha256(data));
     return {
       transferId,
       chunkIndex,
@@ -599,7 +603,7 @@ export class MeshMediaTransferManager {
       throw new Error("Incoming chunk index out of bounds: " + String(chunk.chunkIndex));
     }
 
-    const actualChunkHash = bytesToHex(sha256(chunk.data));
+    const actualChunkHash = bytesToHex(fastSha256(chunk.data));
     if (actualChunkHash !== chunk.chunkSha256Hex) {
       throw new Error(
         "Chunk SHA-256 mismatch at index " + String(chunk.chunkIndex),
