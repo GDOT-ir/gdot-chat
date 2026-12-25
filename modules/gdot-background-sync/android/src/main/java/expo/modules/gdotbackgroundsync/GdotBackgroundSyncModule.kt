@@ -16,10 +16,60 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.atomic.AtomicInteger
 
 class GdotBackgroundSyncModule : Module() {
+  private val pendingTokens = NotificationTokenQueue()
+  private val requestCodeCounter = AtomicInteger(1)
+
+  private fun extractAndStripToken(intent: Intent?): String? {
+    if (intent == null) return null
+    val raw = try {
+      intent.getStringExtra(NotificationIntentPolicy.EXTRA_NOTIFICATION_TOKEN)
+    } catch (_: Throwable) {
+      null
+    }
+    if (raw != null) {
+      try {
+        intent.removeExtra(NotificationIntentPolicy.EXTRA_NOTIFICATION_TOKEN)
+      } catch (_: Throwable) {
+        // Best-effort strip so later lifecycle reads never replay the token.
+      }
+    }
+    return NotificationIntentPolicy.sanitizeToken(raw)
+  }
+
   override fun definition() = ModuleDefinition {
     Name("GdotBackgroundSync")
+
+    Events("onNotificationTap")
+
+    OnCreate {
+      extractAndStripToken(appContext.currentActivity?.intent)?.let { token ->
+        pendingTokens.enqueue(token)
+      }
+    }
+
+    OnNewIntent { intent ->
+      extractAndStripToken(intent)?.let { token ->
+        pendingTokens.enqueue(token)
+        sendEvent("onNotificationTap", mapOf("token" to token))
+      }
+    }
+
+    OnActivityEntersForeground {
+      extractAndStripToken(appContext.currentActivity?.intent)?.let { token ->
+        pendingTokens.enqueue(token)
+        sendEvent("onNotificationTap", mapOf("token" to token))
+      }
+    }
+
+    Function("getLaunchNotificationToken") {
+      extractAndStripToken(appContext.currentActivity?.intent)?.let { token ->
+        pendingTokens.enqueue(token)
+      }
+      pendingTokens.consume()
+    }
 
     Function("isSupported") { true }
 
@@ -128,7 +178,7 @@ class GdotBackgroundSyncModule : Module() {
       )
     }
 
-    AsyncFunction("showLocalNotification") { title: String, body: String, promise: Promise ->
+    AsyncFunction("showLocalNotification") { title: String, body: String, token: String?, promise: Promise ->
       val ctx = appContext.reactContext
       if (ctx == null) {
         promise.resolve(false)
@@ -156,13 +206,28 @@ class GdotBackgroundSyncModule : Module() {
           .setSmallIcon(android.R.drawable.stat_notify_chat)
           .setAutoCancel(true)
           .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        val cleanToken = NotificationIntentPolicy.sanitizeToken(token)
+        val requestCode = if (cleanToken != null) {
+          NotificationIntentPolicy.nextRequestCode(requestCodeCounter.incrementAndGet())
+        } else {
+          0
+        }
+        val notificationId = if (cleanToken != null) {
+          NotificationPolicy.SECURITY_ALERT_NOTIFICATION_ID + (requestCode % 10_000)
+        } else {
+          NotificationPolicy.SECURITY_ALERT_NOTIFICATION_ID
+        }
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         if (launch != null) {
+          launch.`package` = ctx.packageName
           launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          if (cleanToken != null) {
+            launch.putExtra(NotificationIntentPolicy.EXTRA_NOTIFICATION_TOKEN, cleanToken)
+          }
           val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-          builder.setContentIntent(PendingIntent.getActivity(ctx, 0, launch, flags))
+          builder.setContentIntent(PendingIntent.getActivity(ctx, requestCode, launch, flags))
         }
-        nm.notify(NotificationPolicy.SECURITY_ALERT_NOTIFICATION_ID, builder.build())
+        nm.notify(notificationId, builder.build())
         promise.resolve(true)
       } catch (_: Throwable) {
         promise.resolve(false)

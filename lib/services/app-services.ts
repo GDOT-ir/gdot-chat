@@ -193,6 +193,7 @@ export const appServices = {
   meshRelayStore,
   meshRelayService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),
+  notificationRouteStore: identity.notificationRouteStore,
   removalCosignStore: identity.removalCosignStore,
   removalCosignService: identity.removalCosignService,
   deviceLinkService,

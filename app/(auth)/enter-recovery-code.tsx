@@ -36,7 +36,7 @@ export default function EnterRecoveryCodeScreen() {
               return;
             }
             setRestoredRecoveryCode(r);
-            if (typeof next === "string" && next.startsWith("/")) router.replace(next as Href);
+            if (typeof next === "string" && next.startsWith("/") && !next.startsWith("//") && !next.includes("..")) router.replace(next as Href);
             else router.back();
           }}
         />

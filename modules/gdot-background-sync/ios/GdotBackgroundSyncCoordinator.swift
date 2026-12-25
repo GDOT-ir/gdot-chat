@@ -10,6 +10,7 @@ public final class GdotBackgroundSyncCoordinator {
   public static let shared = GdotBackgroundSyncCoordinator()
   public static let backgroundTaskIdentifier = "com.gdotchat.app.background-sync"
   public static let pendingNotificationIdentifier = "gdot.bg.pending"
+  public static let notificationTokenUserInfoKey = "gdot_notification_token"
 
   private static let earliestBeginIntervalSeconds: TimeInterval = 15 * 60
   private static let expiryManifestDefaultsKey = "gdot.expiry_reaper.manifest_path"
@@ -31,9 +32,60 @@ public final class GdotBackgroundSyncCoordinator {
   private var accessToken: String?
   private var clientVersion: String = "0.4.0"
 
+  private var pendingNotificationToken: String?
+  private var notificationDelegateProxy: GdotNotificationDelegateProxy?
+
   public var onWakeEvent: (([String: Any]) -> Void)?
+  public var onNotificationTapEvent: (([String: Any]) -> Void)?
 
   private init() {}
+
+  public static func sanitizeNotificationToken(_ raw: String?) -> String? {
+    guard let raw = raw, !raw.isEmpty, raw.count >= 16, raw.count <= 64 else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed == raw else { return nil }
+    for scalar in raw.unicodeScalars {
+      let ok = (scalar.value >= 0x41 && scalar.value <= 0x5a)
+        || (scalar.value >= 0x61 && scalar.value <= 0x7a)
+        || (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || scalar.value == 0x2d
+        || scalar.value == 0x5f
+      if !ok { return nil }
+    }
+    return raw
+  }
+
+  public func installNotificationDelegateIfNeeded() {
+    let center = UNUserNotificationCenter.current()
+    lock.lock()
+    defer { lock.unlock() }
+    if let current = center.delegate, current is GdotNotificationDelegateProxy {
+      return
+    }
+    let proxy = GdotNotificationDelegateProxy(forwardingTo: center.delegate)
+    self.notificationDelegateProxy = proxy
+    center.delegate = proxy
+  }
+
+  public func handleNotificationTap(userInfo: [AnyHashable: Any]) {
+    guard let raw = userInfo[Self.notificationTokenUserInfoKey] as? String,
+          let clean = Self.sanitizeNotificationToken(raw) else {
+      return
+    }
+    lock.lock()
+    pendingNotificationToken = clean
+    let listener = onNotificationTapEvent
+    lock.unlock()
+    listener?(["token": clean])
+  }
+
+  public func consumeLaunchNotificationToken() -> String? {
+    lock.lock()
+    let token = pendingNotificationToken
+    pendingNotificationToken = nil
+    lock.unlock()
+    return token
+  }
 
   // MARK: - Registration & Scheduling
 
@@ -147,11 +199,19 @@ public final class GdotBackgroundSyncCoordinator {
     center.removeAllPendingNotificationRequests()
   }
 
-  public func showLocalNotification(title: String, body: String, identifier: String? = nil) {
+  public func showLocalNotification(
+    title: String,
+    body: String,
+    identifier: String? = nil,
+    token: String? = nil
+  ) {
     let content = UNMutableNotificationContent()
     content.title = title
     content.body = body
     content.sound = .default
+    if let clean = Self.sanitizeNotificationToken(token) {
+      content.userInfo = [Self.notificationTokenUserInfoKey: clean]
+    }
     let request = UNNotificationRequest(
       identifier: identifier ?? "gdot.security.alert.\(UUID().uuidString)",
       content: content,
@@ -491,5 +551,55 @@ public final class GdotBackgroundSyncCoordinator {
       return !items.isEmpty
     }
     return false
+  }
+}
+
+/// Forwards UNUserNotificationCenter delegate callbacks to any existing delegate (e.g. Expo's)
+/// while extracting only the opaque FEAT-26 notification route token on tap.
+private final class GdotNotificationDelegateProxy: NSObject, UNUserNotificationCenterDelegate {
+  private weak var previousDelegate: UNUserNotificationCenterDelegate?
+
+  init(forwardingTo previous: UNUserNotificationCenterDelegate?) {
+    self.previousDelegate = previous
+    super.init()
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    if let prev = previousDelegate,
+       prev.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:))) {
+      prev.userNotificationCenter?(center, willPresent: notification, withCompletionHandler: completionHandler)
+    } else {
+      completionHandler([])
+    }
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    GdotBackgroundSyncCoordinator.shared.handleNotificationTap(
+      userInfo: response.notification.request.content.userInfo
+    )
+    if let prev = previousDelegate,
+       prev.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:))) {
+      prev.userNotificationCenter?(center, didReceive: response, withCompletionHandler: completionHandler)
+    } else {
+      completionHandler()
+    }
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    openSettingsFor notification: UNNotification?
+  ) {
+    if let prev = previousDelegate,
+       prev.responds(to: #selector(UNUserNotificationCenterDelegate.userNotificationCenter(_:openSettingsFor:))) {
+      prev.userNotificationCenter?(center, openSettingsFor: notification)
+    }
   }
 }

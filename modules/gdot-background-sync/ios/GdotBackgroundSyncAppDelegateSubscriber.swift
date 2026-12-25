@@ -11,6 +11,7 @@ public final class GdotBackgroundSyncAppDelegateSubscriber: ExpoAppDelegateSubsc
     if #available(iOS 13.0, *) {
       GdotBackgroundSyncCoordinator.shared.registerAtLaunch()
     }
+    GdotBackgroundSyncCoordinator.shared.installNotificationDelegateIfNeeded()
     return true
   }
 }

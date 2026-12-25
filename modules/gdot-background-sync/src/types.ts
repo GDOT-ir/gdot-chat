@@ -29,6 +29,13 @@ export interface GdotBackgroundSyncNative {
   configureExpiryReaper?(manifestPath: string): Promise<boolean>;
   /** P2-02: Run the native expiry reaper immediately on demand. */
   runExpiryReaperNow?(): Promise<ExpiryReapResult>;
-  /** P2-13: Post a privacy-safe local OS notification (generic text only, never device/sender names). */
-  showLocalNotification?(title: string, body: string): Promise<boolean>;
+  /** P2-13 / FEAT-26: Post a privacy-safe local OS notification with optional opaque single-use route token. */
+  showLocalNotification?(title: string, body: string, token?: string | null): Promise<boolean>;
+  /** FEAT-26: Read and clear a pending opaque notification route token from cold-start launch. */
+  getLaunchNotificationToken?(): string | null;
+  /** FEAT-26: Subscribe to warm notification taps carrying only an opaque route token. */
+  addListener?(
+    eventName: "onNotificationTap",
+    listener: (event: { token: string }) => void,
+  ): { remove(): void };
 }

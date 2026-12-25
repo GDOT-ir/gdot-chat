@@ -10,16 +10,25 @@ public final class GdotBackgroundSyncModule: Module {
   public func definition() -> ModuleDefinition {
     Name("GdotBackgroundSync")
 
-    Events("onBackgroundSyncWake")
+    Events("onBackgroundSyncWake", "onNotificationTap")
 
     OnCreate {
+      GdotBackgroundSyncCoordinator.shared.installNotificationDelegateIfNeeded()
       GdotBackgroundSyncCoordinator.shared.onWakeEvent = { [weak self] payload in
         self?.sendEvent("onBackgroundSyncWake", payload)
+      }
+      GdotBackgroundSyncCoordinator.shared.onNotificationTapEvent = { [weak self] payload in
+        self?.sendEvent("onNotificationTap", payload)
       }
     }
 
     OnDestroy {
       GdotBackgroundSyncCoordinator.shared.onWakeEvent = nil
+      GdotBackgroundSyncCoordinator.shared.onNotificationTapEvent = nil
+    }
+
+    Function("getLaunchNotificationToken") { () -> String? in
+      return GdotBackgroundSyncCoordinator.shared.consumeLaunchNotificationToken()
     }
 
     Function("isSupported") { () -> Bool in
@@ -67,8 +76,12 @@ public final class GdotBackgroundSyncModule: Module {
       return GdotBackgroundSyncCoordinator.shared.runExpiryReaperNow()
     }
 
-    AsyncFunction("showLocalNotification") { (title: String, body: String) -> Bool in
-      GdotBackgroundSyncCoordinator.shared.showLocalNotification(title: title, body: body)
+    AsyncFunction("showLocalNotification") { (title: String, body: String, token: String?) -> Bool in
+      GdotBackgroundSyncCoordinator.shared.showLocalNotification(
+        title: title,
+        body: body,
+        token: token
+      )
       return true
     }
   }

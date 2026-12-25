@@ -20,6 +20,8 @@ import { CryptoKeyStore } from "@/lib/db/crypto-key-store";
 import { sqlCipherDatabase } from "@/lib/db/database";
 import type { GroupStore } from "@/lib/db/group-store";
 import { IdentityStore } from "@/lib/db/identity-store";
+import { NotificationRouteStore } from "@/lib/db/notification-route-store";
+import { postRoutedLocalNotification } from "@/lib/notifications/local-notification";
 import { LibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 
@@ -358,6 +360,7 @@ export function wireIdentityAndGroups(deps: {
     // Round 9: another own device asks us to co-sign removing a third.
     onRemovalCosign: (request, senderDeviceId) => removalCosignService.receive(request, senderDeviceId),
   });
+  const notificationRouteStore = new NotificationRouteStore(sqlCipherDatabase);
   const removalCosignStore = new RemovalCosignStore(sqlCipherDatabase);
   const removalCosignService: RemovalCosignService = new RemovalCosignService({
     accountsApi,
@@ -368,11 +371,20 @@ export function wireIdentityAndGroups(deps: {
     distribute: sendSignal,
     onRemoved: () => getDeviceLinkService().refresh(),
     onIncomingRequest: () =>
-      gdotBackgroundSync
-        ?.showLocalNotification?.("Device removal approval requested", "Open Devices to review.")
-        .catch(() => undefined),
+      void postRoutedLocalNotification({
+        title: "Device removal approval requested",
+        body: "Open Devices to review.",
+        route: { kind: "devices" },
+        isDbOpen: () => sqlCipherDatabase.isOpen(),
+        isUnlocked: () => appLockStore.isUnlocked,
+        routeStore: notificationRouteStore,
+        native: gdotBackgroundSync,
+      }).catch(() => undefined),
   });
-  appLockStore.onUnlock(() => void removalCosignService.hydrate().catch(() => undefined));
+  appLockStore.onUnlock(() => {
+    void notificationRouteStore.purgeExpired().catch(() => undefined);
+    void removalCosignService.hydrate().catch(() => undefined);
+  });
   const groupSyncService = new GroupSyncService({
     groupsApi,
     groupStore,
@@ -435,6 +447,7 @@ export function wireIdentityAndGroups(deps: {
     groupSenderKeyService,
     groupMikGuard,
     ownDeviceControl,
+    notificationRouteStore,
     removalCosignStore,
     removalCosignService,
     groupSyncService,
