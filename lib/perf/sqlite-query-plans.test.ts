@@ -1,12 +1,25 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
 import { AttachmentStore } from "@/lib/db/attachment-store";
+import { SqlBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import { ConversationStore } from "@/lib/db/conversation-store";
+import { DraftStore } from "@/lib/db/draft-store";
 import { EnvelopeAttemptStore } from "@/lib/db/envelope-attempt-store";
 import { EnvelopeQuarantineStore } from "@/lib/db/envelope-quarantine-store";
+import { GroupReceiptStore } from "@/lib/db/group-receipt-store";
 import { GroupStore } from "@/lib/db/group-store";
+import { IdentityStore } from "@/lib/db/identity-store";
+import { MeshRelayStore } from "@/lib/db/mesh-relay-store";
 import { MessageStore } from "@/lib/db/message-store";
 import { MigrationRunner } from "@/lib/db/migration-runner";
+import { NotificationRouteStore } from "@/lib/db/notification-route-store";
+import { OutboxStore } from "@/lib/db/outbox-store";
+import { SqlOwnSyncStore } from "@/lib/db/own-sync-store";
+import { PendingOutgoingSendStore } from "@/lib/db/pending-outgoing-send-store";
+import { PendingReceiptStore } from "@/lib/db/pending-receipt-store";
+import { ReactionStore } from "@/lib/db/reaction-store";
+import { SenderKeyStore } from "@/lib/db/sender-key-store";
+import { SessionStore } from "@/lib/db/session-store";
 import { checkAllowlistCaps, formatAllowlistCapIssues } from "@/lib/security/allowlist-caps";
 import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
 import {
@@ -55,6 +68,19 @@ describe("SQLite query-plan guard", () => {
     const groupStore = new GroupStore(capture);
     const attemptStore = new EnvelopeAttemptStore(capture);
     const quarantineStore = new EnvelopeQuarantineStore(capture);
+    const blockedStore = new SqlBlockedSenderStore(capture);
+    const groupReceiptStore = new GroupReceiptStore(capture);
+    const reactionStore = new ReactionStore(capture);
+    const outboxStore = new OutboxStore(capture);
+    const pendingSendStore = new PendingOutgoingSendStore(capture);
+    const pendingReceiptStore = new PendingReceiptStore(capture);
+    const ownSyncStore = new SqlOwnSyncStore(capture);
+    const notifRouteStore = new NotificationRouteStore(capture);
+    const senderKeyStore = new SenderKeyStore(capture);
+    const meshStore = new MeshRelayStore(capture);
+    const draftStore = new DraftStore(capture);
+    const identityStore = new IdentityStore(capture);
+    const sessionStore = new SessionStore(capture);
 
     const convId = randomUUID();
     const peerUserId = randomUUID();
@@ -65,7 +91,11 @@ describe("SQLite query-plan guard", () => {
     const clientId = randomUUID();
     const serverEnvId = randomUUID();
     const attachmentId = randomUUID();
+    const meshEnvId = randomUUID();
+    const readSyncId = randomUUID();
+    const parkKey = "read:" + clientId;
     const now = Date.now();
+    let routeToken = "";
 
     await capture.withLabel("seed", async () => {
       await convStore.upsert({
@@ -137,9 +167,97 @@ describe("SQLite query-plan guard", () => {
         errorName: "UnknownSender",
         createdAt: now,
       });
+      await blockedStore.block({
+        senderUserId: peerUserId,
+        senderDeviceId: peerDeviceId,
+        senderUsername: "spammer",
+        blockedAtMs: now,
+      });
+      await groupReceiptStore.upsert({
+        groupId,
+        clientMessageId: clientId,
+        fromUserId: memberUserId,
+        fromDeviceId: peerDeviceId,
+        kind: "delivered",
+        at: now,
+      });
+      await reactionStore.apply(msgId, "👍", peerUserId, "add");
+      await outboxStore.upsertPending({
+        clientMessageId: clientId,
+        localMessageId: msgId,
+        conversationId: convId,
+        peerUserId,
+        peerDeviceId,
+        plaintext: "outbox text",
+        createdAt: now,
+        expiresAt: now + 60_000,
+        groupId,
+      });
+      await pendingSendStore.enqueue({
+        clientMessageId: clientId,
+        localMessageId: msgId,
+        conversationId: convId,
+        plaintext: "retry text",
+        createdAt: now,
+        nextAttemptAt: now,
+      });
+      await pendingReceiptStore.enqueue([
+        {
+          clientMessageId: clientId,
+          conversationId: convId,
+          peerUserId,
+          peerDeviceId,
+          createdAt: now,
+          nextAttemptAt: now,
+        },
+      ]);
+      await ownSyncStore.markRead([{ messageId: msgId, conversationId: convId, readAtMs: now }]);
+      await ownSyncStore.enqueueReadSync({
+        id: readSyncId,
+        items: [],
+        createdAt: now,
+        nextAttemptAt: now,
+        attempts: 0,
+      });
+      await ownSyncStore.park({
+        key: parkKey,
+        kind: "read",
+        data: { ok: true },
+        expiresAt: now + 60_000,
+      });
+      routeToken = await notifRouteStore.create({ kind: "conversation", id: convId }, { now });
+      await senderKeyStore.upsert({
+        groupId,
+        senderUserId: memberUserId,
+        senderDeviceId: peerDeviceId,
+        keyId: 1,
+        iteration: 0,
+        chainKey: new Uint8Array(32),
+        signingPublicKey: new Uint8Array(32),
+        signingPrivateKey: new Uint8Array(32),
+        isOwn: true,
+        updatedAt: now,
+      });
+      await meshStore.markSeen(meshEnvId, now, now + 60_000);
+      await meshStore.enqueue(
+        {
+          envelopeId: meshEnvId,
+          isOwn: false,
+          isMedia: false,
+          byteSize: 128,
+          hopCount: 0,
+          maxHops: 4,
+          expiresAt: now + 60_000,
+          createdAt: now,
+          envelopeBlob: new Uint8Array([1, 2, 3]),
+          status: "queued",
+        },
+        { relayTextMaxBytes: 1024 * 1024, relayMediaMaxBytes: 1024 * 1024 },
+      );
+      await draftStore.set(convId, "draft");
     });
 
-    // Execute real store query paths (hot local paths).
+    // Execute real store query paths (hot local paths across all stores).
     await capture.withLabel("conversations.listAll", () => convStore.listAll());
     await capture.withLabel("conversations.count", () => convStore.count());
     await capture.withLabel("conversations.getByPeer", () => convStore.getByPeer(peerUserId));
@@ -153,6 +271,8 @@ describe("SQLite query-plan guard", () => {
     await capture.withLabel("messages.searchFts", () => msgStore.searchMessages({ query: "searchable", limit: 20 }));
     await capture.withLabel("messages.searchFtsInConv", () => msgStore.searchMessages({ query: "searchable", conversationId: convId, limit: 20 }));
     await capture.withLabel("messages.searchLikeShort", () => msgStore.searchMessages({ query: "hi", limit: 20 }));
+    await capture.withLabel("messages.updateStatus", () => msgStore.updateStatus(msgId, "read"));
+    await capture.withLabel("messages.updateServerEnvelopeId", () => msgStore.updateServerEnvelopeId(msgId, serverEnvId));
 
     await capture.withLabel("attachments.get", () => attStore.get(attachmentId));
     await capture.withLabel("attachments.getByMessageId", () => attStore.getByMessageId(msgId));
@@ -166,6 +286,54 @@ describe("SQLite query-plan guard", () => {
     await capture.withLabel("envelopeAttempts.get", () => attemptStore.get(serverEnvId));
     await capture.withLabel("envelopeQuarantine.listPendingMessageRequests", () => quarantineStore.listPendingMessageRequests());
     await capture.withLabel("envelopeQuarantine.listPendingIdentityForPeer", () => quarantineStore.listPendingIdentityForPeer(peerUserId));
+    await capture.withLabel("envelopeQuarantine.expireBefore", () => quarantineStore.expireBefore(now - 1));
+
+    await capture.withLabel("blockedSenders.isBlocked", () => blockedStore.isBlocked({ senderUserId: peerUserId, senderDeviceId: peerDeviceId }));
+
+    await capture.withLabel("groupReceipts.listForMessage", () => groupReceiptStore.listForMessage(groupId, clientId));
+    await capture.withLabel("groupReceipts.aggregate", () => groupReceiptStore.aggregate(groupId, clientId));
+
+    await capture.withLabel("reactions.listForMessage", () => reactionStore.listForMessage(msgId));
+    await capture.withLabel("reactions.listForConversation", () => reactionStore.listForConversation(convId));
+    await capture.withLabel("reactions.userHasReaction", () => reactionStore.userHasReaction(msgId, "👍", peerUserId));
+
+    await capture.withLabel("outbox.get", () => outboxStore.get(clientId));
+    await capture.withLabel("outbox.listPendingForPeerDevice", () => outboxStore.listPendingForPeerDevice(peerDeviceId, now));
+    await capture.withLabel("outbox.listPendingForConversation", () => outboxStore.listPendingForConversation(convId, now));
+    await capture.withLabel("outbox.listPendingGroups", () => outboxStore.listPendingGroups(now));
+    await capture.withLabel("outbox.purgeExpired", () => outboxStore.purgeExpired(now - 1));
+    await capture.withLabel("outbox.purgeReceipted", () => outboxStore.purgeReceipted());
+
+    await capture.withLabel("pendingOutgoing.listDue", () => pendingSendStore.listDue(now + 1000, 20));
+    await capture.withLabel("pendingOutgoing.get", () => pendingSendStore.get(clientId));
+
+    await capture.withLabel("pendingReceipts.listDue", () => pendingReceiptStore.listDue(now + 1000, 20));
+    await capture.withLabel("pendingReceipts.listDueForConversation", () => pendingReceiptStore.listDueForConversation(convId, now + 1000, 20));
+    await capture.withLabel("pendingReceipts.get", () => pendingReceiptStore.get(clientId));
+
+    await capture.withLabel("ownSync.isRead", () => ownSyncStore.isRead(msgId));
+    await capture.withLabel("ownSync.countUnread", () => ownSyncStore.countUnread(convId));
+    await capture.withLabel("ownSync.listReadSyncDue", () => ownSyncStore.listReadSyncDue(now + 1000, 20));
+    await capture.withLabel("ownSync.nextReadSyncAttempt", () => ownSyncStore.nextReadSyncAttempt());
+    await capture.withLabel("ownSync.takeParked", () => ownSyncStore.takeParked([parkKey], now));
+
+    await capture.withLabel("notificationRoutes.consume", () => notifRouteStore.consume(routeToken, now));
+    await capture.withLabel("notificationRoutes.purgeExpired", () => notifRouteStore.purgeExpired(now - 1));
+
+    await capture.withLabel("senderKeys.get", () => senderKeyStore.get(groupId, memberUserId, peerDeviceId, 1));
+    await capture.withLabel("senderKeys.getOwn", () => senderKeyStore.getOwn(groupId, memberUserId, peerDeviceId));
+    await capture.withLabel("senderKeys.listForGroup", () => senderKeyStore.listForGroup(groupId));
+
+    await capture.withLabel("meshRelay.hasSeen", () => meshStore.hasSeen(meshEnvId));
+    await capture.withLabel("meshRelay.getQueued", () => meshStore.getQueued(meshEnvId));
+    await capture.withLabel("meshRelay.listQueued", () => meshStore.listQueued(now));
+    await capture.withLabel("meshRelay.purgeExpired", () => meshStore.purgeExpired(now - 1));
+    await capture.withLabel("meshRelay.getStats", () => meshStore.getStats(now));
+    await capture.withLabel("meshRelay.listMediaTransfers", () => meshStore.listMediaTransfers("transferring"));
+
+    await capture.withLabel("drafts.get", () => draftStore.get(convId));
+    await capture.withLabel("identity.getRemoteIdentity", () => identityStore.getRemoteIdentity(peerDeviceId));
+    await capture.withLabel("sessions.get", () => sessionStore.get(peerDeviceId));
 
     const findings = await explainCapturedQueries(raw, capture.captured);
     const actualKeys = [...new Set(findings.map((f) => f.key))].sort();

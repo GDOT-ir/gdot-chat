@@ -8,14 +8,6 @@ export interface SqliteScanAllowlistEntry {
 }
 
 export const SQLITE_SCAN_ALLOWLIST: Readonly<Record<string, SqliteScanAllowlistEntry>> = Object.freeze({
-  "messages.getByServerEnvelopeId::messages": {
-    trackerId: "PERF-26",
-    reason: "No index on messages(server_envelope_id); envelope dedup scans the full messages table.",
-  },
-  "groups.listActiveGroupIdsForMember::local_group_members": {
-    trackerId: "PERF-27",
-    reason: "idx_local_group_members_active leads with group_id; lookup by user_id scans local_group_members.",
-  },
   "conversations.listAll::conversations": {
     trackerId: "PERF-28",
     reason: "No index on conversations(last_message_at DESC); list sort scans conversations.",
@@ -31,7 +23,5 @@ export const SQLITE_SCAN_ALLOWLIST: Readonly<Record<string, SqliteScanAllowlistE
 });
 
 export const SQLITE_SCAN_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "PERF-26": 1,
-  "PERF-27": 1,
   "PERF-28": 3,
 });
