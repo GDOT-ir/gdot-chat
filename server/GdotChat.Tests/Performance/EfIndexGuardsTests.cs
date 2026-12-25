@@ -28,14 +28,11 @@ public sealed class EfIndexGuardsTests
     private static readonly IReadOnlyDictionary<string, AllowlistEntry> IndexAllowlist =
         new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
         {
-            // NOTE: IX_refresh_tokens_DeviceId already exists via EF convention (20260601204733_Initial.cs:176).
-            ["unique:refresh_tokens(TokenHash)"] = new("PERF-21", "refresh_tokens.TokenHash index is non-unique."),
         };
 
     private static readonly IReadOnlyDictionary<string, int> IndexAllowlistCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["PERF-21"] = 1,
         };
 
     /// <summary>

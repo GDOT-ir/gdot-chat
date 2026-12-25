@@ -281,13 +281,28 @@ public class AuthService : IAuthService
 
     private async Task RevokeAllActiveForDeviceAsync(Guid deviceId, DateTimeOffset now, CancellationToken ct)
     {
-        var active = await _db.Set<RefreshToken>()
+        // PERF-21: single-statement bulk revoke inside the caller transaction.
+        await _db.Set<RefreshToken>()
             .Where(t => t.DeviceId == deviceId && t.RevokedAt == null)
-            .ToListAsync(ct);
-        foreach (var token in active)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(t => t.RevokedAt, now)
+                .SetProperty(t => t.SuccessorCiphertext, (string?)null), ct);
+
+        // Keep any tracked RefreshToken entities for this device in sync with the DB row so a
+        // subsequent SaveChangesAsync cannot overwrite RevokedAt or SuccessorCiphertext.
+        foreach (var entry in _db.ChangeTracker.Entries<RefreshToken>())
         {
-            token.RevokedAt = now;
-            token.SuccessorCiphertext = null;
+            if (entry.Entity.DeviceId == deviceId && entry.Entity.RevokedAt is null)
+            {
+                entry.Entity.RevokedAt = now;
+                entry.Entity.SuccessorCiphertext = null;
+                var revokedProp = entry.Property(t => t.RevokedAt);
+                revokedProp.OriginalValue = now;
+                revokedProp.IsModified = false;
+                var succProp = entry.Property(t => t.SuccessorCiphertext);
+                succProp.OriginalValue = null;
+                succProp.IsModified = false;
+            }
         }
     }
 
