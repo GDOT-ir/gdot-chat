@@ -275,23 +275,23 @@
     },
     {
       "id": "SEC-35",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs, server/GdotChat.Tests/Security/RelayBodySizeLimitSec35Tests.cs"
     },
     {
       "id": "SEC-36",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs, server/GdotChat.Tests/Federation/FederatedRouteRetireSec36Tests.cs"
     },
     {
       "id": "SEC-37",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: lib/deploy/docker-image-pins.test.ts, lib/deploy/dependabot-coverage.test.ts"
     },
     {
       "id": "SEC-38",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/PendingInboxQuotaSec38Tests.cs, lib/session/send-retry-inbox-full.test.ts"
     },
     {
       "id": "SEC-39",
