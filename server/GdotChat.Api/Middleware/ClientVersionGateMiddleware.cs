@@ -107,6 +107,12 @@ public sealed class ClientVersionGateMiddleware
             var sent = TryParse(SentVersion(context.Request));
             if (sent is null || sent < _min)
             {
+                // SEC-39: defense-in-depth — never write 426 JSON after response has started.
+                if (context.Response.HasStarted)
+                {
+                    context.Abort();
+                    return;
+                }
                 context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
                 context.Response.ContentType = "application/json";
                 await context.Response.WriteAsync(

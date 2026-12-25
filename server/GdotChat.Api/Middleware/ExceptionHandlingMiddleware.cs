@@ -23,6 +23,18 @@ public class ExceptionHandlingMiddleware
         catch (Exception ex)
         {
             var (status, message) = MapException(ex);
+            if (context.Response.HasStarted)
+            {
+                if (status >= 500)
+                    _logger.LogError(ex, "Unhandled error after response started; aborting connection");
+                else
+                    _logger.LogWarning(ex, "Request failed after response started; aborting connection: {Message}", message);
+
+                // SEC-39: never set StatusCode/headers or append JSON to an already-started stream.
+                context.Abort();
+                return;
+            }
+
             if (status >= 500)
                 _logger.LogError(ex, "Unhandled error");
             else

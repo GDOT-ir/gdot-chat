@@ -62,6 +62,12 @@ public sealed class GlobalRequestBodySizeMiddleware
 
     private static Task WriteTooLargeAsync(HttpContext context)
     {
+        // SEC-39: defense-in-depth — never write 413 JSON after response headers/bytes started.
+        if (context.Response.HasStarted)
+        {
+            context.Abort();
+            return Task.CompletedTask;
+        }
         context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
         return context.Response.WriteAsJsonAsync(new
         {

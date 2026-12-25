@@ -24,6 +24,12 @@ public sealed class EnforceBodySizeLimitAttribute : Attribute, IAsyncResourceFil
         var request = context.HttpContext.Request;
         if (request.ContentLength is long cl && cl > MaxBytes)
         {
+            // SEC-39: never set an error result after the response has already started.
+            if (context.HttpContext.Response.HasStarted)
+            {
+                context.HttpContext.Abort();
+                return;
+            }
             context.Result = TooLarge(MaxBytes);
             return;
         }
@@ -34,7 +40,8 @@ public sealed class EnforceBodySizeLimitAttribute : Attribute, IAsyncResourceFil
         {
             await next();
         }
-        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        catch (BadHttpRequestException ex)
+            when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge && !context.HttpContext.Response.HasStarted)
         {
             context.Result = TooLarge(MaxBytes);
         }

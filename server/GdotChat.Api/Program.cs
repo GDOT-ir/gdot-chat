@@ -320,6 +320,10 @@ builder.Services.AddRateLimiter(options =>
     // SEC-42 / SEC-48: return Retry-After (integer seconds) on every 429 from GlobalLimiter or named policies.
     options.OnRejected = (context, _) =>
     {
+        // SEC-39: never mutate headers/status after a response has already started.
+        if (context.HttpContext.Response.HasStarted)
+            return ValueTask.CompletedTask;
+
         var retryAfterSeconds = 1;
         if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
             retryAfterSeconds = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds));
