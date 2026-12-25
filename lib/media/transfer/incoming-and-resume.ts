@@ -1,0 +1,383 @@
+/**
+ * Incoming media ingestion, resumable chunk download (local and federated),
+ * and startup resume of interrupted outgoing/incoming transfers.
+ */
+import { base64UrlToBytes } from "@/lib/crypto/encoding";
+import { decryptChunk } from "@/lib/crypto/media-aead";
+import { randomUUID } from "@/lib/crypto/random-id";
+import type { Conversation, LocalAttachment, LocalMessage } from "@/lib/db/types";
+import type { RandomAccessFile } from "@/lib/media/chunk-file";
+import {
+  cipherChunkByteLength,
+  cipherChunkOffset,
+  cipherFileSize,
+  isAtRestUri,
+  MEDIA_AT_REST_EXT,
+} from "@/lib/media/media-at-rest";
+import { MetadataStripError, openSanitized } from "@/lib/media/sanitize";
+import { mediaPreviewLabel, type MediaPayload } from "@/lib/protocol/payload";
+import { useMediaStore } from "@/stores/media-store";
+import {
+  sortChunkIndices,
+  uploadRemainingChunks,
+  uploadRemainingFromDurableCipher,
+  verifyStatusMatchesDescriptor,
+} from "./chunks-and-crypto";
+import { isNotFoundTransferError, remoteFederationSource } from "./federation";
+import { finishOutgoingSignal, persistOutgoingAtRest } from "./outgoing";
+import type { MediaTransferCtx } from "./types";
+
+export async function ingestIncomingMedia(
+  ctx: MediaTransferCtx,
+  params: {
+    conversation: Conversation;
+    payload: MediaPayload;
+    senderDeviceId: string;
+    senderUserId?: string;
+    serverEnvelopeId: string;
+    createdAt: number;
+    messageType: 2 | 3 | 4;
+    /**
+     * Phase 3 round 1: media WE sent from another of our devices (1:1 transcript or group copy).
+     * Stored as outgoing, no unread; for a group the caller refreshes the group preview.
+     */
+    ownCopy?: { isGroup: boolean };
+  },
+): Promise<void> {
+  const existing = await ctx.messageStore.getByServerEnvelopeId(
+    params.serverEnvelopeId,
+  );
+  if (existing) return;
+
+  if (params.payload.clientMessageId) {
+    const byClient = await ctx.messageStore.getByClientId(
+      params.payload.clientMessageId,
+    );
+    if (byClient) return;
+  }
+
+  const remote = await remoteFederationSource(
+    ctx,
+    params.payload.serverDomain,
+    params.payload.downloadToken,
+    params.payload.attachmentId,
+  );
+  let transferState: LocalAttachment["transferState"] = "pending";
+  // A blob on a remote server is not visible on our relay's /v1/attachments; its descriptor
+  // sizes are authenticated by the per-chunk AES-GCM at download time instead.
+  if (!remote) {
+    try {
+      const status = await ctx.attachmentsApi.getStatus(params.payload.attachmentId);
+      if (
+        !verifyStatusMatchesDescriptor(status, {
+          sizeBytes: params.payload.size,
+          chunkSizeBytes: params.payload.chunkSize,
+          chunkCount: params.payload.chunkCount,
+        })
+      ) {
+        transferState = "failed";
+      }
+    } catch {
+      transferState = "failed";
+    }
+  }
+
+  const messageId = randomUUID();
+  const message: LocalMessage = {
+    id: messageId,
+    clientId: params.payload.clientMessageId ?? randomUUID(),
+    conversationId: params.conversation.id,
+    direction: params.ownCopy ? "outgoing" : "incoming",
+    kind: params.payload.kind,
+    plaintext: "",
+    messageType: params.messageType,
+    status: transferState === "failed" ? "download_failed" : params.ownCopy ? "sent" : "delivered",
+    senderDeviceId: params.senderDeviceId,
+    senderUserId: params.senderUserId,
+    createdAt: params.createdAt,
+    serverEnvelopeId: params.serverEnvelopeId,
+    attachmentId: params.payload.attachmentId,
+  };
+  await ctx.messageStore.insert(message);
+  await ctx.attachmentStore.upsert({
+    attachmentId: params.payload.attachmentId,
+    messageId,
+    kind: params.payload.kind,
+    mimeType: params.payload.mimeType,
+    plainSizeBytes: params.payload.size,
+    durationMs: params.payload.durationMs,
+    width: params.payload.width,
+    height: params.payload.height,
+    fileName: params.payload.fileName,
+    thumbnail: params.payload.thumb ? base64UrlToBytes(params.payload.thumb) : undefined,
+    chunkSize: params.payload.chunkSize,
+    chunkCount: params.payload.chunkCount,
+    mediaKey: base64UrlToBytes(params.payload.key),
+    noncePrefix: base64UrlToBytes(params.payload.noncePrefix),
+    transferState,
+    uploadedChunks: [],
+    downloadedChunks: [],
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    ...(remote
+      ? { serverDomain: remote.serverDomain, downloadToken: remote.downloadToken }
+      : {}),
+  });
+  if (params.ownCopy) {
+    if (params.ownCopy.isGroup) return;
+    const fresh = (await ctx.conversationStore.getById(params.conversation.id)) ?? params.conversation;
+    if (params.createdAt >= fresh.lastMessageAt) {
+      await ctx.conversationStore.upsert({
+        ...fresh,
+        lastMessagePreview: mediaPreviewLabel(params.payload.kind),
+        lastMessageAt: params.createdAt,
+      });
+    }
+    return;
+  }
+  if (params.messageType === 4) {
+    // Group media: the preview lives in local_groups (caller: touchGroupPreview). Writing the
+    // stand-in conversation (id = group id, peer = sender) collided with the sender's 1:1 chat.
+    // Only refresh preview/time of an existing row, keeping its peer fields.
+    const existingConv = await ctx.conversationStore.getById(params.conversation.id);
+    if (existingConv && params.createdAt >= existingConv.lastMessageAt) {
+      await ctx.conversationStore.upsert({
+        ...existingConv,
+        lastMessagePreview: mediaPreviewLabel(params.payload.kind),
+        lastMessageAt: params.createdAt,
+      });
+    }
+    return;
+  }
+  await ctx.conversationStore.upsert({
+    ...params.conversation,
+    lastMessagePreview: mediaPreviewLabel(params.payload.kind),
+    lastMessageAt: params.createdAt,
+    unreadCount: params.conversation.unreadCount + 1,
+  });
+}
+
+export async function downloadAttachment(
+  ctx: MediaTransferCtx,
+  attachmentId: string,
+): Promise<void> {
+  const row = await ctx.attachmentStore.get(attachmentId);
+  if (!row) throw new Error("Attachment not found");
+  if (row.transferState === "available" && row.localUri && row.atRestEncrypted) {
+    return;
+  }
+
+  const remote = await remoteFederationSource(
+    ctx,
+    row.serverDomain,
+    row.downloadToken,
+    attachmentId,
+  );
+  if (!remote) {
+    const status = await ctx.attachmentsApi.getStatus(attachmentId);
+    if (
+      !verifyStatusMatchesDescriptor(status, {
+        sizeBytes: row.plainSizeBytes,
+        chunkSizeBytes: row.chunkSize,
+        chunkCount: row.chunkCount,
+      })
+    ) {
+      throw new Error(
+        "Attachment metadata does not match the encrypted descriptor",
+      );
+    }
+  }
+
+  await ctx.messageStore.updateStatus(row.messageId, "downloading");
+  await ctx.attachmentStore.updateTransfer(attachmentId, {
+    transferState: "downloading",
+  });
+
+  const downloaded = new Set(row.downloadedChunks);
+  const cipherSize = cipherFileSize(
+    row.plainSizeBytes,
+    row.chunkSize,
+    row.chunkCount,
+  );
+  // Durable file stores wire ciphertext (not plaintext) under Documents/gdot-media.
+  const dest =
+    row.localUri && row.atRestEncrypted
+      ? { file: await ctx.files.openExistingFile(row.localUri), uri: row.localUri }
+      : await ctx.files.createOutputFile(
+          attachmentId,
+          MEDIA_AT_REST_EXT,
+          cipherSize,
+        );
+
+  try {
+    for (let i = 0; i < row.chunkCount; i++) {
+      if (downloaded.has(i)) continue;
+      // Federated: one ?chunk=i request through our home server's S2S proxy, retried per chunk.
+      const ciphertext = remote
+        ? (
+            await ctx.federation!.client.downloadFederatedAttachment({
+              serverDomain: remote.serverDomain,
+              attachmentId,
+              downloadToken: remote.downloadToken,
+              chunk: i,
+            })
+          ).bytes
+        : await ctx.attachmentsApi.getChunk(attachmentId, i);
+      // Authenticate chunk before writing durable ciphertext.
+      decryptChunk({
+        key: row.mediaKey,
+        noncePrefix: row.noncePrefix,
+        attachmentId,
+        chunkIndex: i,
+        chunkCount: row.chunkCount,
+        plaintextSize: row.plainSizeBytes,
+        ciphertext,
+      });
+      const off = cipherChunkOffset(
+        row.plainSizeBytes,
+        row.chunkSize,
+        row.chunkCount,
+        i,
+      );
+      const expectLen = cipherChunkByteLength(
+        row.plainSizeBytes,
+        row.chunkSize,
+        row.chunkCount,
+        i,
+      );
+      if (ciphertext.byteLength !== expectLen) {
+        throw new Error("Unexpected ciphertext chunk length");
+      }
+      await dest.file.write(off, ciphertext);
+      downloaded.add(i);
+      await ctx.attachmentStore.updateTransfer(attachmentId, {
+        downloadedChunks: sortChunkIndices(downloaded),
+        localUri: dest.uri,
+      });
+    }
+    await dest.file.close();
+    // Federated blobs are not tracked per recipient on the sender's server.
+    if (!remote) await ctx.attachmentsApi.downloadComplete(attachmentId);
+    const current = await ctx.attachmentStore.get(attachmentId);
+    if (current) {
+      await ctx.attachmentStore.upsert({
+        ...current,
+        transferState: "available",
+        localUri: dest.uri,
+        atRestEncrypted: true,
+        downloadedChunks: sortChunkIndices(downloaded),
+        updatedAt: Date.now(),
+      });
+    }
+    await ctx.messageStore.updateStatus(row.messageId, "available");
+  } catch (e) {
+    await ctx.attachmentStore.updateTransfer(attachmentId, {
+      transferState: "failed",
+    });
+    await ctx.messageStore.updateStatus(row.messageId, "download_failed");
+    if (isNotFoundTransferError(e, remote !== null)) {
+      throw new Error("This media is no longer available on the server.");
+    }
+    throw e instanceof Error ? e : new Error("Download failed");
+  }
+}
+
+export async function resumeInterrupted(ctx: MediaTransferCtx): Promise<void> {
+  const rows = await ctx.attachmentStore.listIncomplete();
+  for (const row of rows) {
+    try {
+      if (row.transferState === "uploading") {
+        await resumeOutgoing(ctx, row);
+        continue;
+      }
+      if (useMediaStore.getState().autoDownloadPolicy === "never") {
+        // Phase 3 round 1: media we sent (synced from another own device) is always fetched.
+        const m = await ctx.messageStore.getById(row.messageId);
+        if (m?.direction !== "outgoing") continue;
+      }
+      await downloadAttachment(ctx, row.attachmentId);
+    } catch {
+      /* resume best-effort */
+    }
+  }
+}
+
+export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment): Promise<void> {
+  const message = await ctx.messageStore.getById(row.messageId);
+  const conversationId = message?.conversationId ?? "";
+  let conversation = await ctx.conversationStore.getById(conversationId);
+  const groupId = row.groupId;
+  if (!conversation && groupId) {
+    const localId = await ctx.identityStore.getLocalIdentity();
+    conversation = {
+      id: groupId,
+      peerUserId: localId?.userId ?? "group",
+      peerUsername: `group:${groupId.slice(0, 8)}`,
+      peerDeviceId: localId?.deviceId ?? "group",
+      lastMessagePreview: "",
+      lastMessageAt: 0,
+      unreadCount: 0,
+    };
+  }
+  if (!conversation) return;
+
+  // Prefer durable .genc (no plaintext on disk) when at-rest already persisted.
+  let encryptedBlob: Uint8Array | null = null;
+  let working = row;
+  if (
+    row.atRestEncrypted &&
+    row.localUri &&
+    isAtRestUri(row.localUri) &&
+    ctx.mediaVault
+  ) {
+    encryptedBlob = await uploadRemainingFromDurableCipher(ctx, row);
+  } else if (row.sourceUri) {
+    const sourceUri = row.sourceUri;
+    let source: RandomAccessFile;
+    try {
+      source = await openSanitized(() => ctx.files.openExistingFile(sourceUri), row.mimeType, ctx.sanitizer, {
+        kind: row.kind,
+        allowUnchecked: row.kind === "file" && row.metadataUnchecked === true,
+      });
+      if (source.size !== row.plainSizeBytes) {
+        await source.close();
+        throw new MetadataStripError("source changed since the upload started");
+      }
+    } catch (e) {
+      if (e instanceof MetadataStripError) {
+        // Fail closed: never upload unstripped bytes; the message shows as failed.
+        await ctx.messageStore.updateStatus(row.messageId, "failed");
+        await ctx.attachmentStore.updateTransfer(row.attachmentId, { transferState: "failed" });
+        await ctx.mediaVault?.scrubPlaintextSource(sourceUri, "");
+      }
+      throw e;
+    }
+    try {
+      encryptedBlob = await uploadRemainingChunks(ctx, row, source);
+      working = await persistOutgoingAtRest(ctx, row, encryptedBlob);
+    } finally {
+      await source.close();
+    }
+  } else {
+    return;
+  }
+
+  if (message && !message.serverEnvelopeId) {
+    await finishOutgoingSignal(
+      ctx,
+      conversation,
+      working,
+      row.messageId,
+      message.clientId,
+      message.createdAt,
+      encryptedBlob,
+      groupId,
+    );
+  } else if (encryptedBlob.byteLength > 0 && ctx.mediaBlobCache && message) {
+    await ctx.mediaBlobCache.put(
+      message.clientId,
+      encryptedBlob,
+      ctx.clock(),
+    );
+  }
+}
