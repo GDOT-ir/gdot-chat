@@ -17,6 +17,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
+import { GroupInviteBanner } from "@/components/chat/group-invite-banner";
 import {
   GroupMessageRow,
   type GroupReceiptLabel,
@@ -52,6 +53,8 @@ import { localMessageToUi } from "@/lib/chat/local-message-ui";
 import { createContextualStableMapper } from "@/lib/chat/stable-map";
 import type { Message } from "@/lib/chat/types";
 import type { LocalMessage } from "@/lib/db/types";
+import { useGroupInvites } from "@/hooks/use-group-invites";
+import { onGroupInvitesChanged } from "@/lib/chat/group-invite-bus";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { getMessageItemType } from "@/lib/ui/list-item-types";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -99,6 +102,12 @@ export default function GroupRoomScreen() {
   );
   const [unverifiedBlock, setUnverifiedBlock] = useState<string | null>(null);
   const [needsConfirm, setNeedsConfirm] = useState(false);
+  const [inviteState, setInviteState] = useState<"accepted" | "pending">("accepted");
+  const [invitedByUserId, setInvitedByUserId] = useState<string | null>(null);
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteError, setInviteError] = useState<string | null>(null);
+  const { acceptGroup, leaveGroup, leaveAndBlockGroup } = useGroupInvites();
+  const isInvitePending = inviteState === "pending";
   // Phase 2 round 0: this phone may not send (app gate, software-key fallback) → send + record are
   // greyed out and disabled. A member whose identity changed does not block the group (the
   // sender-key fan-out skips them), so no peer block here.
@@ -150,14 +159,38 @@ export default function GroupRoomScreen() {
     groupId: groupId || undefined,
   });
 
-  // FEAT-26 follow-up: suppress alerts for this open group and clear any existing notification.
   useEffect(() => {
-    if (!groupId || !messageNotificationCoordinator) return;
+    if (!groupId) return;
+    let alive = true;
+    const loadInvite = async () => {
+      const g = await groupStore.getGroup(groupId).catch(() => null);
+      if (!alive) return;
+      setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
+      setInvitedByUserId(g?.invitedByUserId ?? null);
+    };
+    void loadInvite();
+    return () => {
+      alive = false;
+    };
+  }, [groupId, groupStore]);
+  useEffect(() => {
+    if (!groupId) return;
+    return onGroupInvitesChanged(() => {
+      void groupStore.getGroup(groupId).then((g) => {
+        setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
+        setInvitedByUserId(g?.invitedByUserId ?? null);
+      }).catch(() => undefined);
+    });
+  }, [groupId, groupStore]);
+
+  // FEAT-26 follow-up + FEAT-29: suppress alerts for open accepted group (paused while pending).
+  useEffect(() => {
+    if (isInvitePending || !groupId || !messageNotificationCoordinator) return;
     return messageNotificationCoordinator.setActiveConversation({
       kind: "group",
       id: groupId,
     });
-  }, [groupId, messageNotificationCoordinator]);
+  }, [groupId, isInvitePending, messageNotificationCoordinator]);
 
   // Step 9: members' identity alerts (device changes, changed identity -> not sent group messages).
   const [memberList, setMemberList] = useState<{ userId: string; username: string }[]>([]);
@@ -382,7 +415,8 @@ export default function GroupRoomScreen() {
           senderUserId: m.senderUserId!,
           senderDeviceId: m.senderDeviceId,
         }));
-      if (unread.length && !cancelled) {
+      const currentGroup = await groupStore.getGroup(groupId).catch(() => null);
+      if (!isInvitePending && currentGroup?.inviteState !== "pending" && unread.length && !cancelled) {
         for (const u of unread) marked.add(u.clientMessageId);
         void Promise.resolve(
           syncService.markGroupMessagesRead(groupId, unread),
@@ -395,7 +429,7 @@ export default function GroupRoomScreen() {
     return () => {
       cancelled = true;
     };
-  }, [groupId, localMessages, groupStore, syncService, currentUserId]);
+  }, [groupId, isInvitePending, localMessages, groupStore, syncService, currentUserId]);
 
   const prevMessageCount = useRef(messages.length);
   useEffect(() => {
@@ -594,6 +628,38 @@ export default function GroupRoomScreen() {
 
               <RoomVideoOverlay ref={videoOverlayRef} />
 
+              {isInvitePending ? (
+                <GroupInviteBanner
+                  invitedByUserId={invitedByUserId}
+                  busy={inviteBusy}
+                  error={inviteError}
+                  onAccept={() => {
+                    setInviteBusy(true);
+                    setInviteError(null);
+                    void acceptGroup(groupId)
+                      .then(() => setInviteState("accepted"))
+                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not accept invite"))
+                      .finally(() => setInviteBusy(false));
+                  }}
+                  onLeave={() => {
+                    setInviteBusy(true);
+                    setInviteError(null);
+                    void leaveGroup(groupId)
+                      .then(() => router.replace("/(tabs)/chats"))
+                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not leave group"))
+                      .finally(() => setInviteBusy(false));
+                  }}
+                  onLeaveAndBlock={() => {
+                    setInviteBusy(true);
+                    setInviteError(null);
+                    void leaveAndBlockGroup(groupId, invitedByUserId)
+                      .then(() => router.replace("/(tabs)/chats"))
+                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not leave and block"))
+                      .finally(() => setInviteBusy(false));
+                  }}
+                />
+              ) : null}
+
               {needsConfirm ? (
                 <ScalePressable
                   testID="group-confirm-members"
@@ -646,7 +712,7 @@ export default function GroupRoomScreen() {
                 onHighlightChange={setHighlightState}
               />
 
-              <RoomComposer
+              {isInvitePending ? null : <RoomComposer
                 ref={composerRef}
                 mode="group"
                 conversationId={groupId}
@@ -660,7 +726,7 @@ export default function GroupRoomScreen() {
                 onRecordingLiveChange={setRecordingLive}
                 videoOverlayRef={videoOverlayRef}
                 testIDs={GROUP_COMPOSER_TEST_IDS}
-              />
+              />}
             </View>
           </KeyboardAvoidingView>
         </View>

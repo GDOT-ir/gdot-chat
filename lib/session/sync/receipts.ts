@@ -61,6 +61,8 @@ export class SyncReceiptsHelper {
     }
     const now = this.host.clock();
     const group = this.host.groupStore ? await this.host.groupStore.getGroup(conversationId) : null;
+    // FEAT-29: while a group invite is pending, do not mark read or enqueue own-device read sync (it.g = true).
+    if (group?.inviteState === "pending") return 0;
     const chatKey = group
       ? group.id
       : (await this.host.conversationStore.getById(conversationId))?.peerUserId;
@@ -144,6 +146,9 @@ export class SyncReceiptsHelper {
     messages: { clientMessageId: string; senderUserId: string; senderDeviceId: string }[],
   ): Promise<void> {
     if (!this.host.groupReceiptStore || messages.length === 0) return;
+    // FEAT-29: never send group read receipts (or record local read state) while invite is pending.
+    const group = this.host.groupStore ? await this.host.groupStore.getGroup(groupId) : null;
+    if (group?.inviteState === "pending") return;
     const local = await this.host.identityStore.getLocalIdentity();
     if (!local) return;
     const bySender = new Map<string, { userId: string; deviceId: string; ids: string[] }>();

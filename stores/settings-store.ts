@@ -7,6 +7,9 @@ import { settingsSections } from "@/constants/profile-data";
 /** Privacy toggle: send and display 1:1 read receipts (Signal-style mutual opt-out, default on). */
 export const READ_RECEIPTS_TOGGLE_ID = "read-receipts";
 
+/** FEAT-29 Option 3: Who can add me to groups. */
+export type GroupAddPolicy = "everyone" | "contacts" | "nobody";
+
 /** Opt-in toggle: send PII-scrubbed crash reports to self-hosted GlitchTip when DSN is set (default off). */
 export const CRASH_TELEMETRY_TOGGLE_ID = "crash-telemetry";
 
@@ -45,6 +48,10 @@ type SettingsState = {
   crashTelemetryDsn: string;
   /** Non-sensitive record of the legal document versions accepted during sign-up. */
   acceptedLegalVersions: AcceptedLegalVersions | null;
+  /** FEAT-29 Option 3: Who can add me to groups (default everyone). */
+  groupAddPolicy: GroupAddPolicy;
+  /** FEAT-29 Option 3: Automatically block someone when auto-leaving a disallowed group add. */
+  autoBlockDisallowedGroupAdder: boolean;
 };
 
 type SettingsActions = {
@@ -52,6 +59,8 @@ type SettingsActions = {
   getToggle: (id: string) => boolean;
   setCrashTelemetryDsn: (dsn: string) => void;
   recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs?: number) => void;
+  setGroupAddPolicy: (policy: GroupAddPolicy) => void;
+  setAutoBlockDisallowedGroupAdder: (enabled: boolean) => void;
   resetTogglesToDefaults: () => void;
 };
 
@@ -63,6 +72,8 @@ export const useSettingsStore = create<SettingsStore>()(
       toggles: defaultTogglesFromProfile(),
       crashTelemetryDsn: "",
       acceptedLegalVersions: null,
+      groupAddPolicy: "everyone",
+      autoBlockDisallowedGroupAdder: false,
 
       setToggle: (id: string, enabled: boolean) => {
         set((state) => ({
@@ -86,8 +97,21 @@ export const useSettingsStore = create<SettingsStore>()(
         });
       },
 
+      setGroupAddPolicy: (policy: GroupAddPolicy) => {
+        set({ groupAddPolicy: policy });
+      },
+
+      setAutoBlockDisallowedGroupAdder: (enabled: boolean) => {
+        set({ autoBlockDisallowedGroupAdder: enabled });
+      },
+
       resetTogglesToDefaults: () => {
-        set({ toggles: defaultTogglesFromProfile(), crashTelemetryDsn: "" });
+        set({
+          toggles: defaultTogglesFromProfile(),
+          crashTelemetryDsn: "",
+          groupAddPolicy: "everyone",
+          autoBlockDisallowedGroupAdder: false,
+        });
       },
     }),
     {
@@ -97,6 +121,8 @@ export const useSettingsStore = create<SettingsStore>()(
         toggles: state.toggles,
         crashTelemetryDsn: state.crashTelemetryDsn,
         acceptedLegalVersions: state.acceptedLegalVersions,
+        groupAddPolicy: state.groupAddPolicy,
+        autoBlockDisallowedGroupAdder: state.autoBlockDisallowedGroupAdder,
       }),
     },
   ),

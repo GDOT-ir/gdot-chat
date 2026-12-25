@@ -197,6 +197,11 @@ export async function maybeSendDeliveryReceipt(
   groupId?: string | null,
 ): Promise<void> {
   if (messageIds.length === 0) return;
+  // FEAT-29: do not send group delivery receipts while invite is pending (avoids revealing presence).
+  if (groupId && rt.deps.groupStore) {
+    const group = await rt.deps.groupStore.getGroup(groupId).catch(() => null);
+    if (group?.inviteState === "pending") return;
+  }
   const retry = rt.deps.receiptRetry;
   if (retry && !groupId) {
     try {

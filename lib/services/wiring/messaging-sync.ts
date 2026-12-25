@@ -180,6 +180,16 @@ export function wireSyncAndLinking(deps: {
     getSealedSenderService,
   } = deps;
 
+  // FEAT-29 Option 3: wire group invite request policy using 1:1 acceptance (conversationStore.getByPeer).
+  groupSyncService.setInvitePolicyDeps({
+    isPeerAccepted: async (userId) => Boolean(await conversationStore.getByPeer(userId)),
+    groupAddPolicy: () => useSettingsStore.getState().groupAddPolicy,
+    autoBlockDisallowedGroupAdder: () => useSettingsStore.getState().autoBlockDisallowedGroupAdder,
+    onAutoBlockAdder: async (adderUserId) => {
+      await blockedSenderStore.block({ senderUserId: adderUserId, blockedAtMs: Date.now() });
+    },
+  });
+
   const syncService = new SyncService(
     messagesApi,
     signalr,
@@ -235,6 +245,10 @@ export function wireSyncAndLinking(deps: {
       sendGuard: softwareFallbackGuard(appHardwareKeys),
       readReceiptsEnabled: () => useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID),
       onIncomingMessage: async (target) => {
+        if (target.kind === "group") {
+          const grp = await groupStore.getGroup(target.id).catch(() => null);
+          if (grp?.inviteState === "pending") return;
+        }
         await messageNotificationCoordinator.notifyIncomingMessage(target);
       },
       onConversationRead: (conversationId) => messageNotificationCoordinator.clearForConversation(conversationId),

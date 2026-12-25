@@ -4,7 +4,13 @@ import type {
   GroupMembershipOp,
   GroupSummary,
 } from "@/lib/api/groups-api";
+import {
+  emitGroupInvitesChanged,
+  resolveGroupAdderUserId,
+  type GroupInviteState,
+} from "@/lib/chat/group-invite-bus";
 import type { IGroupStore, LocalGroup, LocalGroupMember } from "@/lib/db/group-store";
+import type { GroupAddPolicy } from "@/stores/settings-store";
 import { bytesEqual } from "@/lib/identity/bytes";
 import { decodeMembershipBody, membershipHash, type ChainState } from "@/lib/identity/group-membership";
 import {
@@ -30,6 +36,7 @@ export type GroupSyncDeps = {
     listMine(opts?: { limit?: number; after?: string | null }): Promise<GroupListPage>;
     listMembers(groupId: string): Promise<GroupMember[]>;
     listMembership?(groupId: string): Promise<GroupMembershipOp[]>;
+    leave?(groupId: string): Promise<void>;
   };
   groupStore: IGroupStore;
   senderKeys: GroupSyncSenderKeys;
@@ -63,17 +70,40 @@ export type GroupSyncDeps = {
   ) => Promise<void>;
   /** Pinned-vs-current master identity key check for members (round 2b). */
   mikGuard?: Pick<GroupMikGuard, "checkGroup">;
+  /** FEAT-29 Option 3: true when the adder is accepted (same notion as 1:1 message requests). */
+  isPeerAccepted?: (userId: string) => Promise<boolean>;
+  /** FEAT-29 Option 3: "Who can add me to groups" policy (defaults to "everyone"). */
+  groupAddPolicy?: () => GroupAddPolicy;
+  /** FEAT-29 Option 3: also block the adder when auto-leaving a disallowed group add. */
+  autoBlockDisallowedGroupAdder?: () => boolean;
+  /** FEAT-29 Option 3: leave hook used when auto-leaving disallowed group adds. */
+  leaveGroup?: (groupId: string) => Promise<void>;
+  /** FEAT-29 Option 3: optional block hook when auto-leaving with auto-block enabled. */
+  onAutoBlockAdder?: (adderUserId: string) => Promise<void>;
+  /** FEAT-29 Option 3: notified whenever invite request state changes. */
+  onGroupInviteChanged?: () => void;
   clock?: Clock;
   pageSize?: number;
   /** Hard cap on /groups pages per syncAll (defensive). */
   maxPages?: number;
 };
 
+export type GroupInvitePolicyDeps = Pick<
+  GroupSyncDeps,
+  | "isPeerAccepted"
+  | "groupAddPolicy"
+  | "autoBlockDisallowedGroupAdder"
+  | "leaveGroup"
+  | "onAutoBlockAdder"
+  | "onGroupInviteChanged"
+>;
+
 export type GroupSyncResult = {
   groupId: string;
-  status: "synced" | "not_member" | "skipped";
+  status: "synced" | "not_member" | "skipped" | "auto_left";
   /** True when this device just became an active member locally. */
   joined: boolean;
+  inviteState?: GroupInviteState;
   added: string[];
   removed: string[];
   rotated: boolean;
@@ -115,6 +145,12 @@ function isMembershipDenied(e: unknown): boolean {
 export class GroupSyncService {
   private readonly clock: Clock;
   private readonly chains = new Map<string, Promise<unknown>>();
+  private inviteDeps: GroupInvitePolicyDeps = {};
+
+  /** FEAT-29 Option 3: attach late-wired dependencies (conversationStore, blockedSenderStore). */
+  setInvitePolicyDeps(deps: GroupInvitePolicyDeps): void {
+    this.inviteDeps = { ...this.inviteDeps, ...deps };
+  }
   private syncAllInFlight: Promise<GroupSyncResult[]> | null = null;
   /** groupId:epoch heads a peer reported that we already refetched for (no refetch loops). */
   private readonly headRefetched = new Set<string>();
@@ -387,6 +423,61 @@ export class GroupSyncService {
     const admins = rows
       .filter((m) => m.role === "admin" && m.authState !== "quarantine")
       .sort((a, b) => a.joinedAt - b.joinedAt);
+    // FEAT-29 Option 3: evaluate invite request / auto-leave policy only on newly discovered groups.
+    const isPeerAcceptedFn = this.inviteDeps.isPeerAccepted ?? this.deps.isPeerAccepted;
+    const policyFn = this.inviteDeps.groupAddPolicy ?? this.deps.groupAddPolicy;
+    const autoBlockFn = this.inviteDeps.autoBlockDisallowedGroupAdder ?? this.deps.autoBlockDisallowedGroupAdder;
+    const leaveGroupFn = this.inviteDeps.leaveGroup ?? this.deps.leaveGroup ?? this.deps.groupsApi.leave?.bind(this.deps.groupsApi);
+    const onAutoBlockFn = this.inviteDeps.onAutoBlockAdder ?? this.deps.onAutoBlockAdder;
+    const onInviteChangedFn = this.inviteDeps.onGroupInviteChanged ?? this.deps.onGroupInviteChanged;
+
+    let nextInviteState: GroupInviteState = existingGroup?.inviteState ?? "accepted";
+    let nextInvitedByUserId: string | null = existingGroup?.invitedByUserId ?? null;
+    const isBrandNewJoin = meActive && joinedNow && !existingGroup;
+
+    if (isBrandNewJoin) {
+      const storedOps = chain ? ((await this.deps.groupStore.listMembershipOps?.(groupId)) ?? []) : [];
+      const adderUserId = resolveGroupAdderUserId({
+        ops: storedOps,
+        me,
+        fallbackCreatorUserId: resolvedSummary?.createdByUserId ?? admins[0]?.userId ?? "",
+      });
+      const selfAdded = Boolean(adderUserId) && adderUserId.toLowerCase() === me.toLowerCase();
+      if (!selfAdded && isPeerAcceptedFn) {
+        const isAccepted = adderUserId ? await isPeerAcceptedFn(adderUserId).catch(() => false) : false;
+        const policy: GroupAddPolicy = policyFn ? policyFn() : "everyone";
+        const autoBlock = autoBlockFn ? autoBlockFn() : false;
+        const shouldAutoLeave = policy === "nobody" || (policy === "contacts" && !isAccepted);
+        if (shouldAutoLeave && leaveGroupFn) {
+          let leftServer = false;
+          try {
+            await leaveGroupFn(groupId);
+            leftServer = true;
+          } catch {
+            leftServer = false;
+          }
+          if (leftServer) {
+            if (autoBlock && adderUserId && onAutoBlockFn) {
+              await onAutoBlockFn(adderUserId).catch(() => undefined);
+            }
+            result.status = "auto_left";
+            emitGroupInvitesChanged();
+            onInviteChangedFn?.();
+            return result;
+          }
+          // Leave failed (e.g. offline): hold as pending so the user is still protected.
+          nextInviteState = "pending";
+          nextInvitedByUserId = adderUserId || null;
+        } else if (shouldAutoLeave) {
+          nextInviteState = "pending";
+          nextInvitedByUserId = adderUserId || null;
+        } else if (!isAccepted) {
+          nextInviteState = "pending";
+          nextInvitedByUserId = adderUserId || null;
+        }
+      }
+    }
+
     const group: LocalGroup = {
       id: groupId,
       encryptedMetadata:
@@ -400,8 +491,14 @@ export class GroupSyncService {
       unreadCount: existingGroup?.unreadCount ?? 0,
       membershipEpoch: chain?.epoch ?? 0,
       membershipConfirmed: !!chain,
+      inviteState: nextInviteState,
+      invitedByUserId: nextInvitedByUserId,
     };
     await this.deps.groupStore.upsertGroup(group);
+    if (isBrandNewJoin && nextInviteState === "pending") {
+      emitGroupInvitesChanged();
+      onInviteChangedFn?.();
+    }
 
     for (const row of rows) await this.deps.groupStore.upsertMember(row);
     const written = new Set(rows.map((r) => r.userId));
@@ -434,6 +531,12 @@ export class GroupSyncService {
     }
     // Round 2b: a member whose current identity key is not the one the chain pinned gets no key.
     const newlyMismatched = (await this.deps.mikGuard?.checkGroup(groupId).catch(() => [] as string[])) ?? [];
+
+    result.inviteState = nextInviteState;
+    if (nextInviteState === "pending") {
+      // FEAT-29: keep group in Requests without leaking our sender key or pinging strangers.
+      return result;
+    }
 
     if (joinedNow) {
       // Created / invited / re-added / first sync after upgrade on this device.

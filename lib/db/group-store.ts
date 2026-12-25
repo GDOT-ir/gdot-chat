@@ -6,6 +6,7 @@ import type { IDatabase } from "./database-types";
 
 export type MemberAuthState = "legacy" | "member" | "quarantine";
 export type MemberReviewState = "legacy" | "pending" | "reviewed";
+export type GroupInviteState = "accepted" | "pending";
 
 export type LocalGroup = {
   id: string;
@@ -22,6 +23,10 @@ export type LocalGroup = {
   membershipConfirmed?: boolean;
   /** Round 9: remote group home server domain (null/undefined for local home server). */
   homeServerDomain?: string | null;
+  /** FEAT-29: whether this group is accepted into the chat list or held in Requests. */
+  inviteState?: GroupInviteState;
+  /** FEAT-29: user ID who added us to this group (when known). */
+  invitedByUserId?: string | null;
 };
 
 export type LocalGroupMember = {
@@ -62,6 +67,8 @@ export interface IGroupStore {
   /** Group ids where `userId` is an active (not left, not quarantined) local member. */
   listActiveGroupIdsForMember(userId: string): Promise<string[]>;
   touchPreview(groupId: string, preview: string, at: number): Promise<void>;
+  /** FEAT-29: update invite request state for a group. */
+  setGroupInviteState?(groupId: string, state: GroupInviteState, invitedByUserId?: string | null): Promise<void>;
   /** Round 1b (history import rollback): remove a group row the import created, with its members. */
   deleteGroup?(id: string): Promise<void>;
   /** Phase 3 round 2: the membership statements this phone verified, oldest first. */
@@ -86,6 +93,8 @@ type GroupRow = {
   gm_epoch: number | null;
   gm_confirmed: number | null;
   home_server_domain?: string | null;
+  invite_state?: string | null;
+  invited_by_user_id?: string | null;
 };
 
 type MemberRow = {
@@ -118,6 +127,8 @@ function mapGroup(r: GroupRow): LocalGroup {
     membershipEpoch: r.gm_epoch ?? 0,
     membershipConfirmed: (r.gm_confirmed ?? 0) === 1,
     homeServerDomain: r.home_server_domain ?? null,
+    inviteState: r.invite_state === "pending" ? "pending" : "accepted",
+    invitedByUserId: r.invited_by_user_id ?? null,
   };
 }
 
@@ -191,6 +202,13 @@ export class GroupStore implements IGroupStore {
         group.unreadCount,
       ],
     );
+    if (group.inviteState !== undefined || group.invitedByUserId !== undefined) {
+      await this.setGroupInviteState(
+        group.id,
+        group.inviteState ?? "accepted",
+        group.invitedByUserId,
+      );
+    }
     if (group.membershipEpoch !== undefined || group.membershipConfirmed !== undefined) {
       const e = group.membershipEpoch ?? null;
       const c = group.membershipConfirmed === undefined ? null : group.membershipConfirmed ? 1 : 0;
@@ -280,6 +298,20 @@ export class GroupStore implements IGroupStore {
          accepted_mik = CASE WHEN ? = 1 THEN accepted_mik ELSE ? END`,
       [groupId, userId, acc, v.mismatch ? 1 : 0, v.mismatch ? 1 : 0, keep, acc],
     );
+  }
+
+  async setGroupInviteState(groupId: string, state: GroupInviteState, invitedByUserId?: string | null): Promise<void> {
+    if (invitedByUserId !== undefined) {
+      await this.db.run(
+        `UPDATE local_groups SET invite_state=?, invited_by_user_id=? WHERE id=?`,
+        [state, invitedByUserId, groupId],
+      );
+    } else {
+      await this.db.run(
+        `UPDATE local_groups SET invite_state=? WHERE id=?`,
+        [state, groupId],
+      );
+    }
   }
 
   async listActiveGroupIdsForMember(userId: string): Promise<string[]> {
@@ -383,6 +415,9 @@ export class MemoryGroupStore implements IGroupStore {
       ...group,
       membershipEpoch: group.membershipEpoch ?? prev?.membershipEpoch ?? 0,
       membershipConfirmed: group.membershipConfirmed ?? prev?.membershipConfirmed ?? false,
+      inviteState: group.inviteState ?? prev?.inviteState ?? "accepted",
+      invitedByUserId:
+        group.invitedByUserId !== undefined ? group.invitedByUserId : (prev?.invitedByUserId ?? null),
     });
   }
   async getGroup(id: string): Promise<LocalGroup | null> {
@@ -392,6 +427,15 @@ export class MemoryGroupStore implements IGroupStore {
     return [...this.groups.values()].sort(
       (a, b) => b.lastMessageAt - a.lastMessageAt || b.createdAt - a.createdAt,
     );
+  }
+  async setGroupInviteState(groupId: string, state: GroupInviteState, invitedByUserId?: string | null): Promise<void> {
+    const prev = this.groups.get(groupId);
+    if (!prev) return;
+    this.groups.set(groupId, {
+      ...prev,
+      inviteState: state,
+      invitedByUserId: invitedByUserId !== undefined ? invitedByUserId : (prev.invitedByUserId ?? null),
+    });
   }
   async upsertMember(member: LocalGroupMember): Promise<void> {
     const key = this.mk(member.groupId, member.userId);

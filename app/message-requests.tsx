@@ -6,6 +6,8 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { AppColorScheme } from "@/constants/theme";
+import { GroupInviteBanner } from "@/components/chat/group-invite-banner";
+import { useGroupInvites } from "@/hooks/use-group-invites";
 import { useMessageRequests } from "@/hooks/use-message-requests";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
 import {
@@ -25,6 +27,13 @@ export default function MessageRequestsScreen() {
     rejectSender,
     blockSender,
   } = useMessageRequests();
+  const {
+    pendingGroups,
+    loading: groupInvitesLoading,
+    acceptGroup,
+    leaveGroup,
+    leaveAndBlockGroup,
+  } = useGroupInvites();
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   const onAccept = async (group: GroupedMessageRequest) => {
@@ -77,7 +86,7 @@ export default function MessageRequestsScreen() {
           headerShadowVisible: false,
         }}
       />
-      {loading ? (
+      {loading || groupInvitesLoading ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.tint} />
         </View>
@@ -86,7 +95,44 @@ export default function MessageRequestsScreen() {
           data={groupedRequests}
           keyExtractor={(item) => item.senderKey}
           contentContainerStyle={styles.list}
+          ListHeaderComponent={
+            pendingGroups.length > 0 ? (
+              <View>
+                {pendingGroups.map((g) => {
+                  const key = `group:${g.id}`;
+                  const busy = busyKey === key;
+                  return (
+                    <GroupInviteBanner
+                      key={g.id}
+                      invitedByUserId={g.invitedByUserId}
+                      busy={busy}
+                      onAccept={() => {
+                        setBusyKey(key);
+                        void acceptGroup(g.id)
+                          .then(() =>
+                            router.push({
+                              pathname: "/GroupRoom" as never,
+                              params: { id: g.id, name: `Group ${g.id.slice(0, 8)}` },
+                            }),
+                          )
+                          .finally(() => setBusyKey(null));
+                      }}
+                      onLeave={() => {
+                        setBusyKey(key);
+                        void leaveGroup(g.id).finally(() => setBusyKey(null));
+                      }}
+                      onLeaveAndBlock={() => {
+                        setBusyKey(key);
+                        void leaveAndBlockGroup(g.id, g.invitedByUserId).finally(() => setBusyKey(null));
+                      }}
+                    />
+                  );
+                })}
+              </View>
+            ) : undefined
+          }
           ListEmptyComponent={
+            pendingGroups.length > 0 ? undefined :
             <View style={styles.emptyWrap}>
               <ThemedText
                 type="defaultSemiBold"

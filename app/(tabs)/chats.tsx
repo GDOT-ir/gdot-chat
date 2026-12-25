@@ -13,6 +13,7 @@ import { ThemedText } from "@/components/themed-text";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useConversations } from "@/hooks/use-conversations";
+import { useGroupInvites } from "@/hooks/use-group-invites";
 import { useGroups } from "@/hooks/use-groups";
 import { useMessageRequests } from "@/hooks/use-message-requests";
 import { filterConversations } from "@/lib/chat/filter-conversations";
@@ -32,6 +33,7 @@ export default function ChatsScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const { conversations, loading } = useConversations();
   const { groupedRequests } = useMessageRequests();
+  const { pendingGroups, pendingGroupIds } = useGroupInvites();
   const {
     groups,
     loading: groupsLoading,
@@ -49,6 +51,7 @@ export default function ChatsScreen() {
     const q = searchQuery.trim().toLowerCase();
     const groupRows = groups
       .filter((g) => {
+        if (pendingGroupIds.has(g.id)) return false;
         if (!q) return true;
         return g.id.toLowerCase().includes(q);
       })
@@ -88,8 +91,27 @@ export default function ChatsScreen() {
         at: r.latestAt,
         count: r.count,
       }));
-    return [...groupRows, ...chatRows, ...requestRows].sort((a, b) => b.at - a.at);
-  }, [filteredChats, groups, groupedRequests, searchQuery]);
+    const groupRequestRows = pendingGroups
+      .filter((g) => {
+        if (!q) return true;
+        return g.id.toLowerCase().includes(q) || "group invite request".includes(q);
+      })
+      .map((g) => ({
+        kind: "request" as const,
+        id: `group-request:${g.id}`,
+        groupId: g.id,
+        senderKey: `group:${g.id}`,
+        senderUserId: g.invitedByUserId ?? "",
+        senderDeviceId: "",
+        senderUsername: "",
+        title: `Group ${g.id.slice(0, 8)}`,
+        preview: "Group invite request",
+        at: g.lastMessageAt || g.createdAt,
+        count: 1,
+        isGroupInvite: true as const,
+      }));
+    return [...groupRows, ...chatRows, ...requestRows, ...groupRequestRows].sort((a, b) => b.at - a.at);
+  }, [filteredChats, groups, groupedRequests, pendingGroupIds, pendingGroups, searchQuery]);
 
   return (
     <View style={styles.root}>
@@ -207,6 +229,11 @@ export default function ChatsScreen() {
                         pathname: "/GroupRoom" as never,
                         params: { id: item.id, name: item.title },
                       })
+                    : item.kind === "request" && "isGroupInvite" in item && item.isGroupInvite
+                      ? router.push({
+                          pathname: "/GroupRoom" as never,
+                          params: { id: item.id.replace(/^group-request:/, ""), name: item.title },
+                        })
                     : item.kind === "request"
                       ? router.push({
                           pathname: "/ChatRoom",
