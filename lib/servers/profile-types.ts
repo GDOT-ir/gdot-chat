@@ -68,6 +68,10 @@ export type ServerProfile = {
   ktWitnessQuorum?: number;
   loginOrigin: string;
   minClientVersion: string | null;
+  /** Optional HTTPS links / contact advertised by this server operator (GET /v1/server/info). */
+  privacyPolicyUrl?: string | null;
+  termsUrl?: string | null;
+  operatorContact?: string | null;
   createdAt: number;
   lastUsedAt: number;
   /** An account was created / linked / signed in on this profile (drives the login screen). */

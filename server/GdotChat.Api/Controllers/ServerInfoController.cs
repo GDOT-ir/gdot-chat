@@ -82,7 +82,10 @@ public sealed class ServerInfoController : ControllerBase
         int KtWitnessQuorum = 0,
         string? LibSignalTrustRootPublicKey = null,
         bool FederationEnabled = false,
-        string? ServerDomain = null);
+        string? ServerDomain = null,
+        string? PrivacyPolicyUrl = null,
+        string? TermsUrl = null,
+        string? OperatorContact = null);
 
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
@@ -121,7 +124,10 @@ public sealed class ServerInfoController : ControllerBase
                 ? Convert.ToBase64String(_senderCertSigner.LibSignalTrustRootPublicKey)
                 : null,
             FederationEnabled: _federation?.CurrentValue.Enabled ?? false,
-            ServerDomain: (_federation?.CurrentValue.Enabled == true && FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var fedDom)) ? fedDom : null));
+            ServerDomain: (_federation?.CurrentValue.Enabled == true && FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var fedDom)) ? fedDom : null,
+            PrivacyPolicyUrl: SanitizeHttpsUrl(_server.PrivacyPolicyUrl),
+            TermsUrl: SanitizeHttpsUrl(_server.TermsUrl),
+            OperatorContact: SanitizeOperatorContact(_server.OperatorContact)));
     }
 
     private List<SignedPinRotationDto> LoadRotations()
@@ -166,6 +172,35 @@ public sealed class ServerInfoController : ControllerBase
         }
 
         return list.Take(32).ToList();
+    }
+
+    public static string? SanitizeHttpsUrl(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Length > 500 || trimmed.Any(char.IsControl)) return null;
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)) return null;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return null;
+        if (string.IsNullOrEmpty(uri.Host) || !string.IsNullOrEmpty(uri.UserInfo)) return null;
+        return trimmed;
+    }
+
+    public static string? SanitizeOperatorContact(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        if (trimmed.Length > 200 || trimmed.Any(char.IsControl)) return null;
+        if (trimmed.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase))
+        {
+            var addr = trimmed[7..];
+            return addr.Contains('@') && !addr.Any(char.IsWhiteSpace) && addr.IndexOf('.') > addr.IndexOf('@') ? trimmed : null;
+        }
+        var colonIdx = trimmed.IndexOf(':');
+        if (colonIdx > 0 && trimmed[..colonIdx].All(c => char.IsLetterOrDigit(c) || c is '+' or '.' or '-'))
+        {
+            return SanitizeHttpsUrl(trimmed);
+        }
+        return trimmed;
     }
 
     public static string ResolveServerId(string? configured, byte[] ktPublicKey)

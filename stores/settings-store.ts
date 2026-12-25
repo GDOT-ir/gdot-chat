@@ -32,17 +32,26 @@ function defaultTogglesFromProfile(): Record<string, boolean> {
   return out;
 }
 
+export type AcceptedLegalVersions = {
+  privacyVersion: string;
+  termsVersion: string;
+  acceptedAtMs: number;
+};
+
 type SettingsState = {
   /** Toggle rows keyed by `SettingsItem.id` (e.g. notifications, fast-mode). */
   toggles: Record<string, boolean>;
   /** Optional HTTPS DSN for a self-hosted GlitchTip / Sentry-compatible collector. */
   crashTelemetryDsn: string;
+  /** Non-sensitive record of the legal document versions accepted during sign-up. */
+  acceptedLegalVersions: AcceptedLegalVersions | null;
 };
 
 type SettingsActions = {
   setToggle: (id: string, enabled: boolean) => void;
   getToggle: (id: string) => boolean;
   setCrashTelemetryDsn: (dsn: string) => void;
+  recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs?: number) => void;
   resetTogglesToDefaults: () => void;
 };
 
@@ -53,6 +62,7 @@ export const useSettingsStore = create<SettingsStore>()(
     (set, get) => ({
       toggles: defaultTogglesFromProfile(),
       crashTelemetryDsn: "",
+      acceptedLegalVersions: null,
 
       setToggle: (id: string, enabled: boolean) => {
         set((state) => ({
@@ -70,6 +80,12 @@ export const useSettingsStore = create<SettingsStore>()(
         set({ crashTelemetryDsn: dsn.trim() });
       },
 
+      recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs = Date.now()) => {
+        set({
+          acceptedLegalVersions: { privacyVersion, termsVersion, acceptedAtMs },
+        });
+      },
+
       resetTogglesToDefaults: () => {
         set({ toggles: defaultTogglesFromProfile(), crashTelemetryDsn: "" });
       },
@@ -80,6 +96,7 @@ export const useSettingsStore = create<SettingsStore>()(
       partialize: (state) => ({
         toggles: state.toggles,
         crashTelemetryDsn: state.crashTelemetryDsn,
+        acceptedLegalVersions: state.acceptedLegalVersions,
       }),
     },
   ),

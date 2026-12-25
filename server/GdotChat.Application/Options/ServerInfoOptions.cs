@@ -26,6 +26,15 @@ public class ServerInfoOptions
     /// these automatically — only after user confirmation or a valid signed rotation.
     /// </summary>
     public List<string> CaPins { get; set; } = [];
+
+    /// <summary>Optional public HTTPS URL for this server's privacy policy.</summary>
+    public string? PrivacyPolicyUrl { get; set; }
+
+    /// <summary>Optional public HTTPS URL for this server's terms of use.</summary>
+    public string? TermsUrl { get; set; }
+
+    /// <summary>Optional operator contact (HTTPS URL, mailto: address, or plain email/handle).</summary>
+    public string? OperatorContact { get; set; }
 }
 
 public class SignedPinRotationOption

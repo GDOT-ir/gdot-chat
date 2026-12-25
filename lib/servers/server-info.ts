@@ -4,6 +4,7 @@
  * and the CA pins it advertises (informational: never trusted without the user's confirmation or a
  * signed rotation).
  */
+import { sanitizeOperatorContact, validateHttpsUrl } from "@/lib/legal";
 import { parsePin, type KtWitnessConfig } from "./profile-types";
 import type { SignedRotation } from "./pin-rotation";
 
@@ -20,6 +21,9 @@ export type ServerInfo = {
   loginOrigin: string;
   pinRotations: SignedRotation[];
   caPins: string[];
+  privacyPolicyUrl?: string | null;
+  termsUrl?: string | null;
+  operatorContact?: string | null;
 };
 
 const UUIDISH = /^[0-9a-fA-F-]{16,64}$/;
@@ -74,6 +78,9 @@ export function parseServerInfo(raw: unknown): ServerInfo {
     loginOrigin: o.loginOrigin,
     pinRotations,
     caPins,
+    privacyPolicyUrl: validateHttpsUrl(o.privacyPolicyUrl),
+    termsUrl: validateHttpsUrl(o.termsUrl),
+    operatorContact: sanitizeOperatorContact(o.operatorContact),
   };
 }
 

@@ -11,6 +11,7 @@ import React, { useState , useMemo } from "react";
 import { ActivityIndicator, Alert, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { LegalDocumentModal } from "@/components/legal/legal-document-modal";
 import { TextInput } from "@/components/ui/activity-text-input";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -25,7 +26,15 @@ import { setPendingRecoverySetup } from "@/lib/identity/pending-recovery-code";
 import { defaultDeviceName } from "@/lib/identity/device-name";
 import { generateRecoveryEntropy } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
+import {
+  PRIVACY_POLICY,
+  PRIVACY_POLICY_URL,
+  TERMS_OF_USE,
+  TERMS_OF_USE_URL,
+  type LegalDocument,
+} from "@/lib/legal";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
+import { useSettingsStore } from "@/stores/settings-store";
 
 export default function RegisterScreen() {
   const colors = useColors();
@@ -35,6 +44,8 @@ export default function RegisterScreen() {
   const existing = peekPendingRegistration();
   const [username, setUsername] = useState(existing?.username ?? "");
   const [checking, setChecking] = useState(false);
+  const [legalDoc, setLegalDoc] = useState<LegalDocument | null>(null);
+  const recordLegalAcceptance = useSettingsStore((s) => s.recordLegalAcceptance);
   const { accountsApi } = useAppServices();
 
   const onContinue = async () => {
@@ -65,6 +76,7 @@ export default function RegisterScreen() {
     } finally {
       setChecking(false);
     }
+    recordLegalAcceptance(PRIVACY_POLICY.version, TERMS_OF_USE.version);
     const current = peekPendingRegistration();
     if (current?.codeConfirmed) {
       // The recovery code is already written down (e.g. the first username was taken): keep it.
@@ -97,6 +109,27 @@ export default function RegisterScreen() {
         value={username}
         onChangeText={setUsername}
       />
+      <ThemedText style={styles.legalNotice} testID="register-legal-consent">
+        By creating an account you agree to the{" "}
+        <ThemedText
+          type="link"
+          testID="register-terms-link"
+          accessibilityRole="link"
+          onPress={() => setLegalDoc(TERMS_OF_USE)}
+        >
+          Terms of Use
+        </ThemedText>{" "}
+        and{" "}
+        <ThemedText
+          type="link"
+          testID="register-privacy-link"
+          accessibilityRole="link"
+          onPress={() => setLegalDoc(PRIVACY_POLICY)}
+        >
+          Privacy Policy
+        </ThemedText>
+        .
+      </ThemedText>
       <ScalePressable testID="register-continue-button" style={styles.button} disabled={checking} onPress={() => void onContinue()}>
         {checking ? (
           <View accessibilityLabel="Checking username…">
@@ -111,6 +144,12 @@ export default function RegisterScreen() {
           <ThemedText type="link">Already have an account?</ThemedText>
         </ScalePressable>
       </Link>
+      <LegalDocumentModal
+        visible={legalDoc !== null}
+        document={legalDoc}
+        webUrl={legalDoc?.id === "privacy" ? PRIVACY_POLICY_URL : legalDoc?.id === "terms" ? TERMS_OF_USE_URL : null}
+        onClose={() => setLegalDoc(null)}
+      />
     </SafeAreaView>
   );
 }
@@ -134,5 +173,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     marginTop: 8,
   },
   buttonText: { color: colors.onTint, fontWeight: "600" },
+  legalNotice: { fontSize: 13, lineHeight: 19, opacity: 0.85, marginTop: 4 },
   link: { marginTop: 16, alignItems: "center" },
 });

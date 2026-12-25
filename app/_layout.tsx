@@ -105,6 +105,7 @@ function RootNavigation() {
         <Stack.Screen name="mesh-diagnostics" options={{ title: "Mesh Diagnostics" }} />
         <Stack.Screen name="message-requests" options={{ title: "Message requests" }} />
         <Stack.Screen name="blocked-users" options={{ title: "Blocked users" }} />
+        <Stack.Screen name="about" options={{ title: "About & Legal" }} />
         <Stack.Screen
           name="modal"
           options={{

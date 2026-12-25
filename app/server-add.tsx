@@ -9,6 +9,7 @@ import { type Href, useRouter } from "expo-router";
 import React, { useState } from "react";
 import { Alert, ScrollView, Switch, View } from "react-native";
 
+import { ServerLegalLinks } from "@/components/servers/server-legal-links";
 import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, useServerUi } from "@/components/servers/server-ui";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -95,6 +96,12 @@ export default function ServerAddScreen() {
           ))}
           {p.trustMode !== "pinned" ? <ThemedText style={ui.warn}>Not pinned — development builds only.</ThemedText> : null}
         </View>
+        <ServerLegalLinks
+          privacyPolicyUrl={p.privacyPolicyUrl}
+          termsUrl={p.termsUrl}
+          operatorContact={p.operatorContact}
+          testIDPrefix="server-add-legal"
+        />
         {checked.needsUpdate ? (
           <ThemedText testID="server-add-update" style={ui.warn}>
             This server needs a newer version of the app ({checked.info.minClientVersion}). Update the app before using it.

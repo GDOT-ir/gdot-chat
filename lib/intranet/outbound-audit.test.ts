@@ -51,9 +51,14 @@ const BUILD_TIME_MAVEN_URL_HOSTS: Record<string, ReadonlySet<string>> = {
   [path.join("plugins", "with-gdot-maven-repos.js")]: new Set(["www.jitpack.io", "build-artifacts.signal.org"]),
 };
 
+// User-initiated external links (never contacted automatically by the running app).
+const USER_LINK_URL_HOSTS: Record<string, ReadonlySet<string>> = {
+  [path.join("lib", "legal", "legal-config.ts")]: new Set(["github.com"]),
+};
+
 function isAllowedHost(rel: string, host: string): boolean {
   if (ALLOWED_URL_HOSTS.has(host)) return true;
-  return BUILD_TIME_MAVEN_URL_HOSTS[rel]?.has(host) ?? false;
+  return BUILD_TIME_MAVEN_URL_HOSTS[rel]?.has(host) ?? USER_LINK_URL_HOSTS[rel]?.has(host) ?? false;
 }
 
 function walkRuntimeFiles(dir: string, out: string[] = []): string[] {

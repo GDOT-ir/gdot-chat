@@ -58,6 +58,9 @@ function validProfile(p: unknown): p is ServerProfile {
     (o.ktPublicKey === null || isStr(o.ktPublicKey)) &&
     isStr(o.loginOrigin) &&
     (o.minClientVersion === null || isStr(o.minClientVersion)) &&
+    (o.privacyPolicyUrl == null || isStr(o.privacyPolicyUrl)) &&
+    (o.termsUrl == null || isStr(o.termsUrl)) &&
+    (o.operatorContact == null || isStr(o.operatorContact)) &&
     isNum(o.createdAt) &&
     isNum(o.lastUsedAt) &&
     typeof o.accountCreated === "boolean"

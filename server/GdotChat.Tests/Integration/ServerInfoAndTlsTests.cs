@@ -28,7 +28,10 @@ public sealed class ServerInfoAndTlsTests
         string KtPublicKey,
         string LoginOrigin,
         List<RotationItem> PinRotations,
-        List<string> CaPins);
+        List<string> CaPins,
+        string? PrivacyPolicyUrl = null,
+        string? TermsUrl = null,
+        string? OperatorContact = null);
 
     private sealed record RotationItem(string Statement, string SignerSpki, string Signature);
 
@@ -102,6 +105,50 @@ public sealed class ServerInfoAndTlsTests
         finally
         {
             if (File.Exists(tmpFile)) File.Delete(tmpFile);
+        }
+    }
+
+    [Fact]
+    public async Task GetServerInfo_LegalFields_DefaultNull_AndSanitizeUnsafeValues()
+    {
+        // 1) Defaults are null when unset/empty
+        using (var client = _factory.CreateClient())
+        {
+            var def = await client.GetFromJsonAsync<ServerInfoResponse>("/v1/server/info");
+            Assert.NotNull(def);
+            Assert.Null(def!.PrivacyPolicyUrl);
+            Assert.Null(def.TermsUrl);
+            Assert.Null(def.OperatorContact);
+        }
+
+        // 2) Valid HTTPS links and operator contact are served
+        await using (var validFactory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Server:PrivacyPolicyUrl", "https://chat.test/privacy");
+            b.UseSetting("Server:TermsUrl", "https://chat.test/terms");
+            b.UseSetting("Server:OperatorContact", "mailto:ops@chat.test");
+        }))
+        {
+            using var client = validFactory.CreateClient();
+            var body = await client.GetFromJsonAsync<ServerInfoResponse>("/v1/server/info");
+            Assert.Equal("https://chat.test/privacy", body!.PrivacyPolicyUrl);
+            Assert.Equal("https://chat.test/terms", body.TermsUrl);
+            Assert.Equal("mailto:ops@chat.test", body.OperatorContact);
+        }
+
+        // 3) Insecure schemes, userinfo URLs, and oversized values are stripped
+        await using (var badFactory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Server:PrivacyPolicyUrl", "http://chat.test/privacy");
+            b.UseSetting("Server:TermsUrl", "https://user:pass@chat.test/terms");
+            b.UseSetting("Server:OperatorContact", "javascript:alert(1)");
+        }))
+        {
+            using var client = badFactory.CreateClient();
+            var body = await client.GetFromJsonAsync<ServerInfoResponse>("/v1/server/info");
+            Assert.Null(body!.PrivacyPolicyUrl);
+            Assert.Null(body.TermsUrl);
+            Assert.Null(body.OperatorContact);
         }
     }
 

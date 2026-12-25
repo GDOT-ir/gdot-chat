@@ -11,6 +11,7 @@ import { Alert, ScrollView, Switch, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { useStore } from "zustand";
 
+import { ServerLegalLinks } from "@/components/servers/server-legal-links";
 import { Field, Fingerprint, PrimaryButton, QrScanModal, SecondaryButton, useServerUi, usePinGuard } from "@/components/servers/server-ui";
 import { FederationStatusCard } from "@/components/federation/federation-status-card";
 import { ThemedText } from "@/components/themed-text";
@@ -169,6 +170,13 @@ export default function ServerDetailScreen() {
           </View>
         ))}
       </View>
+
+      <ServerLegalLinks
+        privacyPolicyUrl={profile.privacyPolicyUrl}
+        termsUrl={profile.termsUrl}
+        operatorContact={profile.operatorContact}
+        testIDPrefix="server-detail-legal"
+      />
 
       {profile.baseUrl.startsWith("https://") ? (
         <View style={ui.row}>

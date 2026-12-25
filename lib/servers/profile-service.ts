@@ -183,6 +183,9 @@ export class ProfileService {
       ktWitnessQuorum: draft.ktWitnesses && draft.ktWitnesses.length > 0 ? (draft.ktWitnessQuorum ?? draft.ktWitnesses.length) : (info.ktWitnessQuorum ?? 0),
       loginOrigin: draft.loginOrigin ?? info.loginOrigin,
       minClientVersion: info.minClientVersion,
+      privacyPolicyUrl: info.privacyPolicyUrl ?? null,
+      termsUrl: info.termsUrl ?? null,
+      operatorContact: info.operatorContact ?? null,
     };
     if (cand.trustMode === "pinned") cand = applyRotations(cand, info.pinRotations, this.d.now()).profile;
     const needsUpdate = info.minClientVersion != null && compareVersions(this.d.clientVersion, info.minClientVersion) < 0;
@@ -210,7 +213,14 @@ export class ProfileService {
       return { ok: false, block };
     }
     const now = this.d.now();
-    let next: ServerProfile = { ...p, serverId: info.serverId, minClientVersion: info.minClientVersion };
+    let next: ServerProfile = {
+      ...p,
+      serverId: info.serverId,
+      minClientVersion: info.minClientVersion,
+      privacyPolicyUrl: info.privacyPolicyUrl ?? null,
+      termsUrl: info.termsUrl ?? null,
+      operatorContact: info.operatorContact ?? null,
+    };
     let applied: number[] = [];
     let rejected: { seq: number | null; reason: string }[] = [];
     if (p.trustMode === "pinned") {
@@ -228,6 +238,9 @@ export class ProfileService {
         ...stored,
         serverId: saved.serverId,
         minClientVersion: saved.minClientVersion,
+        privacyPolicyUrl: saved.privacyPolicyUrl ?? null,
+        termsUrl: saved.termsUrl ?? null,
+        operatorContact: saved.operatorContact ?? null,
         pins: p.id === DEFAULT_PROFILE_ID ? saved.pins.filter((x) => x.source !== "build") : saved.pins,
         backupPins: p.id === DEFAULT_PROFILE_ID ? saved.backupPins.filter((x) => x.source !== "build") : saved.backupPins,
         rotationSeq: saved.rotationSeq,
