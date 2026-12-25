@@ -195,8 +195,8 @@
     },
     {
       "id": "SEC-30",
-      "status": "Backlog",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/FederationDeletedUserIndistinguishabilitySec30Tests.cs"
     },
     {
       "id": "SEC-31",
@@ -295,8 +295,8 @@
     },
     {
       "id": "SEC-39",
-      "status": "Backlog",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/ExceptionHandlingMidStreamSec39Tests.cs"
     },
     {
       "id": "SEC-40",
@@ -355,7 +355,7 @@
     },
     {
       "id": "SEC-46",
-      "status": "Backlog",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs"
     },
     {
@@ -370,8 +370,8 @@
     },
     {
       "id": "SEC-49",
-      "status": "Backlog",
-      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs, server/GdotChat.Tests/Security/FallbackPolicyIntegrationSec49Tests.cs"
     },
     {
       "id": "PERF-26",
