@@ -10,6 +10,7 @@ import React, {
 
 import { clearPendingAppPinAuth } from "@/lib/auth/pending-app-pin-auth";
 import { clearLegacyAsyncStorage } from "@/lib/db/clear-legacy-storage";
+import { clearLegacySealedSenderAsyncStorage } from "@/lib/db/sealed-sender-store";
 import { safeRouteGate } from "@/lib/navigation/safe-route-gate";
 import { wipeMediaPlaybackTemp } from "@/lib/media/chunk-file";
 import type { AppServices } from "@/lib/services/app-services";
@@ -104,6 +105,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
     resetStores: async () => {
       if (profileOnly) {
         await resetAccountStores();
+        await clearLegacySealedSenderAsyncStorage(activeProfileId());
         return;
       }
       await resetAllStores();
@@ -115,6 +117,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
       services.kekManager.clearCachedPassphrase();
       services.removalCosignService?.reset();
       services.messageNotificationCoordinator?.reset();
+      services.sealedSenderService?.resetMemory();
       safeRouteGate.clearPending();
       clearPendingAppPinAuth();
     },

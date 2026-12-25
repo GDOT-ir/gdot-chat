@@ -34,6 +34,7 @@ import { MIGRATION_031_SQL } from "./migrations/031-pending-usk";
 import { MIGRATION_032_SQL } from "./migrations/032-removal-cosign-requests";
 import { MIGRATION_033_SQL } from "./migrations/033-federated-attachments";
 import { MIGRATION_034_SQL } from "./migrations/034-notification-route-tokens";
+import { MIGRATION_035_SQL } from "./migrations/035-sealed-sender-state";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -71,6 +72,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 32, sql: MIGRATION_032_SQL },
   { version: 33, sql: MIGRATION_033_SQL },
   { version: 34, sql: MIGRATION_034_SQL },
+  { version: 35, sql: MIGRATION_035_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */

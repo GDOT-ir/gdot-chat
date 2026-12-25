@@ -9,7 +9,6 @@
  *   - Outbound sealed 1:1, own-device sync, group (including own device), and anonymous attachment uploads
  *   - Inbound unsealing + sender-certificate + verified-device-list checks + own-group-echo drop
  */
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
 import type { SignalCryptoProvider, SignalCryptoStores } from "@/lib/crypto/signal-crypto-provider";
 import type { SqlSignalCryptoStores } from "@/lib/crypto/sql-signal-crypto-stores";
@@ -61,25 +60,6 @@ export class InMemorySealedSenderStore implements SealedSenderStateStore {
   async deletePeerDeliveryKey(id: string) { this.peerKeys.delete(id); }
   async getGroupDeliveryKey(id: string) { return this.groupKeys.get(id) ?? null; }
   async setGroupDeliveryKey(id: string, k: string) { this.groupKeys.set(id, k); }
-}
-
-export class AsyncStorageSealedSenderStore implements SealedSenderStateStore {
-  private readonly prefix: string;
-  constructor(profileId: string) {
-    this.prefix = "gdot_sealed_v1_" + profileId + "_";
-  }
-  async getOwnDeliveryKey() { return AsyncStorage.getItem(this.prefix + "own_key"); }
-  async setOwnDeliveryKey(k: string) { await AsyncStorage.setItem(this.prefix + "own_key", k); }
-  async getPolicy(): Promise<SealedDeliveryPolicy> {
-    const raw = await AsyncStorage.getItem(this.prefix + "policy");
-    return raw === "anyone" ? "anyone" : "contacts";
-  }
-  async setPolicy(p: SealedDeliveryPolicy) { await AsyncStorage.setItem(this.prefix + "policy", p); }
-  async getPeerDeliveryKey(id: string) { return AsyncStorage.getItem(this.prefix + "peer_" + id); }
-  async setPeerDeliveryKey(id: string, k: string) { await AsyncStorage.setItem(this.prefix + "peer_" + id, k); }
-  async deletePeerDeliveryKey(id: string) { await AsyncStorage.removeItem(this.prefix + "peer_" + id); }
-  async getGroupDeliveryKey(id: string) { return AsyncStorage.getItem(this.prefix + "grp_" + id); }
-  async setGroupDeliveryKey(id: string, k: string) { await AsyncStorage.setItem(this.prefix + "grp_" + id, k); }
 }
 
 export interface LocalSealedIdentity {
@@ -190,9 +170,16 @@ export class SealedSenderService {
         if (isQuietDbCancel(e)) return;
       }
     }
-    const keyB64 = await this.getOwnDeliveryKeyBase64();
+    let keyB64: string;
+    let policy: SealedDeliveryPolicy;
+    try {
+      keyB64 = await this.getOwnDeliveryKeyBase64();
+      policy = await this.deps.store.getPolicy();
+    } catch (e) {
+      if (isQuietDbCancel(e)) return;
+      throw e;
+    }
     const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(keyB64)));
-    const policy = await this.deps.store.getPolicy();
     try {
       await this.deps.api.updateDeliveryAccess({
         deliveryAccessKeyHashBase64: hashB64,
@@ -266,6 +253,13 @@ export class SealedSenderService {
   clearCapabilityCache(userId?: string): void {
     if (userId) this.capCache.delete(userId);
     else this.capCache.clear();
+  }
+
+  /** Clear in-memory sender certs and capability cache on sign-out / duress wipe. */
+  resetMemory(): void {
+    this.cachedCert = null;
+    this.cachedLibSignalCert = null;
+    this.capCache.clear();
   }
 
   async getValidSenderCertificate(): Promise<Uint8Array | null> {

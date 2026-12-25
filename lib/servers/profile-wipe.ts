@@ -39,8 +39,10 @@ export async function wipeProfileStorage(profileId: string, d: ProfileWipeDeps):
   await step("async", async () => {
     const keys = await d.asyncKeys();
     const exact = new Set(ACCOUNT_SECURE_KEYS.map((k) => n.secureKey(k)));
+    const legacySealedPrefix = "gdot_sealed_v1_" + profileId + "_";
     const mine = keys.filter((k) =>
       exact.has(k) ||
+      k.startsWith(legacySealedPrefix) ||
       ACCOUNT_ASYNC_PREFIXES.some((base) => {
         const prefix = n.asyncPrefix(base);
         if (!k.startsWith(prefix)) return false;

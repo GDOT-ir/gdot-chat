@@ -64,7 +64,8 @@ import { GroupMikGuard } from "@/lib/session/group-mik-guard";
 import { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { LibSignalCutoverService, SqlLibSignalCutoverPersistence } from "@/lib/session/libsignal-cutover";
-import { AsyncStorageSealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
+import { SqlSealedSenderStore } from "@/lib/db/sealed-sender-store";
+import { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import type { SyncService } from "@/lib/session/sync-service";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -488,9 +489,12 @@ export function wireSealedSenderAndCutover(deps: {
   } = deps;
 
   const sealedSenderApi = new SealedSenderApi(apiClient);
+  const sealedSenderStore = new SqlSealedSenderStore(sqlCipherDatabase, {
+    legacyMigration: { profileId: activeProfile().id },
+  });
   const sealedSenderService = new SealedSenderService({
     api: sealedSenderApi,
-    store: new AsyncStorageSealedSenderStore(activeProfile().id),
+    store: sealedSenderStore,
     libSignal: { provider: crypto.provider, stores: crypto.stores },
     getServerConfig: () => {
       const prof = activeProfile();
@@ -542,7 +546,12 @@ export function wireSealedSenderAndCutover(deps: {
     replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
   });
   appLockStore.onUnlock(() => void libSignalCutover.runIfNeeded().catch(() => undefined));
-  appLockStore.onUnlock(() => void sealedSenderService.ensureRegistered().catch(() => undefined));
+  appLockStore.onUnlock(() =>
+    void sealedSenderStore
+      .migrateFromLegacyAsyncStorageIfNeeded()
+      .then(() => sealedSenderService.ensureRegistered())
+      .catch(() => undefined),
+  );
 
   return {
     sealedSenderApi,

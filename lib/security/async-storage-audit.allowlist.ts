@@ -14,26 +14,6 @@ import type { AsyncStorageAllowlistEntry } from "./async-storage-audit";
 
 export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowlistEntry>> = Object.freeze({
   // --- Known sensitive violations (ratchet) ---
-  "lib/session/sealed-sender-service.ts::AsyncStorageSealedSenderStore.setOwnDeliveryKey::setItem::this.prefix+own_key": {
-    classification: "sensitive-violation",
-    trackerId: "SEC-32",
-    reason: "Stores own sealed-sender delivery key in plaintext AsyncStorage (not wiped on sign-out/duress).",
-  },
-  "lib/session/sealed-sender-service.ts::AsyncStorageSealedSenderStore.setPolicy::setItem::this.prefix+policy": {
-    classification: "sensitive-violation",
-    trackerId: "SEC-32",
-    reason: "Stores sealed-sender policy metadata in plaintext AsyncStorage (not wiped on sign-out/duress).",
-  },
-  "lib/session/sealed-sender-service.ts::AsyncStorageSealedSenderStore.setPeerDeliveryKey::setItem::this.prefix+peer_+id": {
-    classification: "sensitive-violation",
-    trackerId: "SEC-32",
-    reason: "Stores peer sealed-sender delivery keys and peer IDs in plaintext AsyncStorage.",
-  },
-  "lib/session/sealed-sender-service.ts::AsyncStorageSealedSenderStore.setGroupDeliveryKey::setItem::this.prefix+grp_+id": {
-    classification: "sensitive-violation",
-    trackerId: "SEC-32",
-    reason: "Stores group sealed-sender delivery keys and group IDs in plaintext AsyncStorage.",
-  },
   'stores/auth-store.ts::writeToFallback::setItem::activeNames().secureKey("smash_auth_v1")': {
     classification: "sensitive-violation",
     trackerId: "SEC-45",
@@ -84,7 +64,6 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
 
 /** Strict per-tracker-ID ratchet caps for sensitive-violation entries. */
 export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Object.freeze({
-  "SEC-32": 4,
   "SEC-45": 2,
 });
 
@@ -92,5 +71,5 @@ export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Ob
 export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
   "encrypted-envelope": 1,
   "non-sensitive": 7,
-  "sensitive-violation": 6,
+  "sensitive-violation": 2,
 });

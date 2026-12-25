@@ -24,7 +24,8 @@ export async function clearLegacyAccountAsyncStorage(): Promise<void> {
       (k) =>
         (LEGACY_ACCOUNT_ASYNC_STORAGE_KEYS as readonly string[]).includes(k) ||
         k.startsWith("gdot_messages") ||
-        k.startsWith("gdot_input"),
+        k.startsWith("gdot_input") ||
+        k.startsWith("gdot_sealed_v1_"),
     );
     if (toRemove.length > 0) {
       await AsyncStorage.multiRemove(toRemove);
@@ -42,7 +43,8 @@ export async function clearLegacyAsyncStorage(): Promise<void> {
       (k) =>
         LEGACY_KEYS.includes(k) ||
         k.startsWith("gdot_messages") ||
-        k.startsWith("gdot_input"),
+        k.startsWith("gdot_input") ||
+        k.startsWith("gdot_sealed_v1_"),
     );
     if (toRemove.length > 0) {
       await AsyncStorage.multiRemove(toRemove);

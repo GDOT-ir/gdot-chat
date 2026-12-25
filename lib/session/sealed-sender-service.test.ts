@@ -159,4 +159,36 @@ describe("SealedSenderService", () => {
     await expect(skewedSvc.ensureRegistered()).resolves.toBeUndefined();
     expect(updateThrowsPending).toHaveBeenCalledTimes(1);
   });
+
+  it("ensureRegistered returns quietly on DbLockedError and resetMemory clears caches (SEC-32)", async () => {
+    const { DbLockedError } = await import("@/lib/db/db-errors");
+    const updateDeliveryAccess = vi.fn(async () => undefined);
+    const lockedStore = new InMemorySealedSenderStore();
+    vi.spyOn(lockedStore, "getOwnDeliveryKey").mockRejectedValue(new DbLockedError("DB_LOCKED"));
+    const lockedSvc = new SealedSenderService({
+      api: { updateDeliveryAccess } as never,
+      store: lockedStore,
+      getServerConfig: () => ({ serverId: SERVER_ID, senderCertPublicKey: bytesToBase64(new Uint8Array(32)) }),
+      getLocalIdentity: async () => null,
+      lookupVerifiedDevice: async () => null,
+      isDevicePending: async () => false,
+    });
+    await expect(lockedSvc.ensureRegistered()).resolves.toBeUndefined();
+    expect(updateDeliveryAccess).not.toHaveBeenCalled();
+
+    const getUserCapabilities = vi.fn(async () => []);
+    const cacheSvc = new SealedSenderService({
+      api: { getUserCapabilities } as never,
+      store: new InMemorySealedSenderStore(),
+      getServerConfig: () => ({ serverId: SERVER_ID, senderCertPublicKey: bytesToBase64(new Uint8Array(32)) }),
+      getLocalIdentity: async () => null,
+      lookupVerifiedDevice: async () => null,
+    });
+    cacheSvc.resetMemory();
+    await cacheSvc.trySealForDevice(BOB_U, BOB_D, 2, new Uint8Array([1, 2, 3]));
+    expect(getUserCapabilities).toHaveBeenCalledTimes(1);
+    cacheSvc.resetMemory();
+    await cacheSvc.trySealForDevice(BOB_U, BOB_D, 2, new Uint8Array([1, 2, 3]));
+    expect(getUserCapabilities).toHaveBeenCalledTimes(2);
+  });
 });
