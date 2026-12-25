@@ -200,8 +200,8 @@
     },
     {
       "id": "SEC-31",
-      "status": "Backlog",
-      "guard": "guard: lib/security/async-storage-audit.test.ts"
+      "status": "Done",
+      "guard": "guard: lib/security/async-storage-audit.test.ts, lib/push/push-transport-sec31.test.ts, lib/services/wiring/push-sec31-startup.test.ts, __tests__/ui/push-mode-startup-sec31.test.tsx"
     },
     {
       "id": "PERF-10",
@@ -330,7 +330,7 @@
     },
     {
       "id": "PERF-25",
-      "status": "Backlog",
+      "status": "Done",
       "guard": "guard: lib/perf/flatlist-ban.test.ts"
     },
     {
@@ -385,8 +385,8 @@
     },
     {
       "id": "PERF-28",
-      "status": "Backlog",
-      "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
+      "status": "Done",
+      "guard": "guard: lib/perf/sqlite-query-plans.test.ts, lib/db/perf-indexes-038.sqlite.test.ts"
     },
     {
       "id": "PERF-29",
