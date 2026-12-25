@@ -315,7 +315,7 @@
     },
     {
       "id": "PERF-22",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs"
     },
     {
@@ -375,12 +375,12 @@
     },
     {
       "id": "PERF-26",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
     },
     {
       "id": "PERF-27",
-      "status": "Open",
+      "status": "Done",
       "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
     },
     {
