@@ -7,6 +7,8 @@ using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
 using GdotChat.Domain.Exceptions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace GdotChat.Application.Identity;
@@ -48,6 +50,7 @@ public class DeviceListService : IDeviceListService
     private readonly IdentityOptions _options;
     private readonly Func<long> _nowMs;
     private readonly IMessageNotifier? _notifier;
+    private readonly ILogger<DeviceListService> _logger = NullLogger<DeviceListService>.Instance;
 
     public DeviceListService(
         DbContext db,
@@ -55,10 +58,12 @@ public class DeviceListService : IDeviceListService
         IDeviceConnectionTerminator connections,
         IOptions<IdentityOptions> options,
         IdentityClock? clock = null,
-        IMessageNotifier? notifier = null)
+        IMessageNotifier? notifier = null,
+        ILogger<DeviceListService>? logger = null)
         : this(db, kt, connections, options, (clock ?? IdentityClock.System).NowMsFunc())
     {
         _notifier = notifier;
+        if (logger is not null) _logger = logger;
     }
 
     public DeviceListService(DbContext db, IKtLog kt, IDeviceConnectionTerminator connections, IOptions<IdentityOptions> options, Func<long> nowMs)
@@ -474,8 +479,26 @@ public class DeviceListService : IDeviceListService
         }
         catch (DbUpdateException e)
         {
-            // Unique (user, version), username, device id or (user, registrationId): a concurrent or duplicate submission.
-            throw new DeviceListConflictException("CONFLICT", e.InnerException?.Message ?? e.Message);
+            var sqlState = GetPostgresSqlState(e);
+            _logger.LogWarning(e, "Device list save failed with conflict (SqlState={SqlState})", sqlState ?? "unknown");
+            throw MapSaveConflict(sqlState);
         }
     }
+
+    private static string? GetPostgresSqlState(Exception? ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+        {
+            if (cur.GetType().Name == "PostgresException")
+                return cur.GetType().GetProperty("SqlState")?.GetValue(cur) as string;
+        }
+        return null;
+    }
+
+    private static DeviceListConflictException MapSaveConflict(string? sqlState) => sqlState switch
+    {
+        "23505" => new DeviceListConflictException("CONFLICT", "device list conflicts with existing state"),
+        "40001" or "40P01" => new DeviceListConflictException("CONFLICT", "device list changed concurrently; retry"),
+        _ => new DeviceListConflictException("CONFLICT", "device list changed concurrently or conflicts with existing state"),
+    };
 }

@@ -285,8 +285,7 @@ namespace GdotChat.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "RegistrationId")
-                        .IsUnique();
+                    b.HasIndex("UserId");
 
                     b.ToTable("devices", (string)null);
                 });
