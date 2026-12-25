@@ -420,6 +420,83 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     await bob.messagesApi.ack(grpEnv!.id);
   });
 
+  it("4b. SEC-53/54/55: rejects non-members on federated group sync, ops (local & remote), and send without modifying group state", async () => {
+    const groupId = randomUUID();
+    const malloryB = await makeAuthedContext(serverB!.apiUrl, await newMikPhone(), newMikAccount(serverB!.apiUrl));
+    const genesisBody = encodeMembershipBody({
+      groupId,
+      epoch: 1,
+      prevHash: new Uint8Array(32),
+      op: "genesis",
+      signerUserId: alice.authRes.userId,
+      signerDeviceId: alice.authRes.deviceId,
+      signerListVersion: 1,
+      members: [
+        { userId: alice.authRes.userId, role: "admin", mik: alice.account.mikPublic, serverDomain: DOMAIN_A },
+        { userId: bob.authRes.userId, role: "member", mik: bob.account.mikPublic, serverDomain: DOMAIN_B },
+      ],
+    });
+
+    await alice.fedClient.syncFederatedGroup({
+      groupId,
+      encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("sec53-original-meta")),
+      members: [
+        { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
+        { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
+      ],
+      ops: [
+        {
+          epoch: 1,
+          bodyBase64: bytesToBase64(genesisBody),
+          signatureBase64: bytesToBase64(randomBytes(64)),
+          signerUserId: alice.authRes.userId,
+          signerDeviceId: alice.authRes.deviceId,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    // Non-member on home Server A (alice2) is rejected on sync, ops (local), and send
+    await expect(
+      alice2.fedClient.syncFederatedGroup({
+        groupId,
+        encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("sec54-attacker-meta")),
+        members: [{ userId: alice2.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true }],
+        ops: [],
+      }),
+    ).rejects.toMatchObject({ status: 403, message: expect.stringContaining("NOT_A_MEMBER") });
+    await expect(alice2.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0)).rejects.toMatchObject({
+      status: 403,
+      message: expect.stringContaining("NOT_A_MEMBER"),
+    });
+    await expect(
+      alice2.fedClient.sendFederatedGroupMessage(groupId, [
+        {
+          recipientServerDomain: DOMAIN_B,
+          recipientUserId: bob.authRes.userId,
+          recipientDeviceId: bob.authRes.deviceId,
+          messageType: 4,
+          ciphertextBase64: bytesToBase64(new TextEncoder().encode("forged-group-msg")),
+          sealed: false,
+          clientMessageId: "forged-" + randomUUID(),
+        },
+      ]),
+    ).rejects.toMatchObject({ status: 403, message: expect.stringContaining("NOT_A_MEMBER") });
+
+    // Non-member on remote peer Server B (malloryB) is rejected on remote ops proxy branch
+    await expect(malloryB.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0)).rejects.toMatchObject({
+      status: 403,
+      message: expect.stringContaining("NOT_A_MEMBER"),
+    });
+
+    // Legitimate member Bob still sees untouched ops and receives no forged message from alice2
+    const opsAfter = await bob.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0);
+    expect(opsAfter.ops).toHaveLength(1);
+    expect(opsAfter.members.some((m) => m.userId === alice2.authRes.userId)).toBe(false);
+    const bobPending = await bob.messagesApi.getPending();
+    expect(bobPending.some((e) => e.groupId === groupId)).toBe(false);
+  });
+
   it("5. rejects unauthorized/unlisted peers on S2S while keeping local Server A messaging unaffected", async () => {
     // Direct S2S call claiming to be an unlisted/revoked peer -> rejected immediately
     const rogueRes = await fetch(serverA!.origin + "/v1/s2s/users/" + alice.account.username, {

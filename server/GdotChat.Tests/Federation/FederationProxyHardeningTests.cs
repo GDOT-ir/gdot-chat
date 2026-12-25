@@ -445,6 +445,27 @@ public sealed class FederationProxyHardeningTests
 
         // Multi-peer group fan-out checks fair-share BEFORE writing outbox or calling _httpClient
         var groupId = Guid.NewGuid();
+        using (var seedScope = factory.Services.CreateScope())
+        {
+            var sdb = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            sdb.ChatGroups.Add(new ChatGroup
+            {
+                Id = groupId,
+                CreatedByUserId = dev1.UserId,
+                CreatedAt = now,
+                LastActivityAt = now,
+            });
+            sdb.GroupMembers.Add(new GroupMember
+            {
+                Id = Guid.NewGuid(),
+                GroupId = groupId,
+                UserId = dev1.UserId,
+                Role = GroupMemberRole.Admin,
+                JoinedAt = now,
+            });
+            await sdb.SaveChangesAsync();
+        }
         var send1 = await c1.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
             new List<FederatedGroupMessageEnvelopeDto>
             {

@@ -8,6 +8,7 @@ using GdotChat.Application.Identity;
 using GdotChat.Domain.Enums;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Options;
+using GdotChat.Application.Services;
 using GdotChat.Domain.Entities;
 using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
@@ -407,62 +408,58 @@ public sealed class FederationProxyController : ControllerBase
             catch (FormatException) { return BadRequest(new { error = "INVALID_METADATA_BASE64" }); }
         }
 
-        // Pre-validate member domains and enforce per-(device, peer) fair-share budget before any DB writes or S2S fan-out.
+        // Pre-validate member domains and reject duplicate (userId, serverDomain) entries.
         var prevalidatedRemotePeers = new HashSet<string>(StringComparer.Ordinal);
+        var seenMembers = new HashSet<(Guid UserId, string Domain)>();
+        var callerListedAsActiveAdmin = false;
+        var callerUserId = User.GetUserId();
+
         foreach (var member in request.Members)
         {
             if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
                 return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
 
+            if (!seenMembers.Add((member.UserId, memberDomain)))
+                return BadRequest(new { error = "DUPLICATE_MEMBER_ROUTE" });
+
             if (!string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
-                prevalidatedRemotePeers.Add(memberDomain);
-        }
-
-        if (prevalidatedRemotePeers.Count > 0)
-        {
-            var limitDecision = _devicePeerLimiter.TryAcquireAll(
-                User.GetDeviceId(),
-                prevalidatedRemotePeers,
-                FederationRateLimitCategory.Send,
-                out var limitedPeer);
-            if (!limitDecision.Allowed)
-                return BuildPeerRateLimitedResult(limitedPeer!, limitDecision);
-        }
-
-        var callerUserId = User.GetUserId();
-        var now = DateTimeOffset.UtcNow;
-
-        // 1. Ensure local ChatGroup + local GroupMember rows exist
-        var group = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == request.GroupId, ct);
-        if (group is null)
-        {
-            group = new ChatGroup
             {
-                Id = request.GroupId,
-                EncryptedMetadata = metadata,
-                CreatedByUserId = callerUserId,
-                CreatedAt = now,
-                LastActivityAt = now,
-            };
-            _db.ChatGroups.Add(group);
-        }
-        else if (metadata is not null)
-        {
-            group.EncryptedMetadata = metadata;
-            group.LastActivityAt = now;
+                prevalidatedRemotePeers.Add(memberDomain);
+            }
+            else if (member.UserId == callerUserId &&
+                     member.Active &&
+                     string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase))
+            {
+                callerListedAsActiveAdmin = true;
+            }
         }
 
+        // SEC-54: Authorize BEFORE rate-limit consumption, DB mutations, or S2S fan-out.
+        var group = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == request.GroupId, ct);
         var existingRoutes = await _db.FederatedGroupRoutes
             .Where(r => r.GroupId == request.GroupId)
             .ToListAsync(ct);
 
-        var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
-        var remotePeers = new HashSet<string>(StringComparer.Ordinal);
+        if (existingRoutes.Any(r => !string.Equals(r.HomeServerDomain, ownDomain, StringComparison.Ordinal)))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_HOME_SERVER_MAY_SYNC_GROUP" });
 
-        // PERF-13: O(1) route lookup instead of a linear scan per member.
-        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
-        foreach (var r in existingRoutes)
-            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
+        var isExistingGroup = group is not null || existingRoutes.Count > 0;
+        if (isExistingGroup)
+        {
+            if (group is null)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
+
+            var callerMember = await GroupService.FindCurrentMemberAsync(_db, request.GroupId, callerUserId, ct);
+            if (callerMember is null)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
+
+            if (callerMember.Role != GroupMemberRole.Admin)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_ADMINS_CAN_SYNC_GROUP" });
+        }
+        else if (!callerListedAsActiveAdmin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "CALLER_MUST_BE_ACTIVE_ADMIN" });
+        }
 
         // PERF-13: batch the per-local-member lookups (previously 2 queries per local member).
         // Domains were already normalized and validated above.
@@ -484,6 +481,69 @@ public sealed class FederationProxyController : ControllerBase
                 .ToListAsync(ct))
                 .GroupBy(m => m.UserId)
                 .ToDictionary(g => g.Key, g => g.First());
+
+        // SEC-54: On an existing group, local membership and role changes MUST go through the signed
+        // membership-op flow on GroupsController (GroupMembershipAuthority). Proxy sync may only
+        // broadcast the authoritative local member state, metadata, remote routes, and ops.
+        if (isExistingGroup)
+        {
+            foreach (var member in request.Members)
+            {
+                if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain) ||
+                    !string.Equals(memberDomain, ownDomain, StringComparison.Ordinal) ||
+                    !localUserIds.Contains(member.UserId))
+                {
+                    continue;
+                }
+
+                var roleEnum = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase)
+                    ? GroupMemberRole.Admin
+                    : GroupMemberRole.Member;
+                localGroupMembers.TryGetValue(member.UserId, out var gm);
+                if (gm is null || gm.Role != roleEnum || (gm.LeftAt == null) != member.Active)
+                    return StatusCode(StatusCodes.Status403Forbidden, new { error = "MEMBERSHIP_OP_REQUIRED" });
+            }
+        }
+
+        if (prevalidatedRemotePeers.Count > 0)
+        {
+            var limitDecision = _devicePeerLimiter.TryAcquireAll(
+                User.GetDeviceId(),
+                prevalidatedRemotePeers,
+                FederationRateLimitCategory.Send,
+                out var limitedPeer);
+            if (!limitDecision.Allowed)
+                return BuildPeerRateLimitedResult(limitedPeer!, limitDecision);
+        }
+
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. Ensure local ChatGroup + local GroupMember rows exist
+        if (group is null)
+        {
+            group = new ChatGroup
+            {
+                Id = request.GroupId,
+                EncryptedMetadata = metadata,
+                CreatedByUserId = callerUserId,
+                CreatedAt = now,
+                LastActivityAt = now,
+            };
+            _db.ChatGroups.Add(group);
+        }
+        else if (metadata is not null)
+        {
+            group.EncryptedMetadata = metadata;
+            group.LastActivityAt = now;
+        }
+
+        var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
+        var remotePeers = new HashSet<string>(StringComparer.Ordinal);
+
+        // PERF-13: O(1) route lookup instead of a linear scan per member.
+        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
+        foreach (var r in existingRoutes)
+            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
 
         foreach (var member in request.Members)
         {
@@ -518,26 +578,17 @@ public sealed class FederationProxyController : ControllerBase
 
             if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
             {
-                if (localUserIds.Contains(member.UserId))
+                if (!isExistingGroup && localUserIds.Contains(member.UserId))
                 {
-                    localGroupMembers.TryGetValue(member.UserId, out var gm);
                     var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
-                    if (gm is null)
+                    _db.GroupMembers.Add(new GroupMember
                     {
-                        _db.GroupMembers.Add(new GroupMember
-                        {
-                            GroupId = request.GroupId,
-                            UserId = member.UserId,
-                            Role = roleEnum,
-                            JoinedAt = now,
-                            LeftAt = member.Active ? null : now,
-                        });
-                    }
-                    else
-                    {
-                        gm.Role = roleEnum;
-                        gm.LeftAt = member.Active ? null : (gm.LeftAt ?? now);
-                    }
+                        GroupId = request.GroupId,
+                        UserId = member.UserId,
+                        Role = roleEnum,
+                        JoinedAt = now,
+                        LeftAt = member.Active ? null : now,
+                    });
                 }
             }
             else
@@ -594,7 +645,20 @@ public sealed class FederationProxyController : ControllerBase
             }
         }
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException) when (!isExistingGroup)
+        {
+            _db.ChangeTracker.Clear();
+            if (await _db.ChatGroups.AsNoTracking().AnyAsync(g => g.Id == request.GroupId, ct) ||
+                await _db.FederatedGroupRoutes.AsNoTracking().AnyAsync(r => r.GroupId == request.GroupId, ct))
+            {
+                return Conflict(new { error = "GROUP_ALREADY_EXISTS" });
+            }
+            throw;
+        }
 
         // 3. Push sync to each distinct remote peer server (O(servers))
         var syncPayload = JsonSerializer.Serialize(
@@ -645,6 +709,12 @@ public sealed class FederationProxyController : ControllerBase
 
         if (!FederationDomain.TryNormalize(homeServerDomain, out var targetDomain))
             return BadRequest(new { error = "INVALID_HOME_SERVER_DOMAIN" });
+
+        // SEC-53: Require active local membership before serving locally or proxying to the home server.
+        // Returns 403 NOT_A_MEMBER for both non-members and missing groups to avoid leaking group existence.
+        var callerMember = await GroupService.FindCurrentMemberAsync(_db, groupId, User.GetUserId(), ct);
+        if (callerMember is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
 
         if (FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain) &&
             string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
@@ -714,6 +784,12 @@ public sealed class FederationProxyController : ControllerBase
 
         if (request.Envelopes is null || request.Envelopes.Count == 0)
             return BadRequest(new { error = "EMPTY_ENVELOPES" });
+
+        // SEC-55: Require active group membership before rate-limit consumption, outbox writes, or S2S dispatch.
+        // Returns 403 NOT_A_MEMBER for both non-members and missing groups to avoid leaking group existence.
+        var callerMember = await GroupService.FindCurrentMemberAsync(_db, groupId, User.GetUserId(), ct);
+        if (callerMember is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
 
         // Group envelopes by normalized target server domain (O(servers) fan-out)
         var grouped = new Dictionary<string, List<FederatedGroupMessageEnvelopeDto>>(StringComparer.Ordinal);

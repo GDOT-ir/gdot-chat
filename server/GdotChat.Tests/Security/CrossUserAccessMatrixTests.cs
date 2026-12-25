@@ -228,28 +228,12 @@ public sealed class CrossUserAccessMatrixTests
             ["CROSS-USER-SKIP"] = 1,
         };
 
-    // Known real authorization leaks discovered by this matrix. Ratcheted with exact caps.
+    // Known real authorization leaks discovered by this matrix. Cleared after SEC-53/54/55 fixes.
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> KnownLeaks =
-        new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
-        {
-            ["FederationProxyController.GetGroupOpsAsync"] = new(
-                "SEC-53",
-                "Local home-server branch omits group membership check; non-member receives HTTP 200 with full routes and signed ops."),
-            ["FederationProxyController.SyncGroupAsync"] = new(
-                "SEC-54",
-                "Existing-group branch omits membership/admin check; non-member overwrites EncryptedMetadata, rewrites routes, and injects self as Admin."),
-            ["FederationProxyController.SendGroupMessagesAsync"] = new(
-                "SEC-55",
-                "Omits group membership check; non-member enqueues FederatedOutboxItem and dispatches S2S group envelopes to remote peers."),
-        };
+        new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal);
 
     public static readonly IReadOnlyDictionary<string, int> KnownLeakCaps =
-        new Dictionary<string, int>(StringComparer.Ordinal)
-        {
-            ["SEC-53"] = 1,
-            ["SEC-54"] = 1,
-            ["SEC-55"] = 1,
-        };
+        new Dictionary<string, int>(StringComparer.Ordinal);
 
     private static bool IsResourceName(string name)
     {
@@ -1091,6 +1075,10 @@ public sealed class CrossUserAccessMatrixTests
         Assert.True((int)proxyAttNoTok.StatusCode is 400 or 401 or 403 or 404);
         Assert.True((int)proxyOpsPending.StatusCode is 401 or 403 or 404);
 
+        AssertDeniedNoLeak("FederationProxy.GetGroupOps [B]", proxyOpsB, proxyOpsBBody, ["FED_GROUP_SECRET_META", "FED_OP_SECRET_BODY", remoteMemberId.ToString()]);
+        AssertDeniedNoLeak("FederationProxy.SyncGroup [B]", proxySyncB, proxySyncBBody, ["FED_GROUP_SECRET_META", "FED_OP_SECRET_BODY", remoteMemberId.ToString()]);
+        AssertDeniedNoLeak("FederationProxy.SendGroupMessages [B]", proxySendB, proxySendBBody, ["FED_GROUP_SECRET_META", "FED_OP_SECRET_BODY", remoteMemberId.ToString()]);
+
         var observedLeakKeys = new SortedSet<string>(StringComparer.Ordinal);
         if ((int)proxyOpsB.StatusCode is >= 200 and < 300) observedLeakKeys.Add("FederationProxyController.GetGroupOpsAsync");
         if ((int)proxySyncB.StatusCode is >= 200 and < 300) observedLeakKeys.Add("FederationProxyController.SyncGroupAsync");
@@ -1104,9 +1092,9 @@ public sealed class CrossUserAccessMatrixTests
             var metaOverwritten = grpAfter.EncryptedMetadata is not null && Encoding.UTF8.GetString(grpAfter.EncryptedMetadata) == "ATTACKER_OVERWRITE";
             var outboxCount = vdb.FederatedOutbox.AsNoTracking().Count(o => o.EndpointPath.Contains(group.Id.ToString()));
             _output.WriteLine($"DB_EFFECT SyncGroup[B]: metaOverwritten={metaOverwritten} bInjectedRole={bMember?.Role.ToString() ?? "none"} outboxDispatchedForB={outboxCount}");
-            Assert.True(metaOverwritten, "SEC-54 expected reproduction: if fixed, remove FederationProxyController.SyncGroupAsync from KnownLeaks.");
-            Assert.Equal(GdotChat.Domain.Entities.GroupMemberRole.Admin, bMember?.Role);
-            Assert.True(outboxCount >= 1, "SEC-55 expected reproduction: if fixed, remove FederationProxyController.SendGroupMessagesAsync from KnownLeaks.");
+            Assert.False(metaOverwritten, "SEC-54: non-member must not overwrite EncryptedMetadata.");
+            Assert.Null(bMember);
+            Assert.Equal(0, outboxCount);
         }
 
         // Strict equality: fails on ANY new leak AND fails if a known leak is fixed without updating KnownLeaks + KnownLeakCaps.

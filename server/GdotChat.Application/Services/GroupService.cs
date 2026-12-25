@@ -493,19 +493,40 @@ public class GroupService : IGroupService
         return new SendGroupMessageResponse(groupId, envelopeIds.Count, envelopeIds);
     }
 
-    private async Task<GroupMember> EnsureCurrentMemberAsync(
+    /// <summary>
+    /// Returns the user's active membership row for <paramref name="groupId"/>, or <c>null</c>
+    /// when the group does not exist or the user is not a current member.
+    /// </summary>
+    public static Task<GroupMember?> FindCurrentMemberAsync(
+        DbContext db,
         Guid groupId,
         Guid userId,
-        CancellationToken ct)
+        CancellationToken ct = default) =>
+        db.Set<GroupMember>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == userId && m.LeftAt == null, ct);
+
+    /// <summary>
+    /// Ensures <paramref name="groupId"/> exists and <paramref name="userId"/> is an active member.
+    /// </summary>
+    public static async Task<GroupMember> EnsureCurrentMemberAsync(
+        DbContext db,
+        Guid groupId,
+        Guid userId,
+        CancellationToken ct = default)
     {
-        if (!await _db.Set<ChatGroup>().AsNoTracking().AnyAsync(g => g.Id == groupId, ct))
+        if (!await db.Set<ChatGroup>().AsNoTracking().AnyAsync(g => g.Id == groupId, ct))
             throw new GroupNotFoundException();
 
-        return await _db.Set<GroupMember>()
-            .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == userId && m.LeftAt == null, ct)
+        return await FindCurrentMemberAsync(db, groupId, userId, ct)
             ?? throw new NotGroupMemberException();
     }
+
+    private Task<GroupMember> EnsureCurrentMemberAsync(
+        Guid groupId,
+        Guid userId,
+        CancellationToken ct) =>
+        EnsureCurrentMemberAsync(_db, groupId, userId, ct);
 
     private async Task<GroupSummaryDto> ToSummaryAsync(Guid groupId, Guid callerUserId, CancellationToken ct)
     {
