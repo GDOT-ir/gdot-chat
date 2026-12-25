@@ -67,6 +67,12 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     # SEC-21: caddy is on BOTH bridges, and Docker DNS may hand it api's address on either one, so the
     # source IP the api sees can be caddy's gdot-edge OR gdot-internal address. Pin both so the api can
     # trust exactly these two /32 addresses for X-Forwarded-For.
@@ -406,6 +412,12 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/healthy"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     # SEC-21: prometheus is on BOTH bridges and scrapes "api:8080", which Docker DNS may resolve to
     # api's address on either bridge, so the scrape's source IP can be prometheus's address on either
     # bridge. Pin both; the api allows /metrics only from these two /32 addresses (+ loopback).
@@ -445,6 +457,12 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks:
       - gdot-internal
     deploy:
@@ -479,6 +497,12 @@ services:
       - grafana_data:/var/lib/grafana
     depends_on:
       - prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     networks:
       - gdot-edge
       - gdot-internal
@@ -591,6 +615,11 @@ services:
         condition: service_healthy
     networks:
       - gdot-internal
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
 
   # GlitchTip 7 runs HTTP, task worker, and scheduler in a single process (./bin/start.sh);
   # the legacy separate celery glitchtip-worker service is no longer supported.
@@ -623,6 +652,12 @@ services:
     depends_on:
       glitchtip-migrate:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/_health/', timeout=3).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     networks:
       - gdot-edge
       - gdot-internal

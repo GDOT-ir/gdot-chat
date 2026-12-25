@@ -251,6 +251,8 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
         "paddingBottom: keyboardVisible ? 0 : insets.bottom",
       );
       expect(src).not.toContain("<SafeAreaView");
+      // FEAT-27: both rooms discard an in-progress voice recording on screen blur.
+      expect(src).toMatch(/<RoomComposer[\s\S]*?\bdiscardVoiceOnBlur\b[\s\S]*?\/>/);
     }
   });
 

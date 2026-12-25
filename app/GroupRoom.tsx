@@ -725,6 +725,7 @@ export default function GroupRoomScreen() {
                 onReloadMessages={reloadMessages}
                 onRecordingLiveChange={setRecordingLive}
                 videoOverlayRef={videoOverlayRef}
+                discardVoiceOnBlur
                 testIDs={GROUP_COMPOSER_TEST_IDS}
               />}
             </View>
