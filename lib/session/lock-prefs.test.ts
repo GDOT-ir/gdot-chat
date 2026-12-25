@@ -8,8 +8,10 @@ import {
   IDLE_LOCK_OPTIONS_MS,
   idleLockLabel,
   loadLockPrefs,
+  LOCK_PREFS_SECURE_STORE_OPTIONS,
   LOCK_TIMEOUT_OPTIONS_MS,
   lockTimeoutLabel,
+  migrateLockPrefsAccessibility,
   parseLockPrefs,
   saveLockPrefs,
   SECURE_STORE_LOCK_PREFS_KEY,
@@ -48,5 +50,39 @@ describe("lock prefs", () => {
     await deleteLockPrefs();
     expect(await SecureStore.getItemAsync(SECURE_STORE_LOCK_PREFS_KEY)).toBeNull();
     expect(await loadLockPrefs(defaultLockPrefs("ios"))).toEqual(defaultLockPrefs("ios"));
+  });
+});
+
+describe("SEC-44: lock-prefs keychain accessibility", () => {
+  it("saves with WHEN_UNLOCKED_THIS_DEVICE_ONLY and migrates legacy items once", async () => {
+    const stub = SecureStore as unknown as {
+      __getLastOptions: (k: string) => SecureStore.SecureStoreOptions | undefined;
+      __getSetCalls: () => { key: string; options?: SecureStore.SecureStoreOptions }[];
+      __clearCallLog: () => void;
+    };
+    const prefs = defaultLockPrefs("ios");
+    await saveLockPrefs(prefs);
+    expect(stub.__getLastOptions(SECURE_STORE_LOCK_PREFS_KEY)).toEqual(LOCK_PREFS_SECURE_STORE_OPTIONS);
+    expect(LOCK_PREFS_SECURE_STORE_OPTIONS.keychainAccessible).toBe(SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY);
+
+    // Simulate legacy pre-SEC-44 entry without options or marker.
+    await deleteLockPrefs();
+    await SecureStore.setItemAsync(SECURE_STORE_LOCK_PREFS_KEY, JSON.stringify({ ...prefs, timeoutMs: 60_000 }));
+    stub.__clearCallLog();
+
+    const first = await migrateLockPrefsAccessibility();
+    expect(first).toEqual({ alreadyComplete: false, complete: true, migrated: true });
+    expect(stub.__getLastOptions(SECURE_STORE_LOCK_PREFS_KEY)).toEqual(LOCK_PREFS_SECURE_STORE_OPTIONS);
+    expect(stub.__getLastOptions("gdot.lock.prefs.acc.v1")).toEqual(LOCK_PREFS_SECURE_STORE_OPTIONS);
+    expect((await loadLockPrefs(prefs)).timeoutMs).toBe(60_000);
+
+    stub.__clearCallLog();
+    const second = await migrateLockPrefsAccessibility();
+    expect(second).toEqual({ alreadyComplete: true, complete: true, migrated: false });
+    expect(stub.__getSetCalls()).toEqual([]);
+
+    await deleteLockPrefs();
+    const afterDelete = await migrateLockPrefsAccessibility();
+    expect(afterDelete).toEqual({ alreadyComplete: false, complete: true, migrated: false });
   });
 });

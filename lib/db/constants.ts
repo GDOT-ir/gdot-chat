@@ -29,3 +29,9 @@ export const SECURE_STORE_LOCK_PREFS_KEY = "gdot.lock.prefs";
 
 /** SEC-34: one-time migration marker recording that non-auth kek SecureStore keys use *_THIS_DEVICE_ONLY. */
 export const SECURE_STORE_KEK_ACCESSIBILITY_MIGRATED_KEY = "gdot.db.kek.acc.v1";
+
+/** SEC-44: one-time migration marker recording that auth identifier SecureStore keys use *_THIS_DEVICE_ONLY. */
+export const SECURE_STORE_AUTH_ACCESSIBILITY_MIGRATED_KEY = "gdot.auth.acc.v1";
+
+/** SEC-44: one-time migration marker recording that lock prefs SecureStore key uses *_THIS_DEVICE_ONLY. */
+export const SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY = "gdot.lock.prefs.acc.v1";

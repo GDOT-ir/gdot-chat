@@ -17,6 +17,17 @@ export const ALLOWED_KEYCHAIN_ACCESSIBILITY = new Set([
   "WHEN_PASSCODE_SET_THIS_DEVICE_ONLY",
 ]);
 
+/**
+ * SEC-44 Option 1: Non-secret auth identifier writes explicitly permitted to use
+ * AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY so background sync and notifications work while locked
+ * after first unlock. Tokens, keys, and secrets MUST stay WHEN_UNLOCKED_THIS_DEVICE_ONLY or stronger.
+ */
+export const ALLOWED_AFTER_FIRST_UNLOCK_IDS = new Set([
+  "lib/session/auth-store.ts::AuthStore.setTokens::USER_ID_KEY#0",
+  "lib/session/auth-store.ts::AuthStore.setTokens::DEVICE_ID_KEY#0",
+  "lib/session/auth-store.ts::migrateAuthIdentifierAccessibility::key#0",
+]);
+
 export interface KeychainAllowlistEntry {
   trackerId: string;
   reason: string;
@@ -402,9 +413,15 @@ export function auditKeychainAccessibility(
         const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
         const optionsArg = node.arguments[2];
-        const check = optionsArg
+        const rawCheck = optionsArg
           ? inspectOptionsExpr(optionsArg, sf, f.file, fileMap, importsByFile, localConstsByFile, exportedConstsByFile, new Set())
           : { ok: false, reason: "missing options argument (defaults to iCloud-synchronizable / backup-eligible)" };
+        const check =
+          !rawCheck.ok &&
+          rawCheck.value === "AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY" &&
+          ALLOWED_AFTER_FIRST_UNLOCK_IDS.has(id)
+            ? { ok: true, value: rawCheck.value, reason: "ok (AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY non-secret identifier)" }
+            : rawCheck;
 
         findings.push({
           id,

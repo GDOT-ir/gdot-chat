@@ -13,9 +13,17 @@
  */
 import * as SecureStore from "expo-secure-store";
 
-import { SECURE_STORE_LOCK_PREFS_KEY } from "@/lib/db/constants";
+import {
+  SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY,
+  SECURE_STORE_LOCK_PREFS_KEY,
+} from "@/lib/db/constants";
+import { WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS } from "@/lib/db/kek/secure-storage";
 
 export { SECURE_STORE_LOCK_PREFS_KEY };
+
+/** SEC-44 Option 1: Lock/privacy prefs stay strictly unlocked-only and excluded from backups. */
+export const LOCK_PREFS_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions =
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS;
 
 export const LOCK_TIMEOUT_OPTIONS_MS = [0, 30_000, 60_000, 300_000, 900_000] as const;
 export const IDLE_LOCK_OPTIONS_MS = [0, 120_000, 300_000, 900_000] as const;
@@ -60,11 +68,47 @@ export async function loadLockPrefs(defaults: LockPrefs): Promise<LockPrefs> {
 }
 
 export async function saveLockPrefs(prefs: LockPrefs): Promise<void> {
-  await SecureStore.setItemAsync(SECURE_STORE_LOCK_PREFS_KEY, JSON.stringify(prefs));
+  await SecureStore.setItemAsync(
+    SECURE_STORE_LOCK_PREFS_KEY,
+    JSON.stringify(prefs),
+    LOCK_PREFS_SECURE_STORE_OPTIONS,
+  );
 }
 
 export async function deleteLockPrefs(): Promise<void> {
   await SecureStore.deleteItemAsync(SECURE_STORE_LOCK_PREFS_KEY);
+  await SecureStore.deleteItemAsync(SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY);
+}
+
+/**
+ * One-time, idempotent, crash-safe migration rewriting existing lock prefs with
+ * WHEN_UNLOCKED_THIS_DEVICE_ONLY (iOS applies kSecAttrAccessible at write time).
+ */
+export async function migrateLockPrefsAccessibility(): Promise<{ alreadyComplete: boolean; complete: boolean; migrated: boolean }> {
+  const marker = await SecureStore.getItemAsync(SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY).catch(() => null);
+  if (marker === "1") {
+    return { alreadyComplete: true, complete: true, migrated: false };
+  }
+  const existing = await SecureStore.getItemAsync(SECURE_STORE_LOCK_PREFS_KEY);
+  let migrated = false;
+  if (existing !== null) {
+    await SecureStore.setItemAsync(
+      SECURE_STORE_LOCK_PREFS_KEY,
+      existing,
+      LOCK_PREFS_SECURE_STORE_OPTIONS,
+    );
+    const verify = await SecureStore.getItemAsync(SECURE_STORE_LOCK_PREFS_KEY);
+    if (verify !== existing) {
+      return { alreadyComplete: false, complete: false, migrated: false };
+    }
+    migrated = true;
+  }
+  await SecureStore.setItemAsync(
+    SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY,
+    "1",
+    LOCK_PREFS_SECURE_STORE_OPTIONS,
+  );
+  return { alreadyComplete: false, complete: true, migrated };
 }
 
 export function lockTimeoutLabel(ms: number): string {

@@ -126,4 +126,28 @@ describe("SEC-34 regression guard: SecureStore keychainAccessible", () => {
     expect(result.unexpectedViolations).toEqual([]);
     expect(result.staleAllowlistIds).toEqual(['lib/fixed.ts::save::"k"#0']);
   });
+
+  it("allows AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY strictly for the SEC-44 non-secret auth identifier writes", () => {
+    const fixtures: VirtualSourceFile[] = [
+      {
+        file: "lib/session/auth-store.ts",
+        content: [
+          'import * as SecureStore from "expo-secure-store";',
+          'const USER_ID_KEY = "gdot.auth.userId";',
+          'const DEVICE_ID_KEY = "gdot.auth.deviceId";',
+          'const TOKEN_KEY = "gdot.auth.notify";',
+          "const ID_OPTS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };",
+          "export class AuthStore {",
+          "  async setTokens() {",
+          '    await SecureStore.setItemAsync(USER_ID_KEY, "u", ID_OPTS);',
+          '    await SecureStore.setItemAsync(DEVICE_ID_KEY, "d", ID_OPTS);',
+          '    await SecureStore.setItemAsync(TOKEN_KEY, "secret", ID_OPTS);',
+          "  }",
+          "}",
+        ].join("\n"),
+      },
+    ];
+    const result = auditKeychainAccessibility(fixtures, {});
+    expect(result.unexpectedViolations.map((v) => v.keyExpr)).toEqual(["TOKEN_KEY"]);
+  });
 });

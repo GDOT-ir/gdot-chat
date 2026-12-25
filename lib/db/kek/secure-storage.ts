@@ -21,6 +21,14 @@ import {
  * `keychainAccessible` (Android uses Keystore + backup XML rules instead).
  * Existing `requireAuthentication` / `authenticationPrompt` options are preserved.
  */
+/**
+ * Shared SEC-34 / SEC-44 SecureStore options: readable only while unlocked, excluded from iCloud
+ * Backup and device-to-device migration.
+ */
+export const WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
 export async function secureSet(
   key: string,
   value: string,

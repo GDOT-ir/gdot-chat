@@ -6,6 +6,8 @@ import nativeHardwareKeys, { type NativeKeyVaultBridge } from "gdot-hardware-key
 
 import type { AuthResult } from "@/lib/api/api-types";
 import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
+import { SECURE_STORE_AUTH_ACCESSIBILITY_MIGRATED_KEY } from "@/lib/db/constants";
+import { WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS } from "@/lib/db/kek/secure-storage";
 import { bytesToAsciiHexBytes } from "@/lib/db/sql-utils";
 import { activeNames } from "@/lib/servers/active-profile";
 
@@ -19,6 +21,8 @@ const LEGACY_REFRESH_TOKEN_KEY = activeNames().secureKey("gdot.auth.refresh");
 const LEGACY_ACCESS_TOKEN_EXPIRES_KEY = activeNames().secureKey("gdot.auth.accessExpires");
 const USER_ID_KEY = activeNames().secureKey("gdot.auth.userId");
 const DEVICE_ID_KEY = activeNames().secureKey("gdot.auth.deviceId");
+const AUTH_ACCESSIBILITY_MIGRATED_KEY = activeNames().secureKey(SECURE_STORE_AUTH_ACCESSIBILITY_MIGRATED_KEY);
+const MIGRATED_AUTH_IDENTIFIER_KEYS = Object.freeze([USER_ID_KEY, DEVICE_ID_KEY] as const);
 
 const SEALED_VERSION = 1;
 const SEALED_INFO = textToBytes("gdot/auth-tokens/v1");
@@ -37,17 +41,108 @@ const NONCE_BYTES = 12;
  *   can receive content-free "New encrypted message" alerts while the app is locked, without any
  *   ability to read, send, ack, or modify account data.
  */
-export const REFRESH_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+export const REFRESH_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions =
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS;
+
+export const ACCESS_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions =
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS;
+
+export const NOTIFY_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions =
+  WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS;
+
+/**
+ * SEC-44 Option 1: Non-secret identifiers (userId, deviceId) only.
+ * AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY keeps them excluded from iCloud/computer backups while still
+ * allowing background sync and notifications to read them after first unlock when the screen is locked.
+ * Never use this option for tokens, keys, or secret material.
+ */
+export const AUTH_IDENTIFIER_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
 };
 
-export const ACCESS_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-};
+export interface AuthAccessibilityMigrationResult {
+  alreadyComplete: boolean;
+  complete: boolean;
+  migrated: string[];
+  failed: string[];
+}
 
-export const NOTIFY_TOKEN_SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-};
+type AuthAccessibilityMarker = { v: 1; complete: boolean; done: string[] };
+
+function parseAuthAccessibilityMarker(raw: string | null): AuthAccessibilityMarker | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<AuthAccessibilityMarker>;
+    if (
+      parsed &&
+      parsed.v === 1 &&
+      typeof parsed.complete === "boolean" &&
+      Array.isArray(parsed.done) &&
+      parsed.done.every((k) => typeof k === "string")
+    ) {
+      return { v: 1, complete: parsed.complete, done: parsed.done };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * One-time, idempotent, crash-safe migration rewriting existing userId / deviceId SecureStore
+ * items with AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY (iOS applies kSecAttrAccessible at write time).
+ */
+export async function migrateAuthIdentifierAccessibility(): Promise<AuthAccessibilityMigrationResult> {
+  const existing = parseAuthAccessibilityMarker(
+    await SecureStore.getItemAsync(AUTH_ACCESSIBILITY_MIGRATED_KEY).catch(() => null),
+  );
+  if (existing?.complete) {
+    return { alreadyComplete: true, complete: true, migrated: [], failed: [] };
+  }
+
+  const done = new Set<string>(existing?.done ?? []);
+  const migrated: string[] = [];
+  const failed: string[] = [];
+
+  for (const key of MIGRATED_AUTH_IDENTIFIER_KEYS) {
+    if (done.has(key)) continue;
+    try {
+      const value = await SecureStore.getItemAsync(key);
+      if (value === null) {
+        done.add(key);
+        continue;
+      }
+      await SecureStore.setItemAsync(key, value, AUTH_IDENTIFIER_SECURE_STORE_OPTIONS);
+      const verify = await SecureStore.getItemAsync(key);
+      if (verify !== value) {
+        failed.push(key);
+        continue;
+      }
+      done.add(key);
+      migrated.push(key);
+      await SecureStore.setItemAsync(
+        AUTH_ACCESSIBILITY_MIGRATED_KEY,
+        JSON.stringify({ v: 1, complete: false, done: [...done] } satisfies AuthAccessibilityMarker),
+        REFRESH_TOKEN_SECURE_STORE_OPTIONS,
+      );
+    } catch {
+      failed.push(key);
+    }
+  }
+
+  const complete = failed.length === 0;
+  try {
+    await SecureStore.setItemAsync(
+      AUTH_ACCESSIBILITY_MIGRATED_KEY,
+      JSON.stringify({ v: 1, complete, done: [...done] } satisfies AuthAccessibilityMarker),
+      REFRESH_TOKEN_SECURE_STORE_OPTIONS,
+    );
+  } catch {
+    return { alreadyComplete: false, complete: false, migrated, failed: [...failed, AUTH_ACCESSIBILITY_MIGRATED_KEY] };
+  }
+
+  return { alreadyComplete: false, complete, migrated, failed };
+}
 
 type SealedFullTokens = {
   accessToken: string;
@@ -396,8 +491,8 @@ export class AuthStore {
       }
     }
 
-    await SecureStore.setItemAsync(USER_ID_KEY, auth.userId);
-    await SecureStore.setItemAsync(DEVICE_ID_KEY, auth.deviceId);
+    await SecureStore.setItemAsync(USER_ID_KEY, auth.userId, AUTH_IDENTIFIER_SECURE_STORE_OPTIONS);
+    await SecureStore.setItemAsync(DEVICE_ID_KEY, auth.deviceId, AUTH_IDENTIFIER_SECURE_STORE_OPTIONS);
     this.emitTokensUpdated();
   }
 
@@ -409,6 +504,18 @@ export class AuthStore {
     await this.deleteLegacyPlaintextKeys();
     await SecureStore.deleteItemAsync(USER_ID_KEY);
     await SecureStore.deleteItemAsync(DEVICE_ID_KEY);
+    await SecureStore.deleteItemAsync(AUTH_ACCESSIBILITY_MIGRATED_KEY);
+  }
+
+  private accMigrationInflight: Promise<AuthAccessibilityMigrationResult> | null = null;
+
+  migrateAccessibilityIfNeeded(): Promise<AuthAccessibilityMigrationResult> {
+    if (!this.accMigrationInflight) {
+      this.accMigrationInflight = migrateAuthIdentifierAccessibility().finally(() => {
+        this.accMigrationInflight = null;
+      });
+    }
+    return this.accMigrationInflight;
   }
 
   async clearSessionExpired(): Promise<void> {

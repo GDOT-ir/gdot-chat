@@ -45,6 +45,7 @@ export const ACCOUNT_SECURE_KEYS = [
   "gdot.auth.accessExpires",
   "gdot.auth.userId",
   "gdot.auth.deviceId",
+  "gdot.auth.acc.v1",
   "gdot.auth.pendingRevoke",
   "gdot.device.removal",
   // stores/auth-store persisted user (SecureStore; AsyncStorage on web).

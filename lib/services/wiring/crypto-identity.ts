@@ -58,6 +58,7 @@ import type { MediaTransferService } from "@/lib/media/media-transfer";
 import { activeProfile } from "@/lib/servers/active-profile";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { authStore } from "@/lib/session/auth-store";
+import { migrateLockPrefsAccessibility } from "@/lib/session/lock-prefs";
 import { installMembershipSigning } from "@/lib/session/group-membership-sign";
 import { MEMBERSHIP_REJECTED_TEXT, memberLeftNotice, membershipWarningNotice } from "@/lib/session/group-membership-notices";
 import { GroupMikGuard } from "@/lib/session/group-mik-guard";
@@ -545,7 +546,11 @@ export function wireSealedSenderAndCutover(deps: {
     clearCryptoCache: () => crypto.clearCache(),
     replenishPreKeys: () => signalService.replenishLocalPreKeysIfNeeded(),
   });
-  appLockStore.onUnlock(() => void libSignalCutover.runIfNeeded().catch(() => undefined));
+  appLockStore.onUnlock(() => {
+    void authStore.migrateAccessibilityIfNeeded().catch(() => undefined);
+    void migrateLockPrefsAccessibility().catch(() => undefined);
+    void libSignalCutover.runIfNeeded().catch(() => undefined);
+  });
   appLockStore.onUnlock(() =>
     void sealedSenderStore
       .migrateFromLegacyAsyncStorageIfNeeded()
