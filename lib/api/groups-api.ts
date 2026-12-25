@@ -39,6 +39,14 @@ export type SendGroupMessageResult = {
 };
 
 export const DEFAULT_GROUP_LIST_PAGE_SIZE = 50;
+export const DEFAULT_GROUP_OPS_PAGE_SIZE = 200;
+export const MAX_GROUP_OPS_PAGE_SIZE = 200;
+
+export type GroupMembershipOpsPage = {
+  items: GroupMembershipOp[];
+  hasMore: boolean;
+  nextAfterEpoch: number | null;
+};
 
 export class GroupsApi {
   constructor(private readonly api: ApiClient) {}
@@ -70,8 +78,55 @@ export class GroupsApi {
     return this.api.get<GroupMember[]>(`/groups/${groupId}/members`);
   }
 
-  listMembership(groupId: string): Promise<GroupMembershipOp[]> {
-    return this.api.get<GroupMembershipOp[]>(`/groups/${groupId}/membership`);
+  async listMembershipPage(
+    groupId: string,
+    opts?: { afterEpoch?: number; limit?: number },
+  ): Promise<GroupMembershipOpsPage> {
+    const afterEpoch = Math.max(0, Math.trunc(opts?.afterEpoch ?? 0));
+    const limit = Math.min(MAX_GROUP_OPS_PAGE_SIZE, Math.max(1, Math.trunc(opts?.limit ?? DEFAULT_GROUP_OPS_PAGE_SIZE)));
+    const q = new URLSearchParams({ afterEpoch: String(afterEpoch), limit: String(limit) });
+    const path = `/groups/${groupId}/membership?${q.toString()}`;
+    if (typeof this.api.getWithResponseHeaders === "function") {
+      const { data, headers } = await this.api.getWithResponseHeaders<GroupMembershipOp[]>(path, [
+        "X-Has-More",
+        "X-Next-After-Epoch",
+      ]);
+      const items = Array.isArray(data) ? data : [];
+      const hasMoreHeader = headers["x-has-more"];
+      const nextHeader = headers["x-next-after-epoch"];
+      const parsedNext = nextHeader != null && /^\d+$/.test(nextHeader) ? Number(nextHeader) : null;
+      const hasMore = hasMoreHeader === "true";
+      const nextAfterEpoch =
+        hasMore && items.length > 0 ? (parsedNext ?? items[items.length - 1]!.epoch) : null;
+      return { items, hasMore, nextAfterEpoch };
+    }
+    const data = await this.api.get<GroupMembershipOp[]>(path);
+    const items = Array.isArray(data) ? data : [];
+    return { items, hasMore: false, nextAfterEpoch: null };
+  }
+
+  async listMembership(
+    groupId: string,
+    opts?: { afterEpoch?: number; limit?: number },
+  ): Promise<GroupMembershipOp[]> {
+    const limit = Math.min(MAX_GROUP_OPS_PAGE_SIZE, Math.max(1, Math.trunc(opts?.limit ?? DEFAULT_GROUP_OPS_PAGE_SIZE)));
+    let afterEpoch = Math.max(0, Math.trunc(opts?.afterEpoch ?? 0));
+    const all: GroupMembershipOp[] = [];
+    const seenEpochs = new Set<number>();
+    while (true) {
+      const page = await this.listMembershipPage(groupId, { afterEpoch, limit });
+      for (const op of page.items) {
+        if (!seenEpochs.has(op.epoch)) {
+          seenEpochs.add(op.epoch);
+          all.push(op);
+        }
+      }
+      if (!page.hasMore || page.items.length === 0) break;
+      const nextAfter = page.nextAfterEpoch ?? page.items[page.items.length - 1]!.epoch;
+      if (nextAfter <= afterEpoch) break;
+      afterEpoch = nextAfter;
+    }
+    return all.sort((a, b) => a.epoch - b.epoch);
   }
 
   addMembers(groupId: string, userIds: string[], signedMembershipBase64?: string[]): Promise<void> {

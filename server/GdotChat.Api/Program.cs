@@ -295,9 +295,11 @@ if (!builder.Environment.IsDevelopment() && corsAllowedOrigins.Contains("*"))
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("DevCors", policy =>
-        policy.AllowAnyHeader().AllowAnyMethod().AllowAnyOrigin());
+        policy.AllowAnyHeader().AllowAnyMethod().AllowAnyOrigin()
+            .WithExposedHeaders("X-Has-More", "X-Next-After-Epoch"));
     options.AddPolicy("ConfiguredCors", policy =>
-        policy.WithOrigins(corsAllowedOrigins).AllowAnyHeader().AllowAnyMethod());
+        policy.WithOrigins(corsAllowedOrigins).AllowAnyHeader().AllowAnyMethod()
+            .WithExposedHeaders("X-Has-More", "X-Next-After-Epoch"));
 });
 
 // SEC-02: trusted reverse proxy. Validated now so a malformed IP/CIDR fails startup, never widens trust.

@@ -89,8 +89,15 @@ public class GroupsController : ControllerBase
     public async Task<ActionResult<IReadOnlyList<GroupMembershipOpDto>>> ListOpsAsync(
         Guid groupId,
         [FromQuery] int afterEpoch = 0,
-        CancellationToken ct = default) =>
-        Ok(await _groups.ListOpsAsync(User.GetUserId(), groupId, afterEpoch, ct));
+        [FromQuery] int? limit = null,
+        CancellationToken ct = default)
+    {
+        var page = await _groups.ListOpsPageAsync(User.GetUserId(), groupId, afterEpoch, limit, ct);
+        Response.Headers["X-Has-More"] = page.HasMore ? "true" : "false";
+        if (page.NextAfterEpoch is int next)
+            Response.Headers["X-Next-After-Epoch"] = next.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Ok(page.Items);
+    }
 
     [EnableRateLimiting("groups-mutate")]
     [RequireActiveDevice]

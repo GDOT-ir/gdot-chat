@@ -701,6 +701,7 @@ public sealed class FederationProxyController : ControllerBase
         Guid groupId,
         [FromQuery] string homeServerDomain,
         [FromQuery] int afterEpoch = 0,
+        [FromQuery] int? limit = null,
         CancellationToken ct = default)
     {
         var opts = _options.CurrentValue;
@@ -716,31 +717,40 @@ public sealed class FederationProxyController : ControllerBase
         if (callerMember is null)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
 
+        var safeAfter = Math.Max(0, afterEpoch);
+        var clampedLimit = GroupMembershipAuthority.ClampOpsLimit(limit);
+
         if (FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain) &&
             string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
         {
             var routes = await _db.FederatedGroupRoutes
                 .AsNoTracking()
                 .Where(r => r.GroupId == groupId)
+                .OrderBy(r => r.LeftAt != null)
+                .ThenBy(r => r.RemoteUserId)
+                .Take(GroupService.DefaultMaxMembers)
                 .ToListAsync(ct);
 
-            var ops = await _db.GroupMembershipOps
-                .AsNoTracking()
-                .Where(o => o.GroupId == groupId && o.Epoch > afterEpoch)
-                .OrderBy(o => o.Epoch)
-                .ToListAsync(ct);
+            var page = await new GroupMembershipAuthority(_db, IdentityClock.System)
+                .ListPageAsync(groupId, safeAfter, clampedLimit, null, ct);
+
+            Response.Headers["X-Has-More"] = page.HasMore ? "true" : "false";
+            if (page.NextAfterEpoch is int next)
+                Response.Headers["X-Next-After-Epoch"] = next.ToString(CultureInfo.InvariantCulture);
 
             return Ok(new S2SGroupOpsResponse(
                 groupId,
                 ownDomain,
                 routes.Select(r => new FederatedGroupMemberRouteDto(r.RemoteUserId, r.RemoteServerDomain, r.Role, r.LeftAt == null)).ToList(),
-                ops.Select(o => new FederatedGroupOpDto(
+                page.Items.Select(o => new FederatedGroupOpDto(
                     o.Epoch,
                     Convert.ToBase64String(o.Body),
                     Convert.ToBase64String(o.Signature),
                     o.SignerUserId,
                     o.SignerDeviceId,
-                    o.CreatedAt)).ToList()));
+                    o.CreatedAt)).ToList(),
+                page.HasMore,
+                page.NextAfterEpoch));
         }
 
         var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Lookup);
@@ -750,16 +760,21 @@ public sealed class FederationProxyController : ControllerBase
         var res = await _httpClient.SendSignedAsync(
             targetDomain,
             HttpMethod.Get,
-            $"/v1/s2s/groups/{groupId}/ops?afterEpoch={afterEpoch}",
+            $"/v1/s2s/groups/{groupId}/ops?afterEpoch={safeAfter}&limit={clampedLimit}",
             ct: ct);
 
         if (!res.IsSuccess)
             return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_GROUP_OPS_FAILED" });
 
         var dto = JsonSerializer.Deserialize<S2SGroupOpsResponse>(res.ResponseBody, JsonOpts);
-        return dto is null
-            ? StatusCode(StatusCodes.Status502BadGateway, new { error = "INVALID_PEER_RESPONSE" })
-            : Ok(dto);
+        if (dto is null)
+            return StatusCode(StatusCodes.Status502BadGateway, new { error = "INVALID_PEER_RESPONSE" });
+
+        Response.Headers["X-Has-More"] = dto.HasMore ? "true" : "false";
+        if (dto.NextAfterEpoch is int proxyNext)
+            Response.Headers["X-Next-After-Epoch"] = proxyNext.ToString(CultureInfo.InvariantCulture);
+
+        return Ok(dto);
     }
 
     /// <summary>

@@ -208,7 +208,9 @@ public class GroupService : IGroupService
                 m => m.UserId,
                 u => u.Id,
                 (m, u) => new { m.UserId, u.Username, m.Role, m.JoinedAt, m.LeftAt })
-            .OrderBy(x => x.JoinedAt)
+            .OrderBy(x => x.LeftAt != null)
+            .ThenBy(x => x.JoinedAt)
+            .Take(MaxMembers)
             .ToListAsync(ct);
 
         return rows.Select(x => new GroupMemberDto(
@@ -360,18 +362,27 @@ public class GroupService : IGroupService
         Guid callerUserId,
         Guid groupId,
         int afterEpoch,
+        CancellationToken ct = default) =>
+        (await ListOpsPageAsync(callerUserId, groupId, afterEpoch, GroupMembershipAuthority.DefaultOpsPageSize, ct)).Items;
+
+    public async Task<GroupMembershipOpsPageDto> ListOpsPageAsync(
+        Guid callerUserId,
+        Guid groupId,
+        int afterEpoch,
+        int? limit = null,
         CancellationToken ct = default)
     {
         await EnsureCurrentMemberAsync(groupId, callerUserId, ct);
-        var rows = await new GroupMembershipAuthority(_db, _identityClock).ListAsync(groupId, afterEpoch, ct);
-        if (_hideHook?.MaxEpochFor(groupId, callerUserId) is int max)
-            rows = rows.Where(o => o.Epoch <= max).ToList();
-        return rows.Select(o => new GroupMembershipOpDto(
+        var maxEpoch = _hideHook?.MaxEpochFor(groupId, callerUserId);
+        var page = await new GroupMembershipAuthority(_db, _identityClock)
+            .ListPageAsync(groupId, afterEpoch, limit, maxEpoch, ct);
+        var items = page.Items.Select(o => new GroupMembershipOpDto(
             o.Epoch,
             Convert.ToBase64String(o.Body),
             Convert.ToBase64String(o.Signature),
             o.SignerUserId,
             o.SignerDeviceId)).ToList();
+        return new GroupMembershipOpsPageDto(items, page.HasMore, page.NextAfterEpoch);
     }
 
     public async Task ConfirmLegacyAsync(

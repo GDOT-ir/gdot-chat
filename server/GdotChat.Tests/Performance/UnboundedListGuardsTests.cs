@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text.Json;
 using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Services;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Enums;
 using GdotChat.Infrastructure.Persistence;
@@ -46,11 +47,11 @@ public sealed class UnboundedListGuardsTests
             // Streaming exemption (PERF-19).
             ["AccountsController.ExportMeAsync"] = new(ListStatus.ExemptStreaming, "PERF-19", null, "Streams GDPR export JSON directly to Response.Body with REPEATABLE READ snapshot."),
 
-            // Known unbounded endpoints (PERF-22 and newly discovered gaps — verified by integration test below).
-            ["GroupsController.ListOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "GroupMembershipAuthority.ListAsync returns all ops after afterEpoch without Take()."),
-            ["GroupsController.ListMembersAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "GroupService.ListMembersAsync returns all GroupMember rows without Take()."),
-            ["S2SFederationController.GetGroupOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "Delegates to GroupMembershipAuthority.ListAsync without Take()."),
-            ["FederationProxyController.GetGroupOpsAsync"] = new(ListStatus.UnboundedAllowlisted, "PERF-22", null, "Proxies S2S group ops list without pagination cap."),
+            // PERF-22: paginated/capped group membership ops and member lists (see GroupOpsPaginationPerf22Tests).
+            ["GroupsController.ListOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated via afterEpoch/limit clamped to 1..200 (default 200) with X-Has-More / X-Next-After-Epoch headers."),
+            ["GroupsController.ListMembersAsync"] = new(ListStatus.Capped, "OK", GroupService.DefaultMaxMembers, "Active-first member list hard-capped at GroupService.MaxMembers (default 256)."),
+            ["S2SFederationController.GetGroupOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated via afterEpoch/limit clamped to 1..200 (default 200) with headers and HasMore/NextAfterEpoch; member routes capped at DefaultMaxMembers."),
+            ["FederationProxyController.GetGroupOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated local and proxied ops via afterEpoch/limit clamped to 1..200 (default 200) with headers and HasMore/NextAfterEpoch."),
 
             // Bounded by account/device/group domain invariants (explicitly reviewed).
             ["DevicesController.ListMyDevicesAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Per-user device list (small domain bound)."),
@@ -71,10 +72,7 @@ public sealed class UnboundedListGuardsTests
         };
 
     private static readonly IReadOnlyDictionary<string, int> AllowlistCaps =
-        new Dictionary<string, int>(StringComparer.Ordinal)
-        {
-            ["PERF-22"] = 4,
-        };
+        new Dictionary<string, int>(StringComparer.Ordinal);
 
     private readonly Integration.GdotChatWebApplicationFactory _factory;
 

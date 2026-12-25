@@ -21,6 +21,17 @@ public sealed class GroupMembershipAuthority
         _clock = clock;
     }
 
+    public const int DefaultOpsPageSize = 200;
+    public const int MaxOpsPageSize = 200;
+
+    public sealed record OpsPage(
+        IReadOnlyList<GroupMembershipOpRecord> Items,
+        bool HasMore,
+        int? NextAfterEpoch);
+
+    public static int ClampOpsLimit(int? limit) =>
+        Math.Clamp(limit ?? DefaultOpsPageSize, 1, MaxOpsPageSize);
+
     public readonly record struct Verified(byte[] Body, byte[] Signature, GroupMembershipCodec.Body Op, GroupMembershipChain.State State);
 
     public async Task<Verified> VerifyNextAsync(Guid groupId, string signedBase64, CancellationToken ct)
@@ -66,25 +77,59 @@ public sealed class GroupMembershipAuthority
         await SyncMembersAsync(groupId, v.State, now, ct);
     }
 
-    public async Task<IReadOnlyList<GroupMembershipOpRecord>> ListAsync(Guid groupId, int afterEpoch, CancellationToken ct) =>
-        await _db.Set<GroupMembershipOpRecord>()
+    public async Task<OpsPage> ListPageAsync(
+        Guid groupId,
+        int afterEpoch,
+        int? limit = null,
+        int? maxEpoch = null,
+        CancellationToken ct = default)
+    {
+        var safeAfter = Math.Max(0, afterEpoch);
+        var pageSize = ClampOpsLimit(limit);
+        var query = _db.Set<GroupMembershipOpRecord>()
             .AsNoTracking()
-            .Where(o => o.GroupId == groupId && o.Epoch > afterEpoch)
+            .Where(o => o.GroupId == groupId && o.Epoch > safeAfter);
+        if (maxEpoch is int max)
+            query = query.Where(o => o.Epoch <= max);
+
+        var rows = await query
             .OrderBy(o => o.Epoch)
+            .Take(pageSize + 1)
             .ToListAsync(ct);
+
+        var hasMore = rows.Count > pageSize;
+        if (hasMore)
+            rows.RemoveAt(rows.Count - 1);
+
+        int? nextAfterEpoch = hasMore && rows.Count > 0 ? rows[^1].Epoch : null;
+        return new OpsPage(rows, hasMore, nextAfterEpoch);
+    }
+
+    public async Task<IReadOnlyList<GroupMembershipOpRecord>> ListAsync(Guid groupId, int afterEpoch, CancellationToken ct) =>
+        (await ListPageAsync(groupId, afterEpoch, DefaultOpsPageSize, null, ct)).Items;
 
     private async Task<GroupMembershipChain.State> ReplayAsync(Guid groupId, CancellationToken ct)
     {
-        var rows = await _db.Set<GroupMembershipOpRecord>()
-            .AsNoTracking()
-            .Where(o => o.GroupId == groupId)
-            .OrderBy(o => o.Epoch)
-            .ToListAsync(ct);
         var state = GroupMembershipChain.Empty();
-        foreach (var row in rows)
+        var afterEpoch = 0;
+        while (true)
         {
-            var op = GroupMembershipCodec.Decode(row.Body);
-            state = GroupMembershipChain.Apply(state, op, row.Body);
+            var batch = await _db.Set<GroupMembershipOpRecord>()
+                .AsNoTracking()
+                .Where(o => o.GroupId == groupId && o.Epoch > afterEpoch)
+                .OrderBy(o => o.Epoch)
+                .Take(MaxOpsPageSize)
+                .ToListAsync(ct);
+            if (batch.Count == 0)
+                break;
+            foreach (var row in batch)
+            {
+                var op = GroupMembershipCodec.Decode(row.Body);
+                state = GroupMembershipChain.Apply(state, op, row.Body);
+                afterEpoch = row.Epoch;
+            }
+            if (batch.Count < MaxOpsPageSize)
+                break;
         }
         return state;
     }

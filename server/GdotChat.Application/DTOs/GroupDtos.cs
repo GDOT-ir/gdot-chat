@@ -31,6 +31,11 @@ public record ConfirmGroupMembershipRequest(string SignedMembershipBase64);
 
 public record GroupMembershipOpDto(int Epoch, string BodyBase64, string SignatureBase64, Guid SignerUserId, Guid SignerDeviceId);
 
+public record GroupMembershipOpsPageDto(
+    IReadOnlyList<GroupMembershipOpDto> Items,
+    bool HasMore,
+    int? NextAfterEpoch);
+
 public record SendGroupMessageRequest(
     int MessageType,
     string CiphertextBase64);

@@ -183,6 +183,7 @@ public interface IGroupService
     Task RemoveMemberAsync(Guid callerUserId, Guid callerDeviceId, Guid groupId, Guid subjectUserId, string? signedMembershipBase64, CancellationToken ct = default);
     Task LeaveAsync(Guid callerUserId, Guid callerDeviceId, Guid groupId, string? signedMembershipBase64, CancellationToken ct = default);
     Task<IReadOnlyList<GroupMembershipOpDto>> ListOpsAsync(Guid callerUserId, Guid groupId, int afterEpoch, CancellationToken ct = default);
+    Task<GroupMembershipOpsPageDto> ListOpsPageAsync(Guid callerUserId, Guid groupId, int afterEpoch, int? limit = null, CancellationToken ct = default);
     Task ConfirmLegacyAsync(Guid callerUserId, Guid callerDeviceId, Guid groupId, string signedMembershipBase64, CancellationToken ct = default);
     Task<SendGroupMessageResponse> SendAsync(Guid callerUserId, Guid callerDeviceId, Guid groupId, SendGroupMessageRequest request, CancellationToken ct = default);
 }

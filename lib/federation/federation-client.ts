@@ -114,11 +114,15 @@ export interface FederatedGroupSyncResponse {
   peerResults: { serverDomain: string; synced: boolean; error?: string | null }[];
 }
 
+export const DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE = 200;
+
 export interface FederatedGroupOpsResponse {
   groupId: string;
   homeServerDomain: string;
   members: FederatedGroupMemberRoute[];
   ops: FederatedGroupOpPayload[];
+  hasMore?: boolean;
+  nextAfterEpoch?: number | null;
 }
 
 export interface FederatedGroupMessageEnvelope {
@@ -464,16 +468,63 @@ export class FederationClient {
     return this.transport.postJson<FederatedGroupSyncResponse>("/federation/groups", params);
   }
 
+  async fetchFederatedGroupOpsPage(
+    groupId: string,
+    homeServerDomain: string,
+    afterEpoch = 0,
+    limit = DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE,
+  ): Promise<FederatedGroupOpsResponse> {
+    const norm = normalizeServerDomain(homeServerDomain);
+    if (!norm) throw new Error("Invalid home server domain: " + homeServerDomain);
+    const safeAfter = Math.max(0, Math.trunc(afterEpoch));
+    const clampedLimit = Math.min(DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE, Math.max(1, Math.trunc(limit)));
+    return this.transport.getJson<FederatedGroupOpsResponse>(
+      "/federation/groups/" +
+        encodeURIComponent(groupId) +
+        "/ops?homeServerDomain=" +
+        encodeURIComponent(norm) +
+        "&afterEpoch=" +
+        safeAfter +
+        "&limit=" +
+        clampedLimit,
+    );
+  }
+
   async fetchFederatedGroupOps(
     groupId: string,
     homeServerDomain: string,
     afterEpoch = 0,
+    limit = DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE,
   ): Promise<FederatedGroupOpsResponse> {
-    const norm = normalizeServerDomain(homeServerDomain);
-    if (!norm) throw new Error("Invalid home server domain: " + homeServerDomain);
-    return this.transport.getJson<FederatedGroupOpsResponse>(
-      "/federation/groups/" + encodeURIComponent(groupId) + "/ops?homeServerDomain=" + encodeURIComponent(norm) + "&afterEpoch=" + afterEpoch,
-    );
+    let cursor = Math.max(0, Math.trunc(afterEpoch));
+    const allOps: FederatedGroupOpPayload[] = [];
+    const seenEpochs = new Set<number>();
+    let first: FederatedGroupOpsResponse | null = null;
+    let lastMembers: FederatedGroupMemberRoute[] = [];
+    while (true) {
+      const page = await this.fetchFederatedGroupOpsPage(groupId, homeServerDomain, cursor, limit);
+      if (!first) first = page;
+      lastMembers = page.members;
+      for (const op of page.ops) {
+        if (!seenEpochs.has(op.epoch)) {
+          seenEpochs.add(op.epoch);
+          allOps.push(op);
+        }
+      }
+      if (!page.hasMore || page.ops.length === 0) break;
+      const nextCursor = page.nextAfterEpoch ?? page.ops[page.ops.length - 1]!.epoch;
+      if (nextCursor <= cursor) break;
+      cursor = nextCursor;
+    }
+    allOps.sort((a, b) => a.epoch - b.epoch);
+    return {
+      groupId: first!.groupId,
+      homeServerDomain: first!.homeServerDomain,
+      members: lastMembers,
+      ops: allOps,
+      hasMore: false,
+      nextAfterEpoch: null,
+    };
   }
 
   async sendFederatedGroupMessage(

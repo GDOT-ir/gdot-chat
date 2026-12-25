@@ -11,6 +11,7 @@ import {
 } from "@/lib/chat/group-invite-bus";
 import type { IGroupStore, LocalGroup, LocalGroupMember } from "@/lib/db/group-store";
 import type { GroupAddPolicy } from "@/stores/settings-store";
+import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { bytesEqual } from "@/lib/identity/bytes";
 import { decodeMembershipBody, membershipHash, type ChainState } from "@/lib/identity/group-membership";
 import {
@@ -35,7 +36,7 @@ export type GroupSyncDeps = {
   groupsApi: {
     listMine(opts?: { limit?: number; after?: string | null }): Promise<GroupListPage>;
     listMembers(groupId: string): Promise<GroupMember[]>;
-    listMembership?(groupId: string): Promise<GroupMembershipOp[]>;
+    listMembership?(groupId: string, opts?: { afterEpoch?: number; limit?: number }): Promise<GroupMembershipOp[]>;
     leave?(groupId: string): Promise<void>;
   };
   groupStore: IGroupStore;
@@ -255,16 +256,46 @@ export class GroupSyncService {
 
   /** Verified chain for the group, "unavailable" to keep the last local state, "denied" when not a member. */
   private async loadVerifiedChain(groupId: string): Promise<ChainState | "unavailable" | "denied"> {
+    const stored = [...((await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [])].sort(
+      (a, b) => a.epoch - b.epoch,
+    );
+    const storedContiguous = stored.every((op, idx) => op.epoch === idx + 1);
+    const storedMaxEpoch = storedContiguous && stored.length > 0 ? stored[stored.length - 1]!.epoch : 0;
+
     let served: GroupMembershipOp[];
     try {
-      served = await this.deps.groupsApi.listMembership!(groupId);
+      served = await this.deps.groupsApi.listMembership!(groupId, { afterEpoch: storedMaxEpoch });
     } catch (e) {
       return isMembershipDenied(e) ? "denied" : "unavailable";
     }
-    const stored = (await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [];
+
+    // Incremental fetch returns only ops with epoch > storedMaxEpoch (or [] when up to date).
+    // Prepend already-verified stored ops so verifyMembershipChain checks the full contiguous chain
+    // while only checking signatures on newly fetched ops. If a legacy server or rollback returns
+    // ops starting at or below storedMaxEpoch, pass them through directly so rollback/fork checks fire.
+    const isIncremental =
+      storedMaxEpoch > 0 && (served.length === 0 || served.every((o) => o.epoch > storedMaxEpoch));
+    const combined: GroupMembershipOp[] = isIncremental
+      ? [
+          ...stored.map((s) => ({
+            epoch: s.epoch,
+            bodyBase64: bytesToBase64(s.body),
+            signatureBase64: bytesToBase64(s.signature),
+            signerUserId: s.signerUserId,
+            signerDeviceId: s.signerDeviceId,
+          })),
+          ...served,
+        ]
+      : served;
+
     let v: MembershipVerifyResult;
     try {
-      v = await verifyMembershipChain({ groupId, stored, served, signerKey: this.deps.membershipSignerKey!() });
+      v = await verifyMembershipChain({
+        groupId,
+        stored,
+        served: combined,
+        signerKey: this.deps.membershipSignerKey!(),
+      });
     } catch {
       return "unavailable";
     }

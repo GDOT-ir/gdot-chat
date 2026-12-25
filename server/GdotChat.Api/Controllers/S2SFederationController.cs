@@ -633,39 +633,48 @@ public sealed class S2SFederationController : ControllerBase
     public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
         Guid groupId,
         [FromQuery] int afterEpoch = 0,
+        [FromQuery] int? limit = null,
         CancellationToken ct = default)
     {
         var origin = HttpContext.Items[S2SAuthFilter.OriginDomainItemKey] as string;
         if (string.IsNullOrWhiteSpace(origin))
             return Unauthorized(new { error = "MISSING_S2S_ORIGIN" });
 
-        var routes = await _db.FederatedGroupRoutes
+        var homeDomain = await _db.FederatedGroupRoutes
             .AsNoTracking()
             .Where(r => r.GroupId == groupId)
-            .ToListAsync(ct);
+            .Select(r => r.HomeServerDomain)
+            .FirstOrDefaultAsync(ct);
 
-        if (routes.Count == 0)
+        if (homeDomain is null)
             return NotFound(new { error = "FEDERATED_GROUP_NOT_FOUND" });
 
-        var peerParticipates = routes.Any(r =>
-            r.LeftAt == null &&
-            (string.Equals(r.RemoteServerDomain, origin, StringComparison.Ordinal) ||
-             string.Equals(r.HomeServerDomain, origin, StringComparison.Ordinal)));
+        var peerParticipates = await _db.FederatedGroupRoutes
+            .AsNoTracking()
+            .AnyAsync(r =>
+                r.GroupId == groupId &&
+                r.LeftAt == null &&
+                (r.RemoteServerDomain == origin || r.HomeServerDomain == origin),
+                ct);
 
         if (!peerParticipates)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "PEER_NOT_IN_GROUP" });
 
-        var ops = await _db.GroupMembershipOps
+        var routes = await _db.FederatedGroupRoutes
             .AsNoTracking()
-            .Where(o => o.GroupId == groupId && o.Epoch > afterEpoch)
-            .OrderBy(o => o.Epoch)
+            .Where(r => r.GroupId == groupId)
+            .OrderBy(r => r.LeftAt != null)
+            .ThenBy(r => r.RemoteUserId)
+            .Take(GroupService.DefaultMaxMembers)
             .ToListAsync(ct);
 
-        var homeDomain = routes[0].HomeServerDomain;
+        var page = await new GroupMembershipAuthority(_db, IdentityClock.System)
+            .ListPageAsync(groupId, afterEpoch, limit, null, ct);
+
         var memberDtos = routes
             .Select(r => new FederatedGroupMemberRouteDto(r.RemoteUserId, r.RemoteServerDomain, r.Role, r.LeftAt == null))
             .ToList();
-        var opDtos = ops
+        var opDtos = page.Items
             .Select(o => new FederatedGroupOpDto(
                 o.Epoch,
                 Convert.ToBase64String(o.Body),
@@ -675,7 +684,11 @@ public sealed class S2SFederationController : ControllerBase
                 o.CreatedAt))
             .ToList();
 
-        return Ok(new S2SGroupOpsResponse(groupId, homeDomain, memberDtos, opDtos));
+        Response.Headers["X-Has-More"] = page.HasMore ? "true" : "false";
+        if (page.NextAfterEpoch is int next)
+            Response.Headers["X-Next-After-Epoch"] = next.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return Ok(new S2SGroupOpsResponse(groupId, homeDomain, memberDtos, opDtos, page.HasMore, page.NextAfterEpoch));
     }
 
     /// <summary>

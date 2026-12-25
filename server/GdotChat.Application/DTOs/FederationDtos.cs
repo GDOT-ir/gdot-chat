@@ -111,7 +111,9 @@ public sealed record S2SGroupOpsResponse(
     Guid GroupId,
     string HomeServerDomain,
     IReadOnlyList<FederatedGroupMemberRouteDto> Members,
-    IReadOnlyList<FederatedGroupOpDto> Ops);
+    IReadOnlyList<FederatedGroupOpDto> Ops,
+    bool HasMore = false,
+    int? NextAfterEpoch = null);
 
 public sealed record S2SGroupMessageItemDto(
     string IdempotencyKey,

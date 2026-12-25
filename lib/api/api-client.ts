@@ -159,6 +159,22 @@ export class ApiClient {
 
   }
 
+  /** GET that returns parsed JSON plus selected response headers (lowercased keys). */
+  async getWithResponseHeaders<T>(
+    path: string,
+    headerNames: readonly string[],
+  ): Promise<{ data: T; headers: Record<string, string | null> }> {
+    const captured: Record<string, string | null> = {};
+    const data = await this.scheduleHttp("sync", () =>
+      this.requestOnce<T>("GET", path, undefined, false, "sync", undefined, "json", (getHeader) => {
+        for (const name of headerNames) {
+          captured[name.toLowerCase()] = getHeader(name);
+        }
+      }),
+    );
+    return { data, headers: captured };
+  }
+
   /** GET that returns the raw response body text without calling JSON.parse. */
   async getText(path: string): Promise<string> {
     return this.request<string>("GET", path, undefined, false, "sync", undefined, "text");
@@ -522,6 +538,8 @@ export class ApiClient {
 
     responseFormat: "json" | "text" = "json",
 
+    onHeaders?: (getHeader: (name: string) => string | null) => void,
+
   ): Promise<T> {
 
     if (!isAuthPath(path) && !isRetry) {
@@ -598,6 +616,10 @@ export class ApiClient {
 
       retryAfterMs = status === 429 ? parseRetryAfterMs(res.getHeader?.("retry-after")) : undefined;
 
+      if (onHeaders) {
+        onHeaders((name) => res.getHeader?.(name) ?? null);
+      }
+
       bodyText = await res.text();
 
     } catch (e) {
@@ -644,7 +666,7 @@ export class ApiClient {
 
       if (refreshed) {
 
-        return this.requestOnce<T>(method, path, body, true, lane, extraHeaders, responseFormat);
+        return this.requestOnce<T>(method, path, body, true, lane, extraHeaders, responseFormat, onHeaders);
 
       }
 
