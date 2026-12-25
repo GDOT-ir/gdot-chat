@@ -31,6 +31,8 @@ import {
   type ControlIngestOutcome,
   type ControlPlaintextContext,
 } from "@/lib/session/group-sender-key-service";
+import { MemoryNotificationRouteStore } from "@/lib/db/notification-route-store";
+import { MessageNotificationCoordinator } from "@/lib/notifications/message-notifications";
 import { GroupSyncService } from "@/lib/session/group-sync-service";
 import type { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { memorySenderKeyShareLog } from "@/lib/session/sender-key-share-log";
@@ -278,8 +280,45 @@ export async function createMessagingStack(params: {
         (await params.onHistoryControl(plaintext, ctx)) ||
         (await contactTrust.handleControl(plaintext, ctx)),
       ktGossip: ktVerifier.enabled ? ktGossipFor(ktVerifier) : null,
+      onIncomingMessage: async (target) => {
+        await notificationCoordinator.notifyIncomingMessage(target);
+      },
+      onConversationRead: (conversationId) => notificationCoordinator.clearForConversation(conversationId),
     },
   );
+  const notificationRouteStore = new MemoryNotificationRouteStore();
+  const postedNotifications: {
+    title: string;
+    body: string;
+    tag: string;
+    token: string | null;
+    replaceGenericPending: boolean;
+  }[] = [];
+  const cancelledNotificationTags: string[] = [];
+  const notificationCoordinator = new MessageNotificationCoordinator({
+    isDbOpen: () => true,
+    isUnlocked: () => true,
+    isNotificationsEnabled: () => true,
+    routeStore: notificationRouteStore,
+    native: {
+      showCoalescedLocalNotification: async (title, body, tag, token, replaceGenericPending) => {
+        postedNotifications.push({
+          title,
+          body,
+          tag,
+          token: token ?? null,
+          replaceGenericPending: Boolean(replaceGenericPending),
+        });
+        return true;
+      },
+      cancelLocalNotification: async (tag) => {
+        cancelledNotificationTags.push(tag);
+        return true;
+      },
+      cancelGenericPendingNotification: async () => true,
+    },
+  });
+  notificationCoordinator.setAppInForeground(false);
   // What SyncService.start() does for identity (start() itself is not used: no timers/SignalR).
   groupSenderKeyService.setLocalIdentity(auth.userId, auth.deviceId);
 
@@ -327,6 +366,10 @@ export async function createMessagingStack(params: {
     removalCosign,
     ownSyncStore,
     syncService,
+    notificationRouteStore,
+    notificationCoordinator,
+    postedNotifications,
+    cancelledNotificationTags,
     disappearingClock,
     disappearingStore,
     deletedAttachmentFiles,

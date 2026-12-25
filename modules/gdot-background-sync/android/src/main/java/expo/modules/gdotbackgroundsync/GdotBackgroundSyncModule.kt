@@ -233,6 +233,90 @@ class GdotBackgroundSyncModule : Module() {
         promise.resolve(false)
       }
     }
+
+    AsyncFunction("showCoalescedLocalNotification") {
+      title: String,
+      body: String,
+      tag: String,
+      token: String?,
+      replaceGenericPending: Boolean?,
+      promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      val cleanTag = NotificationIntentPolicy.sanitizeTag(tag)
+      if (cleanTag == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      try {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (nm == null) {
+          promise.resolve(false)
+          return@AsyncFunction
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          val channel = NotificationChannel(
+            NotificationPolicy.MESSAGES_CHANNEL_ID,
+            NotificationPolicy.MESSAGES_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_DEFAULT,
+          ).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+          }
+          nm.createNotificationChannel(channel)
+        }
+        val notificationId = NotificationIntentPolicy.notificationIdForTag(cleanTag)
+        val cleanToken = NotificationIntentPolicy.sanitizeToken(token)
+        val builder = NotificationCompat.Builder(ctx, NotificationPolicy.MESSAGES_CHANNEL_ID)
+          .setContentTitle(title)
+          .setContentText(body)
+          .setSmallIcon(android.R.drawable.stat_notify_chat)
+          .setAutoCancel(true)
+          .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
+        if (launch != null) {
+          launch.`package` = ctx.packageName
+          launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          if (cleanToken != null) {
+            launch.putExtra(NotificationIntentPolicy.EXTRA_NOTIFICATION_TOKEN, cleanToken)
+          }
+          val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+          builder.setContentIntent(PendingIntent.getActivity(ctx, notificationId, launch, flags))
+        }
+        nm.notify(notificationId, builder.build())
+        if (replaceGenericPending == true) {
+          nm.cancel(NotificationPolicy.MESSAGE_NOTIFICATION_ID)
+        }
+        promise.resolve(true)
+      } catch (_: Throwable) {
+        promise.resolve(false)
+      }
+    }
+
+    AsyncFunction("cancelLocalNotification") { tag: String, promise: Promise ->
+      val ctx = appContext.reactContext
+      val cleanTag = NotificationIntentPolicy.sanitizeTag(tag)
+      if (ctx == null || cleanTag == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(NotificationIntentPolicy.notificationIdForTag(cleanTag))
+      promise.resolve(true)
+    }
+
+    AsyncFunction("cancelGenericPendingNotification") { promise: Promise ->
+      val ctx = appContext.reactContext
+      if (ctx == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(NotificationPolicy.MESSAGE_NOTIFICATION_ID)
+      promise.resolve(true)
+    }
   }
 
   /** SEC-29: true when the installed (merged) manifest declares REQUEST_IGNORE_BATTERY_OPTIMIZATIONS. */

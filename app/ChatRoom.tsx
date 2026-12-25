@@ -125,6 +125,7 @@ export default function ChatRoomScreen() {
     contactTrust,
     hardwareKeys,
     federatedTrustStore,
+    messageNotificationCoordinator,
   } = useAppServices();
   const [activePlaybackId, setActivePlayback] = useState<string | null>(null);
   const [recordingLive, setRecordingLive] = useState(false);
@@ -184,6 +185,15 @@ export default function ChatRoomScreen() {
   const [peerUserId, setPeerUserId] = useState("");
   const [peerServerDomain, setPeerServerDomain] = useState<string | null>(null);
   const [peerUnwitnessedKt, setPeerUnwitnessedKt] = useState(false);
+
+  // FEAT-26 follow-up: suppress alerts for this open chat and clear any existing notification.
+  useEffect(() => {
+    if (isRequestMode || !chatId || !messageNotificationCoordinator) return;
+    return messageNotificationCoordinator.setActiveConversation({
+      kind: "conversation",
+      id: chatId,
+    });
+  }, [chatId, isRequestMode, messageNotificationCoordinator]);
 
   // N4-14: send E2EE 1:1 read receipts when viewing unread incoming messages in a normal chat.
   // Never sent in request mode or when the user disabled Read receipts in Settings.

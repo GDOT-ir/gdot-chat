@@ -125,6 +125,8 @@ export type InboundProcessorDeps = {
   sealedSender?: SealedSenderService | null;
   /** Phase 3 round 1: a verified device of a contact (to create a chat started on another own device). */
   resolvePeerDeviceId?: (userId: string) => Promise<string | null>;
+  /** FEAT-26 follow-up: called after a new user-visible incoming text/media message is decrypted & stored. */
+  onIncomingMessage?: (target: { kind: "conversation" | "group"; id: string }) => void | Promise<void>;
 };
 
 /** Parked read notices / receipts wait this long for their message (the relay keeps envelopes 7 days). */

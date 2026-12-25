@@ -31,6 +31,18 @@ export interface GdotBackgroundSyncNative {
   runExpiryReaperNow?(): Promise<ExpiryReapResult>;
   /** P2-13 / FEAT-26: Post a privacy-safe local OS notification with optional opaque single-use route token. */
   showLocalNotification?(title: string, body: string, token?: string | null): Promise<boolean>;
+  /** FEAT-26 follow-up: Post/update a coalesced local notification keyed by an opaque non-PII alias tag. */
+  showCoalescedLocalNotification?(
+    title: string,
+    body: string,
+    tag: string,
+    token?: string | null,
+    replaceGenericPending?: boolean,
+  ): Promise<boolean>;
+  /** FEAT-26 follow-up: Cancel a coalesced local notification for the given opaque alias tag. */
+  cancelLocalNotification?(tag: string): Promise<boolean>;
+  /** FEAT-26 follow-up: Cancel the generic pre-decrypt wake notification (if currently shown). */
+  cancelGenericPendingNotification?(): Promise<boolean>;
   /** FEAT-26: Read and clear a pending opaque notification route token from cold-start launch. */
   getLaunchNotificationToken?(): string | null;
   /** FEAT-26: Subscribe to warm notification taps carrying only an opaque route token. */

@@ -199,6 +199,25 @@ public final class GdotBackgroundSyncCoordinator {
     center.removeAllPendingNotificationRequests()
   }
 
+  public static func sanitizeNotificationTag(_ raw: String?) -> String? {
+    guard let raw = raw, !raw.isEmpty, raw.count <= 64 else { return nil }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed == raw else { return nil }
+    for scalar in raw.unicodeScalars {
+      let ok = (scalar.value >= 0x41 && scalar.value <= 0x5a)
+        || (scalar.value >= 0x61 && scalar.value <= 0x7a)
+        || (scalar.value >= 0x30 && scalar.value <= 0x39)
+        || scalar.value == 0x2d
+        || scalar.value == 0x5f
+      if !ok { return nil }
+    }
+    return raw
+  }
+
+  public static func coalescedNotificationIdentifier(forTag tag: String) -> String {
+    return "gdot.msg.\(tag)"
+  }
+
   public func showLocalNotification(
     title: String,
     body: String,
@@ -218,6 +237,41 @@ public final class GdotBackgroundSyncCoordinator {
       trigger: nil
     )
     UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+  }
+
+  public func showCoalescedLocalNotification(
+    title: String,
+    body: String,
+    tag: String,
+    token: String? = nil,
+    replaceGenericPending: Bool = false
+  ) -> Bool {
+    guard let cleanTag = Self.sanitizeNotificationTag(tag) else { return false }
+    showLocalNotification(
+      title: title,
+      body: body,
+      identifier: Self.coalescedNotificationIdentifier(forTag: cleanTag),
+      token: token
+    )
+    if replaceGenericPending {
+      cancelGenericPendingNotification()
+    }
+    return true
+  }
+
+  public func cancelLocalNotification(tag: String) -> Bool {
+    guard let cleanTag = Self.sanitizeNotificationTag(tag) else { return false }
+    let identifier = Self.coalescedNotificationIdentifier(forTag: cleanTag)
+    let center = UNUserNotificationCenter.current()
+    center.removeDeliveredNotifications(withIdentifiers: [identifier])
+    center.removePendingNotificationRequests(withIdentifiers: [identifier])
+    return true
+  }
+
+  public func cancelGenericPendingNotification() {
+    let center = UNUserNotificationCenter.current()
+    center.removeDeliveredNotifications(withIdentifiers: [Self.pendingNotificationIdentifier])
+    center.removePendingNotificationRequests(withIdentifiers: [Self.pendingNotificationIdentifier])
   }
 
   // MARK: - Keychain Persistence (AfterFirstUnlockThisDeviceOnly, non-synchronizable)

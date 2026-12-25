@@ -121,4 +121,8 @@ export type SyncServiceInboundDeps = {
   messageChanges?: MessageChangeBus;
   /** N4-14: whether 1:1 read receipts are enabled (default true). */
   readReceiptsEnabled?: () => boolean;
+  /** FEAT-26 follow-up: called after decrypting & storing a new user-visible incoming message. */
+  onIncomingMessage?: (target: { kind: "conversation" | "group"; id: string }) => void | Promise<void>;
+  /** FEAT-26 follow-up: called when a conversation (1:1 or group) is marked read. */
+  onConversationRead?: (conversationId: string) => void | Promise<void>;
 };

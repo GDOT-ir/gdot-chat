@@ -35,7 +35,7 @@ function resolvePageSize(): number {
  * Clears in-memory plaintext when the app locks (lockEpoch).
  */
 export function useConversationMessages(conversationId: string | undefined) {
-  const { messageStore, attachmentStore, mediaVault, disappearing, syncService } = useAppServices();
+  const { messageStore, attachmentStore, mediaVault, disappearing, syncService, messageNotificationCoordinator } = useAppServices();
   const { dbReady, lockEpoch } = useAppLock();
   const [messages, setMessages] = useState<LocalMessage[]>([]);
   const [attachments, setAttachments] = useState<
@@ -243,6 +243,7 @@ export function useConversationMessages(conversationId: string | undefined) {
   const displayedRef = useRef(new Set<string>());
   useEffect(() => {
     if (!conversationId || !dbReady || AppState.currentState === "background") return;
+    void messageNotificationCoordinator?.clearForConversation(conversationId);
     if (!disappearing && !syncService?.markMessagesRead) return;
     const shown = messages.filter(
       (m) => m.direction === "incoming" && m.kind !== "system" && !displayedRef.current.has(m.id),
@@ -254,7 +255,7 @@ export function useConversationMessages(conversationId: string | undefined) {
       return;
     }
     void disappearing?.markDisplayed(shown.map((m) => m.id)).catch(() => undefined);
-  }, [messages, disappearing, syncService, conversationId, dbReady]);
+  }, [messages, disappearing, syncService, conversationId, dbReady, messageNotificationCoordinator]);
 
   return {
     messages,

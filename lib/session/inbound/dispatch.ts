@@ -121,6 +121,11 @@ export async function dispatchPlaintext(
       if (!opts?.skipAck) return;
       throw new Error("Media transfer is not initialized");
     }
+    const existedBefore =
+      Boolean(await rt.deps.messageStore.getByServerEnvelopeId(env.id)) ||
+      (parsed.payload.clientMessageId
+        ? Boolean(await rt.deps.messageStore.getByClientId(parsed.payload.clientMessageId))
+        : false);
     await rt.deps.mediaTransfer.ingestIncomingMedia({
       conversation,
       payload: parsed.payload,
@@ -143,10 +148,21 @@ export async function dispatchPlaintext(
       await touchGroupPreview(rt, env.groupId, mediaLabel(parsed.payload.kind), row.createdAt);
     }
     if (row) await applyParkedReads(rt, row);
-    if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
     // Decision 4: our own devices always fetch media we sent (the relay keeps it for them).
     // Skip auto-download if a parked own-device read notice already expired and purged this message.
     const stillPresent = !row || (await rt.deps.messageStore.getById(row.id)) !== null;
+    if (!existedBefore && !fromOwnDevice && row && row.direction === "incoming" && stillPresent && rt.deps.onIncomingMessage) {
+      try {
+        const target =
+          isGroupChannel && env.groupId
+            ? { kind: "group" as const, id: env.groupId }
+            : { kind: "conversation" as const, id: conversation.id };
+        await rt.deps.onIncomingMessage(target);
+      } catch {
+        // Notification errors must never drop or re-queue a decrypted message.
+      }
+    }
+    if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
     if (fromOwnDevice || (stillPresent && useMediaStore.getState().autoDownloadPolicy !== "never")) {
       void rt.deps.mediaTransfer.downloadAttachment(
         parsed.payload.attachmentId,
@@ -200,7 +216,17 @@ export async function dispatchPlaintext(
   const clientMessageId =
     parsed.kind === "text" ? parsed.payload.clientMessageId : undefined;
 
-  // Dedupe resends after session reset by stable sender client message id.
+  // Dedupe resends after session reset or ack-429 retry by server envelope id or client message id.
+  const existingByEnvelope = env.id
+    ? await rt.deps.messageStore.getByServerEnvelopeId(env.id)
+    : null;
+  if (existingByEnvelope) {
+    if (clientMessageId && !env.groupId) {
+      await maybeSendDeliveryReceipt(rt, conversation, [clientMessageId], env.groupId);
+    }
+    if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
+    return;
+  }
   if (clientMessageId) {
     const existing = await rt.deps.messageStore.getByClientId(clientMessageId);
     if (existing) {
@@ -263,6 +289,19 @@ export async function dispatchPlaintext(
     });
   }
   await applyParkedReads(rt, msg);
+  const stillPresent =
+    ttlSec > 0 ? (await rt.deps.messageStore.getById(msg.id)) !== null : true;
+  if (stillPresent && rt.deps.onIncomingMessage) {
+    try {
+      const target =
+        isGroupChannel && env.groupId
+          ? { kind: "group" as const, id: env.groupId }
+          : { kind: "conversation" as const, id: conversation.id };
+      await rt.deps.onIncomingMessage(target);
+    } catch {
+      // Notification errors must never drop or re-queue a decrypted message.
+    }
+  }
   if (clientMessageId && !env.groupId) {
     await maybeSendDeliveryReceipt(rt, conversation, [clientMessageId], env.groupId);
   }

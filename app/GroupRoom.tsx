@@ -92,6 +92,7 @@ export default function GroupRoomScreen() {
     contactTrust,
     hardwareKeys,
     groupSenderKeyService,
+    messageNotificationCoordinator,
   } = useAppServices();
   const strictGroups = useSettingsStore(
     (s) => s.toggles["group-unverified-block"] === true,
@@ -148,6 +149,15 @@ export default function GroupRoomScreen() {
     conversationId: groupId || undefined,
     groupId: groupId || undefined,
   });
+
+  // FEAT-26 follow-up: suppress alerts for this open group and clear any existing notification.
+  useEffect(() => {
+    if (!groupId || !messageNotificationCoordinator) return;
+    return messageNotificationCoordinator.setActiveConversation({
+      kind: "group",
+      id: groupId,
+    });
+  }, [groupId, messageNotificationCoordinator]);
 
   // Step 9: members' identity alerts (device changes, changed identity -> not sent group messages).
   const [memberList, setMemberList] = useState<{ userId: string; username: string }[]>([]);

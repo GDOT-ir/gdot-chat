@@ -38,6 +38,7 @@ import type { ReceiptRetryService } from "@/lib/session/receipt-retry";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { markSendNotQueued } from "@/lib/session/send-errors";
 import type { SendRetryService } from "@/lib/session/send-retry";
+import { AckBackoffController } from "./sync/ack-backoff";
 import { SyncFetchAndAck } from "./sync/fetch-and-ack";
 import {
   createInboundProcessor,
@@ -111,6 +112,7 @@ export class SyncService {
   private readonly readReceiptsEnabled: () => boolean;
   private disappearing: DisappearingService | null = null;
   private sealedSender: SealedSenderService | null = null;
+  private readonly ackBackoff: AckBackoffController;
   private readonly outgoing: SyncOutgoingSender;
   private readonly fetchAndAck: SyncFetchAndAck;
   private readonly receipts: SyncReceiptsHelper;
@@ -208,8 +210,15 @@ export class SyncService {
         : {}),
     });
 
+    this.ackBackoff = new AckBackoffController({
+      ack: (envelopeId) => messagesApi.ack(envelopeId),
+      clock: this.clock,
+    });
+    const ackAwareMessagesApi = Object.create(messagesApi) as MessagesApi;
+    ackAwareMessagesApi.ack = (envelopeId: string) => this.ackBackoff.ack(envelopeId);
+
     const factoryHost: InboundFactoryHost = {
-      messagesApi,
+      messagesApi: ackAwareMessagesApi,
       signalService,
       messageStore,
       conversationStore,
@@ -267,6 +276,7 @@ export class SyncService {
       },
       isStopped: () => this.stopped,
       pullPending: () => this.pullPending(),
+      flushDueAcks: () => this.ackBackoff.flushDue(),
     });
 
     this.receipts = new SyncReceiptsHelper({
@@ -281,6 +291,7 @@ export class SyncService {
       readReceiptsEnabled: this.readReceiptsEnabled,
       getDisappearing: () => this.disappearing,
       getGroupSenderKeyService: () => this.groupSenderKeyService,
+      onConversationRead: inboundDeps.onConversationRead,
       encryptAndPost: (conversation, plaintext, opts) =>
         this.encryptAndPost(conversation, plaintext, opts),
     });
@@ -377,6 +388,7 @@ export class SyncService {
     if (this.startInFlight) return this.startInFlight;
 
     this.stopped = false;
+    this.ackBackoff.start();
     this.startInFlight = this.startInner().finally(() => {
       this.startInFlight = null;
     });
@@ -454,6 +466,7 @@ export class SyncService {
     this.started = false;
     this.stopped = true;
     this.transport.cancelDeferredStartup();
+    this.ackBackoff.stop();
     this.disappearing?.stop();
     this.readSync.stop();
     this.transport.clearPullDebounce();
@@ -492,9 +505,14 @@ export class SyncService {
     }
     this.appInForeground = true;
     await this.transport.applyTransportPolicy({ syncIfConnected: true });
+    void this.ackBackoff.flushDue();
     void this.pullPending();
     void this.receiptRetry?.flushDue();
     void this.sendRetry?.flushDue();
+  }
+
+  flushPendingAcks(): Promise<void> {
+    return this.ackBackoff.flushDue();
   }
 
   async pullPending(): Promise<void> {

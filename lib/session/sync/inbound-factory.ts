@@ -224,5 +224,6 @@ export function createInboundProcessor(
     onReactionApplied: (conversationId) => {
       host.getOnReactionApplied()?.(conversationId);
     },
+    onIncomingMessage: inboundDeps.onIncomingMessage,
   });
 }

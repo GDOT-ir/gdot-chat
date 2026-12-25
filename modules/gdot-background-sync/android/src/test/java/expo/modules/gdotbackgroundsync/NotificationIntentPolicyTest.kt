@@ -60,4 +60,36 @@ class NotificationIntentPolicyTest {
     queue.clear()
     assertNull(queue.consume())
   }
+
+  @Test
+  fun sanitizeTag_acceptsOpaqueUrlSafeAliasesAndRejectsUnsafeStrings() {
+    val alias = "AbCdEf0123456789-_abcd"
+    assertEquals(alias, NotificationIntentPolicy.sanitizeTag(alias))
+    assertEquals("slot-1_ok", NotificationIntentPolicy.sanitizeTag("slot-1_ok"))
+
+    assertNull(NotificationIntentPolicy.sanitizeTag(null))
+    assertNull(NotificationIntentPolicy.sanitizeTag(""))
+    assertNull(NotificationIntentPolicy.sanitizeTag("a".repeat(65)))
+    assertNull(NotificationIntentPolicy.sanitizeTag(" slot-1 "))
+    assertNull(NotificationIntentPolicy.sanitizeTag("slot\n1"))
+    assertNull(NotificationIntentPolicy.sanitizeTag("chat:11111111-2222-3333-4444-555555555555"))
+    assertNull(NotificationIntentPolicy.sanitizeTag("../escape"))
+  }
+
+  @Test
+  fun notificationIdForTag_isDeterministicDistinctAndDisjointFromFixedIds() {
+    val idA1 = NotificationIntentPolicy.notificationIdForTag("AliasOne0123456789abcd")
+    val idA2 = NotificationIntentPolicy.notificationIdForTag("AliasOne0123456789abcd")
+    val idB = NotificationIntentPolicy.notificationIdForTag("AliasTwo0123456789abcd")
+
+    assertEquals(idA1, idA2)
+    assertTrue(idA1 != idB)
+    for (id in listOf(idA1, idB)) {
+      assertTrue(id >= NotificationPolicy.TAGGED_MESSAGE_NOTIFICATION_ID_BASE)
+      assertTrue(id < NotificationPolicy.TAGGED_MESSAGE_NOTIFICATION_ID_BASE + NotificationPolicy.TAGGED_MESSAGE_NOTIFICATION_ID_SPAN)
+      assertTrue(id != NotificationPolicy.STATUS_NOTIFICATION_ID)
+      assertTrue(id != NotificationPolicy.MESSAGE_NOTIFICATION_ID)
+      assertTrue(id != NotificationPolicy.SECURITY_ALERT_NOTIFICATION_ID)
+    }
+  }
 }

@@ -13,6 +13,9 @@ object NotificationPolicy {
   const val STATUS_NOTIFICATION_ID = 5001
   const val MESSAGE_NOTIFICATION_ID = 5002
   const val SECURITY_ALERT_NOTIFICATION_ID = 5003
+  /** Coalesced per-conversation alerts occupy [20_000, 119_999], disjoint from status/generic/security IDs. */
+  const val TAGGED_MESSAGE_NOTIFICATION_ID_BASE = 20_000
+  const val TAGGED_MESSAGE_NOTIFICATION_ID_SPAN = 100_000
 
   const val STATUS_TITLE = "GDOT-chat"
   const val STATUS_TEXT_CONNECTED = "GDOT-chat — Connected"

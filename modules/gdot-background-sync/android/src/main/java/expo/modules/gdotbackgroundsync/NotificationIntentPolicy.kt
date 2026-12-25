@@ -13,6 +13,7 @@ object NotificationIntentPolicy {
   const val MAX_TOKEN_LENGTH = 64
 
   private val TOKEN_REGEX = Regex("^[A-Za-z0-9_-]{16,64}$")
+  private val TAG_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
 
   fun isValidToken(raw: String?): Boolean {
     if (raw == null) return false
@@ -25,6 +26,29 @@ object NotificationIntentPolicy {
     val trimmed = raw.trim()
     if (trimmed != raw) return null
     return if (TOKEN_REGEX.matches(trimmed)) trimmed else null
+  }
+
+  /** Returns the opaque coalescing tag only if it matches strict URL-safe bounds; otherwise null. */
+  fun sanitizeTag(raw: String?): String? {
+    if (raw == null) return null
+    val trimmed = raw.trim()
+    if (trimmed != raw) return null
+    return if (TAG_REGEX.matches(trimmed)) trimmed else null
+  }
+
+  /**
+   * Deterministic FNV-1a mapping from an opaque coalescing tag to a stable Android notification ID
+   * inside [TAGGED_MESSAGE_NOTIFICATION_ID_BASE, BASE + SPAN - 1]. Disjoint from status/generic/security IDs.
+   */
+  fun notificationIdForTag(tag: String): Int {
+    var hash = 0x811c9dc5.toInt()
+    for (ch in tag) {
+      hash = hash xor ch.code
+      hash *= 0x01000193
+    }
+    val positive = hash and Int.MAX_VALUE
+    return NotificationPolicy.TAGGED_MESSAGE_NOTIFICATION_ID_BASE +
+      (positive % NotificationPolicy.TAGGED_MESSAGE_NOTIFICATION_ID_SPAN)
   }
 
   /**

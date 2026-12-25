@@ -1,3 +1,4 @@
+import { ApiError } from "@/lib/api/api-client";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import type { IGroupStore } from "@/lib/db/group-store";
@@ -23,6 +24,7 @@ export interface FetchAndAckHost {
   consumePullDeferred: () => boolean;
   isStopped: () => boolean;
   pullPending: () => Promise<void>;
+  flushDueAcks?: () => Promise<void>;
 }
 
 /**
@@ -47,6 +49,7 @@ export class SyncFetchAndAck {
       return;
     }
     try {
+      await this.host.flushDueAcks?.();
       await this.host.inbound.expireStaleMessageRequests();
       const envelopes = await this.host.messagesApi.getPending();
       const localDeviceId = await this.host.authStore.getDeviceId();
@@ -70,7 +73,11 @@ export class SyncFetchAndAck {
         if (!this.host.isOutboundInFlight()) this.runDeferredPull();
         return;
       }
-      this.transientBackoffUntil = this.host.clock() + 5_000;
+      const retryDelayMs =
+        e instanceof ApiError && e.status === 429 && typeof e.retryAfterMs === "number"
+          ? e.retryAfterMs
+          : 5_000;
+      this.transientBackoffUntil = this.host.clock() + retryDelayMs;
       if (__DEV__) {
         console.warn("[SyncService] pullPending failed", msg);
       }

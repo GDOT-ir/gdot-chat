@@ -4,6 +4,7 @@ import { render, waitFor } from "@testing-library/react-native";
 import { SafeRouteBridge } from "@/components/navigation/safe-route-bridge";
 import { MemoryNotificationRouteStore } from "@/lib/db/notification-route-store";
 import { safeRouteGate } from "@/lib/navigation/safe-route-gate";
+import { MessageNotificationCoordinator } from "@/lib/notifications/message-notifications";
 import { redirectSystemPath } from "@/app/+native-intent";
 
 const mockPush = jest.fn();
@@ -139,5 +140,69 @@ describe("SafeRouteBridge UI (FEAT-26 + FEAT-28)", () => {
     expect(redirectSystemPath({ path: "gdotchat://about?doc=bogus", initial: true })).toBe("/");
     expect(safeRouteGate.hasPending()).toBe(false);
     expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it("routes post-decrypt coalesced 1:1 and group notifications through unlock to exact rooms", async () => {
+    mockConversationIds.add(CONV_ID);
+    mockGroupIds.add(GROUP_ID);
+    const posted: { tag: string; token: string | null; replaceGeneric: boolean }[] = [];
+    const coordinator = new MessageNotificationCoordinator({
+      isDbOpen: () => true,
+      isUnlocked: () => true,
+      isNotificationsEnabled: () => true,
+      routeStore: mockRouteStore,
+      native: {
+        showCoalescedLocalNotification: async (_title, _body, tag, token, replaceGeneric) => {
+          posted.push({ tag, token: token ?? null, replaceGeneric: Boolean(replaceGeneric) });
+          return true;
+        },
+        cancelLocalNotification: async () => true,
+        cancelGenericPendingNotification: async () => true,
+      },
+    });
+    coordinator.setAppInForeground(false);
+
+    // 1:1 message notification -> tap while locked -> unlock -> ChatRoom
+    await coordinator.notifyIncomingMessage({ kind: "conversation", id: CONV_ID });
+    expect(posted).toHaveLength(1);
+    expect(posted[0]!.replaceGeneric).toBe(true);
+    expect(posted[0]!.tag).not.toContain(CONV_ID);
+    mockLaunchToken = posted[0]!.token;
+
+    const view1 = await render(<SafeRouteBridge />);
+    expect(mockPush).not.toHaveBeenCalled();
+    mockIsUnlocked = true;
+    mockDbReady = true;
+    mockPathname = "/(tabs)/chats";
+    await view1.rerender(<SafeRouteBridge />);
+    await waitFor(() => {
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: "/ChatRoom",
+        params: { id: CONV_ID },
+      });
+    });
+
+    // Group message notification -> tap while locked -> unlock -> GroupRoom
+    mockPush.mockClear();
+    mockIsUnlocked = false;
+    mockDbReady = false;
+    mockPathname = "/lock";
+    await coordinator.notifyIncomingMessage({ kind: "group", id: GROUP_ID });
+    expect(posted).toHaveLength(2);
+    expect(posted[1]!.tag).not.toContain(GROUP_ID);
+    expect(posted[1]!.tag).not.toBe(posted[0]!.tag);
+
+    mockTapListener?.({ token: posted[1]!.token! });
+    expect(mockPush).not.toHaveBeenCalled();
+    mockIsUnlocked = true;
+    mockDbReady = true;
+    mockPathname = "/(tabs)/chats";
+    await view1.rerender(<SafeRouteBridge />);
+    await waitFor(() => {
+      expect(mockPush).toHaveBeenCalledWith({
+        pathname: "/GroupRoom",
+        params: { id: GROUP_ID },
+      });
+    });
   });
 });

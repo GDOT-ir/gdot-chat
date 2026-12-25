@@ -84,5 +84,24 @@ public final class GdotBackgroundSyncModule: Module {
       )
       return true
     }
+
+    AsyncFunction("showCoalescedLocalNotification") { (title: String, body: String, tag: String, token: String?, replaceGenericPending: Bool?) -> Bool in
+      return GdotBackgroundSyncCoordinator.shared.showCoalescedLocalNotification(
+        title: title,
+        body: body,
+        tag: tag,
+        token: token,
+        replaceGenericPending: replaceGenericPending ?? false
+      )
+    }
+
+    AsyncFunction("cancelLocalNotification") { (tag: String) -> Bool in
+      return GdotBackgroundSyncCoordinator.shared.cancelLocalNotification(tag: tag)
+    }
+
+    AsyncFunction("cancelGenericPendingNotification") { () -> Bool in
+      GdotBackgroundSyncCoordinator.shared.cancelGenericPendingNotification()
+      return true
+    }
   }
 }

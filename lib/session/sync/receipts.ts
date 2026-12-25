@@ -29,6 +29,7 @@ export interface ReceiptsHelperHost {
   readReceiptsEnabled: () => boolean;
   getDisappearing: () => DisappearingService | null;
   getGroupSenderKeyService: () => GroupSenderKeyService | null;
+  onConversationRead?: (conversationId: string) => void | Promise<void>;
   encryptAndPost: (
     conversation: Conversation,
     plaintext: string,
@@ -53,6 +54,11 @@ export class SyncReceiptsHelper {
       (m) => m.direction === "incoming" && m.kind !== "system" && m.senderDeviceId !== "system",
     );
     if (incoming.length === 0) return 0;
+    try {
+      void this.host.onConversationRead?.(conversationId);
+    } catch {
+      /* never fail read-marking on notification clear */
+    }
     const now = this.host.clock();
     const group = this.host.groupStore ? await this.host.groupStore.getGroup(conversationId) : null;
     const chatKey = group

@@ -53,7 +53,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore, disappearing } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore, disappearing, messageNotificationCoordinator } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -292,6 +292,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       const prefs = lockPrefsRef.current;
       // Privacy cover: in-app view (iOS app switcher) and, on Android, the FLAG_SECURE hiding.
       const away = state !== "active";
+      messageNotificationCoordinator?.setAppInForeground(state === "active");
       // P2-02: best-effort disappearing sweep as the app moves to inactive/background.
       if ((state === "background" || state === "inactive") && appLockStore.isUnlocked) {
         void disappearing?.sweep?.().catch(() => undefined);
@@ -320,7 +321,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     };
     const sub = AppState.addEventListener("change", onChange);
     return () => sub.remove();
-  }, [appLockStore, controller, disappearing, db]);
+  }, [appLockStore, controller, disappearing, db, messageNotificationCoordinator]);
 
   useEffect(() => {
     if (!dbReady && !isPublicRoute(pathname)) {

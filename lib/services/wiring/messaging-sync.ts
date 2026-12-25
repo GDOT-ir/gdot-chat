@@ -172,6 +172,7 @@ export function wireSyncAndLinking(deps: {
       groupSenderKeyService,
       ownDeviceControl,
       groupSyncService,
+      messageNotificationCoordinator,
     },
     signalService,
     mediaBlobCache,
@@ -233,6 +234,10 @@ export function wireSyncAndLinking(deps: {
       // Step 11: a real software fallback (keys in software on a phone with secure hardware) blocks sending.
       sendGuard: softwareFallbackGuard(appHardwareKeys),
       readReceiptsEnabled: () => useSettingsStore.getState().getToggle(READ_RECEIPTS_TOGGLE_ID),
+      onIncomingMessage: async (target) => {
+        await messageNotificationCoordinator.notifyIncomingMessage(target);
+      },
+      onConversationRead: (conversationId) => messageNotificationCoordinator.clearForConversation(conversationId),
       ingestOwnDeviceControl: async (plaintext, ctx) =>
         (await ownDeviceControl.handle(plaintext, ctx)) ||
         (await getHistoryTransfer().handleControl(plaintext, ctx)) ||

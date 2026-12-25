@@ -17,6 +17,7 @@ export type HttpFetchInit = {
 export type HttpFetchResponse = {
   status: number;
   statusText: string;
+  getHeader?(name: string): string | null;
   text(): Promise<string>;
   bytes(): Promise<Uint8Array>;
 };
@@ -80,6 +81,7 @@ async function globalFetch(
       return {
         status: res.status,
         statusText: res.statusText,
+        getHeader: (name: string) => res.headers.get(name),
         text: async () => new TextDecoder().decode(buf),
         bytes: async () => buf,
       };
@@ -88,6 +90,7 @@ async function globalFetch(
     return {
       status: res.status,
       statusText: res.statusText,
+      getHeader: (name: string) => res.headers.get(name),
       text: async () => body,
       bytes: async () => new TextEncoder().encode(body),
     };
@@ -147,6 +150,7 @@ function xhrFetch(url: string, init: HttpFetchInit): Promise<HttpFetchResponse> 
         resolve({
           status,
           statusText: xhr.statusText || String(status),
+          getHeader: (name: string) => xhr.getResponseHeader(name),
           text: async () => text,
           bytes: async () => bytes,
         }),

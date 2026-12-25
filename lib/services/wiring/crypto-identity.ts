@@ -22,6 +22,11 @@ import type { GroupStore } from "@/lib/db/group-store";
 import { IdentityStore } from "@/lib/db/identity-store";
 import { NotificationRouteStore } from "@/lib/db/notification-route-store";
 import { postRoutedLocalNotification } from "@/lib/notifications/local-notification";
+import {
+  checkOptionalNotificationPermission,
+  MessageNotificationCoordinator,
+  NOTIFICATIONS_TOGGLE_ID,
+} from "@/lib/notifications/message-notifications";
 import { LibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 
@@ -361,6 +366,14 @@ export function wireIdentityAndGroups(deps: {
     onRemovalCosign: (request, senderDeviceId) => removalCosignService.receive(request, senderDeviceId),
   });
   const notificationRouteStore = new NotificationRouteStore(sqlCipherDatabase);
+  const messageNotificationCoordinator = new MessageNotificationCoordinator({
+    isDbOpen: () => sqlCipherDatabase.isOpen(),
+    isUnlocked: () => appLockStore.isUnlocked,
+    isNotificationsEnabled: () => useSettingsStore.getState().getToggle(NOTIFICATIONS_TOGGLE_ID),
+    routeStore: notificationRouteStore,
+    native: gdotBackgroundSync,
+    hasPermission: checkOptionalNotificationPermission,
+  });
   const removalCosignStore = new RemovalCosignStore(sqlCipherDatabase);
   const removalCosignService: RemovalCosignService = new RemovalCosignService({
     accountsApi,
@@ -448,6 +461,7 @@ export function wireIdentityAndGroups(deps: {
     groupMikGuard,
     ownDeviceControl,
     notificationRouteStore,
+    messageNotificationCoordinator,
     removalCosignStore,
     removalCosignService,
     groupSyncService,

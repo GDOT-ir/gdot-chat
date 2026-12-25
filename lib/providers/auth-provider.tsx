@@ -114,6 +114,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
       services.cryptoKeyStore.forgetCachedIdentityKey();
       services.kekManager.clearCachedPassphrase();
       services.removalCosignService?.reset();
+      services.messageNotificationCoordinator?.reset();
       safeRouteGate.clearPending();
       clearPendingAppPinAuth();
     },

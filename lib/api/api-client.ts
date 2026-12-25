@@ -16,6 +16,27 @@ const REFRESH_TIMEOUT_MS = 15_000;
 
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
 
+const MAX_RETRY_AFTER_MS = 5 * 60_000;
+
+/** Parse HTTP Retry-After header (delta-seconds or HTTP-date) into clamped milliseconds. */
+export function parseRetryAfterMs(
+  raw: string | null | undefined,
+  nowMs = Date.now(),
+): number | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (/^-/.test(trimmed)) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+    return Math.min(Math.round(seconds * 1000), MAX_RETRY_AFTER_MS);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return undefined;
+  return Math.min(Math.max(0, dateMs - nowMs), MAX_RETRY_AFTER_MS);
+}
+
 export class ApiError extends Error {
 
   constructor(
@@ -23,6 +44,8 @@ export class ApiError extends Error {
     message: string,
 
     public readonly status: number,
+
+    public readonly retryAfterMs?: number,
 
   ) {
 
@@ -551,6 +574,8 @@ export class ApiClient {
 
     let bodyText: string;
 
+    let retryAfterMs: number | undefined;
+
     try {
 
       const res = await httpFetch(url, {
@@ -570,6 +595,8 @@ export class ApiClient {
       status = res.status;
 
       statusText = res.statusText;
+
+      retryAfterMs = status === 429 ? parseRetryAfterMs(res.getHeader?.("retry-after")) : undefined;
 
       bodyText = await res.text();
 
@@ -629,7 +656,7 @@ export class ApiClient {
 
     if (status < 200 || status >= 300) {
 
-      throw new ApiError(bodyText || statusText, status);
+      throw new ApiError(bodyText || statusText, status, retryAfterMs);
 
     }
 

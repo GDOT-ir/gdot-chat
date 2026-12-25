@@ -17,12 +17,25 @@ export type LocalNotificationNative = {
     body: string,
     token?: string | null,
   ) => Promise<boolean>;
+  showCoalescedLocalNotification?: (
+    title: string,
+    body: string,
+    tag: string,
+    token?: string | null,
+    replaceGenericPending?: boolean,
+  ) => Promise<boolean>;
+  cancelLocalNotification?: (tag: string) => Promise<boolean>;
+  cancelGenericPendingNotification?: () => Promise<boolean>;
 } | null;
 
 export type PostRoutedLocalNotificationParams = {
   title: string;
   body: string;
   route?: NotificationRouteTarget;
+  /** Optional opaque, non-PII coalescing alias tag (never a real conversation/group ID). */
+  tag?: string | null;
+  /** When true, cancels the native generic pre-decrypt wake notification as this alert posts. */
+  replaceGenericPending?: boolean;
   isDbOpen: () => boolean;
   isUnlocked: () => boolean;
   routeStore: Pick<INotificationRouteStore, "create">;
@@ -32,8 +45,9 @@ export type PostRoutedLocalNotificationParams = {
 export async function postRoutedLocalNotification(
   params: PostRoutedLocalNotificationParams,
 ): Promise<{ shown: boolean; tokenized: boolean }> {
+  const showCoalesced = params.tag ? params.native?.showCoalescedLocalNotification : undefined;
   const show = params.native?.showLocalNotification;
-  if (!show) return { shown: false, tokenized: false };
+  if (!showCoalesced && !show) return { shown: false, tokenized: false };
 
   let token: string | null = null;
   if (params.route && params.isUnlocked() && params.isDbOpen()) {
@@ -45,6 +59,20 @@ export async function postRoutedLocalNotification(
     }
   }
 
+  if (showCoalesced && params.tag) {
+    const shown = await showCoalesced(
+      params.title,
+      params.body,
+      params.tag,
+      token,
+      Boolean(params.replaceGenericPending),
+    ).catch(() => false);
+    if (shown) {
+      return { shown: true, tokenized: token !== null };
+    }
+  }
+
+  if (!show) return { shown: false, tokenized: false };
   const shown = await show(params.title, params.body, token).catch(() => false);
   return { shown: Boolean(shown), tokenized: token !== null };
 }
