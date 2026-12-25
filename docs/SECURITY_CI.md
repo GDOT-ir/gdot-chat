@@ -62,6 +62,20 @@ Automated guards prevent known classes of security regressions from reappearing 
 | Docker image digest pinning (`SEC-37`) | `lib/deploy/docker-image-pins.test.ts` | `lib/deploy/docker-image-pins.allowlist.ts` — requires `@sha256:<64 hex>` on every Dockerfile `FROM`, `# syntax=`, external `COPY --from=`, and compose `image:`. Cap: `SEC-37: 14`. |
 | Dependabot container & ecosystem coverage (`SEC-37`) | `lib/deploy/dependabot-coverage.test.ts` | Ensures `.github/dependabot.yml` covers every Dockerfile dir under `docker` (`/server/GdotChat.Api`), every Compose dir under `docker-compose` (`/server`, `/deploy` — Dependabot uses `docker-compose`, not `docker`, for Compose files, matching `docker-compose.prod.yml`), plus `npm:/`, `nuget:/server`, and `github-actions:/` on a schedule. |
 
+### Cross-User Access Matrix (IDOR) & Tracker Guard Registry (Dec 25, 2026)
+
+| Guard | Test File | Allow-List / Rules |
+| --- | --- | --- |
+| Cross-user access matrix (IDOR) & S2S anti-spoofing (`SEC-53`, `SEC-54`, `SEC-55`, `SEC-56`) | `server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs` | Reflection over all `GdotChat.Api` actions with route, param, or `[FromBody]` (including nested DTO list items) resource IDs (67 actions mapped in `AccessMap`). Runs real-PostgreSQL scenarios as user B, non-member, pending own device, and anonymous, plus `PublicByDesign` field checks and S2S origin/group spoofing checks. Ratcheted `KnownLeaks` caps: `SEC-53: 1`, `SEC-54: 1`, `SEC-55: 1`; `SkippedActionCaps`: `CROSS-USER-SKIP: 1`. |
+| Tracker guard registry (`SEC-57`) | `lib/security/tracker-guard-field.test.ts` | Reads `docs/tracker/guard-registry.json`. Fails if any `SEC-*` / `PERF-*` item marked `Done` lacks a valid guard value (`guard: <file>`, `none: <reason>`, or `n/a`), if a `Done` item stays `planned`, or if any `guard:` file path does not exist in the repo. |
+
+#### Finding-to-Guard Rule
+
+Whenever you fix a bug or audit a finding, identify its **class**:
+1. If an automated check can catch that class, add or extend a ratchet guard (allow-list with tracker IDs and exact caps).
+2. Otherwise record why in `docs/tracker/guard-registry.json` as `none: <reason>`.
+3. **Whenever you add, reopen, or close a `SEC-*` / `PERF-*` item in the tracker, update `docs/tracker/guard-registry.json`.** `npm run security:check` enforces the registry.
+
 ### CI & CodeQL Status
 
 - `.github/workflows/security.yml` runs `npm run security:check` in the `gdot-security-gate` job on `push` to `main`, `pull_request`, weekly cron (`23 4 * * 1`), and `workflow_dispatch` with `permissions: { contents: read }`. Integration tests in `security:check` (`AccountDeletionCoverageTests`) spin up `postgres:18-alpine` via Testcontainers (Docker is preinstalled on `ubuntu-latest`); no Redis service is required.

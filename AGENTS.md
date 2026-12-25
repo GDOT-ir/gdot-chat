@@ -40,6 +40,22 @@ Human contributor workflow: [CONTRIBUTING.md](CONTRIBUTING.md). Security archite
    - Always run `dotnet test` against `server/GdotChat.Tests/GdotChat.Tests.csproj` — **never** against `server/GdotChat.slnx`.
 6. **Git hygiene:** Never `git commit`, `git push`, or modify git stashes without explicit owner permission.
 
+## Finding-to-guard rule
+
+When fixing a bug or closing a `SEC-*` / `PERF-*` finding, **identify its class**:
+- If an automated check can catch the class, **add or extend a guard** (ratchet allow-list with tracker IDs and exact caps) so the whole class cannot regress.
+- Otherwise, record why in `docs/tracker/guard-registry.json` (`none: <reason>`).
+- **Anyone adding, reopening, or closing a `SEC-*` / `PERF-*` tracker item must update `docs/tracker/guard-registry.json`.** Enforced by `lib/security/tracker-guard-field.test.ts` in `npm run security:check`.
+
+Quick guard map (see `docs/SECURITY_CI.md` and `docs/PERF_CI.md` for details):
+- **Cross-user / IDOR & S2S spoofing:** `server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs`
+- **Endpoint auth, rate-limit names, body caps:** `server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs`, `WriteEndpointLimitsTests.cs`
+- **Account deletion user/device coverage:** `server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs`
+- **Keychain & AsyncStorage boundaries:** `lib/security/keychain-accessibility.test.ts`, `async-storage-audit.test.ts`
+- **Guard registry enforcement:** `lib/security/tracker-guard-field.test.ts` + `docs/tracker/guard-registry.json`
+- **Docker pins, Dependabot & CI hardening:** `lib/deploy/docker-image-pins.test.ts`, `dependabot-coverage.test.ts`, `github-workflows-hardening.test.ts`
+- **Perf guards:** `EfIndexGuardsTests.cs`, `UnboundedListGuardsTests.cs`, `HotEndpointQueryCountTests.cs`, `lib/perf/{file-size-guard,flatlist-ban,sqlite-query-plans,perf-budget}.test.ts`
+
 ## Required verification before finishing
 
 Run the checks relevant to your changes (and always run `npm run security:check` for any non-trivial change):

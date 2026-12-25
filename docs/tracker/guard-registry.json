@@ -1,0 +1,447 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-25",
+  "note": "Machine-readable guard registry for all SEC-* and PERF-* tracker items. Whoever adds, reopens, or closes a SEC-* or PERF-* item in the Complete Master TODO Tracker MUST update this file. Enforced by lib/security/tracker-guard-field.test.ts (wired into npm run security:check). Allowed values: 'guard: <repo-relative-test-file>' (comma-separated if multiple), 'none: <reason>', 'planned' (Open/Backlog only), or 'n/a' (non-code items).",
+  "items": [
+    {
+      "id": "SEC-01",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/FederationProxyHardeningTests.cs"
+    },
+    {
+      "id": "SEC-02",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/ForwardedHeadersAndIpPartitionTests.cs"
+    },
+    {
+      "id": "SEC-03",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/S2SAuthFilterBufferingTests.cs"
+    },
+    {
+      "id": "SEC-04",
+      "status": "Done",
+      "guard": "none: Android R8/ProGuard and iOS release build settings; verified in release-hardening.test.ts without full native build gate"
+    },
+    {
+      "id": "SEC-05",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/SecurityHeadersTests.cs"
+    },
+    {
+      "id": "SEC-06",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/SsrfConnectCallbackTests.cs"
+    },
+    {
+      "id": "PERF-01",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/EnvelopePurgeTests.cs, server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs"
+    },
+    {
+      "id": "PERF-02",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/S2SAttachmentStreamingPerf10Tests.cs"
+    },
+    {
+      "id": "PERF-03",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/FederatedOutboxWorkerTests.cs"
+    },
+    {
+      "id": "PERF-04",
+      "status": "Done",
+      "guard": "none: multi-replica SignalR/push architecture change; no cross-category static guard"
+    },
+    {
+      "id": "SEC-07",
+      "status": "Done",
+      "guard": "guard: lib/intranet/android-manifest-sec29.test.ts"
+    },
+    {
+      "id": "SEC-08",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs, server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-09",
+      "status": "Done",
+      "guard": "none: JS-heap key retention / Uint8Array discipline is runtime-behavioral; not enforced by a general static guard"
+    },
+    {
+      "id": "SEC-10",
+      "status": "Done",
+      "guard": "none: one-time branding rename and dead module removal"
+    },
+    {
+      "id": "SEC-11",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-12",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+    },
+    {
+      "id": "SEC-13",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+    },
+    {
+      "id": "PERF-05",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/HotEndpointQueryCountTests.cs, server/GdotChat.Tests/Integration/Perf05QueryOptimizationTests.cs"
+    },
+    {
+      "id": "PERF-06",
+      "status": "Done",
+      "guard": "guard: lib/media/media-blob-cache.hermes.test.ts"
+    },
+    {
+      "id": "PERF-07",
+      "status": "Done",
+      "guard": "guard: lib/db/messages-fts-029.sqlite.test.ts"
+    },
+    {
+      "id": "PERF-08",
+      "status": "Done",
+      "guard": "guard: lib/test/check-android-abis.test.ts"
+    },
+    {
+      "id": "PERF-09",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs"
+    },
+    {
+      "id": "SEC-14",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/ProductionComposeEnvContractSec14Tests.cs"
+    },
+    {
+      "id": "SEC-15",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/RustfsKmsSseSec15Tests.cs"
+    },
+    {
+      "id": "SEC-16",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/BackupScriptsSecuritySec16Tests.cs"
+    },
+    {
+      "id": "SEC-17",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/ComposeHardeningSec17Tests.cs"
+    },
+    {
+      "id": "SEC-18",
+      "status": "Done",
+      "guard": "guard: lib/telemetry/crash-reporter.test.ts, lib/security/async-storage-audit.test.ts"
+    },
+    {
+      "id": "SEC-19",
+      "status": "Done",
+      "guard": "guard: lib/crypto/sender-keys.sec19.test.ts, lib/session/group-sender-key-service.sec19.test.ts"
+    },
+    {
+      "id": "SEC-20",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/SecretRotationSec20Tests.cs"
+    },
+    {
+      "id": "SEC-21",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/ProxyAndMetricsPinningSec21Tests.cs"
+    },
+    {
+      "id": "SEC-22",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs"
+    },
+    {
+      "id": "SEC-23",
+      "status": "Done",
+      "guard": "none: transitive npm audit snapshot; CI/Dependabot tracks new CVEs dynamically rather than a repo unit test"
+    },
+    {
+      "id": "SEC-24",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountLifecycleSec24Tests.cs"
+    },
+    {
+      "id": "SEC-25",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountLifecycleSec25Tests.cs"
+    },
+    {
+      "id": "SEC-26",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/PreKeyUploadLimitsSec26Tests.cs"
+    },
+    {
+      "id": "SEC-27",
+      "status": "Done",
+      "guard": "guard: lib/account/account-export-io.test.ts"
+    },
+    {
+      "id": "SEC-28",
+      "status": "Done",
+      "guard": "guard: lib/deploy/github-workflows-hardening.test.ts"
+    },
+    {
+      "id": "SEC-29",
+      "status": "Done",
+      "guard": "guard: lib/intranet/android-manifest-sec29.test.ts"
+    },
+    {
+      "id": "SEC-30",
+      "status": "Backlog",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-31",
+      "status": "Backlog",
+      "guard": "guard: lib/security/async-storage-audit.test.ts"
+    },
+    {
+      "id": "PERF-10",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/S2SAttachmentStreamingPerf10Tests.cs"
+    },
+    {
+      "id": "PERF-11",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Transparency/KtIncrementalMerklePerf11Tests.cs"
+    },
+    {
+      "id": "PERF-12",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/RedisFederationStatePerf12Tests.cs"
+    },
+    {
+      "id": "PERF-13",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/GroupMembershipBatchingPerf13Tests.cs, server/GdotChat.Tests/Performance/HotEndpointQueryCountTests.cs"
+    },
+    {
+      "id": "PERF-14",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/DatabaseTuningAndSlowQueryPerf14Tests.cs"
+    },
+    {
+      "id": "PERF-15",
+      "status": "Done",
+      "guard": "guard: lib/perf/flatlist-ban.test.ts"
+    },
+    {
+      "id": "PERF-16",
+      "status": "Done",
+      "guard": "guard: lib/db/db-maintenance.sqlite.test.ts"
+    },
+    {
+      "id": "PERF-17",
+      "status": "Done",
+      "guard": "guard: lib/perf/file-size-guard.test.ts"
+    },
+    {
+      "id": "PERF-18",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AuthStatePurgePerf18Tests.cs, server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs"
+    },
+    {
+      "id": "PERF-19",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountExportPerf19Tests.cs"
+    },
+    {
+      "id": "PERF-20",
+      "status": "Done",
+      "guard": "guard: lib/perf/file-size-guard.test.ts"
+    },
+    {
+      "id": "SEC-32",
+      "status": "Open",
+      "guard": "guard: lib/security/async-storage-audit.test.ts"
+    },
+    {
+      "id": "SEC-33",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+    },
+    {
+      "id": "SEC-34",
+      "status": "Done",
+      "guard": "guard: lib/security/keychain-accessibility.test.ts"
+    },
+    {
+      "id": "SEC-35",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-36",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs"
+    },
+    {
+      "id": "SEC-37",
+      "status": "Open",
+      "guard": "guard: lib/deploy/docker-image-pins.test.ts, lib/deploy/dependabot-coverage.test.ts"
+    },
+    {
+      "id": "SEC-38",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-39",
+      "status": "Backlog",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-40",
+      "status": "Backlog",
+      "guard": "none: historical git commits on origin; owner history/rotation decision"
+    },
+    {
+      "id": "SEC-41",
+      "status": "Backlog",
+      "guard": "none: dev-only npm audit snapshot tracked by CI/Dependabot"
+    },
+    {
+      "id": "PERF-21",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Performance/EfIndexGuardsTests.cs"
+    },
+    {
+      "id": "PERF-22",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs"
+    },
+    {
+      "id": "PERF-23",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "PERF-24",
+      "status": "Open",
+      "guard": "guard: lib/perf/perf-budget.test.ts"
+    },
+    {
+      "id": "PERF-25",
+      "status": "Backlog",
+      "guard": "guard: lib/perf/flatlist-ban.test.ts"
+    },
+    {
+      "id": "SEC-42",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-43",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-44",
+      "status": "Open",
+      "guard": "guard: lib/security/keychain-accessibility.test.ts"
+    },
+    {
+      "id": "SEC-45",
+      "status": "Open",
+      "guard": "guard: lib/security/async-storage-audit.test.ts"
+    },
+    {
+      "id": "SEC-46",
+      "status": "Backlog",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionCoverageTests.cs"
+    },
+    {
+      "id": "SEC-47",
+      "status": "Backlog",
+      "guard": "guard: server/GdotChat.Tests/Security/WriteEndpointLimitsTests.cs"
+    },
+    {
+      "id": "SEC-48",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+    },
+    {
+      "id": "SEC-49",
+      "status": "Backlog",
+      "guard": "guard: server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs"
+    },
+    {
+      "id": "PERF-26",
+      "status": "Open",
+      "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
+    },
+    {
+      "id": "PERF-27",
+      "status": "Open",
+      "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
+    },
+    {
+      "id": "PERF-28",
+      "status": "Backlog",
+      "guard": "guard: lib/perf/sqlite-query-plans.test.ts"
+    },
+    {
+      "id": "PERF-29",
+      "status": "Done",
+      "guard": "guard: lib/perf/file-size-guard.test.ts"
+    },
+    {
+      "id": "SEC-50",
+      "status": "Done",
+      "guard": "none: client UI/service pending-device gating verified by live server-e2e scenarios; no general static AST guard"
+    },
+    {
+      "id": "SEC-51",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/DeviceRegistrationIdSec51Tests.cs"
+    },
+    {
+      "id": "SEC-52",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/DeviceRegistrationIdSec51Tests.cs"
+    },
+    {
+      "id": "PERF-30",
+      "status": "Done",
+      "guard": "guard: lib/mesh/ios-maximum-mesh.test.ts"
+    },
+    {
+      "id": "PERF-31",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-53",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs"
+    },
+    {
+      "id": "SEC-54",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs"
+    },
+    {
+      "id": "SEC-55",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs"
+    },
+    {
+      "id": "SEC-56",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs"
+    },
+    {
+      "id": "SEC-57",
+      "status": "Done",
+      "guard": "guard: lib/security/tracker-guard-field.test.ts"
+    }
+  ]
+}

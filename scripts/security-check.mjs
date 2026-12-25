@@ -45,6 +45,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/keychain-accessibility.test.ts",
   "lib/security/async-storage-audit.test.ts",
   "lib/security/allowlist-caps.test.ts",
+  "lib/security/tracker-guard-field.test.ts",
   "lib/app-gate/server-min-version.test.ts",
   "lib/media/sanitize/sanitize.test.ts",
   "lib/push/push-transport.test.ts",
@@ -87,6 +88,7 @@ export const DOTNET_SECURITY_FILTER = [
   "FullyQualifiedName~WriteEndpointLimitsTests",
   "FullyQualifiedName~EndpointSecurityGuardsTests",
   "FullyQualifiedName~AccountDeletionCoverageTests",
+  "FullyQualifiedName~CrossUserAccessMatrixTests",
 ].join("|");
 
 const SENSITIVE_PATH_RE = /(^|\/)\.env($|\.(?!example$))|\.(jks|keystore|p12|pfx|pem|key)$/i;
