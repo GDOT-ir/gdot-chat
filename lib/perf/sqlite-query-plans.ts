@@ -37,6 +37,12 @@ export const ALLOWED_SCAN_TABLES = new Set([
   "messages_fts_content",
   "messages_fts_docsize",
   "messages_fts_config",
+  "messages_fts_words",
+  "messages_fts_words_data",
+  "messages_fts_words_idx",
+  "messages_fts_words_content",
+  "messages_fts_words_docsize",
+  "messages_fts_words_config",
   "schema_migrations",
 ]);
 

@@ -22,10 +22,13 @@ export const DB_MAINTENANCE_WAL_INTERVAL_MS = 15 * 60 * 1000;
 export const DB_MAINTENANCE_FTS_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 export const FTS_OPTIMIZE_SQL = "INSERT INTO messages_fts(messages_fts) VALUES ('optimize')";
+export const FTS_WORDS_OPTIMIZE_SQL = "INSERT INTO messages_fts_words(messages_fts_words) VALUES ('optimize')";
 export const PRAGMA_OPTIMIZE_SQL = "PRAGMA optimize";
 export const WAL_CHECKPOINT_TRUNCATE_SQL = "PRAGMA wal_checkpoint(TRUNCATE)";
 const FTS_TABLE_EXISTS_SQL =
   "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'";
+const FTS_WORDS_TABLE_EXISTS_SQL =
+  "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts_words'";
 
 export type DbMaintenanceTarget = Pick<IDatabase, "isOpen" | "run" | "getFirst">;
 
@@ -118,6 +121,8 @@ export class DbMaintenanceScheduler {
         try {
           const fts = await db.getFirst<{ name: string }>(FTS_TABLE_EXISTS_SQL);
           if (fts) await db.run(FTS_OPTIMIZE_SQL);
+          const ftsWords = await db.getFirst<{ name: string }>(FTS_WORDS_TABLE_EXISTS_SQL);
+          if (ftsWords) await db.run(FTS_WORDS_OPTIMIZE_SQL);
           await db.run(PRAGMA_OPTIMIZE_SQL);
           this.lastFtsOptimizeAt = t;
           ranFtsOptimize = true;

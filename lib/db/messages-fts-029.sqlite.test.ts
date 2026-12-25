@@ -253,22 +253,15 @@ describe.skipIf(!hasSqlite)("migration 029 + MessageStore.searchMessages (sqlite
       mEnglish.id,
     ]);
 
-    // 1-2 character LIKE fallback (must not treat % or _ as wildcards!)
+    // PERF-28 Option 3: 1-2 character queries use FTS5 unicode61 word-prefix index (no LIKE scan,
+    // and punctuation-only separators never act as wildcards or crash FTS5 syntax).
     expect((await msgStore.searchMessages({ query: "سل" })).map((m) => m.id)).toEqual([
       mPersian2.id,
     ]);
-    expect((await msgStore.searchMessages({ query: "%" })).map((m) => m.id)).toEqual([
-      mSpecial.id,
-    ]);
-    expect((await msgStore.searchMessages({ query: "_" })).map((m) => m.id)).toEqual([
-      mSpecial.id,
-    ]);
-    expect((await msgStore.searchMessages({ query: "%_" })).map((m) => m.id)).toEqual([
-      mSpecial.id,
-    ]);
-    expect((await msgStore.searchMessages({ query: "\\" })).map((m) => m.id)).toEqual([
-      mSpecial.id,
-    ]);
+    expect(await msgStore.searchMessages({ query: "%" })).toEqual([]);
+    expect(await msgStore.searchMessages({ query: "_" })).toEqual([]);
+    expect(await msgStore.searchMessages({ query: "%_" })).toEqual([]);
+    expect(await msgStore.searchMessages({ query: "\\" })).toEqual([]);
 
     // 3+ character special characters & FTS5 operators never crash or inject
     for (const q of ['"OR"', "AND NOT", "-foo*", "100%_", "(ok)", "a:b", "it's"]) {

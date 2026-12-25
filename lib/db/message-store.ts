@@ -26,7 +26,7 @@ export interface IMessageStore {
   getByServerEnvelopeId(serverEnvelopeId: string): Promise<LocalMessage | null>;
   /** Round 6: remove one message row (disappearing messages). */
   delete(id: string): Promise<void>;
-  /** PERF-07: full-text search (FTS5 trigram for >= 3 code points, escaped LIKE for 1-2 chars), newest-first. */
+  /** PERF-07 / PERF-28: full-text search (FTS5 trigram for >= 3 code points, FTS5 unicode61 word-prefix for 1-2 chars), newest-first. */
   searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]>;
 }
 
@@ -44,6 +44,11 @@ const MESSAGE_LIST_SELECT_M = MESSAGE_LIST_COLUMNS.map((c) => `m.${c}`).join(", 
 /** Escape a user query as an FTS5 phrase literal so operators/punctuation cannot cause syntax errors. */
 export function buildFts5PhraseQuery(term: string): string {
   return `"${term.replace(/"/g, '""')}"`;
+}
+
+/** Escape a 1-2 code point query as an FTS5 word-prefix literal for messages_fts_words. */
+export function buildFts5PrefixQuery(term: string): string {
+  return `"${term.replace(/"/g, '""')}"*`;
 }
 
 /** Escape LIKE wildcards (\\, %, _) for the 1-2 character fallback query. */
@@ -324,21 +329,23 @@ export class MessageStore implements IMessageStore {
               [ftsQuery, limit, offset],
             );
       }
-      const likePattern = escapeLikePattern(trimmed);
+      const prefixQuery = buildFts5PrefixQuery(trimmed);
       return conversationId !== undefined
         ? this.db.getAll<MessageRow>(
-            `SELECT ${cols} FROM messages m
-             WHERE m.plaintext LIKE ? ESCAPE '\\' AND m.conversation_id = ?
+            `SELECT ${cols} FROM messages_fts_words
+             JOIN messages m ON m.rowid = messages_fts_words.rowid
+             WHERE messages_fts_words MATCH ? AND m.conversation_id = ?
              ORDER BY m.created_at DESC, m.rowid DESC
              LIMIT ? OFFSET ?`,
-            [likePattern, conversationId, limit, offset],
+            [prefixQuery, conversationId, limit, offset],
           )
         : this.db.getAll<MessageRow>(
-            `SELECT ${cols} FROM messages m
-             WHERE m.plaintext LIKE ? ESCAPE '\\'
+            `SELECT ${cols} FROM messages_fts_words
+             JOIN messages m ON m.rowid = messages_fts_words.rowid
+             WHERE messages_fts_words MATCH ?
              ORDER BY m.created_at DESC, m.rowid DESC
              LIMIT ? OFFSET ?`,
-            [likePattern, limit, offset],
+            [prefixQuery, limit, offset],
           );
     };
 
