@@ -10,5 +10,6 @@ Pod::Spec.new do |s|
   s.source         = { git: '' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.resource_bundles = { 'GdotBackgroundSync_privacy' => ['PrivacyInfo.xcprivacy'] }
   s.source_files = '**/*.{h,m,mm,swift}'
 end

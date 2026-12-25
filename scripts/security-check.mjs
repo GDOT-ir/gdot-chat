@@ -46,6 +46,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/async-storage-audit.test.ts",
   "lib/security/allowlist-caps.test.ts",
   "lib/security/tracker-guard-field.test.ts",
+  "lib/security/ios-privacy-manifest.test.ts",
   "lib/app-gate/server-min-version.test.ts",
   "lib/media/sanitize/sanitize.test.ts",
   "lib/push/push-transport.test.ts",
