@@ -383,7 +383,7 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     await user.type(screen.getByPlaceholderText(/App PIN \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm app PIN/i), pin);
     await user.press(screen.getByText("Continue"));
-    await waitFor(() => expect(screen.getByLabelText(/Securing your PIN/i)).toBeTruthy());
+    expect(await screen.findByLabelText(/Securing your PIN/i)).toBeTruthy();
     release();
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
   });
@@ -445,7 +445,8 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     await user.press(screen.getByText("Unlock"));
     await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Sign-in failed", expect.any(String)));
     expect(peekPendingAppPinAuth()).toEqual({ kind: "signin" });
-    await user.press(screen.getByText("Unlock"));
+    const retryUnlock = await screen.findByText("Unlock");
+    await user.press(retryUnlock);
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
   });
 
