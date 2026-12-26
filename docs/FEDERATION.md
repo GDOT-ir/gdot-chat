@@ -40,7 +40,7 @@ Configure `Federation` in `appsettings` or environment variables (keeping privat
         "Domain": "server-b.example",
         "BaseUrl": "https://server-b.example",
         "PublicKeyBase64": "<32-byte Ed25519 public key from peer /.well-known/gdot-federation>",
-        "KtPublicKey": "<optional peer KT public key pin>",
+        "KtPublicKey": "<required outside Development/Testing: 32-byte Ed25519 KT public key (Base64) from peer /.well-known/gdot-federation>",
         "CaPins": ["<optional SPKI SHA-256 base64 pin>"],
         "Enabled": true
       }

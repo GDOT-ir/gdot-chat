@@ -63,7 +63,10 @@ builder.Services.AddSingleton<IValidateOptions<KtOptions>, GdotChat.Api.Services
 builder.Services.AddOptions<KtOptions>()
     .Bind(builder.Configuration.GetSection(KtOptions.SectionName))
     .ValidateOnStart();
-builder.Services.Configure<FederationOptions>(builder.Configuration.GetSection(FederationOptions.SectionName));
+builder.Services.AddSingleton<IValidateOptions<FederationOptions>, GdotChat.Api.Services.FederationOptionsValidator>();
+builder.Services.AddOptions<FederationOptions>()
+    .Bind(builder.Configuration.GetSection(FederationOptions.SectionName))
+    .ValidateOnStart();
 builder.Services.Configure<ObservabilityOptions>(builder.Configuration.GetSection(ObservabilityOptions.SectionName));
 builder.Services.AddSingleton<GdotMetricsCollector>();
 builder.Services.AddSingleton<ReadinessChecker>();
