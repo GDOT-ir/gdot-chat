@@ -4,6 +4,7 @@ import { isMediaMessageKind, type LocalMessage, type MessageStatus } from "./typ
 import type { ExpiringTextCodec } from "@/lib/session/disappearing/ephemeral-bucket-cipher";
 
 import { GROUP_ANCHOR_PREFIX } from "./conversation-store";
+import { normalizeSearchText } from "./search-normalize";
 
 export interface IMessageStore {
   insert(message: LocalMessage): Promise<void>;
@@ -295,7 +296,7 @@ export class MessageStore implements IMessageStore {
   }
 
   async searchMessages(options: SearchMessagesOptions): Promise<LocalMessage[]> {
-    const trimmed = options.query.trim();
+    const trimmed = normalizeSearchText(options.query);
     if (trimmed.length === 0) return [];
 
     const rawLimit = options.limit ?? DEFAULT_SEARCH_LIMIT;

@@ -40,6 +40,7 @@ import { MIGRATION_037_SQL } from "./migrations/037-perf-indexes";
 import { MIGRATION_038_SQL } from "./migrations/038-perf-indexes-and-fts-words";
 import { MIGRATION_039_SQL } from "./migrations/039-sender-key-share-log";
 import { MIGRATION_040_SQL } from "./migrations/040-group-e2e-state";
+import { MIGRATION_041_SQL } from "./migrations/041-fts-persian-normalize";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -83,6 +84,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 38, sql: MIGRATION_038_SQL },
   { version: 39, sql: MIGRATION_039_SQL },
   { version: 40, sql: MIGRATION_040_SQL },
+  { version: 41, sql: MIGRATION_041_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */
