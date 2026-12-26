@@ -44,6 +44,7 @@ import {
   type PeerQueueHost,
 } from "./sealed-delivery-queue";
 import { isPermanentSendError, type SendRetryService } from "@/lib/session/send-retry";
+import type { IFirstContactConsentStore } from "@/lib/session/sealed-sender/first-contact-consent";
 import {
   isSkippableDeviceError,
   type FanOutDevice,
@@ -67,6 +68,7 @@ export interface OutgoingSenderHost {
   attachmentExists: SyncServiceInboundDeps["attachmentExists"] | null;
   groupStore: IGroupStore | null;
   blockedSenderStore?: IBlockedSenderStore | null;
+  getFirstContactConsentStore?: () => IFirstContactConsentStore | null;
   ktGossip: KtGossip | null;
   clock: Clock;
   backgroundSends: Set<Promise<unknown>>;
@@ -173,6 +175,8 @@ export class SyncOutgoingSender {
       let peerSkipped: unknown = null;
       let peerPending: PeerSealedDeliveryPendingError | null = null;
       const sealed = this.host.getSealedSender();
+      const consentedFirstContact =
+        (await this.host.getFirstContactConsentStore?.()?.isConsented(conversation.id)) ?? false;
       for (const target of targets) {
         const isPeer = target.userId === conversation.peerUserId;
         if (!isPeer && peerDelivered === 0) break;
@@ -192,6 +196,7 @@ export class SyncOutgoingSender {
             recipientDeviceId: payload.recipientDeviceId,
             messageType: payload.messageType,
             ciphertextBase64: payload.ciphertextBase64,
+            allowConsentedFirstContact: isPeer && consentedFirstContact,
           });
         } catch (e) {
           if (e instanceof PeerSealedDeliveryPendingError) {
@@ -339,6 +344,47 @@ export class SyncOutgoingSender {
     this.peerQueue.resetBackoffForDevice(deviceId);
   }
 
+  /**
+   * SEC-95: true when a 1:1 peer is contacts-only (allowUnidentifiedFromAnyone === false),
+   * we hold no delivery key (dk) for any of their verified devices, and the user has not
+   * yet confirmed the non-anonymous first message for this conversation.
+   */
+  async needsFirstContactConsent(conversationId: string): Promise<boolean> {
+    const sealed = this.host.getSealedSender();
+    if (!sealed?.isConfigured()) return false;
+    const conv = await this.host.conversationStore.getById(conversationId);
+    if (!conv) return false;
+    if (await this.host.getFirstContactConsentStore?.()?.isConsented(conversationId)) return false;
+    const targets = (await this.resolveFanOutTargets(conv)).filter((t) => t.userId === conv.peerUserId);
+    if (targets.length === 0) return false;
+    let caps: Map<string, { sealedSenderSupported: boolean; allowUnidentifiedFromAnyone: boolean }> | null = null;
+    try {
+      caps = await sealed.refreshUserCapabilities(conv.peerUserId);
+    } catch {
+      return false;
+    }
+    let sawContactsOnly = false;
+    for (const t of targets) {
+      const cap = caps?.get(t.deviceId);
+      if (!cap || !cap.sealedSenderSupported) continue;
+      if (cap.allowUnidentifiedFromAnyone) return false;
+      const dk = await sealed.getPeerDeliveryKey(t.deviceId);
+      if (dk) return false;
+      sawContactsOnly = true;
+    }
+    return sawContactsOnly;
+  }
+
+  async confirmFirstContactIdentified(conversationId: string): Promise<{ flushed: number; waiting: number }> {
+    const conv = await this.host.conversationStore.getById(conversationId);
+    if (!conv) return { flushed: 0, waiting: 0 };
+    const store = this.host.getFirstContactConsentStore?.();
+    if (store) {
+      await store.grant(conversationId, conv.peerUserId, this.host.clock());
+    }
+    this.resetPeerSealedBackoff(conv.peerDeviceId);
+    return this.flushWaitingForPeerKey(conversationId, undefined, true);
+  }
   flushWaitingForPeerKey(
     conversationId?: string,
     deviceId?: string,

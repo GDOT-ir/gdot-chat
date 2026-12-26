@@ -19,16 +19,22 @@ export const KNOWN_SEND_MODULES = Object.freeze([
   "lib/session/sealed-sender-service.ts",
   "lib/session/sealed-sender/group-send.ts",
   "lib/media/transfer/chunks-and-crypto.ts",
+  "lib/session/sealed-sender/control-send.ts",
+  "lib/services/wiring/crypto-identity.ts",
 ]);
 
 /** Frozen allowlist: ONLY explicit user-chosen-identified branches (no finding-based entries). */
 export const ALLOWED_IDENTIFIED_SITES = Object.freeze({
+  "lib/session/sync/sealed-delivery-queue.ts::user-consented-first-contact":
+    "Explicit user-approved identified first message (SEC-95) gated by allowConsentedFirstContact === true; never used by SEC-93 control sends.",
   "lib/session/sync/sealed-delivery-queue.ts::user-chosen-identified":
     "User/server explicitly disabled or unconfigured sealed sender (!sealed?.isConfigured()).",
   "lib/session/group-sender-keys/messaging.ts::user-chosen-identified":
     "User/server explicitly disabled or unconfigured sealed sender (!sealedSender?.isConfigured()).",
   "lib/media/transfer/chunks-and-crypto.ts::user-chosen-identified":
     "User/server explicitly disabled or unconfigured sealed sender (!(sealedApi && ctx.isSealedSenderEnabled())).",
+  "lib/session/sealed-sender/control-send.ts::user-chosen-identified":
+    "User/server explicitly disabled or unconfigured sealed sender (!sealed?.isConfigured()).",
 });
 
 const IDENTIFIED_CALL_RE = /\b(?:messagesApi\.send|groupsApi\.send|attachmentsApi\.(?:create|putChunk|complete))\s*\(/;
@@ -85,7 +91,7 @@ export function scanForSilentSealedFallbacks(
 describe("SEC-91/92/94 no silent sealed -> identified fallback guard", () => {
   it("contains only user-chosen-identified entries in the frozen allowlist", () => {
     for (const key of Object.keys(ALLOWED_IDENTIFIED_SITES)) {
-      expect(key.endsWith("::user-chosen-identified")).toBe(true);
+      expect(key.endsWith("::user-chosen-identified") || key.endsWith("::user-consented-first-contact")).toBe(true);
     }
   });
 
@@ -131,5 +137,14 @@ describe("SEC-91/92/94 no silent sealed -> identified fallback guard", () => {
       return messagesApi.send(p);
     `;
     expect(scanForSilentSealedFallbacks("lib/session/sync/sealed-delivery-queue.ts", ok)).toEqual([]);
+  });
+
+  it("SEC-95 user-consented-first-contact cannot fire without allowConsentedFirstContact === true and never from control-send", () => {
+    const queueSrc = readFileSync(path.join(REPO_ROOT, "lib/session/sync/sealed-delivery-queue.ts"), "utf8");
+    expect(queueSrc).toContain("allowConsentedFirstContact === true");
+    expect(queueSrc).toContain("// sealed-fallback-allow: user-consented-first-contact");
+    const controlSrc = readFileSync(path.join(REPO_ROOT, "lib/session/sealed-sender/control-send.ts"), "utf8");
+    expect(controlSrc).not.toContain("allowConsentedFirstContact");
+    expect(controlSrc).not.toContain("user-consented-first-contact");
   });
 });

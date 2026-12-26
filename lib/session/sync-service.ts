@@ -36,6 +36,7 @@ import type { InboundEnvelopeProcessor } from "@/lib/session/inbound/inbound-env
 import { ReadSyncService } from "@/lib/session/own-sync/read-sync-service";
 import type { ReceiptRetryService } from "@/lib/session/receipt-retry";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
+import { MemoryFirstContactConsentStore, type IFirstContactConsentStore } from "@/lib/session/sealed-sender/first-contact-consent";
 import { markSendNotQueued } from "@/lib/session/send-errors";
 import type { SendRetryService } from "@/lib/session/send-retry";
 import { AckBackoffController } from "./sync/ack-backoff";
@@ -113,6 +114,8 @@ export class SyncService {
   private readonly readReceiptsEnabled: () => boolean;
   private disappearing: DisappearingService | null = null;
   private sealedSender: SealedSenderService | null = null;
+  private firstContactConsentStore: IFirstContactConsentStore = new MemoryFirstContactConsentStore();
+  private controlOutboxFlusher: ((deviceId?: string) => Promise<unknown>) | null = null;
   private readonly ackBackoff: AckBackoffController;
   private readonly outgoing: SyncOutgoingSender;
   private readonly fetchAndAck: SyncFetchAndAck;
@@ -193,6 +196,7 @@ export class SyncService {
       getGroupSenderKeyService: () => this.groupSenderKeyService,
       getDisappearing: () => this.disappearing,
       getSealedSender: () => this.sealedSender,
+      getFirstContactConsentStore: () => this.firstContactConsentStore,
       incOutboundInFlight: () => {
         this.outboundInFlight++;
       },
@@ -299,13 +303,38 @@ export class SyncService {
     });
   }
 
+  setFirstContactConsentStore(store: IFirstContactConsentStore): void {
+    this.firstContactConsentStore = store;
+  }
+
+  private async revokeFirstContactConsentForDevice(deviceId: string): Promise<void> {
+    const convs = await this.conversationStore.listAll();
+    for (const c of convs) {
+      if (c.peerDeviceId === deviceId) {
+        await this.firstContactConsentStore.revokeByPeer(c.peerUserId);
+      }
+    }
+  }
+
+  needsFirstContactConsent(conversationId: string): Promise<boolean> {
+    return this.outgoing.needsFirstContactConsent(conversationId);
+  }
+
+  confirmFirstContactIdentified(conversationId: string): Promise<{ flushed: number; waiting: number }> {
+    return this.outgoing.confirmFirstContactIdentified(conversationId);
+  }
+  setControlOutboxFlusher(fn: ((deviceId?: string) => Promise<unknown>) | null): void {
+    this.controlOutboxFlusher = fn;
+  }
   setSealedSender(svc: SealedSenderService | null): void {
     this.sealedSender?.setOnPeerDeliveryKeyAvailable?.(null);
     this.sealedSender = svc;
     this.inbound.setSealedSender(svc);
     svc?.setOnPeerDeliveryKeyAvailable?.((deviceId) => {
       this.outgoing.resetPeerSealedBackoff(deviceId);
+      void this.revokeFirstContactConsentForDevice(deviceId).catch(() => undefined);
       void this.flushWaitingForPeerKey(undefined, deviceId).catch(() => undefined);
+      void this.controlOutboxFlusher?.(deviceId).catch(() => undefined);
     });
   }
 
@@ -453,7 +482,8 @@ export class SyncService {
         void this.sendRetry?.flushDue();
         void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
+        void this.controlOutboxFlusher?.().catch(() => undefined);
       } else {
         this.transport.startPolling();
       }
@@ -468,13 +498,15 @@ export class SyncService {
     void this.sendRetry?.flushDue();
     void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
+        void this.controlOutboxFlusher?.().catch(() => undefined);
     if (!this.peerSealedRetryTimer) {
       this.peerSealedRetryTimer = setInterval(() => {
         if (!this.started || !this.appInForeground) return;
         void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
+        void this.controlOutboxFlusher?.().catch(() => undefined);
       }, 30_000);
     }
   }

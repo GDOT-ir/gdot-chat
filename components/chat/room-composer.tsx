@@ -3,6 +3,7 @@ import React, {
   memo,
   useCallback,
   useImperativeHandle,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -10,6 +11,7 @@ import React, {
 import { StyleSheet, View } from "react-native";
 
 import { ErrorHandlerButton } from "@/components/error-handler-button";
+import { FirstContactConsentBanner } from "@/components/chat/first-contact-consent-banner";
 import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
 import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -63,7 +65,9 @@ export const RoomComposer = memo(
     },
     ref,
   ) {
-    const { hardwareKeys } = useAppServices();
+    const { hardwareKeys, syncService } = useAppServices();
+    const [needsFirstContactConsent, setNeedsFirstContactConsent] = useState(false);
+    const [consentBusy, setConsentBusy] = useState(false);
     const colors = useColors();
     const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -71,6 +75,32 @@ export const RoomComposer = memo(
     const toggleRecordMode = useInputStore((state) => state.toggleRecordMode);
     const recordHintSeen = useInputStore((state) => state.recordHintSeen);
     const markRecordHintSeen = useInputStore((state) => state.markRecordHintSeen);
+
+    useEffect(() => {
+      if (mode !== "direct" || !conversationId || typeof syncService?.needsFirstContactConsent !== "function") {
+        setNeedsFirstContactConsent(false);
+        return;
+      }
+      let active = true;
+      const check = () => {
+        void syncService.needsFirstContactConsent(conversationId).then(
+          (v) => { if (active) setNeedsFirstContactConsent(v); },
+          () => { if (active) setNeedsFirstContactConsent(false); },
+        );
+      };
+      check();
+      const off = syncService?.onMessagesChanged?.(check);
+      return () => { active = false; off?.(); };
+    }, [conversationId, mode, syncService]);
+
+    const confirmFirstContact = useCallback(() => {
+      if (mode !== "direct" || !conversationId || typeof syncService?.confirmFirstContactIdentified !== "function") return;
+      setConsentBusy(true);
+      void syncService.confirmFirstContactIdentified(conversationId).then(
+        () => setNeedsFirstContactConsent(false),
+        (e: unknown) => setComposerError(e instanceof Error ? e.message : "Could not confirm first message."),
+      ).finally(() => setConsentBusy(false));
+    }, [conversationId, mode, syncService]);
 
     const dismissError = useCallback(() => setComposerError(null), []);
     const onError = useCallback((m: string) => setComposerError(m), []);
@@ -114,7 +144,7 @@ export const RoomComposer = memo(
       getDraft,
       setDraft,
       clearDraft,
-      sendBlockMessage,
+      sendBlockMessage: sendBlockMessage ?? (needsFirstContactConsent ? "Confirm the notice above before sending your first non-anonymous message." : null),
       onReloadMessages,
       onError,
       resetComposerAfterSend: recording.resetComposerAfterSend,
@@ -129,6 +159,11 @@ export const RoomComposer = memo(
       <>
         <MeshOfflineBanner />
         <SendBlockedBanner source={hardwareKeys} block={composerBlocked} />
+        <FirstContactConsentBanner
+          visible={mode === "direct" && needsFirstContactConsent}
+          busy={consentBusy}
+          onConfirm={confirmFirstContact}
+        />
         <View
           style={[
             styles.composerShell,

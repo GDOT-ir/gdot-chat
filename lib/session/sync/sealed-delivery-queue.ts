@@ -38,6 +38,12 @@ export type SendOneToOneArgs = {
   recipientDeviceId: string;
   messageType: number;
   ciphertextBase64: string;
+  /**
+   * SEC-95: true ONLY when the user explicitly confirmed the first-contact
+   * non-anonymous message notice for this conversation. Never set for control
+   * messages (SEC-93), group sends, or media uploads.
+   */
+  allowConsentedFirstContact?: boolean;
 };
 
 /**
@@ -45,21 +51,46 @@ export type SendOneToOneArgs = {
  * or identified ONLY when sealed sender is explicitly unconfigured/disabled.
  */
 export async function sendOneToOneMessage(args: SendOneToOneArgs): Promise<{ envelopeId: string }> {
-  const { sealed, messagesApi, recipientUserId, recipientDeviceId, messageType, ciphertextBase64 } = args;
+  const {
+    sealed,
+    messagesApi,
+    recipientUserId,
+    recipientDeviceId,
+    messageType,
+    ciphertextBase64,
+    allowConsentedFirstContact,
+  } = args;
   if (sealed?.isConfigured()) {
-    const res = await sealed.sendSealedMessageOrThrow({
-      recipientUserId,
-      recipientDeviceId,
-      messageType,
-      ciphertextBase64,
-    });
-    if (res) return res;
-    throw new PeerSealedDeliveryPendingError(
-      "capability_unavailable",
-      recipientUserId,
-      recipientDeviceId,
-      "Sealed sender returned empty result; refusing identified downgrade.",
-    );
+    try {
+      const res = await sealed.sendSealedMessageOrThrow({
+        recipientUserId,
+        recipientDeviceId,
+        messageType,
+        ciphertextBase64,
+      });
+      if (res) return res;
+      throw new PeerSealedDeliveryPendingError(
+        "capability_unavailable",
+        recipientUserId,
+        recipientDeviceId,
+        "Sealed sender returned empty result; refusing identified downgrade.",
+      );
+    } catch (e) {
+      if (
+        allowConsentedFirstContact === true &&
+        e instanceof PeerSealedDeliveryPendingError &&
+        e.reason === "missing_key_closed"
+      ) {
+        // sealed-fallback-allow: user-consented-first-contact
+        return messagesApi.send({
+          recipientUserId,
+          recipientDeviceId,
+          messageType,
+          ciphertextBase64,
+        });
+      }
+      throw e;
+    }
   }
   // sealed-fallback-allow: user-chosen-identified
   return messagesApi.send({
