@@ -28,15 +28,6 @@ const NON_SENSITIVE_SPECS: readonly ShapeCheckSpec[] = [
     extractSnippet: (src) => src.match(/type PushMode\s*=[^;]+;/)?.[0] ?? "",
   },
   {
-    allowlistId: "lib/session/sender-key-share-log.ts::keyValueSenderKeyShareLog.update.next::setItem::keyOf(dev, groupId)",
-    sourceFile: "lib/session/sender-key-share-log.ts",
-    extractSnippet: (src) => {
-      const refDoc = src.match(/\*\* Device ref inside the log:[^\n]+/)?.[0] ?? "";
-      const entry = src.match(/type Entry\s*=\s*\{[^}]+\};/)?.[0] ?? "";
-      return [refDoc, entry].filter(Boolean).join(" | ");
-    },
-  },
-  {
     allowlistId: "stores/input-store.ts::useInputStore::zustand-persist::gdot_composer_prefs_v1",
     sourceFile: "stores/input-store.ts",
     extractSnippet: (src) => src.match(/partialize:[\s\S]{0,200}\}\),?/)?.[0] ?? "",

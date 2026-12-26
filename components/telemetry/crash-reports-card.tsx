@@ -6,13 +6,13 @@ import {
   Share,
   StyleSheet,
   Switch,
-  TextInput,
   View,
 } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import {
   crashReporter,
+  getBuildCrashTelemetryDsn,
   validateGlitchTipDsn,
   type DsnPolicyOptions,
 } from "@/lib/telemetry/crash-reporter";
@@ -27,39 +27,32 @@ export interface CrashReportsCardProps {
     typeof crashReporter,
     "getCrashReports" | "clearCrashReports" | "exportCrashReportsJson"
   > &
-    Partial<Pick<typeof crashReporter, "getDsnPolicy">>;
+    Partial<Pick<typeof crashReporter, "getDsnPolicy" | "getConfiguredDsn">>;
   /** DSN host policy override (tests). Defaults to the reporter's homeserver-based policy. */
   dsnPolicy?: DsnPolicyOptions;
+  /** Optional build-time DSN override (tests). Defaults to reporter.getConfiguredDsn / EXPO_PUBLIC_CRASH_TELEMETRY_DSN. */
+  configuredDsn?: string;
 }
 
 /**
- * Privacy-first crash reporting settings card (FEAT-09).
+ * Privacy-first crash reporting settings card (FEAT-09 / SEC-69).
  * Off by default. Local scrubbed crash logs can always be exported or cleared manually;
- * enabling the opt-in switch sends scrubbed reports only to the user's configured
- * self-hosted GlitchTip / Sentry HTTPS DSN.
+ * enabling the opt-in switch sends scrubbed reports only to the build-configured
+ * self-hosted GlitchTip / Sentry HTTPS DSN (never persisted in AsyncStorage).
  */
 export function CrashReportsCard({
   reporter = crashReporter,
   dsnPolicy,
+  configuredDsn,
 }: CrashReportsCardProps) {
   const colors = useColors();
   const enabled = useSettingsStore(
     (state) => state.toggles[CRASH_TELEMETRY_TOGGLE_ID] === true,
   );
   const setToggle = useSettingsStore((state) => state.setToggle);
-  const savedDsn = useSettingsStore((state) => state.crashTelemetryDsn);
-  const setCrashTelemetryDsn = useSettingsStore(
-    (state) => state.setCrashTelemetryDsn,
-  );
 
-  const [dsnInput, setDsnInput] = useState(savedDsn);
   const [crashCount, setCrashCount] = useState(0);
   const [busy, setBusy] = useState(false);
-
-  const refreshCount = useCallback(async () => {
-    const reports = await reporter.getCrashReports();
-    setCrashCount(reports.length);
-  }, [reporter]);
 
   useEffect(() => {
     let alive = true;
@@ -71,12 +64,6 @@ export function CrashReportsCard({
     };
   }, [reporter]);
 
-  const [prevSavedDsn, setPrevSavedDsn] = useState(savedDsn);
-  if (savedDsn !== prevSavedDsn) {
-    setPrevSavedDsn(savedDsn);
-    setDsnInput(savedDsn);
-  }
-
   const resolvePolicy = (): DsnPolicyOptions | undefined => {
     if (dsnPolicy) return dsnPolicy;
     try {
@@ -86,32 +73,21 @@ export function CrashReportsCard({
     }
   };
 
-  // SEC-18: same validation as the upload path (HTTPS, public host, homeserver domain allow-list).
-  const validateDsn = (value: string) => {
-    const policy = resolvePolicy();
-    return policy ? validateGlitchTipDsn(value, policy) : validateGlitchTipDsn(value);
-  };
+  const activeDsn = (
+    configuredDsn ??
+    reporter.getConfiguredDsn?.() ??
+    getBuildCrashTelemetryDsn()
+  ).trim();
+  const policy = resolvePolicy();
+  const dsnCheck =
+    activeDsn.length === 0
+      ? null
+      : policy
+        ? validateGlitchTipDsn(activeDsn, policy)
+        : validateGlitchTipDsn(activeDsn);
+  const dsnRejected = Boolean(dsnCheck && !dsnCheck.ok);
 
-  const trimmedDsn = dsnInput.trim();
-  const dsnCheck = trimmedDsn.length === 0 ? null : validateDsn(trimmedDsn);
-  const dsnError = dsnCheck && !dsnCheck.ok ? dsnCheck.message : null;
-  const dsnValid = dsnError === null;
-  const savedDsnCheck = savedDsn.trim().length === 0 ? null : validateDsn(savedDsn);
-  const savedDsnRejected = Boolean(savedDsnCheck && !savedDsnCheck.ok);
-
-  const handleSaveDsn = () => {
-    const trimmed = dsnInput.trim();
-    if (trimmed.length > 0) {
-      const check = validateDsn(trimmed);
-      if (!check.ok) {
-        Alert.alert("Invalid GlitchTip DSN", check.message);
-        return;
-      }
-    }
-    setCrashTelemetryDsn(trimmed);
-  };
-
-  const handleExport = async () => {
+  const handleExport = useCallback(async () => {
     setBusy(true);
     try {
       const json = await reporter.exportCrashReportsJson();
@@ -124,9 +100,9 @@ export function CrashReportsCard({
     } finally {
       setBusy(false);
     }
-  };
+  }, [reporter]);
 
-  const handleClear = async () => {
+  const handleClear = useCallback(async () => {
     setBusy(true);
     try {
       await reporter.clearCrashReports();
@@ -134,7 +110,7 @@ export function CrashReportsCard({
     } finally {
       setBusy(false);
     }
-  };
+  }, [reporter]);
 
   const countLabel =
     crashCount === 1 ? "1 saved crash" : `${crashCount} saved crashes`;
@@ -161,8 +137,8 @@ export function CrashReportsCard({
             style={styles.subtitle}
           >
             {enabled
-              ? "Opt-in enabled. Sends only scrubbed crash reports to your self-hosted GlitchTip server when configured — never messages or personal data."
-              : "Off by default. Crashes stay local only unless you export them or opt in with a self-hosted GlitchTip DSN."}
+              ? "Opt-in enabled. Sends only scrubbed crash reports to the build-configured GlitchTip server — never messages or personal data."
+              : "Off by default. Crashes stay local only unless you export them or opt in with a build-configured GlitchTip DSN."}
           </ThemedText>
         </View>
         <Switch
@@ -178,56 +154,18 @@ export function CrashReportsCard({
       {enabled && (
         <View style={styles.dsnBox}>
           <ThemedText
+            testID="settings-crash-dsn-status"
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
             style={styles.dsnLabel}
           >
-            Self-hosted GlitchTip HTTPS DSN (optional)
+            {activeDsn.length === 0
+              ? "Collector endpoint: not configured in this build (reports stay local)."
+              : dsnCheck?.ok
+                ? `Collector endpoint configured (@${dsnCheck.dsn.host}).`
+                : "Collector endpoint rejected by security policy."}
           </ThemedText>
-          <View style={styles.dsnRow}>
-            <TextInput
-              testID="settings-crash-dsn-input"
-              value={dsnInput}
-              onChangeText={setDsnInput}
-              placeholder="https://<key>@crash.example.com/1"
-              placeholderTextColor={colors.textMuted}
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={[
-                styles.dsnInput,
-                {
-                  backgroundColor: colors.inputFill,
-                  borderColor: dsnValid ? colors.inputBorder : colors.error,
-                  color: colors.text,
-                },
-              ]}
-            />
-            <Pressable
-              testID="settings-crash-dsn-save"
-              accessibilityRole="button"
-              onPress={handleSaveDsn}
-              style={[styles.smallBtn, { backgroundColor: colors.tint }]}
-            >
-              <ThemedText
-                type="defaultSemiBold"
-                style={[styles.smallBtnText, { color: colors.onTint }]}
-              >
-                Save
-              </ThemedText>
-            </Pressable>
-          </View>
-          {dsnError && (
-            <ThemedText
-              testID="settings-crash-dsn-error"
-              accessibilityRole="alert"
-              lightColor={colors.error}
-              darkColor={colors.error}
-              style={styles.dsnError}
-            >
-              {dsnError}
-            </ThemedText>
-          )}
-          {!dsnError && savedDsnRejected && savedDsnCheck && !savedDsnCheck.ok && (
+          {dsnRejected && dsnCheck && !dsnCheck.ok && (
             <ThemedText
               testID="settings-crash-dsn-saved-rejected"
               accessibilityRole="alert"
@@ -235,8 +173,8 @@ export function CrashReportsCard({
               darkColor={colors.error}
               style={styles.dsnError}
             >
-              {"Saved DSN is not allowed, crash reports will not be uploaded. " +
-                savedDsnCheck.message}
+              {"Configured DSN is not allowed, crash reports will not be uploaded. " +
+                dsnCheck.message}
             </ThemedText>
           )}
           <ThemedText
@@ -245,9 +183,7 @@ export function CrashReportsCard({
             darkColor={colors.textMuted}
             style={styles.dsnHint}
           >
-            Only HTTPS collectors on your homeserver&apos;s domain (e.g.
-            crash.&lt;your-server&gt;) are accepted. Local, private, and IP
-            addresses are rejected.
+            The collector DSN is supplied at build time via EXPO_PUBLIC_CRASH_TELEMETRY_DSN and is never saved to unencrypted device storage.
           </ThemedText>
         </View>
       )}
@@ -325,7 +261,7 @@ const styles = StyleSheet.create({
   },
   copy: {
     flex: 1,
-    gap: 2,
+    gap: 4,
   },
   subtitle: {
     fontSize: 13,
@@ -336,58 +272,36 @@ const styles = StyleSheet.create({
   },
   dsnLabel: {
     fontSize: 12,
+    fontWeight: "600",
   },
   dsnError: {
     fontSize: 12,
     lineHeight: 16,
   },
   dsnHint: {
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  dsnRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  dsnInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    fontSize: 13,
-  },
-  smallBtn: {
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-  },
-  smallBtnText: {
-    fontSize: 13,
+    fontSize: 12,
+    lineHeight: 16,
   },
   footer: {
-    borderTopWidth: 1,
+    borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
-    flexWrap: "wrap",
+    gap: 12,
   },
   countText: {
     fontSize: 13,
   },
   actions: {
     flexDirection: "row",
-    alignItems: "center",
     gap: 8,
   },
   actionBtn: {
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
   },
   actionText: {
     fontSize: 13,

@@ -13,9 +13,6 @@ export type GroupAddPolicy = "everyone" | "contacts" | "nobody";
 /** Opt-in toggle: send PII-scrubbed crash reports to self-hosted GlitchTip when DSN is set (default off). */
 export const CRASH_TELEMETRY_TOGGLE_ID = "crash-telemetry";
 
-/** Storage/config key identifier for optional self-hosted GlitchTip DSN. */
-export const CRASH_TELEMETRY_DSN_KEY = "crash-telemetry-dsn";
-
 export function isCrashTelemetryEnabled(toggles: Record<string, boolean>): boolean {
   return toggles[CRASH_TELEMETRY_TOGGLE_ID] === true;
 }
@@ -44,8 +41,6 @@ export type AcceptedLegalVersions = {
 type SettingsState = {
   /** Toggle rows keyed by `SettingsItem.id` (e.g. notifications, fast-mode). */
   toggles: Record<string, boolean>;
-  /** Optional HTTPS DSN for a self-hosted GlitchTip / Sentry-compatible collector. */
-  crashTelemetryDsn: string;
   /** Non-sensitive record of the legal document versions accepted during sign-up. */
   acceptedLegalVersions: AcceptedLegalVersions | null;
   /** FEAT-29 Option 3: Who can add me to groups (default everyone). */
@@ -57,7 +52,6 @@ type SettingsState = {
 type SettingsActions = {
   setToggle: (id: string, enabled: boolean) => void;
   getToggle: (id: string) => boolean;
-  setCrashTelemetryDsn: (dsn: string) => void;
   recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs?: number) => void;
   setGroupAddPolicy: (policy: GroupAddPolicy) => void;
   setAutoBlockDisallowedGroupAdder: (enabled: boolean) => void;
@@ -70,7 +64,6 @@ export const useSettingsStore = create<SettingsStore>()(
   persist(
     (set, get) => ({
       toggles: defaultTogglesFromProfile(),
-      crashTelemetryDsn: "",
       acceptedLegalVersions: null,
       groupAddPolicy: "everyone",
       autoBlockDisallowedGroupAdder: false,
@@ -85,10 +78,6 @@ export const useSettingsStore = create<SettingsStore>()(
         const v = get().toggles[id];
         if (typeof v === "boolean") return v;
         return defaultTogglesFromProfile()[id] ?? false;
-      },
-
-      setCrashTelemetryDsn: (dsn: string) => {
-        set({ crashTelemetryDsn: dsn.trim() });
       },
 
       recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs = Date.now()) => {
@@ -108,7 +97,6 @@ export const useSettingsStore = create<SettingsStore>()(
       resetTogglesToDefaults: () => {
         set({
           toggles: defaultTogglesFromProfile(),
-          crashTelemetryDsn: "",
           groupAddPolicy: "everyone",
           autoBlockDisallowedGroupAdder: false,
         });
@@ -116,10 +104,16 @@ export const useSettingsStore = create<SettingsStore>()(
     }),
     {
       name: "smash_settings_v1",
+      version: 2,
       storage: createJSONStorage(() => AsyncStorage),
+      migrate: (persisted) => {
+        if (!persisted || typeof persisted !== "object") return persisted as SettingsState;
+        const copy = { ...(persisted as Record<string, unknown>) };
+        delete copy.crashTelemetryDsn;
+        return copy as unknown as SettingsState;
+      },
       partialize: (state) => ({
         toggles: state.toggles,
-        crashTelemetryDsn: state.crashTelemetryDsn,
         acceptedLegalVersions: state.acceptedLegalVersions,
         groupAddPolicy: state.groupAddPolicy,
         autoBlockDisallowedGroupAdder: state.autoBlockDisallowedGroupAdder,

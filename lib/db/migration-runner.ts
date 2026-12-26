@@ -38,6 +38,7 @@ import { MIGRATION_035_SQL } from "./migrations/035-sealed-sender-state";
 import { MIGRATION_036_SQL } from "./migrations/036-group-invite-requests";
 import { MIGRATION_037_SQL } from "./migrations/037-perf-indexes";
 import { MIGRATION_038_SQL } from "./migrations/038-perf-indexes-and-fts-words";
+import { MIGRATION_039_SQL } from "./migrations/039-sender-key-share-log";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -79,6 +80,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 36, sql: MIGRATION_036_SQL },
   { version: 37, sql: MIGRATION_037_SQL },
   { version: 38, sql: MIGRATION_038_SQL },
+  { version: 39, sql: MIGRATION_039_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */

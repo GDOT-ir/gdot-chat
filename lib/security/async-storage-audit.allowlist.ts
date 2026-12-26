@@ -32,10 +32,6 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
     classification: "non-sensitive",
     reason: "Stores push transport enum (auto/direct/off) under per-profile gdot.push.mode.* key (wiped by profile-wipe and stopAndClear).",
   },
-  "lib/session/sender-key-share-log.ts::keyValueSenderKeyShareLog.update.next::setItem::keyOf(dev, groupId)": {
-    classification: "non-sensitive",
-    reason: "Metadata-only sender-key share progress under gdot.sk.share.* (device IDs, numeric keyId, timestamps; no secret key bytes); wiped by profile-wipe.",
-  },
   "stores/input-store.ts::useInputStore::zustand-persist::gdot_composer_prefs_v1": {
     classification: "non-sensitive",
     reason: "Composer UI prefs only (recordMode voice/video and recordHintSeen; drafts live in SQLCipher).",
@@ -60,5 +56,5 @@ export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Ob
 /** Strict count caps per classification so reviewed entries cannot grow silently. */
 export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
   "encrypted-envelope": 1,
-  "non-sensitive": 8,
+  "non-sensitive": 7,
 });

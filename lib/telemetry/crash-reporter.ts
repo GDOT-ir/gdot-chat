@@ -228,6 +228,13 @@ function matchesAllowedHost(host: string, pattern: string): boolean {
 }
 
 /** Build-time extra DSN hosts (comma-separated), e.g. a dedicated crash collector domain. */
+/** Optional self-hosted GlitchTip / Sentry DSN supplied at build time (never persisted in AsyncStorage). */
+export function getBuildCrashTelemetryDsn(): string {
+  const raw =
+    typeof process !== "undefined" ? process.env?.EXPO_PUBLIC_CRASH_TELEMETRY_DSN : undefined;
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
 export function getBuildAllowedDsnHosts(): string[] {
   const raw =
     typeof process !== "undefined" ? process.env?.EXPO_PUBLIC_CRASH_DSN_ALLOWED_HOSTS : undefined;
@@ -462,8 +469,7 @@ export function createCrashReporter(deps: CrashReporterDeps = {}) {
   const getOptIn =
     deps.getOptIn ??
     (() => isCrashTelemetryEnabled(useSettingsStore.getState().toggles));
-  const getDsn =
-    deps.getDsn ?? (() => useSettingsStore.getState().crashTelemetryDsn ?? "");
+  const getDsn = deps.getDsn ?? getBuildCrashTelemetryDsn;
   const getHomeserverUrl = deps.getHomeserverUrl ?? getConfiguredHomeserverUrl;
   const getAllowedDsnHosts = deps.getAllowedDsnHosts ?? getBuildAllowedDsnHosts;
   const appVersion = deps.appVersion ?? DEFAULT_APP_VERSION;
@@ -646,6 +652,13 @@ export function createCrashReporter(deps: CrashReporterDeps = {}) {
     exportCrashReportsJson,
     installGlobalCrashHandler,
     getDsnPolicy,
+    getConfiguredDsn: () => {
+      try {
+        return getDsn() ?? "";
+      } catch {
+        return "";
+      }
+    },
   };
 }
 

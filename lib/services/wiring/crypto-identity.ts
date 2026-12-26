@@ -69,7 +69,7 @@ import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { LibSignalCutoverService, SqlLibSignalCutoverPersistence } from "@/lib/session/libsignal-cutover";
 import { SqlSealedSenderStore } from "@/lib/db/sealed-sender-store";
 import { SealedSenderService } from "@/lib/session/sealed-sender-service";
-import { keyValueSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
+import { sqlCipherSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import type { SyncService } from "@/lib/session/sync-service";
 import { useSettingsStore } from "@/stores/settings-store";
 import gdotBackgroundSync from "gdot-background-sync";
@@ -312,7 +312,7 @@ export function wireIdentityAndGroups(deps: {
       return !!status?.verified;
     },
     // BUG-08: app open only shares / requests the sender keys that are still missing.
-    shareLog: keyValueSenderKeyShareLog(),
+    shareLog: sqlCipherSenderKeyShareLog(sqlCipherDatabase),
     // Round 2b: membership heads in members' messages, and the identity-key check on inbound.
     onPeerMembershipHead: (groupId, userId, head) => groupSyncService.handlePeerMembershipHead(groupId, userId, head),
     checkMemberIdentity: async (groupId, userId) => {
