@@ -141,6 +141,7 @@ export function newMikAccount(baseUrl?: string) {
     username,
     mikPublic: ed25519PublicFromSeed(mik),
     uskPublic: ed25519PublicFromSeed(usk),
+    uskSeed: usk,
     get version() {
       return version;
     },

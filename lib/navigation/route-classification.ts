@@ -100,6 +100,10 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Settings tab; reached through in-app navigation.",
   },
+  "contact-qr": {
+    access: "internal-only",
+    reason: "Signed contact QR / fragment-only invite screen; incoming links enter via pending-contact-invite after unlock.",
+  },
   "add-contact": {
     access: "internal-only",
     reason: "No external invite/QR deep-link format exists today; internal navigation only.",

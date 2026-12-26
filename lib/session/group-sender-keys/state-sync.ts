@@ -11,8 +11,10 @@ import {
   sanitizeGroupTitle,
   serializeGroupMetadata,
   serializeMemberProfile,
+  serializePeerDeliveryKey,
   type GroupMetadataWire,
   type MemberProfileWire,
+  type PeerDeliveryKeyWire,
 } from "@/lib/session/group-state-payload";
 import { encryptAndSendGroupPlaintext } from "./messaging";
 import {
@@ -289,6 +291,24 @@ export async function shareGroupStateWithDevice(
       }
     }
   }
+  // FEAT-47: share our 1:1 delivery key ONLY with verified, active, non-quarantined members.
+  const peerDkPt = await buildOwnPeerDeliveryKeyPlaintext(host, groupId);
+  if (peerDkPt) {
+    const recState = await resolveActiveMemberState(host, groupId, recipientUserId);
+    const allowed =
+      recState.active &&
+      !recState.isQuarantined &&
+      (recipientUserId === deps.localUserId || !deps.shouldShareWith || (await deps.shouldShareWith(groupId, recipientUserId)));
+    if (allowed) {
+      try {
+        await deps.distribute({ recipientUserId, recipientDeviceId, plaintext: peerDkPt });
+      } catch (e) {
+        if (!isUnverifiedDevice(e)) {
+          // Non-fatal: next catch-up or broadcast retries.
+        }
+      }
+    }
+  }
 }
 
 /** Set (create or rename) the E2EE group title as an active admin and broadcast over Sender Keys. */
@@ -327,6 +347,107 @@ export async function setGroupTitle(
   return { name, updatedAt };
 }
 
+const lastOwnPeerDkSentAt = new WeakMap<GroupSenderKeyHost, number>();
+
+/** FEAT-47: build our own 1:1 delivery key payload to share inside an E2EE group channel. */
+export async function buildOwnPeerDeliveryKeyPlaintext(
+  host: GroupSenderKeyHost,
+  groupId: string,
+): Promise<string | null> {
+  const deps = host.getDeps();
+  if (!deps.localUserId || !deps.localDeviceId) return null;
+  const selfState = await resolveActiveMemberState(host, groupId, deps.localUserId);
+  if (!selfState.active || selfState.isQuarantined) return null;
+  let keyBase64: string | null = null;
+  if (deps.getOwnDeliveryKey) {
+    keyBase64 = await deps.getOwnDeliveryKey();
+  } else {
+    const sealed = host.getSealedSender();
+    if (sealed) keyBase64 = await sealed.getOwnDeliveryKeyBase64();
+  }
+  if (!keyBase64) return null;
+  const prev = lastOwnPeerDkSentAt.get(host) ?? 0;
+  const updatedAt = Math.max(host.clock(), prev + 1);
+  lastOwnPeerDkSentAt.set(host, updatedAt);
+  try {
+    return serializePeerDeliveryKey({
+      groupId,
+      userId: deps.localUserId,
+      deviceId: deps.localDeviceId,
+      keyBase64,
+      updatedAt,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * FEAT-47: handle an incoming E2EE peer_delivery_key shared inside a group.
+ * Requires authenticated sender === wire.(userId, deviceId), active non-quarantined
+ * sender and self, unblocked sender, and newest-wins storage.
+ */
+export async function handleIncomingPeerDeliveryKey(
+  host: GroupSenderKeyHost,
+  wire: PeerDeliveryKeyWire,
+  ctx?: ControlPlaintextContext,
+): Promise<{ accepted: boolean; reason?: SenderKeyRejectReason }> {
+  const deps = host.getDeps();
+  if (!ctx) return { accepted: false, reason: "no_context" };
+  if (ctx.channel === "group" && ctx.groupId && ctx.groupId !== wire.groupId) {
+    return { accepted: false, reason: "group_mismatch" };
+  }
+  if (wire.userId !== ctx.senderUserId || wire.deviceId !== ctx.senderDeviceId) {
+    return { accepted: false, reason: "sender_mismatch" };
+  }
+  if (wire.userId === deps.localUserId && wire.deviceId === deps.localDeviceId) {
+    return { accepted: false, reason: "own_key" };
+  }
+  const senderState = await resolveActiveMemberState(host, wire.groupId, ctx.senderUserId);
+  if (senderState.isQuarantined) return { accepted: false, reason: "sender_quarantined" };
+  if (!senderState.active) return { accepted: false, reason: "sender_not_member" };
+
+  const selfState = await resolveActiveMemberState(host, wire.groupId, deps.localUserId);
+  if (!selfState.active || selfState.isQuarantined) {
+    return { accepted: false, reason: "self_not_member" };
+  }
+  if (deps.isBlockedSender && (await deps.isBlockedSender({ senderUserId: ctx.senderUserId, senderDeviceId: ctx.senderDeviceId }))) {
+    return { accepted: false, reason: "sender_blocked" };
+  }
+
+  let stored = false;
+  if (deps.onPeerDeliveryKey) {
+    stored = await deps.onPeerDeliveryKey({
+      groupId: wire.groupId,
+      userId: wire.userId,
+      deviceId: wire.deviceId,
+      keyBase64: wire.keyBase64,
+      updatedAt: wire.updatedAt,
+    });
+  } else {
+    const sealed = host.getSealedSender();
+    if (sealed) {
+      stored = await sealed.rememberPeerDeliveryKey(wire.deviceId, wire.keyBase64, wire.updatedAt);
+    }
+  }
+  return stored ? { accepted: true } : { accepted: false, reason: "stale_update" };
+}
+
+/** FEAT-47: broadcast our own 1:1 delivery key over a group E2EE Sender Key channel. */
+export async function broadcastOwnPeerDeliveryKey(
+  host: GroupSenderKeyHost,
+  groupId: string,
+): Promise<boolean> {
+  const pt = await buildOwnPeerDeliveryKeyPlaintext(host, groupId);
+  if (!pt) return false;
+  try {
+    await encryptAndSendGroupPlaintext(host, groupId, pt);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Broadcast own `member_profile` over the group's E2EE Sender Key channel. */
 export async function broadcastOwnMemberProfile(
   host: GroupSenderKeyHost,
@@ -336,6 +457,7 @@ export async function broadcastOwnMemberProfile(
   if (!pt) return false;
   try {
     await encryptAndSendGroupPlaintext(host, groupId, pt);
+    void broadcastOwnPeerDeliveryKey(host, groupId).catch(() => undefined);
     return true;
   } catch {
     return false;

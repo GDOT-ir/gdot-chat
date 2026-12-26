@@ -55,6 +55,7 @@ export class SealedSenderService {
   private cachedLibSignalCert: { bytes: Uint8Array; expiresAtMs: number; serverId: string } | null = null;
   private capCache = new Map<string, { at: number; caps: Map<string, DeviceSealedCapabilityDto> }>();
   private onPeerDeliveryKeyAvailable: ((deviceId: string) => void) | null = null;
+  private onOwnDeliveryKeyRotated: ((newKeyBase64: string) => void | Promise<unknown>) | null = null;
 
   constructor(private readonly deps: SealedSenderServiceDeps) {
     this.clock = deps.clock ?? (() => Date.now());
@@ -148,7 +149,58 @@ export class SealedSenderService {
         sealedSenderSupported: true,
       });
     }
+    if (this.onOwnDeliveryKeyRotated) {
+      try {
+        const result = this.onOwnDeliveryKeyRotated(fresh);
+        if (result && typeof (result as Promise<unknown>).catch === "function") {
+          void (result as Promise<unknown>).catch(() => undefined);
+        }
+      } catch {
+        // Key rotation already succeeded; downstream broadcast/sync errors must not fail it.
+      }
+    }
     return fresh;
+  }
+
+  /** GAP-1: register a listener fired right after our own delivery key is rotated and published. */
+  setOnOwnDeliveryKeyRotated(
+    cb: ((newKeyBase64: string) => void | Promise<unknown>) | null,
+  ): void {
+    this.onOwnDeliveryKeyRotated = cb;
+  }
+
+  /**
+   * GAP-2: collect valid 16-byte delivery keys for our active own devices (always including
+   * localDeviceId plus any other active own device whose key was synced into
+   * sealed_sender_delivery_keys). Capped at maxDevices (default 8).
+   */
+  async getOwnDevicesDeliveryKeys(
+    activeDeviceIds: readonly string[],
+    localDeviceId: string,
+    maxDevices = 8,
+  ): Promise<{ deviceId: string; dk: string }[]> {
+    const out: { deviceId: string; dk: string }[] = [];
+    const seen = new Set<string>();
+    const ownDk = await this.getOwnDeliveryKeyBase64();
+    if (localDeviceId) {
+      out.push({ deviceId: localDeviceId, dk: ownDk });
+      seen.add(localDeviceId);
+    }
+    for (const rawId of activeDeviceIds) {
+      if (out.length >= maxDevices) break;
+      const id = rawId.trim();
+      if (!id || seen.has(id)) continue;
+      const dk = await this.deps.store.getPeerDeliveryKey(id);
+      if (!dk) continue;
+      try {
+        if (base64ToBytes(dk).length !== DELIVERY_ACCESS_KEY_BYTES) continue;
+      } catch {
+        continue;
+      }
+      out.push({ deviceId: id, dk });
+      seen.add(id);
+    }
+    return out;
   }
 
   /** SEC-91: register a listener fired whenever a valid peer delivery key is learned or updated. */

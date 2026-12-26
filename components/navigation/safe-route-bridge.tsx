@@ -10,6 +10,7 @@ import { Modal, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { AppColorScheme } from "@/constants/theme";
+import { hasPendingContactInvite, subscribePendingContactInvite } from "@/lib/navigation/pending-contact-invite";
 import {
   safeRouteGate,
   type PendingConfirmation,
@@ -58,6 +59,10 @@ export function SafeRouteBridge() {
     const attemptDrain = () => {
       setConfirmation(safeRouteGate.getConfirmation());
       if (!isUnlocked || !dbReady || pathname === "/lock") return;
+      if (hasPendingContactInvite()) {
+        router.push("/contact-qr" as Href);
+        return;
+      }
       if (!safeRouteGate.hasPending()) return;
       void safeRouteGate.drainIfReady({
         isUnlocked: () => services.appLockStore.isUnlocked,
@@ -70,8 +75,13 @@ export function SafeRouteBridge() {
     };
 
     attemptDrain();
-    return safeRouteGate.subscribe(attemptDrain);
-  }, [isUnlocked, dbReady, pathname, services, navigate]);
+    const unsubGate = safeRouteGate.subscribe(attemptDrain);
+    const unsubInvite = subscribePendingContactInvite(attemptDrain);
+    return () => {
+      unsubGate();
+      unsubInvite();
+    };
+  }, [isUnlocked, dbReady, pathname, services, navigate, router]);
 
   if (!confirmation) return null;
 

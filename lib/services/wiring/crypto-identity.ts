@@ -15,6 +15,7 @@ import { base64ToBytes } from "@/lib/crypto/encoding";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { SignalService } from "@/lib/crypto/signal-service";
+import { SqlBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import { CryptoKeyStore } from "@/lib/db/crypto-key-store";
 // eslint-disable-next-line import/no-unresolved -- platform file (database.native.ts / database.web.ts), resolved by Metro
 import { sqlCipherDatabase } from "@/lib/db/database";
@@ -71,6 +72,8 @@ import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { LibSignalCutoverService, SqlLibSignalCutoverPersistence } from "@/lib/session/libsignal-cutover";
 import { SqlSealedSenderStore } from "@/lib/db/sealed-sender-store";
 import { SealedSenderService } from "@/lib/session/sealed-sender-service";
+import { SealedControlSender, SqlSealedControlOutboxStore } from "@/lib/session/sealed-sender/control-send";
+import { SqlFirstContactConsentStore } from "@/lib/session/sealed-sender/first-contact-consent";
 import { sqlCipherSenderKeyShareLog } from "@/lib/session/sender-key-share-log";
 import type { SyncService } from "@/lib/session/sync-service";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -259,9 +262,16 @@ export function wireIdentityAndGroups(deps: {
     syncGroup: (groupId) => groupSyncService.syncGroup(groupId),
     newGroupId: () => randomUUID(),
   });
+  // SEC-93: route contact-trust / own-device control payloads and group SKDM distributions
+  // strictly through sealed sender + durable queue when sealed sender is configured.
+  const controlSender = new SealedControlSender({
+    messagesApi,
+    store: new SqlSealedControlOutboxStore(sqlCipherDatabase),
+  });
   const sendSignal = async (args: { recipientUserId: string; recipientDeviceId: string; plaintext: string }) => {
     const payload = await signalService.encryptOutgoing(args.recipientUserId, args.recipientDeviceId, args.plaintext);
-    await messagesApi.send({
+    await controlSender.send({
+      kind: "contact_trust",
       recipientUserId: payload.recipientUserId,
       recipientDeviceId: payload.recipientDeviceId,
       messageType: payload.messageType,
@@ -317,6 +327,8 @@ export function wireIdentityAndGroups(deps: {
       const status = await contactTrust.status(userId).catch(() => null);
       return !!status?.verified;
     },
+    // FEAT-47: never store a 1:1 delivery key received via a group from a blocked sender.
+    isBlockedSender: (sender) => new SqlBlockedSenderStore(sqlCipherDatabase).isBlocked(sender),
     // BUG-08: app open only shares / requests the sender keys that are still missing.
     shareLog: sqlCipherSenderKeyShareLog(sqlCipherDatabase),
     // Round 2b: membership heads in members' messages, and the identity-key check on inbound.
@@ -333,7 +345,8 @@ export function wireIdentityAndGroups(deps: {
         recipientDeviceId,
         plaintext,
       );
-      await messagesApi.send({
+      await controlSender.send({
+        kind: "group_skdm",
         recipientUserId: payload.recipientUserId,
         recipientDeviceId: payload.recipientDeviceId,
         messageType: payload.messageType,
@@ -508,6 +521,7 @@ export function wireIdentityAndGroups(deps: {
     ktVerifier,
     contactTrustStore,
     peerDirectory,
+    controlSender,
     sendSignal,
     contactTrust,
     mediaTransferRef,
@@ -534,7 +548,7 @@ export function wireSealedSenderAndCutover(deps: {
 }) {
   const {
     core: { apiClient, identityStore, ownIdentityStore, deviceListStore, cryptoKeyStore, sessionStore, libSignalSenderKeyStore, crypto },
-    identity: { peerDirectory, groupSenderKeyService },
+    identity: { peerDirectory, groupSenderKeyService, controlSender, ownDeviceControl },
     signalService,
     groupStore,
     syncService,
@@ -579,6 +593,18 @@ export function wireSealedSenderAndCutover(deps: {
       }
     },
   });
+  controlSender.setSealedSender(sealedSenderService);
+  ownDeviceControl.setDeliveryKeySync({
+    getOwnDeliveryKey: () => sealedSenderService.getOwnDeliveryKeyBase64(),
+    rememberOwnDeviceDeliveryKey: (deviceId, keyBase64, updatedAt) =>
+      sealedSenderService.rememberPeerDeliveryKey(deviceId, keyBase64, updatedAt),
+  });
+  sealedSenderService.setOnOwnDeliveryKeyRotated((freshKey) => {
+    void groupSenderKeyService.broadcastOwnPeerDeliveryKeyToAllGroups().catch(() => undefined);
+    void ownDeviceControl.pushOwnDeliveryKeyUpdate(freshKey).catch(() => undefined);
+  });
+  syncService.setFirstContactConsentStore?.(new SqlFirstContactConsentStore(sqlCipherDatabase));
+  syncService.setControlOutboxFlusher?.((deviceId) => controlSender.flush(deviceId));
   syncService.setSealedSender(sealedSenderService);
   groupSenderKeyService.setSealedSender(sealedSenderService, async (groupId: string) => {
     const members = await groupStore.listMembers(groupId, true);
@@ -609,6 +635,7 @@ export function wireSealedSenderAndCutover(deps: {
     void sealedSenderStore
       .migrateFromLegacyAsyncStorageIfNeeded()
       .then(() => sealedSenderService.ensureRegistered())
+      .then(() => controlSender.flush())
       .catch(() => undefined),
   );
 

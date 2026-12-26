@@ -48,6 +48,16 @@ export type GroupDeliveryKeyWire = {
   updatedAt: number;
 };
 
+export type PeerDeliveryKeyWire = {
+  v: 1;
+  t: "peer_delivery_key";
+  groupId: string;
+  userId: string;
+  deviceId: string;
+  keyBase64: string;
+  updatedAt: number;
+};
+
 function isPositiveInt(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v) && Number.isInteger(v) && v > 0;
 }
@@ -245,6 +255,64 @@ export function parseGroupDeliveryKey(plaintext: string): GroupDeliveryKeyWire |
     v: 1,
     t: "group_delivery_key",
     groupId: j.groupId.trim(),
+    keyBase64: j.keyBase64,
+    updatedAt: j.updatedAt,
+  };
+}
+
+export function serializePeerDeliveryKey(args: {
+  groupId: string;
+  userId: string;
+  deviceId: string;
+  keyBase64: string;
+  updatedAt: number;
+}): string {
+  if (!isNonEmptyId(args.groupId)) throw new Error("Invalid peer_delivery_key groupId");
+  if (!isNonEmptyId(args.userId)) throw new Error("Invalid peer_delivery_key userId");
+  if (!isNonEmptyId(args.deviceId)) throw new Error("Invalid peer_delivery_key deviceId");
+  if (typeof args.keyBase64 !== "string" || args.keyBase64.length === 0) {
+    throw new Error("Invalid peer_delivery_key keyBase64");
+  }
+  const raw = base64ToBytes(args.keyBase64);
+  if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) {
+    throw new Error("peer_delivery_key must be 16 bytes");
+  }
+  if (!isPositiveInt(args.updatedAt)) throw new Error("Invalid peer_delivery_key updatedAt");
+  const wire: PeerDeliveryKeyWire = {
+    v: 1,
+    t: "peer_delivery_key",
+    groupId: args.groupId.trim(),
+    userId: args.userId.trim(),
+    deviceId: args.deviceId.trim(),
+    keyBase64: args.keyBase64,
+    updatedAt: args.updatedAt,
+  };
+  return JSON.stringify(wire);
+}
+
+export function parsePeerDeliveryKey(plaintext: string): PeerDeliveryKeyWire | null {
+  if (!plaintext.trim().startsWith("{")) return null;
+  let j: Partial<PeerDeliveryKeyWire>;
+  try {
+    j = JSON.parse(plaintext) as Partial<PeerDeliveryKeyWire>;
+  } catch {
+    return null;
+  }
+  if (j.v !== 1 || j.t !== "peer_delivery_key") return null;
+  if (!isNonEmptyId(j.groupId) || !isNonEmptyId(j.userId) || !isNonEmptyId(j.deviceId)) return null;
+  if (typeof j.keyBase64 !== "string" || j.keyBase64.length === 0 || j.keyBase64.length > 64) return null;
+  try {
+    if (base64ToBytes(j.keyBase64).length !== DELIVERY_ACCESS_KEY_BYTES) return null;
+  } catch {
+    return null;
+  }
+  if (!isPositiveInt(j.updatedAt)) return null;
+  return {
+    v: 1,
+    t: "peer_delivery_key",
+    groupId: j.groupId.trim(),
+    userId: j.userId.trim(),
+    deviceId: j.deviceId.trim(),
     keyBase64: j.keyBase64,
     updatedAt: j.updatedAt,
   };

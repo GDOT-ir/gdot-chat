@@ -1,8 +1,9 @@
-import { useRouter } from "expo-router";
+import { type Href, useRouter } from "expo-router";
 import { useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Pressable,
   ScrollView,
   StyleSheet,
   View,
@@ -115,6 +116,34 @@ export default function ProfileScreen() {
           onEditInfo={() => router.push("/edit-profile")}
           onSettings={() => router.push("/(tabs)/settings")}
         />
+
+        <Pressable
+          testID="profile-contact-qr-button"
+          accessibilityRole="button"
+          accessibilityLabel="My contact QR code and invite link"
+          onPress={() => router.push("/contact-qr" as Href)}
+          style={({ pressed }) => [
+            {
+              paddingVertical: 12,
+              paddingHorizontal: 16,
+              borderRadius: 14,
+              borderWidth: 1,
+              borderColor: colors.surfaceBorder,
+              backgroundColor: colors.surfaceElevated,
+              alignItems: "center",
+              opacity: pressed ? 0.88 : 1,
+            },
+          ]}
+        >
+          <ThemedText
+            type="defaultSemiBold"
+            style={{ color: colors.primary }}
+            lightColor={colors.primary}
+            darkColor={colors.primary}
+          >
+            My QR code & invite link
+          </ThemedText>
+        </Pressable>
 
         <ProfileInfoPanel rows={infoRows} />
       </ScrollView>

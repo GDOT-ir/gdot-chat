@@ -1,5 +1,5 @@
 import { FlashList } from "@shopify/flash-list";
-import { Stack, useRouter } from "expo-router";
+import { type Href, Stack, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -215,6 +215,30 @@ export default function AddContactScreen() {
         >
           Find someone on Gdot Chat by username, then open a secure chat.
         </ThemedText>
+
+        <ScalePressable
+          testID="add-contact-qr-button"
+          accessibilityRole="button"
+          accessibilityLabel="Open Contact QR code and invite link"
+          onPress={() => router.push("/contact-qr" as Href)}
+          style={[
+            styles.row,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.surfaceBorder,
+              marginBottom: 4,
+            },
+          ]}
+        >
+          <ThemedText
+            type="defaultSemiBold"
+            style={{ color: colors.primary }}
+            lightColor={colors.primary}
+            darkColor={colors.primary}
+          >
+            Scan QR or share my invite link
+          </ThemedText>
+        </ScalePressable>
 
         <TextInput
           style={[

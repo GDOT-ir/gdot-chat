@@ -10,6 +10,7 @@ import {
 } from "./group-sender-keys/delivery-key-rotation";
 import {
   broadcastOwnMemberProfile,
+  broadcastOwnPeerDeliveryKey,
   setGroupTitle,
 } from "./group-sender-keys/state-sync";
 import {
@@ -223,6 +224,19 @@ export class GroupSenderKeyService {
   /** Broadcast own self-attested E2EE member_profile over Sender Keys. */
   async broadcastOwnMemberProfile(groupId: string): Promise<boolean> {
     return broadcastOwnMemberProfile(this.host, groupId);
+  }
+
+  /** FEAT-47: broadcast own 1:1 delivery key over a group E2EE Sender Key channel. */
+  async broadcastOwnPeerDeliveryKey(groupId: string): Promise<boolean> {
+    return broadcastOwnPeerDeliveryKey(this.host, groupId);
+  }
+
+  /** FEAT-47: broadcast rotated/current 1:1 delivery key to all active groups we belong to. */
+  async broadcastOwnPeerDeliveryKeyToAllGroups(): Promise<void> {
+    const groups = await this.deps.groupStore.listGroups();
+    for (const g of groups) {
+      await broadcastOwnPeerDeliveryKey(this.host, g.id).catch(() => false);
+    }
   }
 
   async requestSenderKeyFrom(

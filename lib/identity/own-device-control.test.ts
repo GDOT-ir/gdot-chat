@@ -6,10 +6,11 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { bytesToBase64 } from "@/lib/crypto/encoding";
+import { generateDeliveryAccessKey } from "@/lib/crypto/sealed-sender";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { revealUskSeed } from "@/lib/identity/account-setup";
 import { approveLinkPending, inspectLink } from "@/lib/identity/device-linking";
-import { OwnDeviceControl, USK_REQUEST_TYPE, USK_SHARE_TYPE } from "@/lib/identity/own-device-control";
+import { OWN_DELIVERY_KEY_TYPE, OwnDeviceControl, USK_REQUEST_TYPE, USK_SHARE_TYPE } from "@/lib/identity/own-device-control";
 import { ed25519PublicFromSeed } from "@/lib/identity/signatures";
 import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-service";
 import { FakeIdentityServer } from "@/lib/test/fake-identity-server";
@@ -100,6 +101,66 @@ describe("OwnDeviceControl", () => {
     await s.ctlB.handle(real, { ...s.fromA, senderDeviceId: crypto.randomUUID() });
     expect((await s.b.stores.ownIdentityStore.get())!.uskPrivateWrapped.length).toBe(0);
     expect(s.onUskReceived).not.toHaveBeenCalled();
+  });
+
+  it("syncs own-device dk on push/handle (active own device only, exact 16 bytes, newest-wins)", async () => {
+    const s = await setup({ shift: H48 + 60_000 });
+    const dkA1 = bytesToBase64(generateDeliveryAccessKey());
+    const dkA2 = bytesToBase64(generateDeliveryAccessKey());
+    const storedOnB = new Map<string, { dk: string; at: number }>();
+    s.ctlA.setDeliveryKeySync({
+      getOwnDeliveryKey: async () => dkA1,
+      rememberOwnDeviceDeliveryKey: async () => true,
+    });
+    s.ctlB.setDeliveryKeySync({
+      getOwnDeliveryKey: async () => bytesToBase64(generateDeliveryAccessKey()),
+      rememberOwnDeviceDeliveryKey: async (deviceId, dk, at) => {
+        const prev = storedOnB.get(deviceId);
+        if (prev && at <= prev.at) return false;
+        storedOnB.set(deviceId, { dk, at });
+        return true;
+      },
+    });
+
+    // Valid push from active device A -> accepted on B
+    expect(await s.ctlA.pushOwnDeliveryKeyUpdate()).toBe(1);
+    expect(JSON.parse(s.sentByA[0]!.plaintext).t).toBe(OWN_DELIVERY_KEY_TYPE);
+    expect(await s.ctlB.handle(s.sentByA[0]!.plaintext, s.fromA)).toBe(true);
+    expect(storedOnB.get(s.a.id.own.deviceId)?.dk).toBe(dkA1);
+    const firstAt = storedOnB.get(s.a.id.own.deviceId)!.at;
+
+    // Stale timestamp rejected (newest-wins)
+    const staleMsg = JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk: dkA2, updatedAt: firstAt });
+    expect(await s.ctlB.handle(staleMsg, s.fromA)).toBe(true);
+    expect(storedOnB.get(s.a.id.own.deviceId)?.dk).toBe(dkA1);
+
+    // Newer timestamp accepted
+    const newerMsg = JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk: dkA2, updatedAt: firstAt + 10 });
+    expect(await s.ctlB.handle(newerMsg, s.fromA)).toBe(true);
+    expect(storedOnB.get(s.a.id.own.deviceId)?.dk).toBe(dkA2);
+
+    // Foreign account, group channel, self, revoked/unknown device, invalid 15-byte dk all rejected
+    const badKey = bytesToBase64(new Uint8Array(15));
+    const rogueMsg = JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk: bytesToBase64(generateDeliveryAccessKey()), updatedAt: firstAt + 100 });
+    await s.ctlB.handle(JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk: badKey, updatedAt: firstAt + 100 }), s.fromA);
+    await s.ctlB.handle(rogueMsg, { ...s.fromA, senderUserId: crypto.randomUUID() });
+    await s.ctlB.handle(rogueMsg, { ...s.fromA, channel: "group" as ControlPlaintextContext["channel"] });
+    await s.ctlB.handle(rogueMsg, { ...s.fromA, senderDeviceId: crypto.randomUUID() });
+    await s.ctlB.handle(rogueMsg, s.fromB);
+    expect(storedOnB.get(s.a.id.own.deviceId)?.dk).toBe(dkA2);
+    expect(storedOnB.size).toBe(1);
+  });
+
+  it("rejects own-device dk from a still-pending device", async () => {
+    const s = await setup({ shift: 0 });
+    const storedOnA = new Map<string, string>();
+    s.ctlA.setDeliveryKeySync({
+      getOwnDeliveryKey: async () => bytesToBase64(generateDeliveryAccessKey()),
+      rememberOwnDeviceDeliveryKey: async (deviceId, dk) => { storedOnA.set(deviceId, dk); return true; },
+    });
+    const pendingDk = bytesToBase64(generateDeliveryAccessKey());
+    await s.ctlA.handle(JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk: pendingDk, updatedAt: Date.now() }), s.fromB);
+    expect(storedOnA.size).toBe(0);
   });
 
   it("ordinary chat text is not consumed", async () => {

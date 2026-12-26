@@ -65,6 +65,12 @@ export type ControlIngestOutcome =
       kind: "group_delivery_key";
       accepted: boolean;
       reason?: SenderKeyRejectReason;
+    }
+  | {
+      consumed: true;
+      kind: "peer_delivery_key";
+      accepted: boolean;
+      reason?: SenderKeyRejectReason;
     };
 
 export type SenderKeyRejectReason =
@@ -81,10 +87,11 @@ export type SenderKeyRejectReason =
   | "sender_quarantined"
   | "not_admin"
   | "stale_update"
-  | "group_mismatch";
+  | "group_mismatch"
+  | "sender_blocked";
 
 export type SecurityEventLogFn = (event: {
-  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext" | "member_profile" | "group_metadata" | "group_delivery_key";
+  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext" | "member_profile" | "group_metadata" | "group_delivery_key" | "peer_delivery_key";
   groupId?: string;
   reason: string;
 }) => void;
@@ -112,6 +119,18 @@ export type GroupSenderKeyServiceDeps = {
   onGroupStateChanged?: (groupId: string) => void;
   /** SEC-89: invoked whenever a valid group delivery key is accepted or published so waiting messages flush sealed. */
   onDeliveryKeyAvailable?: (groupId: string) => void;
+  /** FEAT-47: optional override for reading own 1:1 delivery access key (defaults to sealedSender.getOwnDeliveryKeyBase64). */
+  getOwnDeliveryKey?: () => Promise<string | null>;
+  /** FEAT-47: optional blocked-sender guard before storing a peer 1:1 delivery key received via a group. */
+  isBlockedSender?: (sender: { senderUserId?: string; senderDeviceId?: string }) => Promise<boolean>;
+  /** FEAT-47: optional override sink for accepted peer_delivery_key payloads (defaults to sealedSender.rememberPeerDeliveryKey). */
+  onPeerDeliveryKey?: (args: {
+    groupId: string;
+    userId: string;
+    deviceId: string;
+    keyBase64: string;
+    updatedAt: number;
+  }) => Promise<boolean>;
   /**
    * Re-sync one group's membership from the server (GroupSyncService).
    * Used when a control message names a sender we don't (yet) know as a member,

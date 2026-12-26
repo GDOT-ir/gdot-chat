@@ -13,6 +13,7 @@
  */
 import type { AccountsApi } from "@/lib/api/accounts-api";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
+import { DELIVERY_ACCESS_KEY_BYTES } from "@/lib/crypto/sealed-sender";
 import type { ControlPlaintextContext } from "@/lib/session/group-sender-key-service";
 import { USK_PRIVATE_AAD, revealUskSeed } from "./account-setup";
 import { bytesEqual, zeroize } from "./bytes";
@@ -33,6 +34,8 @@ export const USK_UPDATE_TYPE = "gdot.own.usk_update.v1";
  * receiver re-checks everything against its own verified chain before showing it.
  */
 export const REMOVAL_COSIGN_TYPE = "gdot.own.remove_cosign.v1";
+/** GAP-2: sync an active own device's rotatable 1:1 sealed-sender delivery key (dk). */
+export const OWN_DELIVERY_KEY_TYPE = "gdot.own.delivery_key.v1";
 
 export type OwnDeviceControlDeps = {
   ownIdentityStore: IOwnIdentityStore;
@@ -51,22 +54,54 @@ export type OwnDeviceControlDeps = {
   onUskAdopted?: (e: { oldUskPublic: Uint8Array | null }) => Promise<unknown> | void;
   /** Round 9: a removal co-sign request from another own device (already known to come from that device's Signal session). */
   onRemovalCosign?: (request: RemovalCosignRequest, senderDeviceId: string) => Promise<unknown> | void;
+  /** GAP-2: optional own-device 1:1 delivery key (dk) sync hooks. */
+  deliveryKeySync?: OwnDeliveryKeySyncDeps;
 };
 
-type Msg = { t: string; uskSeedBase64?: string; listVersion?: number; request?: RemovalCosignRequest };
+export type OwnDeliveryKeySyncDeps = {
+  getOwnDeliveryKey: () => Promise<string | null>;
+  rememberOwnDeviceDeliveryKey: (deviceId: string, keyBase64: string, updatedAt: number) => Promise<boolean>;
+};
+
+type Msg = { t: string; uskSeedBase64?: string; listVersion?: number; request?: RemovalCosignRequest; dk?: string; updatedAt?: number };
 
 function parse(plaintext: string): Msg | null {
   if (!plaintext.startsWith("{") || !plaintext.includes("gdot.own.")) return null;
   try {
     const m = JSON.parse(plaintext) as Msg;
-    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE || m.t === USK_UPDATE_TYPE || m.t === REMOVAL_COSIGN_TYPE) ? m : null;
+    return m && (m.t === USK_REQUEST_TYPE || m.t === USK_SHARE_TYPE || m.t === USK_UPDATE_TYPE || m.t === REMOVAL_COSIGN_TYPE || m.t === OWN_DELIVERY_KEY_TYPE) ? m : null;
   } catch {
     return null;
   }
 }
 
 export class OwnDeviceControl {
-  constructor(private readonly d: OwnDeviceControlDeps) {}
+  private deliveryKeySync: OwnDeliveryKeySyncDeps | null;
+  private lastOwnDkUpdatedAt = 0;
+
+  constructor(private readonly d: OwnDeviceControlDeps) {
+    this.deliveryKeySync = d.deliveryKeySync ?? null;
+  }
+
+  setDeliveryKeySync(sync: OwnDeliveryKeySyncDeps | null): void {
+    this.deliveryKeySync = sync;
+  }
+
+  private nextDkUpdatedAt(): number {
+    const now = Math.floor((this.d.now ?? Date.now)());
+    const next = Math.max(now, this.lastOwnDkUpdatedAt + 1);
+    this.lastOwnDkUpdatedAt = next;
+    return next;
+  }
+
+  private isValidDkBase64(dk: unknown): dk is string {
+    if (typeof dk !== "string" || dk.length === 0 || dk.length > 64) return false;
+    try {
+      return base64ToBytes(dk).length === DELIVERY_ACCESS_KEY_BYTES;
+    } catch {
+      return false;
+    }
+  }
 
   /** True when the plaintext was own-device control (consumed, never shown as chat text). */
   async handle(plaintext: string, ctx: ControlPlaintextContext): Promise<boolean> {
@@ -79,6 +114,8 @@ export class OwnDeviceControl {
       if (msg.t === USK_REQUEST_TYPE) await this.answerRequest(own, ctx.senderDeviceId);
       else if (msg.t === REMOVAL_COSIGN_TYPE) {
         if (msg.request) await this.d.onRemovalCosign?.(msg.request, ctx.senderDeviceId);
+      } else if (msg.t === OWN_DELIVERY_KEY_TYPE) {
+        await this.acceptOwnDeliveryKey(own, ctx.senderDeviceId, msg.dk, msg.updatedAt);
       }
       else await this.acceptShare(own, ctx.senderDeviceId, msg.uskSeedBase64); // share or update: same checks
     } catch {
@@ -108,6 +145,61 @@ export class OwnDeviceControl {
     } catch {
       // best effort
     }
+    try {
+      await this.sendOwnDeliveryKeyTo(requesterDeviceId);
+    } catch {
+      // best effort
+    }
+  }
+
+  private async acceptOwnDeliveryKey(
+    own: NonNullable<Awaited<ReturnType<IOwnIdentityStore["get"]>>>,
+    senderDeviceId: string,
+    dk: string | undefined,
+    updatedAt: number | undefined,
+  ): Promise<void> {
+    if (!this.deliveryKeySync) return;
+    if (!this.isValidDkBase64(dk)) return;
+    if (typeof updatedAt !== "number" || !Number.isSafeInteger(updatedAt) || updatedAt <= 0) return;
+    const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now });
+    if (!state.active.some((x) => x.deviceId === senderDeviceId)) return;
+    await this.deliveryKeySync.rememberOwnDeviceDeliveryKey(senderDeviceId, dk, updatedAt);
+  }
+
+  /** GAP-2: send our current device's delivery key to one verified ACTIVE own device. */
+  async sendOwnDeliveryKeyTo(targetDeviceId: string, keyBase64?: string): Promise<boolean> {
+    if (!this.deliveryKeySync) return false;
+    const own = await this.d.ownIdentityStore.get();
+    if (!own || targetDeviceId === own.deviceId) return false;
+    const dk = keyBase64 ?? (await this.deliveryKeySync.getOwnDeliveryKey());
+    if (!this.isValidDkBase64(dk)) return false;
+    const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now }, { requireActive: false });
+    if (!state.active.some((x) => x.deviceId === targetDeviceId)) return false;
+    const plaintext = JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk, updatedAt: this.nextDkUpdatedAt() });
+    await this.d.distribute({ recipientUserId: own.userId, recipientDeviceId: targetDeviceId, plaintext });
+    return true;
+  }
+
+  /** GAP-2: push our current device's delivery key to every other ACTIVE own device. */
+  async pushOwnDeliveryKeyUpdate(keyBase64?: string): Promise<number> {
+    if (!this.deliveryKeySync) return 0;
+    const own = await this.d.ownIdentityStore.get();
+    if (!own) return 0;
+    const dk = keyBase64 ?? (await this.deliveryKeySync.getOwnDeliveryKey());
+    if (!this.isValidDkBase64(dk)) return 0;
+    const { state } = await verifiedOwnChain({ accountsApi: this.d.accountsApi, own, now: this.d.now }, { requireActive: false });
+    const plaintext = JSON.stringify({ t: OWN_DELIVERY_KEY_TYPE, dk, updatedAt: this.nextDkUpdatedAt() });
+    let sent = 0;
+    for (const dev of state.active) {
+      if (dev.deviceId === own.deviceId) continue;
+      try {
+        await this.d.distribute({ recipientUserId: own.userId, recipientDeviceId: dev.deviceId, plaintext });
+        sent++;
+      } catch {
+        // Offline / no session: synced later when device comes online.
+      }
+    }
+    return sent;
   }
 
   private async acceptShare(
@@ -131,6 +223,11 @@ export class OwnDeviceControl {
     }
     try {
       await this.d.onUskAdopted?.({ oldUskPublic: own.uskPrivateWrapped.length > 0 ? own.uskPublic : null });
+    } catch {
+      // best effort
+    }
+    try {
+      await this.pushOwnDeliveryKeyUpdate();
     } catch {
       // best effort
     }

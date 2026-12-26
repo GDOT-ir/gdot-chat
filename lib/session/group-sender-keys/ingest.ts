@@ -11,10 +11,10 @@ import {
 import type { StoredSenderKey } from "@/lib/db/sender-key-store";
 import { zeroize } from "@/lib/identity/bytes";
 import { parseSenderKeyRequest } from "@/lib/session/group-control-payload";
-import { parseGroupDeliveryKey, parseGroupMetadata, parseMemberProfile } from "@/lib/session/group-state-payload";
+import { parseGroupDeliveryKey, parseGroupMetadata, parseMemberProfile, parsePeerDeliveryKey } from "@/lib/session/group-state-payload";
 import { handleIncomingGroupDeliveryKey } from "./delivery-key-rotation";
 import { mayShareWith, shareOwnKeyWithDevice } from "./sharing";
-import { handleIncomingGroupMetadata, handleIncomingMemberProfile } from "./state-sync";
+import { handleIncomingGroupMetadata, handleIncomingMemberProfile, handleIncomingPeerDeliveryKey } from "./state-sync";
 import {
   MAX_DISTRIBUTION_CHAIN_GAP,
   MEMBERSHIP_REFRESH_MIN_INTERVAL_MS,
@@ -106,6 +106,18 @@ export async function ingestControlPlaintextDetailed(
       });
     }
     return { consumed: true, kind: "group_delivery_key", ...outcome };
+  }
+  const peerDeliveryKey = parsePeerDeliveryKey(plaintext);
+  if (peerDeliveryKey) {
+    const outcome = await handleIncomingPeerDeliveryKey(host, peerDeliveryKey, ctx);
+    if (!outcome.accepted && outcome.reason) {
+      host.getDeps().logSecurityEvent?.({
+        kind: "peer_delivery_key",
+        groupId: peerDeliveryKey.groupId,
+        reason: outcome.reason,
+      });
+    }
+    return { consumed: true, kind: "peer_delivery_key", ...outcome };
   }
   const req = parseSenderKeyRequest(plaintext);
   if (!req) return { consumed: false };
