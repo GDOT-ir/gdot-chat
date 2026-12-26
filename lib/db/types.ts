@@ -6,6 +6,7 @@ export type MessageStatus =
   | "delivered"
   | "read"
   | "failed"
+  | "waiting_for_group_key"
   | "downloading"
   | "available"
   | "download_failed";

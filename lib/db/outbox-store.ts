@@ -1,6 +1,7 @@
 import type { IDatabase } from "./database-types";
 
 export type OutboxPayloadKind = "text" | "media";
+export type OutboxStatus = "pending" | "waiting_for_group_key";
 
 export type OutboxEntry = {
   clientMessageId: string;
@@ -15,6 +16,8 @@ export type OutboxEntry = {
   mediaBlobCached: boolean;
   /** When set, this outbox row is a group (Sender Keys) send. */
   groupId?: string;
+  /** SEC-89: 'pending' for normal retry/receipt tracking; 'waiting_for_group_key' while held for sealed delivery after removal. */
+  status?: OutboxStatus;
   createdAt: number;
   expiresAt: number;
   resendCount: number;
@@ -33,6 +36,7 @@ export type OutboxUpsertInput = Omit<
   mediaBlobCached?: boolean;
   mediaAttachmentId?: string;
   groupId?: string;
+  status?: OutboxStatus;
 };
 
 export interface IOutboxStore {
@@ -45,6 +49,9 @@ export interface IOutboxStore {
   listPendingMetadataForPeerDevice(peerDeviceId: string, now: number): Promise<OutboxMetadata[]>;
   listPendingMetadataForConversation(conversationId: string, now: number): Promise<OutboxMetadata[]>;
   listPendingGroupMetadata(now: number): Promise<OutboxMetadata[]>;
+  /** SEC-89: rows held waiting for a rotated group delivery key, strictly ordered oldest-first. */
+  listWaitingForGroupKey?(groupId: string, now: number): Promise<OutboxEntry[]>;
+  listWaitingGroupKeyIds?(now: number): Promise<string[]>;
   incrementResend(clientMessageId: string, at: number): Promise<number>;
   updateMediaAttachment(
     clientMessageId: string,
@@ -60,9 +67,9 @@ export interface IOutboxStore {
 }
 
 const OUTBOX_META_COLUMNS =
-  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id";
+  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id, status";
 const OUTBOX_FULL_COLUMNS =
-  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id";
+  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id, status";
 
 type OutboxMetaRow = {
   client_message_id: string;
@@ -79,6 +86,7 @@ type OutboxMetaRow = {
   media_attachment_id?: string | null;
   media_blob_cached?: number | null;
   group_id?: string | null;
+  status?: string | null;
 };
 
 function mapMetaRow(row: OutboxMetaRow): OutboxMetadata {
@@ -93,6 +101,7 @@ function mapMetaRow(row: OutboxMetaRow): OutboxMetadata {
     mediaAttachmentId: row.media_attachment_id ?? undefined,
     mediaBlobCached: (row.media_blob_cached ?? 0) === 1,
     groupId: row.group_id ?? undefined,
+    status: row.status === "waiting_for_group_key" ? "waiting_for_group_key" : "pending",
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     resendCount: row.resend_count,
@@ -122,6 +131,7 @@ type OutboxRow = {
   media_attachment_id?: string | null;
   media_blob_cached?: number | null;
   group_id?: string | null;
+  status?: string | null;
 };
 
 function mapRow(row: OutboxRow): OutboxEntry {
@@ -137,6 +147,7 @@ function mapRow(row: OutboxRow): OutboxEntry {
     mediaAttachmentId: row.media_attachment_id ?? undefined,
     mediaBlobCached: (row.media_blob_cached ?? 0) === 1,
     groupId: row.group_id ?? undefined,
+    status: row.status === "waiting_for_group_key" ? "waiting_for_group_key" : "pending",
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     resendCount: row.resend_count,
@@ -151,12 +162,13 @@ export class OutboxStore implements IOutboxStore {
   async upsertPending(entry: OutboxUpsertInput): Promise<void> {
     const kind = entry.payloadKind ?? "text";
     const blobCached = entry.mediaBlobCached ? 1 : 0;
+    const status: OutboxStatus = entry.status ?? "pending";
     await this.db.run(
       `INSERT INTO message_outbox (
          client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id,
          plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at,
-         payload_kind, media_attachment_id, media_blob_cached, group_id
-       ) VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?)
+         payload_kind, media_attachment_id, media_blob_cached, group_id, status
+       ) VALUES (?,?,?,?,?,?,?,?,?,?,NULL,?,?,?,?,?)
        ON CONFLICT(client_message_id) DO UPDATE SET
          plaintext = excluded.plaintext,
          expires_at = excluded.expires_at,
@@ -164,7 +176,8 @@ export class OutboxStore implements IOutboxStore {
          payload_kind = excluded.payload_kind,
          media_attachment_id = excluded.media_attachment_id,
          media_blob_cached = excluded.media_blob_cached,
-         group_id = excluded.group_id
+         group_id = excluded.group_id,
+         status = excluded.status
        WHERE message_outbox.receipted_at IS NULL`,
       [
         entry.clientMessageId,
@@ -181,6 +194,7 @@ export class OutboxStore implements IOutboxStore {
         entry.mediaAttachmentId ?? null,
         blobCached,
         entry.groupId ?? null,
+        status,
       ],
     );
   }
@@ -223,11 +237,30 @@ export class OutboxStore implements IOutboxStore {
   async listPendingGroups(now: number): Promise<OutboxEntry[]> {
     const rows = await this.db.getAll<OutboxRow>(
       `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox
-       WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ?
+       WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ? AND status != 'waiting_for_group_key'
        ORDER BY created_at ASC`,
       [now],
     );
     return rows.map(mapRow);
+  }
+
+  async listWaitingForGroupKey(groupId: string, now: number): Promise<OutboxEntry[]> {
+    const rows = await this.db.getAll<OutboxRow>(
+      `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox
+       WHERE group_id = ? AND status = 'waiting_for_group_key' AND receipted_at IS NULL AND expires_at > ?
+       ORDER BY created_at ASC, client_message_id ASC`,
+      [groupId, now],
+    );
+    return rows.map(mapRow);
+  }
+
+  async listWaitingGroupKeyIds(now: number): Promise<string[]> {
+    const rows = await this.db.getAll<{ group_id: string }>(
+      `SELECT DISTINCT group_id FROM message_outbox
+       WHERE group_id IS NOT NULL AND status = 'waiting_for_group_key' AND receipted_at IS NULL AND expires_at > ?`,
+      [now],
+    );
+    return rows.map((r) => r.group_id);
   }
 
   async listPendingMetadataForPeerDevice(
@@ -259,7 +292,7 @@ export class OutboxStore implements IOutboxStore {
   async listPendingGroupMetadata(now: number): Promise<OutboxMetadata[]> {
     const rows = await this.db.getAll<OutboxMetaRow>(
       `SELECT ${OUTBOX_META_COLUMNS} FROM message_outbox
-       WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ?
+       WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ? AND status != 'waiting_for_group_key'
        ORDER BY created_at ASC`,
       [now],
     );
@@ -352,6 +385,7 @@ export class MemoryOutboxStore implements IOutboxStore {
       mediaBlobCached: entry.mediaBlobCached ?? false,
       mediaAttachmentId: entry.mediaAttachmentId,
       groupId: entry.groupId ?? existing?.groupId,
+      status: entry.status ?? "pending",
       resendCount: entry.resendCount ?? existing?.resendCount ?? 0,
       lastResentAt: existing?.lastResentAt,
       receiptedAt: undefined,
@@ -399,9 +433,37 @@ export class MemoryOutboxStore implements IOutboxStore {
         (r) =>
           r.groupId != null &&
           r.receiptedAt == null &&
-          r.expiresAt > now,
+          r.expiresAt > now &&
+          r.status !== "waiting_for_group_key",
       )
       .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async listWaitingForGroupKey(groupId: string, now: number): Promise<OutboxEntry[]> {
+    return [...this.rows.values()]
+      .filter(
+        (r) =>
+          r.groupId === groupId &&
+          r.status === "waiting_for_group_key" &&
+          r.receiptedAt == null &&
+          r.expiresAt > now,
+      )
+      .sort((a, b) => a.createdAt - b.createdAt || a.clientMessageId.localeCompare(b.clientMessageId));
+  }
+
+  async listWaitingGroupKeyIds(now: number): Promise<string[]> {
+    const ids = new Set<string>();
+    for (const r of this.rows.values()) {
+      if (
+        r.groupId != null &&
+        r.status === "waiting_for_group_key" &&
+        r.receiptedAt == null &&
+        r.expiresAt > now
+      ) {
+        ids.add(r.groupId);
+      }
+    }
+    return [...ids];
   }
 
   async listPendingMetadataForPeerDevice(

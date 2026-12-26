@@ -8,6 +8,8 @@
  *   Receivers MUST verify sender is an active admin on the verified membership chain.
  */
 import { isValidUsername, normalizeUsername } from "@/lib/auth/username";
+import { base64ToBytes } from "@/lib/crypto/encoding";
+import { DELIVERY_ACCESS_KEY_BYTES } from "@/lib/crypto/sealed-sender";
 import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 
 export const GROUP_TITLE_MAX_CHARS = 100;
@@ -35,6 +37,14 @@ export type GroupMetadataWire = {
   t: "group_metadata";
   groupId: string;
   name: string;
+  updatedAt: number;
+};
+
+export type GroupDeliveryKeyWire = {
+  v: 1;
+  t: "group_delivery_key";
+  groupId: string;
+  keyBase64: string;
   updatedAt: number;
 };
 
@@ -188,4 +198,54 @@ export function formatGroupMemberFallback(
   const short = userId.slice(0, 8);
   const dom = normalizeServerDomain(serverDomain ?? null);
   return dom ? `${short}@${dom}` : short;
+}
+
+export function serializeGroupDeliveryKey(args: {
+  groupId: string;
+  keyBase64: string;
+  updatedAt: number;
+}): string {
+  if (!isNonEmptyId(args.groupId)) throw new Error("Invalid group_delivery_key groupId");
+  if (typeof args.keyBase64 !== "string" || args.keyBase64.length === 0) {
+    throw new Error("Invalid group_delivery_key keyBase64");
+  }
+  const raw = base64ToBytes(args.keyBase64);
+  if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) {
+    throw new Error("group_delivery_key must be 16 bytes");
+  }
+  if (!isPositiveInt(args.updatedAt)) throw new Error("Invalid group_delivery_key updatedAt");
+  const wire: GroupDeliveryKeyWire = {
+    v: 1,
+    t: "group_delivery_key",
+    groupId: args.groupId.trim(),
+    keyBase64: args.keyBase64,
+    updatedAt: args.updatedAt,
+  };
+  return JSON.stringify(wire);
+}
+
+export function parseGroupDeliveryKey(plaintext: string): GroupDeliveryKeyWire | null {
+  if (!plaintext.trim().startsWith("{")) return null;
+  let j: Partial<GroupDeliveryKeyWire>;
+  try {
+    j = JSON.parse(plaintext) as Partial<GroupDeliveryKeyWire>;
+  } catch {
+    return null;
+  }
+  if (j.v !== 1 || j.t !== "group_delivery_key") return null;
+  if (!isNonEmptyId(j.groupId)) return null;
+  if (typeof j.keyBase64 !== "string" || j.keyBase64.length === 0 || j.keyBase64.length > 64) return null;
+  try {
+    if (base64ToBytes(j.keyBase64).length !== DELIVERY_ACCESS_KEY_BYTES) return null;
+  } catch {
+    return null;
+  }
+  if (!isPositiveInt(j.updatedAt)) return null;
+  return {
+    v: 1,
+    t: "group_delivery_key",
+    groupId: j.groupId.trim(),
+    keyBase64: j.keyBase64,
+    updatedAt: j.updatedAt,
+  };
 }

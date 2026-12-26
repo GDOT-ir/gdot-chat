@@ -11,7 +11,8 @@ import {
 import type { StoredSenderKey } from "@/lib/db/sender-key-store";
 import { zeroize } from "@/lib/identity/bytes";
 import { parseSenderKeyRequest } from "@/lib/session/group-control-payload";
-import { parseGroupMetadata, parseMemberProfile } from "@/lib/session/group-state-payload";
+import { parseGroupDeliveryKey, parseGroupMetadata, parseMemberProfile } from "@/lib/session/group-state-payload";
+import { handleIncomingGroupDeliveryKey } from "./delivery-key-rotation";
 import { mayShareWith, shareOwnKeyWithDevice } from "./sharing";
 import { handleIncomingGroupMetadata, handleIncomingMemberProfile } from "./state-sync";
 import {
@@ -93,6 +94,18 @@ export async function ingestControlPlaintextDetailed(
       });
     }
     return { consumed: true, kind: "group_metadata", ...outcome };
+  }
+  const deliveryKey = parseGroupDeliveryKey(plaintext);
+  if (deliveryKey) {
+    const outcome = await handleIncomingGroupDeliveryKey(host, deliveryKey, ctx);
+    if (!outcome.accepted && outcome.reason) {
+      host.getDeps().logSecurityEvent?.({
+        kind: "group_delivery_key",
+        groupId: deliveryKey.groupId,
+        reason: outcome.reason,
+      });
+    }
+    return { consumed: true, kind: "group_delivery_key", ...outcome };
   }
   const req = parseSenderKeyRequest(plaintext);
   if (!req) return { consumed: false };

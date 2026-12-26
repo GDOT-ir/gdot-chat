@@ -1,4 +1,4 @@
-export type DeliveryTickTone = "none" | "pending" | "default" | "read" | "failed";
+export type DeliveryTickTone = "none" | "pending" | "waiting" | "default" | "read" | "failed";
 
 export type DeliveryIndicator = {
   text: string;
@@ -45,6 +45,9 @@ export function deliveryIndicatorForStatus(
   }
   if (deliveryStatus === "read") {
     return { text: " ✓✓", tone: "read", label: "Read" };
+  }
+  if (deliveryStatus === "waiting_for_group_key") {
+    return { text: " ◷ Waiting for secure delivery", tone: "waiting", label: "Waiting for secure delivery" };
   }
   if (deliveryStatus === "failed") {
     return { text: " !", tone: "failed", label: "Failed to send" };

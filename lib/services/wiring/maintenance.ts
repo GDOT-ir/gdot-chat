@@ -366,6 +366,8 @@ export function wireProfilesAndStartupSweeps(deps: {
   void clearAccountExportCache().catch(() => undefined);
   // Continue an interrupted transfer once the database is open again.
   appLockStore.onUnlock(() => void historyTransfer.resume().catch(() => undefined));
+  // SEC-89: flush group messages held waiting for a rotated delivery key after unlock/start.
+  appLockStore.onUnlock(() => void syncService.flushWaitingForGroupKey().catch(() => undefined));
 
   return { profiles, profileMeta };
 }

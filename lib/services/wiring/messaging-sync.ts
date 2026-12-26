@@ -279,6 +279,9 @@ export function wireSyncAndLinking(deps: {
     return deviceLinkService.handleEvent(ev);
   });
   syncService.setGroupSenderKeyService(groupSenderKeyService);
+  groupSenderKeyService.setOnDeliveryKeyAvailable((gid) => {
+    void syncService.flushWaitingForGroupKey(gid).catch(() => undefined);
+  });
 
   return {
     syncService,

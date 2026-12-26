@@ -1,3 +1,7 @@
+import {
+  GROUP_KEY_WAIT_UI_BOUND_MS,
+  GroupDeliveryKeyPendingError,
+} from "@/lib/session/group-sender-keys/delivery-key-rotation";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -68,6 +72,7 @@ export interface OutgoingSenderHost {
  * optimistic insert/deliver helpers, outbox resends, and session resets.
  */
 export class SyncOutgoingSender {
+  private waitingFlushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
   constructor(private readonly host: OutgoingSenderHost) {}
 
   async withDeliveryKey(plaintext: string): Promise<string> {
@@ -397,6 +402,92 @@ export class SyncOutgoingSender {
     return serializeMediaPayload(descriptor);
   }
 
+
+  /**
+   * SEC-89: flush durable 'waiting_for_group_key' group messages strictly in send order
+   * once a valid rotated delivery key is available. Never downgrades to identified delivery.
+   */
+  async flushWaitingForGroupKey(targetGroupId?: string): Promise<{ flushed: number; waiting: number }> {
+    if (this.waitingFlushInFlight) return this.waitingFlushInFlight;
+    const run = (async () => {
+      const gsk = this.host.getGroupSenderKeyService();
+      if (!gsk || !this.host.outboxStore.listWaitingForGroupKey) {
+        return { flushed: 0, waiting: 0 };
+      }
+      const now = this.host.clock();
+      const sealed = this.host.getSealedSender();
+      const groupIds = targetGroupId
+        ? [targetGroupId]
+        : (await this.host.outboxStore.listWaitingGroupKeyIds?.(now)) ?? [];
+      let flushed = 0;
+      let waiting = 0;
+
+      for (const groupId of groupIds) {
+        const entries = await this.host.outboxStore.listWaitingForGroupKey(groupId, now);
+        if (entries.length === 0) continue;
+        const clearedAt = sealed ? await sealed.getGroupDeliveryKeyClearedAt(groupId) : null;
+        if (clearedAt !== null) {
+          // Still waiting for a new key: if past fallback+grace bound, surface non-blocking UI state.
+          if (now - clearedAt >= GROUP_KEY_WAIT_UI_BOUND_MS) {
+            for (const entry of entries) {
+              const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
+              if (local && local.status === "pending") {
+                await this.host.messageStore.updateStatus(local.id, "waiting_for_group_key");
+              }
+            }
+          }
+          waiting += entries.length;
+          continue;
+        }
+        for (const entry of entries) {
+          // Re-check before every send in case another removal cleared the key mid-flush.
+          if (sealed && (await sealed.getGroupDeliveryKeyClearedAt(groupId)) !== null) {
+            waiting++;
+            continue;
+          }
+          const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
+          if (!local || local.status === "sent" || local.status === "delivered" || local.status === "read") {
+            await this.host.outboxStore.markReceipted(entry.clientMessageId, now);
+            continue;
+          }
+          try {
+            const body = this.groupTextPlaintext(entry.plaintext, entry.clientMessageId);
+            await gsk.encryptAndSendGroupPlaintext(
+              groupId,
+              await this.stampForMessage(entry.localMessageId, body),
+            );
+            await this.host.outboxStore.markReceipted(entry.clientMessageId, now);
+            await this.host.messageStore.updateStatus(local.id, "sent");
+            flushed++;
+          } catch (e) {
+            if (e instanceof GroupDeliveryKeyPendingError) {
+              const overBound = now - e.clearedAt >= GROUP_KEY_WAIT_UI_BOUND_MS;
+              if (overBound && local.status === "pending") {
+                await this.host.messageStore.updateStatus(local.id, "waiting_for_group_key");
+              }
+              waiting += entries.length - flushed;
+              break;
+            }
+            if (isQuietDbCancel(e)) {
+              waiting += entries.length - flushed;
+              break;
+            }
+            // Keep queued to preserve ordering and prevent silent downgrade.
+            waiting += entries.length - flushed;
+            break;
+          }
+        }
+      }
+      return { flushed, waiting };
+    })();
+    this.waitingFlushInFlight = run;
+    try {
+      return await run;
+    } finally {
+      if (this.waitingFlushInFlight === run) this.waitingFlushInFlight = null;
+    }
+  }
+
   async flushGroupOutbox(): Promise<void> {
     const gsk = this.host.getGroupSenderKeyService();
     if (!gsk) return;
@@ -620,6 +711,30 @@ export class SyncOutgoingSender {
       });
       await this.host.outboxStore.trimConversation(groupId, OUTBOX_MAX_PER_CONVERSATION);
     } catch (e) {
+      if (e instanceof GroupDeliveryKeyPendingError) {
+        // SEC-89: hold durably in SQLCipher outbox until a valid rotated group delivery key arrives.
+        const now = this.host.clock();
+        const overBound = now - e.clearedAt >= GROUP_KEY_WAIT_UI_BOUND_MS;
+        await this.host.outboxStore.upsertPending({
+          clientMessageId: clientId,
+          localMessageId: id,
+          conversationId: groupId,
+          peerUserId: "group",
+          peerDeviceId: "group",
+          plaintext: text,
+          payloadKind: "text",
+          groupId,
+          status: "waiting_for_group_key",
+          createdAt,
+          expiresAt: createdAt + OUTBOX_TTL_MS,
+        });
+        await this.host.outboxStore.trimConversation(groupId, OUTBOX_MAX_PER_CONVERSATION);
+        await this.host.sendRetry?.markDelivered(clientId);
+        await this.host.messageStore.updateStatus(id, overBound ? "waiting_for_group_key" : "pending");
+        const rawGroupPreview = text.slice(0, 120);
+        await this.host.groupStore?.touchPreview(groupId, rawGroupPreview, createdAt);
+        return;
+      }
       await this.handleDeliveryFailure(id, clientId, groupId, text, e,
         "Group message could not be delivered. Check connection and try again.");
     }

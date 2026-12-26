@@ -122,27 +122,24 @@ describe("migration 037 — PERF-26, PERF-27, and Option 2 sweep indexes", () =>
     });
     const receiptedId = randomUUID();
     const pendingId = randomUUID();
-    await outboxStore.upsertPending({
-      clientMessageId: receiptedId,
-      localMessageId: msgWithoutEnvId,
-      conversationId: convId,
-      peerUserId,
-      peerDeviceId,
-      plaintext: "done",
-      createdAt: now,
-      expiresAt: now + 60_000,
-    });
+    // Pre-v42 schema (v36) predates migration 042's message_outbox.status column.
+    await db.run(
+      `INSERT INTO message_outbox (
+         client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id,
+         plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at,
+         payload_kind, media_attachment_id, media_blob_cached, group_id
+       ) VALUES (?,?,?,?,?,?,?,?,0,NULL,NULL,'text',NULL,0,NULL)`,
+      [receiptedId, msgWithoutEnvId, convId, peerUserId, peerDeviceId, "done", now, now + 60_000],
+    );
     await outboxStore.markReceipted(receiptedId, now + 5);
-    await outboxStore.upsertPending({
-      clientMessageId: pendingId,
-      localMessageId: msgWithoutEnvId,
-      conversationId: convId,
-      peerUserId,
-      peerDeviceId,
-      plaintext: "pending",
-      createdAt: now,
-      expiresAt: now + 60_000,
-    });
+    await db.run(
+      `INSERT INTO message_outbox (
+         client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id,
+         plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at,
+         payload_kind, media_attachment_id, media_blob_cached, group_id
+       ) VALUES (?,?,?,?,?,?,?,?,0,NULL,NULL,'text',NULL,0,NULL)`,
+      [pendingId, msgWithoutEnvId, convId, peerUserId, peerDeviceId, "pending", now, now + 60_000],
+    );
     await meshStore.upsertMediaTransfer({
       transferId: randomUUID(),
       direction: "outgoing",

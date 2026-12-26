@@ -38,7 +38,9 @@ export function BubbleMetaRow({
       ? (readTickColor ?? timeColor)
       : indicator.tone === "failed"
         ? (failedTickColor ?? timeColor)
-        : undefined;
+        : indicator.tone === "waiting"
+          ? timeColor
+          : undefined;
 
   return (
     <View style={styles.metaRow}>

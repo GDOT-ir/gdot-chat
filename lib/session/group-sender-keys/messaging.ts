@@ -18,6 +18,8 @@ import {
   serializeGroupControlPayload,
   type GroupControlEvent,
 } from "@/lib/protocol/payload";
+import { GroupDeliveryKeyRejectedError } from "@/lib/session/sealed-sender-service";
+import { GroupDeliveryKeyPendingError } from "./delivery-key-rotation";
 import {
   ensureOwnLibSignalDistributionId,
   ensureOwnSendingKey,
@@ -71,15 +73,28 @@ export async function encryptAndSendGroupPlaintext(
   const sealedSender = host.getSealedSender();
   const resolveSealedTargets = host.getResolveSealedTargets();
   if (sealedSender?.isConfigured() && resolveSealedTargets) {
+    // SEC-89: if a removal/leave cleared this group's delivery key, NEVER downgrade to identified delivery.
+    // Throw so OutgoingSender holds the message durably in SQLCipher until a valid rotated key arrives.
+    const clearedAt = await sealedSender.getGroupDeliveryKeyClearedAt(groupId);
+    if (clearedAt !== null) {
+      throw new GroupDeliveryKeyPendingError(groupId, clearedAt);
+    }
     const targets = await resolveSealedTargets(groupId).catch(() => []);
     if (targets.length > 0) {
-      const sealedRes = await sealedSender.trySendSealedGroupMessage({
-        groupId,
-        targets,
-        messageType: sealedInnerType,
-        ciphertextBase64: ctBase64,
-      });
-      if (sealedRes) return { envelopeIds: [] };
+      try {
+        const sealedRes = await sealedSender.trySendSealedGroupMessage({
+          groupId,
+          targets,
+          messageType: sealedInnerType,
+          ciphertextBase64: ctBase64,
+        });
+        if (sealedRes) return { envelopeIds: [] };
+      } catch (e) {
+        if (e instanceof GroupDeliveryKeyRejectedError) {
+          throw new GroupDeliveryKeyPendingError(groupId, e.clearedAt);
+        }
+        throw e;
+      }
     }
   }
   const result = await host.getDeps().groupsApi.send(groupId, {

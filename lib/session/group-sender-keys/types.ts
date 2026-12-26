@@ -59,6 +59,12 @@ export type ControlIngestOutcome =
       kind: "group_metadata";
       accepted: boolean;
       reason?: SenderKeyRejectReason;
+    }
+  | {
+      consumed: true;
+      kind: "group_delivery_key";
+      accepted: boolean;
+      reason?: SenderKeyRejectReason;
     };
 
 export type SenderKeyRejectReason =
@@ -78,7 +84,7 @@ export type SenderKeyRejectReason =
   | "group_mismatch";
 
 export type SecurityEventLogFn = (event: {
-  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext" | "member_profile" | "group_metadata";
+  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext" | "member_profile" | "group_metadata" | "group_delivery_key";
   groupId?: string;
   reason: string;
 }) => void;
@@ -104,6 +110,8 @@ export type GroupSenderKeyServiceDeps = {
   localServerDomain?: () => Promise<string | null>;
   /** Notify listeners when E2EE group title / member profile changed locally. */
   onGroupStateChanged?: (groupId: string) => void;
+  /** SEC-89: invoked whenever a valid group delivery key is accepted or published so waiting messages flush sealed. */
+  onDeliveryKeyAvailable?: (groupId: string) => void;
   /**
    * Re-sync one group's membership from the server (GroupSyncService).
    * Used when a control message names a sender we don't (yet) know as a member,

@@ -518,6 +518,33 @@ public sealed class S2SFederationController : ControllerBase
         if (!GroupMetadataGuard.IsEmpty(request.EncryptedMetadataBase64))
             return BadRequest(new { error = GroupMetadataGuard.ErrorCode, message = GroupMetadataGuard.ErrorMessage });
 
+        // SEC-89: validate optional home-server-authoritative DeliveryAccessKeyHashBase64 ("" clears; Base64 32 bytes sets).
+        var hasDeliveryKeyHashUpdate = false;
+        byte[]? incomingDeliveryKeyHash = null;
+        if (request.DeliveryAccessKeyHashBase64 is not null)
+        {
+            if (request.DeliveryAccessKeyHashBase64.Length == 0)
+            {
+                hasDeliveryKeyHashUpdate = true;
+                incomingDeliveryKeyHash = null;
+            }
+            else if (request.DeliveryAccessKeyHashBase64.Length > 64)
+            {
+                return BadRequest(new { error = "INVALID_DELIVERY_ACCESS_KEY_HASH", message = "DeliveryAccessKeyHashBase64 exceeds length cap." });
+            }
+            else
+            {
+                try { incomingDeliveryKeyHash = Convert.FromBase64String(request.DeliveryAccessKeyHashBase64); }
+                catch (FormatException)
+                {
+                    return BadRequest(new { error = "INVALID_DELIVERY_ACCESS_KEY_HASH", message = "DeliveryAccessKeyHashBase64 is not valid Base64." });
+                }
+                if (incomingDeliveryKeyHash.Length != 32)
+                    return BadRequest(new { error = "INVALID_DELIVERY_ACCESS_KEY_HASH", message = "DeliveryAccessKeyHash must be 32 bytes (SHA-256)." });
+                hasDeliveryKeyHashUpdate = true;
+            }
+        }
+
         var now = _identityClock.UtcNow;
         var ownDomain = FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var d) ? d : string.Empty;
 
@@ -603,6 +630,26 @@ public sealed class S2SFederationController : ControllerBase
             {
                 await FederatedGroupSyncVerifier.SyncLocalMembersFromChainAsync(
                     _db, groupId, ownDomain, verify.State, now, ct);
+
+                // SEC-89: if any newly committed op is Remove or Leave, clear DeliveryAccessKeyHash unconditionally
+                // so the old key is rejected until the home server propagates the rotated hash.
+                var hasRemovalOrLeaveOp = verify.NewOps.Any(o =>
+                {
+                    try
+                    {
+                        var dec = GroupMembershipCodec.Decode(o.Body);
+                        return dec.Op == GroupMembershipCodec.Op.Remove || dec.Op == GroupMembershipCodec.Op.Leave;
+                    }
+                    catch { return false; }
+                });
+                if (hasRemovalOrLeaveOp)
+                {
+                    groupRow.DeliveryAccessKeyHash = null;
+                }
+                else if (hasDeliveryKeyHashUpdate)
+                {
+                    groupRow.DeliveryAccessKeyHash = incomingDeliveryKeyHash;
+                }
             }
 
             try

@@ -6,6 +6,7 @@ import {
   formatGroupSystemMessage,
   type GroupSystemEvent,
 } from "@/lib/session/group-control-payload";
+import { rotateGroupDeliveryKeyOnRemoval } from "./delivery-key-rotation";
 import { rotateOwnSenderKey } from "./own-keys";
 import {
   distributeOwnKey,
@@ -51,6 +52,7 @@ export async function handleMembershipChanged(
     );
     if (stillIn) {
       await rotateOwnSenderKey(host, groupId, boundDistribute);
+      await rotateGroupDeliveryKeyOnRemoval(host, groupId, subject ? [subject] : []).catch(() => undefined);
     }
   } else if (change === "added") {
     const subject = payload.subjectUserId;

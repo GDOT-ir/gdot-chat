@@ -22,7 +22,7 @@ import {
   type SenderKeyRejectReason,
 } from "./types";
 
-async function resolveActiveMemberState(
+export async function resolveActiveMemberState(
   host: GroupSenderKeyHost,
   groupId: string,
   userId: string,
@@ -41,7 +41,7 @@ async function resolveActiveMemberState(
  * group, authority is derived directly from `replayMembership`; otherwise falls
  * back to the local active non-quarantined member row.
  */
-async function isVerifiedActiveAdmin(
+export async function isVerifiedActiveAdmin(
   host: GroupSenderKeyHost,
   groupId: string,
   userId: string,
@@ -272,6 +272,17 @@ export async function shareGroupStateWithDevice(
   if (metaPt) {
     try {
       await deps.distribute({ recipientUserId, recipientDeviceId, plaintext: metaPt });
+    } catch (e) {
+      if (!isUnverifiedDevice(e)) {
+        // Non-fatal: SKD delivery already succeeded; next catch-up retries.
+      }
+    }
+  }
+  const { buildGroupDeliveryKeyPlaintext } = await import("./delivery-key-rotation");
+  const dkeyPt = await buildGroupDeliveryKeyPlaintext(host, groupId);
+  if (dkeyPt) {
+    try {
+      await deps.distribute({ recipientUserId, recipientDeviceId, plaintext: dkeyPt });
     } catch (e) {
       if (!isUnverifiedDevice(e)) {
         // Non-fatal: SKD delivery already succeeded; next catch-up retries.

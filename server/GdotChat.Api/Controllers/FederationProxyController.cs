@@ -609,6 +609,23 @@ public sealed class FederationProxyController : ControllerBase
             await FederatedGroupSyncVerifier.SyncLocalMembersFromChainAsync(
                 _db, request.GroupId, ownDomain, verify.State, now, ct);
 
+            // SEC-89: clear DeliveryAccessKeyHash on the home server when a Remove or Leave op commits via proxy sync.
+            var hasRemoveOrLeave = verify.NewOps.Any(o =>
+            {
+                try
+                {
+                    var dec = GroupMembershipCodec.Decode(o.Body);
+                    return dec.Op == GroupMembershipCodec.Op.Remove || dec.Op == GroupMembershipCodec.Op.Leave;
+                }
+                catch { return false; }
+            });
+            if (hasRemoveOrLeave)
+            {
+                var homeGroupRow = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == request.GroupId, ct);
+                if (homeGroupRow is not null)
+                    homeGroupRow.DeliveryAccessKeyHash = null;
+            }
+
             foreach (var m in verify.State.Members)
             {
                 if (m.ServerDomain is null || !FederationDomain.TryNormalize(m.ServerDomain, out var mDomain))
@@ -710,13 +727,22 @@ public sealed class FederationProxyController : ControllerBase
         }
 
         // 3. Push sync to each distinct remote peer server (O(servers))
+        // SEC-89: carry the home server's authoritative DeliveryAccessKeyHash from DB (never from client payload).
+        var homeHash = await _db.ChatGroups
+            .AsNoTracking()
+            .Where(g => g.Id == request.GroupId)
+            .Select(g => g.DeliveryAccessKeyHash)
+            .FirstOrDefaultAsync(ct);
+        var homeHashB64 = homeHash is { Length: 32 } ? Convert.ToBase64String(homeHash) : string.Empty;
+
         var syncPayload = JsonSerializer.Serialize(
             new S2SGroupSyncRequest(
                 GroupId: request.GroupId,
                 HomeServerDomain: ownDomain,
                 EncryptedMetadataBase64: null,
                 Members: normalizedMembers,
-                Ops: request.Ops ?? Array.Empty<FederatedGroupOpDto>()),
+                Ops: request.Ops ?? Array.Empty<FederatedGroupOpDto>(),
+                DeliveryAccessKeyHashBase64: homeHashB64),
             JsonOpts);
 
         var peerResults = new List<FederatedGroupPeerSyncStatusDto>(remotePeers.Count);

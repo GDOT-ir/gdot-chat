@@ -30,6 +30,15 @@ import { isQuietDbCancel } from "@/lib/db/db-errors";
 
 export type SealedDeliveryPolicy = "contacts" | "anyone";
 
+/** SEC-89: thrown when a group sealed send fails with 401 because the group key was cleared/rotated. */
+export class GroupDeliveryKeyRejectedError extends Error {
+  readonly code = "GROUP_DELIVERY_KEY_REJECTED";
+  constructor(readonly groupId: string, readonly clearedAt: number) {
+    super("Group delivery key rejected; waiting for rotated key before sending sealed.");
+    this.name = "GroupDeliveryKeyRejectedError";
+  }
+}
+
 const CERT_REFRESH_MARGIN_MS = 6 * 3600 * 1000;
 const CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -42,7 +51,10 @@ export interface SealedSenderStateStore {
   setPeerDeliveryKey(deviceId: string, keyBase64: string): Promise<void>;
   deletePeerDeliveryKey(deviceId: string): Promise<void>;
   getGroupDeliveryKey(groupId: string): Promise<string | null>;
-  setGroupDeliveryKey(groupId: string, keyBase64: string): Promise<void>;
+  setGroupDeliveryKey(groupId: string, keyBase64: string, updatedAt?: number): Promise<void>;
+  deleteGroupDeliveryKey?(groupId: string, clearedAt?: number): Promise<void>;
+  getGroupDeliveryKeyUpdatedAt?(groupId: string): Promise<number>;
+  getGroupDeliveryKeyClearedAt?(groupId: string): Promise<number | null>;
 }
 
 export class InMemorySealedSenderStore implements SealedSenderStateStore {
@@ -50,6 +62,8 @@ export class InMemorySealedSenderStore implements SealedSenderStateStore {
   private policy: SealedDeliveryPolicy = "contacts";
   private peerKeys = new Map<string, string>();
   private groupKeys = new Map<string, string>();
+  private groupKeyUpdatedAt = new Map<string, number>();
+  private groupKeyClearedAt = new Map<string, number>();
 
   async getOwnDeliveryKey() { return this.ownKey; }
   async setOwnDeliveryKey(k: string) { this.ownKey = k; }
@@ -59,7 +73,21 @@ export class InMemorySealedSenderStore implements SealedSenderStateStore {
   async setPeerDeliveryKey(id: string, k: string) { this.peerKeys.set(id, k); }
   async deletePeerDeliveryKey(id: string) { this.peerKeys.delete(id); }
   async getGroupDeliveryKey(id: string) { return this.groupKeys.get(id) ?? null; }
-  async setGroupDeliveryKey(id: string, k: string) { this.groupKeys.set(id, k); }
+  async setGroupDeliveryKey(id: string, k: string, updatedAt?: number) {
+    this.groupKeys.set(id, k);
+    this.groupKeyClearedAt.delete(id);
+    if (updatedAt !== undefined) this.groupKeyUpdatedAt.set(id, updatedAt);
+  }
+  async deleteGroupDeliveryKey(id: string, clearedAt?: number) {
+    this.groupKeys.delete(id);
+    this.groupKeyClearedAt.set(id, clearedAt ?? Date.now());
+  }
+  async getGroupDeliveryKeyUpdatedAt(id: string) {
+    return this.groupKeyUpdatedAt.get(id) ?? 0;
+  }
+  async getGroupDeliveryKeyClearedAt(id: string) {
+    return this.groupKeyClearedAt.get(id) ?? null;
+  }
 }
 
 export interface LocalSealedIdentity {
@@ -229,13 +257,45 @@ export class SealedSenderService {
     }
   }
 
-  async rememberGroupDeliveryKey(groupId: string, keyBase64: string): Promise<void> {
+  async getGroupDeliveryKey(groupId: string): Promise<string | null> {
+    return this.deps.store.getGroupDeliveryKey(groupId);
+  }
+
+  async getGroupDeliveryKeyUpdatedAt(groupId: string): Promise<number> {
+    return (await this.deps.store.getGroupDeliveryKeyUpdatedAt?.(groupId)) ?? 0;
+  }
+
+  async getGroupDeliveryKeyClearedAt(groupId: string): Promise<number | null> {
+    return (await this.deps.store.getGroupDeliveryKeyClearedAt?.(groupId)) ?? null;
+  }
+
+  async clearGroupDeliveryKey(groupId: string, clearedAt?: number): Promise<void> {
+    await this.deps.store.deleteGroupDeliveryKey?.(groupId, clearedAt ?? this.clock());
+  }
+
+  async setAndPublishGroupDeliveryKey(groupId: string, keyBase64: string, updatedAt: number): Promise<void> {
+    const raw = base64ToBytes(keyBase64);
+    if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) {
+      throw new Error("Group delivery access key must be 16 bytes");
+    }
+    if (this.isConfigured()) {
+      const hashB64 = bytesToBase64(hashDeliveryAccessKey(raw));
+      await this.deps.api.updateGroupDeliveryAccess(groupId, hashB64);
+    }
+    await this.deps.store.setGroupDeliveryKey(groupId, keyBase64, updatedAt);
+  }
+
+  async rememberGroupDeliveryKey(groupId: string, keyBase64: string, updatedAt?: number): Promise<void> {
     try {
       const raw = base64ToBytes(keyBase64);
       if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) return;
-      await this.deps.store.setGroupDeliveryKey(groupId, keyBase64);
+      if (updatedAt !== undefined) {
+        const prev = (await this.deps.store.getGroupDeliveryKeyUpdatedAt?.(groupId)) ?? 0;
+        if (updatedAt <= prev) return;
+      }
+      await this.deps.store.setGroupDeliveryKey(groupId, keyBase64, updatedAt);
     } catch {
-      // Ignore malformed group key.
+      // Ignore malformed peer key.
     }
   }
 
@@ -450,7 +510,16 @@ export class SealedSenderService {
         sealed: items,
         accessKeyBase64: groupKey,
       });
-    } catch {
+    } catch (e) {
+      // SEC-89: if a group delivery key was rejected (401 after removal/leave clear),
+      // mark it cleared and throw so caller queues the message instead of downgrading to identified.
+      const hadKey = (await this.deps.store.getGroupDeliveryKey(params.groupId)) !== null;
+      const clearedAt = await this.getGroupDeliveryKeyClearedAt(params.groupId);
+      if (e instanceof ApiError && e.status === 401 && (hadKey || clearedAt !== null)) {
+        const at = clearedAt ?? this.clock();
+        await this.clearGroupDeliveryKey(params.groupId, at);
+        throw new GroupDeliveryKeyRejectedError(params.groupId, at);
+      }
       return null;
     }
   }

@@ -435,22 +435,64 @@ export class SqlSealedSenderStore implements SealedSenderStateStore {
     return this.getDeliveryKeyRaw("group", groupId);
   }
 
-  async setGroupDeliveryKey(groupId: string, keyBase64: string): Promise<void> {
+  async setGroupDeliveryKey(groupId: string, keyBase64: string, updatedAt?: number): Promise<void> {
     await this.ensureReady();
-    await this.db.run(
-      `INSERT INTO sealed_sender_delivery_keys (kind, target_id, key_base64, updated_at)
-       VALUES ('group', ?, ?, ?)
-       ON CONFLICT(kind, target_id) DO UPDATE SET
-         key_base64 = excluded.key_base64,
-         updated_at = excluded.updated_at`,
-      [groupId, keyBase64, this.clock()],
+    await this.db.withTransaction(async () => {
+      await this.db.run(
+        `INSERT INTO sealed_sender_delivery_keys (kind, target_id, key_base64, updated_at)
+         VALUES ('group', ?, ?, ?)
+         ON CONFLICT(kind, target_id) DO UPDATE SET
+           key_base64 = excluded.key_base64,
+           updated_at = excluded.updated_at`,
+        [groupId, keyBase64, updatedAt ?? this.clock()],
+      );
+      await this.db.run(
+        `DELETE FROM sealed_sender_group_key_cleared WHERE group_id = ?`,
+        [groupId],
+      );
+    });
+  }
+
+  async deleteGroupDeliveryKey(groupId: string, clearedAt?: number): Promise<void> {
+    await this.ensureReady();
+    await this.db.withTransaction(async () => {
+      await this.db.run(
+        `DELETE FROM sealed_sender_delivery_keys WHERE kind = 'group' AND target_id = ?`,
+        [groupId],
+      );
+      await this.db.run(
+        `INSERT INTO sealed_sender_group_key_cleared (group_id, cleared_at)
+         VALUES (?, ?)
+         ON CONFLICT(group_id) DO UPDATE SET
+           cleared_at = excluded.cleared_at`,
+        [groupId, clearedAt ?? this.clock()],
+      );
+    });
+  }
+
+  async getGroupDeliveryKeyClearedAt(groupId: string): Promise<number | null> {
+    await this.ensureReady();
+    const row = await this.db.getFirst<{ cleared_at: number }>(
+      `SELECT cleared_at FROM sealed_sender_group_key_cleared WHERE group_id = ?`,
+      [groupId],
     );
+    return typeof row?.cleared_at === 'number' ? row.cleared_at : null;
+  }
+
+  async getGroupDeliveryKeyUpdatedAt(groupId: string): Promise<number> {
+    await this.ensureReady();
+    const row = await this.db.getFirst<{ updated_at: number }>(
+      `SELECT updated_at FROM sealed_sender_delivery_keys WHERE kind = 'group' AND target_id = ?`,
+      [groupId],
+    );
+    return typeof row?.updated_at === 'number' ? row.updated_at : 0;
   }
 
   async clear(): Promise<void> {
     this.assertOpen();
     await this.db.withTransaction(async () => {
       await this.db.run(`DELETE FROM sealed_sender_delivery_keys`);
+      await this.db.run(`DELETE FROM sealed_sender_group_key_cleared`);
       await this.db.run(`DELETE FROM sealed_sender_state`);
     });
     this.legacyMigrationDone = false;

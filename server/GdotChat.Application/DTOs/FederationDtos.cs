@@ -91,7 +91,8 @@ public sealed record S2SGroupSyncRequest(
     string HomeServerDomain,
     string? EncryptedMetadataBase64,
     [MaxInboundCount(256)] IReadOnlyList<FederatedGroupMemberRouteDto> Members,
-    [MaxInboundCount(200)] IReadOnlyList<FederatedGroupOpDto> Ops);
+    [MaxInboundCount(200)] IReadOnlyList<FederatedGroupOpDto> Ops,
+    string? DeliveryAccessKeyHashBase64 = null);
 
 public sealed record S2SGroupSyncResponse(
     Guid GroupId,

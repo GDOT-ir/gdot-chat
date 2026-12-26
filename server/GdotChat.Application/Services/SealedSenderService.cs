@@ -29,6 +29,7 @@ public sealed class SealedSenderService : ISealedSenderService
     private readonly SealedSenderOptions _sealedOptions;
     private readonly ServerInfoOptions _serverInfoOptions;
     private readonly IdentityClock _clock;
+    private readonly IGroupDeliveryAccessPropagator? _deliveryAccessPropagator;
     private readonly ILogger<SealedSenderService> _logger;
 
     public SealedSenderService(
@@ -42,7 +43,8 @@ public sealed class SealedSenderService : ISealedSenderService
         IOptions<SealedSenderOptions> sealedOptions,
         IOptions<ServerInfoOptions> serverInfoOptions,
         ILogger<SealedSenderService> logger,
-        IdentityClock? clock = null)
+        IdentityClock? clock = null,
+        IGroupDeliveryAccessPropagator? deliveryAccessPropagator = null)
     {
         _db = db;
         _certSigner = certSigner;
@@ -54,6 +56,7 @@ public sealed class SealedSenderService : ISealedSenderService
         _sealedOptions = sealedOptions.Value;
         _serverInfoOptions = serverInfoOptions.Value;
         _clock = clock ?? IdentityClock.System;
+        _deliveryAccessPropagator = deliveryAccessPropagator;
         _logger = logger;
     }
 
@@ -209,6 +212,12 @@ public sealed class SealedSenderService : ISealedSenderService
         }
 
         await _db.SaveChangesAsync(ct);
+
+        // SEC-89: propagate updated hash (or clear) from home server to participating peers.
+        if (_deliveryAccessPropagator is not null)
+        {
+            await _deliveryAccessPropagator.PropagateAsync(groupId, group.DeliveryAccessKeyHash, ct);
+        }
     }
 
     public async Task<Guid> SendSealedMessageAsync(

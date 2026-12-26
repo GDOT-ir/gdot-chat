@@ -570,6 +570,10 @@ export class SyncService {
     return this.outgoing.flushGroupOutbox();
   }
 
+  flushWaitingForGroupKey(groupId?: string): Promise<{ flushed: number; waiting: number }> {
+    return this.outgoing.flushWaitingForGroupKey(groupId);
+  }
+
   async sendOutgoing(conversationId: string, text: string): Promise<void> {
     const queued = await this.enqueueOutgoing(conversationId, text);
     await queued.delivered;

@@ -27,6 +27,7 @@ public class GroupService : IGroupService
     private readonly RelayOptions _relayOptions;
     private readonly GroupOptions _groupOptions;
     private readonly IOptionsMonitor<FederationOptions>? _federationOptions;
+    private readonly IGroupDeliveryAccessPropagator? _deliveryAccessPropagator;
     private readonly ILogger<GroupService> _logger;
 
     public GroupService(
@@ -38,7 +39,8 @@ public class GroupService : IGroupService
         ILogger<GroupService> logger,
         GdotChat.Application.Identity.IdentityClock? identityClock = null,
         GroupMembershipHideHook? hideHook = null,
-        IOptionsMonitor<FederationOptions>? federationOptions = null)
+        IOptionsMonitor<FederationOptions>? federationOptions = null,
+        IGroupDeliveryAccessPropagator? deliveryAccessPropagator = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _hideHook = hideHook;
@@ -48,6 +50,7 @@ public class GroupService : IGroupService
         _relayOptions = relayOptions.Value;
         _groupOptions = groupOptions.Value;
         _federationOptions = federationOptions;
+        _deliveryAccessPropagator = deliveryAccessPropagator;
         _logger = logger;
     }
 
@@ -478,7 +481,19 @@ public class GroupService : IGroupService
 
         var now = DateTimeOffset.UtcNow;
         await authority.PersistAsync(groupId, verified, now, ct);
+        // SEC-89: clear group DeliveryAccessKeyHash immediately on removal so the old key is rejected until rotated.
+        var rmGroup = await _db.Set<ChatGroup>().FirstOrDefaultAsync(g => g.Id == groupId, ct);
+        if (rmGroup is not null)
+            rmGroup.DeliveryAccessKeyHash = null;
         await SaveGroupAuthorityChangesAsync(ct);
+        if (_deliveryAccessPropagator is not null)
+        {
+            try { await _deliveryAccessPropagator.PropagateAsync(groupId, null, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "SEC-89: best-effort peer clear of DeliveryAccessKeyHash failed for group {GroupId}", groupId);
+            }
+        }
         await NotifyMembershipAsync(groupId, "removed", callerUserId, subjectUserId, now, ct);
     }
 
@@ -501,7 +516,19 @@ public class GroupService : IGroupService
 
         var now = DateTimeOffset.UtcNow;
         await authority.PersistAsync(groupId, verified, now, ct);
+        // SEC-89: clear group DeliveryAccessKeyHash immediately on leave so the old key is rejected until rotated.
+        var lvGroup = await _db.Set<ChatGroup>().FirstOrDefaultAsync(g => g.Id == groupId, ct);
+        if (lvGroup is not null)
+            lvGroup.DeliveryAccessKeyHash = null;
         await SaveGroupAuthorityChangesAsync(ct);
+        if (_deliveryAccessPropagator is not null)
+        {
+            try { await _deliveryAccessPropagator.PropagateAsync(groupId, null, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "SEC-89: best-effort peer clear of DeliveryAccessKeyHash failed for group {GroupId}", groupId);
+            }
+        }
         await NotifyMembershipAsync(groupId, "left", callerUserId, callerUserId, now, ct);
     }
 

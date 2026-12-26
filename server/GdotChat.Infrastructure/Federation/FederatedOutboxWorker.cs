@@ -583,6 +583,13 @@ public sealed class FederatedOutboxWorker : BackgroundService
                     o.CreatedAt))
                 .ToList();
 
+            var homeGroupHash = await db.ChatGroups
+                .AsNoTracking()
+                .Where(g => g.Id == groupId)
+                .Select(g => g.DeliveryAccessKeyHash)
+                .FirstOrDefaultAsync(ct);
+            var homeGroupHashB64 = homeGroupHash is { Length: 32 } ? Convert.ToBase64String(homeGroupHash) : string.Empty;
+
             var syncPath = $"/v1/s2s/groups/{groupId}/sync";
             var chunks = opDtos.Count == 0
                 ? new List<IReadOnlyList<FederatedGroupOpDto>> { Array.Empty<FederatedGroupOpDto>() }
@@ -591,7 +598,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
             for (var chunkIdx = 0; chunkIdx < chunks.Count; chunkIdx++)
             {
                 var syncPayload = JsonSerializer.Serialize(
-                    new S2SGroupSyncRequest(groupId, ownDomain, null, memberDtos, chunks[chunkIdx]),
+                    new S2SGroupSyncRequest(groupId, ownDomain, null, memberDtos, chunks[chunkIdx], chunkIdx == chunks.Count - 1 ? homeGroupHashB64 : null),
                     JsonOptions);
                 var idempKey = $"grp-resync:{groupId:N}:{chunkIdx}:{now.ToUnixTimeMilliseconds()}";
 

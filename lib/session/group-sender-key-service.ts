@@ -4,6 +4,11 @@ import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import {
+  rotateGroupDeliveryKeyOnRemoval,
+  type DeliveryKeyRotationOutcome,
+  type RotateDeliveryKeyOptions,
+} from "./group-sender-keys/delivery-key-rotation";
+import {
   broadcastOwnMemberProfile,
   setGroupTitle,
 } from "./group-sender-keys/state-sync";
@@ -197,6 +202,16 @@ export class GroupSenderKeyService {
     return membershipHead(this.host, groupId);
   }
 
+  /** SEC-89: clear old group delivery access key locally and rotate if elected active admin. */
+  async rotateGroupDeliveryKeyOnRemoval(
+    groupId: string,
+    removedUserIds: readonly string[],
+    epoch?: number,
+    opts?: RotateDeliveryKeyOptions,
+  ): Promise<DeliveryKeyRotationOutcome> {
+    return rotateGroupDeliveryKeyOnRemoval(this.host, groupId, removedUserIds, epoch, opts);
+  }
+
   /** SEC-71: set/rename the group title locally (admin-only) and broadcast E2EE group_metadata. */
   async setGroupTitle(
     groupId: string,
@@ -251,6 +266,11 @@ export class GroupSenderKeyService {
   ): void {
     this.sealedSender = svc;
     this.resolveSealedTargets = resolveTargets;
+  }
+
+  /** SEC-89: register callback invoked when a valid rotated group delivery key becomes available. */
+  setOnDeliveryKeyAvailable(cb: ((groupId: string) => void) | undefined): void {
+    this.deps = { ...this.deps, onDeliveryKeyAvailable: cb };
   }
 
   async encryptAndSendGroupPlaintext(

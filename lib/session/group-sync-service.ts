@@ -31,6 +31,7 @@ import { systemClock } from "@/lib/session/inbound/constants";
 export type GroupSyncSenderKeys = {
   distributeOwnKey(groupId: string): Promise<void>;
   rotateOwnSenderKey(groupId: string): Promise<unknown>;
+  rotateGroupDeliveryKeyOnRemoval?(groupId: string, removedUserIds: readonly string[], epoch?: number): Promise<unknown>;
   shareOwnKeyWithUser(groupId: string, userId: string): Promise<void>;
   requestCatchUp(groupId: string): Promise<void>;
 };
@@ -658,6 +659,13 @@ export class GroupSyncService {
       // Rotation redistributes to all current members (incl. newly added, minus withheld ones).
       await this.deps.senderKeys.rotateOwnSenderKey(groupId);
       result.rotated = true;
+      if (result.removed.length > 0) {
+        await this.deps.senderKeys.rotateGroupDeliveryKeyOnRemoval?.(
+          groupId,
+          result.removed,
+          group.membershipEpoch ?? undefined,
+        );
+      }
       return result;
     }
     for (const u of result.added) {
