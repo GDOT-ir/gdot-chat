@@ -492,6 +492,36 @@
       "id": "PERF-33",
       "status": "Done",
       "guard": "guard: lib/perf/decrypted-image-cache-guard.test.ts, __tests__/ui/attachment-bubbles.test.tsx"
+    },
+    {
+      "id": "SEC-64",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/Sec64RefreshKeyAndJtiTests.cs",
+      "commit": "a7a7744"
+    },
+    {
+      "id": "SEC-65",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/ChallengeAuthTests.cs, server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs",
+      "commit": "a43df55"
+    },
+    {
+      "id": "SEC-68",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs",
+      "commit": "a43df55"
+    },
+    {
+      "id": "SEC-69",
+      "status": "Done",
+      "guard": "guard: lib/security/async-storage-shape.test.ts, lib/security/async-storage-audit.test.ts, lib/db/sender-key-share-log-039.sqlite.test.ts, __tests__/ui/crash-telemetry.test.tsx",
+      "commit": "a5918a2"
+    },
+    {
+      "id": "SEC-70",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs, server/GdotChat.Tests/Security/Sec70ChunkBodySizeGuardTests.cs",
+      "commit": "75ed80a"
     }
   ]
 }
