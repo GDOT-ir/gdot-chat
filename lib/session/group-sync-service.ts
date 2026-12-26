@@ -376,6 +376,7 @@ export class GroupSyncService {
       leftAt: null,
       authState: "quarantine",
       reviewState: prevById.get(m.userId)?.reviewState === "reviewed" ? "reviewed" : "pending",
+      serverDomain: m.serverDomain ?? prevById.get(m.userId)?.serverDomain ?? null,
     });
     let myRole: string | null = null;
 
@@ -403,6 +404,7 @@ export class GroupSyncService {
             joinedEpoch: cm.joinedEpoch,
             leftEpoch: null,
             pinnedMik: cm.mik,
+            serverDomain: srv?.serverDomain ?? prev?.serverDomain ?? null,
           });
         } else {
           const serverSaysActive = !!srv && srv.leftAt == null && cm.userId !== me;
@@ -418,6 +420,7 @@ export class GroupSyncService {
             joinedEpoch: cm.joinedEpoch,
             leftEpoch: cm.leftEpoch,
             pinnedMik: cm.mik,
+            serverDomain: srv?.serverDomain ?? prev?.serverDomain ?? null,
           });
         }
       }
@@ -445,6 +448,7 @@ export class GroupSyncService {
           leftAt: s.leftAt ? parseTime(s.leftAt, now) : null,
           authState: prev?.authState === "member" ? "member" : "legacy",
           reviewState: prev?.reviewState ?? "legacy",
+          serverDomain: s.serverDomain ?? prev?.serverDomain ?? null,
         });
       }
     }
@@ -522,6 +526,7 @@ export class GroupSyncService {
       unreadCount: existingGroup?.unreadCount ?? 0,
       membershipEpoch: chain?.epoch ?? 0,
       membershipConfirmed: !!chain,
+      homeServerDomain: resolvedSummary?.homeServerDomain ?? existingGroup?.homeServerDomain ?? null,
       inviteState: nextInviteState,
       invitedByUserId: nextInvitedByUserId,
     };

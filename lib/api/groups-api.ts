@@ -9,6 +9,8 @@ export type GroupSummary = {
   lastActivityAt: string;
   memberCount: number;
   myRole: string;
+  /** Optional remote group home server domain (null/undefined for local). */
+  homeServerDomain?: string | null;
 };
 
 export type GroupListPage = {
@@ -30,6 +32,8 @@ export type GroupMember = {
   role: string;
   joinedAt: string;
   leftAt: string | null;
+  /** Optional remote member home server domain (null/undefined for local). */
+  serverDomain?: string | null;
 };
 
 export type SendGroupMessageResult = {

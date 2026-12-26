@@ -17,6 +17,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
+import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
 import { GroupInviteBanner } from "@/components/chat/group-invite-banner";
 import {
   GroupMessageRow,
@@ -53,6 +54,7 @@ import { localMessageToUi } from "@/lib/chat/local-message-ui";
 import { createContextualStableMapper } from "@/lib/chat/stable-map";
 import type { Message } from "@/lib/chat/types";
 import type { LocalMessage } from "@/lib/db/types";
+import { useGroupFederation } from "@/hooks/use-group-federation";
 import { useGroupInvites } from "@/hooks/use-group-invites";
 import { onGroupInvitesChanged } from "@/lib/chat/group-invite-bus";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -96,7 +98,9 @@ export default function GroupRoomScreen() {
     hardwareKeys,
     groupSenderKeyService,
     messageNotificationCoordinator,
+    federatedTrustStore,
   } = useAppServices();
+  const groupFederation = useGroupFederation(groupId, groupStore, federatedTrustStore);
   const strictGroups = useSettingsStore(
     (s) => s.toggles["group-unverified-block"] === true,
   );
@@ -683,6 +687,14 @@ export default function GroupRoomScreen() {
                 />
               ) : null}
 
+              <FederatedDomainBadge
+                serverDomain={groupFederation.homeServerDomain}
+                labelPrefix={groupFederation.labelPrefix}
+                label={groupFederation.badgeLabel}
+                unwitnessedWarning={groupFederation.unwitnessedWarning}
+                accessibilityLabel={groupFederation.accessibilityLabel}
+                testID="group-federated-badge"
+              />
               <DisappearingTimerBar
                 conversationId={groupId}
                 isGroup={true}

@@ -7,33 +7,59 @@ import { useColors } from "@/stores/theme-store";
 export interface FederatedDomainBadgeProps {
   /** Remote peer or group home server domain (null/undefined for local home server). */
   serverDomain?: string | null;
+  /** Compact fallback label when a local-home group contains members from other servers. */
+  label?: string | null;
   /** True when the remote server has M = 0 KT witnesses configured. */
   unwitnessedWarning?: boolean;
   /** Optional prefix label (e.g. "Home server" for federated groups). */
   labelPrefix?: string;
+  /** Optional accessibility label override. */
+  accessibilityLabel?: string;
+  /** Render a tighter pill for inline member rows (e.g. GroupInfo). */
+  compact?: boolean;
   testID?: string;
 }
 
 /**
- * Round 9: Displays a remote server domain pill (@server-b.example) and optional
- * unwitnessed KT warning (M = 0) in 1:1 chats, group chats, and contact lookup.
- * Coexists cleanly alongside Round 8's "Mesh" delivery badge.
+ * Displays a remote server domain pill (@server-b.example) or compact federated
+ * indicator ("Federated") and optional unwitnessed KT warning (M = 0) in 1:1 chats,
+ * group chats, Group Info, and contact lookup.
  */
 export function FederatedDomainBadge({
   serverDomain,
+  label,
   unwitnessedWarning = false,
   labelPrefix,
+  accessibilityLabel,
+  compact = false,
   testID = "federated-domain-badge",
 }: FederatedDomainBadgeProps) {
   const colors = useColors();
-  const domain = serverDomain?.trim().toLowerCase();
-  if (!domain) return null;
+  const domain = serverDomain?.trim().toLowerCase() || null;
+  const fallbackLabel = label?.trim() || null;
+  if (!domain && !fallbackLabel) return null;
+
+  const displayText = domain
+    ? (labelPrefix ? labelPrefix + ": @" + domain : "@" + domain)
+    : fallbackLabel!;
+  const a11yLabel =
+    accessibilityLabel ??
+    (domain
+      ? (labelPrefix ? labelPrefix + " " + domain : "Federated server " + domain)
+      : fallbackLabel!) +
+      (unwitnessedWarning ? ", no key transparency witnesses" : "");
 
   return (
-    <View style={styles.row} testID={testID}>
+    <View
+      style={[styles.row, compact ? styles.rowCompact : null]}
+      testID={testID}
+      accessibilityRole="text"
+      accessibilityLabel={a11yLabel}
+    >
       <View
         style={[
           styles.pill,
+          compact ? styles.pillCompact : null,
           {
             backgroundColor: colors.backgroundSecondary,
             borderColor: colors.surfaceBorder,
@@ -41,12 +67,12 @@ export function FederatedDomainBadge({
         ]}
       >
         <ThemedText
-          style={[styles.pillText, { color: colors.tint }]}
+          style={[styles.pillText, compact ? styles.pillTextCompact : null, { color: colors.tint }]}
           lightColor={colors.tint}
           darkColor={colors.tint}
           numberOfLines={1}
         >
-          {labelPrefix ? labelPrefix + ": @" + domain : "@" + domain}
+          {displayText}
         </ThemedText>
       </View>
 
@@ -78,15 +104,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 4,
   },
+  rowCompact: {
+    paddingHorizontal: 0,
+    paddingVertical: 0,
+    gap: 4,
+  },
   pill: {
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 2,
   },
+  pillCompact: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
   pillText: {
     fontSize: 12,
     fontWeight: "600",
+  },
+  pillTextCompact: {
+    fontSize: 11,
   },
   warnPill: {
     borderWidth: 1,

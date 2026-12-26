@@ -4,9 +4,12 @@ import { FlashList } from "@shopify/flash-list";
 import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
+import { useGroupFederation } from "@/hooks/use-group-federation";
 import type { GroupMember } from "@/lib/api/groups-api";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
@@ -19,11 +22,13 @@ function verificationLabel(status: ContactTrustStatus | undefined): "Verified" |
 
 export default function GroupInfoScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore } = useAppServices();
+  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore, federatedTrustStore } = useAppServices();
+  const groupFederation = useGroupFederation(id ?? "", groupStore, federatedTrustStore);
   const colors = useColors();
   const router = useRouter();
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [trust, setTrust] = useState<Record<string, ContactTrustStatus>>({});
+  const [memberDomains, setMemberDomains] = useState<Record<string, string>>({});
   /** Server-listed members this phone has no signed statement for (quarantined). */
   const [unauthorized, setUnauthorized] = useState<Set<string>>(new Set());
   /** Members whose current identity key is not the one the signed chain pinned (paused). */
@@ -43,9 +48,16 @@ export default function GroupInfoScreen() {
       setTrust(next);
       try {
         const local = await groupStore.listMembers(id, false);
+        const domains: Record<string, string> = {};
+        for (const m of local) {
+          const dom = normalizeServerDomain(m.serverDomain ?? null);
+          if (dom) domains[m.userId] = dom;
+        }
+        setMemberDomains(domains);
         setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
         setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
       } catch {
+        setMemberDomains({});
         setUnauthorized(new Set());
         setMismatched(new Set());
       }
@@ -71,10 +83,17 @@ export default function GroupInfoScreen() {
         try {
           const local = await groupStore.listMembers(id, false);
           if (!alive) return;
+          const domains: Record<string, string> = {};
+          for (const m of local) {
+            const dom = normalizeServerDomain(m.serverDomain ?? null);
+            if (dom) domains[m.userId] = dom;
+          }
+          setMemberDomains(domains);
           setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
           setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
         } catch {
           if (!alive) return;
+          setMemberDomains({});
           setUnauthorized(new Set());
           setMismatched(new Set());
         }
@@ -91,6 +110,14 @@ export default function GroupInfoScreen() {
     <View style={[styles.root, { backgroundColor: colors.background }]}>
       <Stack.Screen options={{ title: name ? `${name} info` : "Group info" }} />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
+        <FederatedDomainBadge
+          serverDomain={groupFederation.homeServerDomain}
+          labelPrefix={groupFederation.labelPrefix}
+          label={groupFederation.badgeLabel}
+          unwitnessedWarning={groupFederation.unwitnessedWarning}
+          accessibilityLabel={groupFederation.accessibilityLabel}
+          testID="group-info-federated-badge"
+        />
         <ThemedText style={styles.heading}>Members</ThemedText>
         <FlashList
           testID="group-members-list"
@@ -110,9 +137,19 @@ export default function GroupInfoScreen() {
                 testID={`member-safety-${item.username}`}
                 onPress={() => router.push({ pathname: "/safety-number", params: { peerUserId: item.userId } })}
               >
-                <ThemedText>
-                  {item.username} · {item.role}
-                </ThemedText>
+                <View style={styles.memberHeader}>
+                  <ThemedText>
+                    {item.username} · {item.role}
+                  </ThemedText>
+                  {(normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]) ? (
+                    <FederatedDomainBadge
+                      serverDomain={normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]}
+                      compact
+                      accessibilityLabel={item.username + " on server " + (normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId])}
+                      testID={`member-federated-${item.username}`}
+                    />
+                  ) : null}
+                </View>
                 {unauthorized.has(item.userId) ? (
                   <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
                     Unauthorized member · not signed in by an admin · gets no messages
@@ -196,6 +233,7 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   safe: { flex: 1, padding: 16, gap: 12 },
   heading: { fontSize: 18, fontWeight: "700" },
+  memberHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
   row: {
     flexDirection: "row",
     justifyContent: "space-between",

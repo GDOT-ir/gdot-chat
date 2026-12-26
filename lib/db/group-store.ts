@@ -50,6 +50,8 @@ export type LocalGroupMember = {
   mikMismatch?: boolean;
   /** Master identity key the user explicitly accepted for this member (safety-number screen). */
   acceptedMik?: Uint8Array | null;
+  /** Round 9 / FEAT-34: remote member home server domain (null/undefined for local home server). */
+  serverDomain?: string | null;
 };
 
 export interface IGroupStore {
@@ -147,12 +149,13 @@ function mapMember(r: MemberRow): LocalGroupMember {
     authState: (r.auth_state as MemberAuthState | null) ?? "legacy",
     mikMismatch: (r.mik_mismatch ?? 0) === 1,
     acceptedMik: r.accepted_mik ? new Uint8Array(r.accepted_mik) : null,
+    serverDomain: r.server_domain ?? null,
   };
 }
 
 const GROUP_SELECT = `SELECT g.*, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
   FROM local_groups g LEFT JOIN group_membership_state s ON s.group_id = g.id`;
-const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
+const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, m.server_domain, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
     k.mismatch AS mik_mismatch, k.accepted_mik
   FROM local_group_members m
   LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id
@@ -202,6 +205,12 @@ export class GroupStore implements IGroupStore {
         group.unreadCount,
       ],
     );
+    if (group.homeServerDomain !== undefined) {
+      await this.db.run(
+        `UPDATE local_groups SET home_server_domain = ? WHERE id = ?`,
+        [group.homeServerDomain ?? null, group.id],
+      );
+    }
     if (group.inviteState !== undefined || group.invitedByUserId !== undefined) {
       await this.setGroupInviteState(
         group.id,
@@ -244,6 +253,12 @@ export class GroupStore implements IGroupStore {
          left_at=excluded.left_at`,
       [member.groupId, member.userId, member.username, member.role, member.joinedAt, member.leftAt],
     );
+    if (member.serverDomain !== undefined) {
+      await this.db.run(
+        `UPDATE local_group_members SET server_domain = ? WHERE group_id = ? AND user_id = ?`,
+        [member.serverDomain ?? null, member.groupId, member.userId],
+      );
+    }
     const fields = [member.authState, member.reviewState, member.joinedEpoch, member.leftEpoch, member.pinnedMik];
     if (fields.every((f) => f === undefined)) return;
     const a = member.authState ?? null;
@@ -406,6 +421,7 @@ export class MemoryGroupStore implements IGroupStore {
       pinnedMik: m.pinnedMik ?? null,
       mikMismatch: m.mikMismatch ?? false,
       acceptedMik: m.acceptedMik ?? null,
+      serverDomain: m.serverDomain ?? null,
     };
   }
 
@@ -413,6 +429,8 @@ export class MemoryGroupStore implements IGroupStore {
     const prev = this.groups.get(group.id);
     this.groups.set(group.id, {
       ...group,
+      homeServerDomain:
+        group.homeServerDomain !== undefined ? group.homeServerDomain : (prev?.homeServerDomain ?? null),
       membershipEpoch: group.membershipEpoch ?? prev?.membershipEpoch ?? 0,
       membershipConfirmed: group.membershipConfirmed ?? prev?.membershipConfirmed ?? false,
       inviteState: group.inviteState ?? prev?.inviteState ?? "accepted",
@@ -445,6 +463,7 @@ export class MemoryGroupStore implements IGroupStore {
       if (merged[k] === undefined || merged[k] === null) (merged as Record<string, unknown>)[k] = prev?.[k];
     }
     if (merged.leftEpoch === undefined) merged.leftEpoch = prev?.leftEpoch;
+    if (merged.serverDomain === undefined) merged.serverDomain = prev?.serverDomain ?? null;
     this.members.set(key, this.withDefaults(merged));
   }
   async listMembers(groupId: string, activeOnly = true): Promise<LocalGroupMember[]> {
