@@ -56,6 +56,13 @@ Quick guard map (see `docs/SECURITY_CI.md` and `docs/PERF_CI.md` for details):
 - **Docker pins, Dependabot & CI hardening:** `lib/deploy/docker-image-pins.test.ts`, `dependabot-coverage.test.ts`, `github-workflows-hardening.test.ts`
 - **Perf guards:** `EfIndexGuardsTests.cs`, `UnboundedListGuardsTests.cs`, `HotEndpointQueryCountTests.cs`, `lib/perf/{file-size-guard,flatlist-ban,sqlite-query-plans,perf-budget}.test.ts`
 
+## Sibling-sweep rule
+
+When fixing any authorization, validation, crypto, or performance bug, **sweep all sibling paths before closing the fix**:
+- **Transport siblings:** direct client API (`Controllers/*`), S2S (`S2SFederationController`), proxy (`FederationProxyController`), and relayed inner dispatch (`DispatchRelayedInnerAsync`).
+- **Scope siblings:** 1:1 vs group chats, active vs retired/left members, home server vs participating peer.
+- **Storage siblings:** in-memory / SQLite / PostgreSQL stores and every DTO carrying the same shape.
+
 ## Security & performance checklist
 
 Before merging a change that introduces any of the following, confirm the matching ratchet guard passes (any new allow-list entry must include a tracker ID or written by-design reason):
@@ -66,6 +73,7 @@ Before merging a change that introduces any of the following, confirm the matchi
 - [ ] **New regex on untrusted input?** Specify a finite `matchTimeout` or `RegexOptions.NonBacktracking` (and escape literal dots); enforced by `server/GdotChat.Tests/Security/RegexSafetyGuardsTests.cs`.
 - [ ] **New crypto use?** Route AES-256-GCM / HKDF / HMAC / SHA-256 through `lib/crypto/fast-crypto.ts` instead of importing `@noble/ciphers` or `@noble/hashes` directly; enforced by `lib/security/noble-crypto-guard.test.ts`.
 - [ ] **New UI that differs between 1:1 and group?** Keep `ChatRoom.tsx` / `GroupRoom.tsx` (and `ChatInfo.tsx` / `GroupInfo.tsx` when added) in parity or document a reviewed reason; enforced by `lib/security/room-component-parity.test.ts` and `__tests__/ui/chat-room-parity.test.tsx`.
+- [ ] **Fixed an authz, validation, crypto, or perf bug?** Swept all sibling endpoints/paths (direct API, S2S, proxy, relayed `DispatchRelayedInnerAsync`, 1:1 vs group, and all store implementations) per the Sibling-sweep rule above; enforced by `lib/security/process-docs-checklist.test.ts`.
 - [ ] **New media/image rendering?** Use `expo-image` with `cachePolicy="memory"` or `"none"` (never plain `react-native` `Image`) for message media/decrypted content; enforced by `lib/perf/decrypted-image-cache-guard.test.ts`.
 - [ ] **New CI workflow step?** Pin third-party actions to 40-char SHAs, avoid un-gated `continue-on-error: true` on security steps, and keep `npm audit` gating at `high+`; enforced by `lib/deploy/github-workflows-hardening.test.ts` and `lib/security/ci-strictness-guards.test.ts`.
 

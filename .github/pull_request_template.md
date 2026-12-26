@@ -8,6 +8,7 @@
 - [ ] New stored key / storage write? Uses SecureStore `*_THIS_DEVICE_ONLY` or classified in `async-storage-audit.allowlist.ts`.
 - [ ] New list endpoint? Paginated/bounded and covered in `UnboundedListGuardsTests`.
 - [ ] New heavy query? Verified against `HotEndpointQueryCountTests` / `EfIndexGuardsTests` / `sqlite-query-plans.test.ts`.
+- [ ] **Sibling-sweep check:** Swept all sibling endpoints and paths (direct API, S2S, FederationProxy, relayed `DispatchRelayedInnerAsync`, 1:1 vs group, and memory/SQL stores) so the same bug class cannot remain open beside the fix.
 - [ ] Guard added or `docs/tracker/guard-registry.json` updated for any `SEC-*` / `PERF-*` item added or closed.
 
 ## Security & Privacy Checklist
