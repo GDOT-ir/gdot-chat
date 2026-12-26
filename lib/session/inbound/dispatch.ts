@@ -60,6 +60,29 @@ export async function dispatchPlaintext(
     if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
     return;
   }
+
+  // SEC-91 key wiring: learn peer delivery key (obj.dk) strictly from authenticated, non-blocked,
+  // accepted 1:1 contacts. Blocked senders and message requests are dropped before dispatchPlaintext.
+  const dkChannel = opts?.channel ?? "direct";
+  if (
+    dkChannel === "direct" &&
+    rt.deps.sealedSender &&
+    env.senderDeviceId &&
+    (!env.senderUserId || env.senderUserId === conversation.peerUserId) &&
+    plaintext.startsWith("{")
+  ) {
+    try {
+      const rawObj = JSON.parse(plaintext) as Record<string, unknown>;
+      if (rawObj && rawObj.v === 1 && typeof rawObj.dk === "string" && rawObj.dk.length > 0) {
+        const dkt = typeof rawObj.dkt === "number" && Number.isFinite(rawObj.dkt) && rawObj.dkt > 0
+          ? rawObj.dkt
+          : undefined;
+        await rt.deps.sealedSender.rememberPeerDeliveryKey(env.senderDeviceId, rawObj.dk, dkt);
+      }
+    } catch {
+      // Ignore malformed JSON / invalid dk.
+    }
+  }
   const parsed = parseSignalPlaintext(plaintext);
 
   if ((parsed.kind === "text" || parsed.kind === "media") && parsed.payload.kt && rt.deps.ktGossip) {

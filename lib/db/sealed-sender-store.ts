@@ -410,16 +410,26 @@ export class SqlSealedSenderStore implements SealedSenderStateStore {
     return this.getDeliveryKeyRaw("peer", deviceId);
   }
 
-  async setPeerDeliveryKey(deviceId: string, keyBase64: string): Promise<void> {
+  async setPeerDeliveryKey(deviceId: string, keyBase64: string, updatedAt?: number): Promise<void> {
     await this.ensureReady();
+    const ts = updatedAt ?? this.clock();
     await this.db.run(
       `INSERT INTO sealed_sender_delivery_keys (kind, target_id, key_base64, updated_at)
        VALUES ('peer', ?, ?, ?)
        ON CONFLICT(kind, target_id) DO UPDATE SET
          key_base64 = excluded.key_base64,
          updated_at = excluded.updated_at`,
-      [deviceId, keyBase64, this.clock()],
+      [deviceId, keyBase64, ts],
     );
+  }
+
+  async getPeerDeliveryKeyUpdatedAt(deviceId: string): Promise<number> {
+    await this.ensureReady();
+    const row = await this.db.getFirst<{ updated_at: number }>(
+      `SELECT updated_at FROM sealed_sender_delivery_keys WHERE kind = 'peer' AND target_id = ?`,
+      [deviceId],
+    );
+    return typeof row?.updated_at === "number" ? row.updated_at : 0;
   }
 
   async deletePeerDeliveryKey(deviceId: string): Promise<void> {

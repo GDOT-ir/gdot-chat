@@ -89,6 +89,7 @@ export class SyncService {
   private readonly messageChanges: MessageChangeBus;
   private readonly messageRequestListeners = new Set<() => void>();
   private signalRConnected = false;
+  private peerSealedRetryTimer: ReturnType<typeof setInterval> | null = null;
   private appInForeground = true;
   private readonly inbound: InboundEnvelopeProcessor;
   private readonly sessionStore: ISessionStore;
@@ -185,6 +186,7 @@ export class SyncService {
       reuploadMediaBlob: this.reuploadMediaBlob,
       attachmentExists: this.attachmentExists,
       groupStore: this.groupStore,
+      blockedSenderStore: inboundDeps?.blockedSenderStore ?? null,
       ktGossip: this.ktGossip,
       clock: this.clock,
       backgroundSends: this.backgroundSends,
@@ -298,8 +300,13 @@ export class SyncService {
   }
 
   setSealedSender(svc: SealedSenderService | null): void {
+    this.sealedSender?.setOnPeerDeliveryKeyAvailable?.(null);
     this.sealedSender = svc;
     this.inbound.setSealedSender(svc);
+    svc?.setOnPeerDeliveryKeyAvailable?.((deviceId) => {
+      this.outgoing.resetPeerSealedBackoff(deviceId);
+      void this.flushWaitingForPeerKey(undefined, deviceId).catch(() => undefined);
+    });
   }
 
   setDisappearing(svc: DisappearingService | null): void {
@@ -444,6 +451,8 @@ export class SyncService {
         this.transport.schedulePullPending();
         void this.receiptRetry?.flushDue();
         void this.sendRetry?.flushDue();
+        void this.flushWaitingForPeerKey().catch(() => undefined);
+        void this.flushWaitingForGroupKey().catch(() => undefined);
       } else {
         this.transport.startPolling();
       }
@@ -456,6 +465,15 @@ export class SyncService {
     void this.pullPending();
     void this.receiptRetry?.flushDue();
     void this.sendRetry?.flushDue();
+    void this.flushWaitingForPeerKey().catch(() => undefined);
+        void this.flushWaitingForGroupKey().catch(() => undefined);
+    if (!this.peerSealedRetryTimer) {
+      this.peerSealedRetryTimer = setInterval(() => {
+        if (!this.started || !this.appInForeground) return;
+        void this.flushWaitingForPeerKey().catch(() => undefined);
+        void this.flushWaitingForGroupKey().catch(() => undefined);
+      }, 30_000);
+    }
   }
 
   whenStartupIdle(): Promise<void> {
@@ -469,6 +487,10 @@ export class SyncService {
     this.ackBackoff.stop();
     this.disappearing?.stop();
     this.readSync.stop();
+    if (this.peerSealedRetryTimer) {
+      clearInterval(this.peerSealedRetryTimer);
+      this.peerSealedRetryTimer = null;
+    }
     this.transport.clearPullDebounce();
     this.transport.stopPolling();
     this.signalr.setEnvelopeHandler(null);
@@ -572,6 +594,14 @@ export class SyncService {
 
   flushWaitingForGroupKey(groupId?: string): Promise<{ flushed: number; waiting: number }> {
     return this.outgoing.flushWaitingForGroupKey(groupId);
+  }
+
+  flushWaitingForPeerKey(
+    conversationId?: string,
+    deviceId?: string,
+    force = false,
+  ): Promise<{ flushed: number; waiting: number }> {
+    return this.outgoing.flushWaitingForPeerKey(conversationId, deviceId, force);
   }
 
   async sendOutgoing(conversationId: string, text: string): Promise<void> {

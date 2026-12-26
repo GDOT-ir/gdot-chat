@@ -1,162 +1,60 @@
 /**
- * Round 6 Part 6a — Sealed Sender client manager.
- *
- * Manages:
- *   - Local 16-byte delivery access key & policy ("contacts" | "anyone")
- *   - Peer & group delivery access keys (learned inside E2EE messages)
- *   - 24h sender certificate fetching, verification & auto-refresh (< 6h remaining)
- *   - Recipient capability discovery & dual-accept fallback
- *   - Outbound sealed 1:1, own-device sync, group (including own device), and anonymous attachment uploads
- *   - Inbound unsealing + sender-certificate + verified-device-list checks + own-group-echo drop
+ * Sealed Sender client manager.
+ * Cohesive types, group-send policy, and inbound unsealing live under ./sealed-sender/*.
  */
-import { base64ToBytes, bytesToBase64, bytesToText, textToBytes } from "@/lib/crypto/encoding";
-import type { SignalCryptoProvider, SignalCryptoStores } from "@/lib/crypto/signal-crypto-provider";
-import type { SqlSignalCryptoStores } from "@/lib/crypto/sql-signal-crypto-stores";
+import { base64ToBytes, bytesToBase64, textToBytes } from "@/lib/crypto/encoding";
 import {
   DELIVERY_ACCESS_KEY_BYTES,
   SealedSenderError,
-  bytesEqual,
   generateDeliveryAccessKey,
   hashDeliveryAccessKey,
-  normalizeIdentityKey32,
   sealEnvelope,
-  unsealEnvelope,
   verifySenderCertificate,
 } from "@/lib/crypto/sealed-sender";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
-import type { DeviceSealedCapabilityDto, SealedGroupRecipientItem, SealedSenderApi } from "@/lib/api/sealed-sender-api";
+import type { DeviceSealedCapabilityDto } from "@/lib/api/sealed-sender-api";
 import { ApiError, isDevicePendingError } from "@/lib/api/api-client";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 
-export type SealedDeliveryPolicy = "contacts" | "anyone";
+import { sendSealedGroupMessageStrict } from "./sealed-sender/group-send";
+import {
+  CAPABILITY_CACHE_TTL_MS,
+  CERT_REFRESH_MARGIN_MS,
+  GroupDeliveryKeyRejectedError,
+  GroupSealedSendPendingError,
+  InMemorySealedSenderStore,
+  PeerSealedDeliveryPendingError,
+  overlayRemoteIdentity,
+  type GroupSealedPendingReason,
+  type LocalSealedIdentity,
+  type PeerSealedDeliveryReason,
+  type SealedDeliveryPolicy,
+  type SealedSenderServiceDeps,
+  type SealedSenderStateStore,
+  type SealedServerConfig,
+} from "./sealed-sender/types";
+import { unsealInboundEnvelopeImpl } from "./sealed-sender/unseal";
 
-/** SEC-89: thrown when a group sealed send fails with 401 because the group key was cleared/rotated. */
-export class GroupDeliveryKeyRejectedError extends Error {
-  readonly code = "GROUP_DELIVERY_KEY_REJECTED";
-  constructor(readonly groupId: string, readonly clearedAt: number) {
-    super("Group delivery key rejected; waiting for rotated key before sending sealed.");
-    this.name = "GroupDeliveryKeyRejectedError";
-  }
-}
-
-const CERT_REFRESH_MARGIN_MS = 6 * 3600 * 1000;
-const CAPABILITY_CACHE_TTL_MS = 5 * 60 * 1000;
-
-export interface SealedSenderStateStore {
-  getOwnDeliveryKey(): Promise<string | null>;
-  setOwnDeliveryKey(keyBase64: string): Promise<void>;
-  getPolicy(): Promise<SealedDeliveryPolicy>;
-  setPolicy(policy: SealedDeliveryPolicy): Promise<void>;
-  getPeerDeliveryKey(deviceId: string): Promise<string | null>;
-  setPeerDeliveryKey(deviceId: string, keyBase64: string): Promise<void>;
-  deletePeerDeliveryKey(deviceId: string): Promise<void>;
-  getGroupDeliveryKey(groupId: string): Promise<string | null>;
-  setGroupDeliveryKey(groupId: string, keyBase64: string, updatedAt?: number): Promise<void>;
-  deleteGroupDeliveryKey?(groupId: string, clearedAt?: number): Promise<void>;
-  getGroupDeliveryKeyUpdatedAt?(groupId: string): Promise<number>;
-  getGroupDeliveryKeyClearedAt?(groupId: string): Promise<number | null>;
-}
-
-export class InMemorySealedSenderStore implements SealedSenderStateStore {
-  private ownKey: string | null = null;
-  private policy: SealedDeliveryPolicy = "contacts";
-  private peerKeys = new Map<string, string>();
-  private groupKeys = new Map<string, string>();
-  private groupKeyUpdatedAt = new Map<string, number>();
-  private groupKeyClearedAt = new Map<string, number>();
-
-  async getOwnDeliveryKey() { return this.ownKey; }
-  async setOwnDeliveryKey(k: string) { this.ownKey = k; }
-  async getPolicy() { return this.policy; }
-  async setPolicy(p: SealedDeliveryPolicy) { this.policy = p; }
-  async getPeerDeliveryKey(id: string) { return this.peerKeys.get(id) ?? null; }
-  async setPeerDeliveryKey(id: string, k: string) { this.peerKeys.set(id, k); }
-  async deletePeerDeliveryKey(id: string) { this.peerKeys.delete(id); }
-  async getGroupDeliveryKey(id: string) { return this.groupKeys.get(id) ?? null; }
-  async setGroupDeliveryKey(id: string, k: string, updatedAt?: number) {
-    this.groupKeys.set(id, k);
-    this.groupKeyClearedAt.delete(id);
-    if (updatedAt !== undefined) this.groupKeyUpdatedAt.set(id, updatedAt);
-  }
-  async deleteGroupDeliveryKey(id: string, clearedAt?: number) {
-    this.groupKeys.delete(id);
-    this.groupKeyClearedAt.set(id, clearedAt ?? Date.now());
-  }
-  async getGroupDeliveryKeyUpdatedAt(id: string) {
-    return this.groupKeyUpdatedAt.get(id) ?? 0;
-  }
-  async getGroupDeliveryKeyClearedAt(id: string) {
-    return this.groupKeyClearedAt.get(id) ?? null;
-  }
-}
-
-export interface LocalSealedIdentity {
-  userId: string;
-  deviceId: string;
-  identityPublicKey: Uint8Array;
-  identityPrivateKey: Uint8Array;
-}
-
-export interface SealedServerConfig {
-  serverId: string;
-  senderCertPublicKey: string | null;
-  libSignalTrustRootPublicKey?: string | null;
-}
-
-export interface SealedSenderServiceDeps {
-  api: SealedSenderApi;
-  store: SealedSenderStateStore;
-  getServerConfig: () => SealedServerConfig | null;
-  getLocalIdentity: () => Promise<LocalSealedIdentity | null>;
-  lookupVerifiedDevice: (userId: string, deviceId: string) => Promise<{ active: boolean; identityKey: Uint8Array } | null>;
-  /** SEC-26: returns true while this device is still PENDING (PUT /v1/devices/me/delivery-access is gated). */
-  isDevicePending?: () => Promise<boolean>;
-  clock?: () => number;
-  /** Round 7 (Option 3): official native Rust libsignal provider & stores for Sealed Sender. */
-  libSignal?: {
-    provider: SignalCryptoProvider;
-    stores: SqlSignalCryptoStores;
-  };
-}
-
-function to33ByteDjbKey(key: Uint8Array): Uint8Array {
-  if (key.length === 33 && key[0] === 0x05) return key;
-  if (key.length === 32) {
-    const out = new Uint8Array(33);
-    out[0] = 0x05;
-    out.set(key, 1);
-    return out;
-  }
-  return key;
-}
-
-function overlayRemoteIdentity(
-  stores: SignalCryptoStores,
-  targetDeviceId: string,
-  targetIdentityKey: Uint8Array,
-): SignalCryptoStores {
-  const key33 = to33ByteDjbKey(targetIdentityKey);
-  return {
-    ...stores,
-    identity: {
-      ...stores.identity,
-      getRemoteIdentity: async (addr) => {
-        if (addr.name === targetDeviceId && addr.deviceId === 1) return key33;
-        return stores.identity.getRemoteIdentity(addr);
-      },
-      isTrustedIdentity: async (addr, key, dir) => {
-        if (addr.name === targetDeviceId && addr.deviceId === 1) return true;
-        return stores.identity.isTrustedIdentity(addr, key, dir);
-      },
-    },
-  };
-}
+export {
+  GroupDeliveryKeyRejectedError,
+  GroupSealedSendPendingError,
+  InMemorySealedSenderStore,
+  PeerSealedDeliveryPendingError,
+  type GroupSealedPendingReason,
+  type LocalSealedIdentity,
+  type PeerSealedDeliveryReason,
+  type SealedDeliveryPolicy,
+  type SealedSenderServiceDeps,
+  type SealedSenderStateStore,
+  type SealedServerConfig,
+};
 
 export class SealedSenderService {
   private readonly clock: () => number;
   private cachedCert: { bytes: Uint8Array; expiresAtMs: number; serverId: string } | null = null;
   private cachedLibSignalCert: { bytes: Uint8Array; expiresAtMs: number; serverId: string } | null = null;
   private capCache = new Map<string, { at: number; caps: Map<string, DeviceSealedCapabilityDto> }>();
+  private onPeerDeliveryKeyAvailable: ((deviceId: string) => void) | null = null;
 
   constructor(private readonly deps: SealedSenderServiceDeps) {
     this.clock = deps.clock ?? (() => Date.now());
@@ -176,19 +74,6 @@ export class SealedSenderService {
     );
   }
 
-  async getPolicy(): Promise<SealedDeliveryPolicy> {
-    return this.deps.store.getPolicy();
-  }
-
-  async getOwnDeliveryKeyBase64(): Promise<string> {
-    let existing = await this.deps.store.getOwnDeliveryKey();
-    if (!existing) {
-      existing = bytesToBase64(generateDeliveryAccessKey());
-      await this.deps.store.setOwnDeliveryKey(existing);
-    }
-    return existing;
-  }
-
   async ensureRegistered(): Promise<void> {
     if (!this.isConfigured()) return;
     if (this.deps.isDevicePending) {
@@ -196,18 +81,23 @@ export class SealedSenderService {
         if (await this.deps.isDevicePending()) return;
       } catch (e) {
         if (isQuietDbCancel(e)) return;
+        throw e;
       }
     }
-    let keyB64: string;
+    let key: string | null;
     let policy: SealedDeliveryPolicy;
     try {
-      keyB64 = await this.getOwnDeliveryKeyBase64();
+      key = await this.deps.store.getOwnDeliveryKey();
+      if (!key) {
+        key = bytesToBase64(generateDeliveryAccessKey());
+        await this.deps.store.setOwnDeliveryKey(key);
+      }
       policy = await this.deps.store.getPolicy();
     } catch (e) {
       if (isQuietDbCancel(e)) return;
       throw e;
     }
-    const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(keyB64)));
+    const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(key)));
     try {
       await this.deps.api.updateDeliveryAccess({
         deliveryAccessKeyHashBase64: hashB64,
@@ -215,21 +105,35 @@ export class SealedSenderService {
         sealedSenderSupported: true,
       });
     } catch (e) {
-      if (isDevicePendingError(e)) return;
+      if (isDevicePendingError(e) || isQuietDbCancel(e)) return;
       throw e;
     }
   }
 
+  async getOwnDeliveryKeyBase64(): Promise<string> {
+    let key = await this.deps.store.getOwnDeliveryKey();
+    if (!key) {
+      key = bytesToBase64(generateDeliveryAccessKey());
+      await this.deps.store.setOwnDeliveryKey(key);
+    }
+    return key;
+  }
+
+  async getPolicy(): Promise<SealedDeliveryPolicy> {
+    return this.deps.store.getPolicy();
+  }
+
   async setPolicy(policy: SealedDeliveryPolicy): Promise<void> {
     await this.deps.store.setPolicy(policy);
-    if (!this.isConfigured()) return;
-    const keyB64 = await this.getOwnDeliveryKeyBase64();
-    const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(keyB64)));
-    await this.deps.api.updateDeliveryAccess({
-      deliveryAccessKeyHashBase64: hashB64,
-      allowUnidentifiedFromAnyone: policy === "anyone",
-      sealedSenderSupported: true,
-    });
+    if (this.isConfigured()) {
+      const key = await this.getOwnDeliveryKeyBase64();
+      const hashB64 = bytesToBase64(hashDeliveryAccessKey(base64ToBytes(key)));
+      await this.deps.api.updateDeliveryAccess({
+        deliveryAccessKeyHashBase64: hashB64,
+        allowUnidentifiedFromAnyone: policy === "anyone",
+        sealedSenderSupported: true,
+      });
+    }
   }
 
   async rotateDeliveryAccessKey(): Promise<string> {
@@ -247,14 +151,40 @@ export class SealedSenderService {
     return fresh;
   }
 
-  async rememberPeerDeliveryKey(deviceId: string, keyBase64: string): Promise<void> {
+  /** SEC-91: register a listener fired whenever a valid peer delivery key is learned or updated. */
+  setOnPeerDeliveryKeyAvailable(cb: ((deviceId: string) => void) | null): void {
+    this.onPeerDeliveryKeyAvailable = cb;
+  }
+
+  /**
+   * Store an authenticated peer device's 16-byte delivery access key using newest-wins semantics.
+   * Returns true if stored (and triggers onPeerDeliveryKeyAvailable); false if invalid or stale.
+   */
+  async rememberPeerDeliveryKey(
+    deviceId: string,
+    keyBase64: string,
+    updatedAt?: number,
+  ): Promise<boolean> {
+    if (!deviceId || typeof keyBase64 !== "string") return false;
     try {
       const raw = base64ToBytes(keyBase64);
-      if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) return;
-      await this.deps.store.setPeerDeliveryKey(deviceId, keyBase64);
+      if (raw.length !== DELIVERY_ACCESS_KEY_BYTES) return false;
+      if (updatedAt !== undefined) {
+        if (!Number.isFinite(updatedAt) || updatedAt <= 0) return false;
+        const prev = (await this.deps.store.getPeerDeliveryKeyUpdatedAt?.(deviceId)) ?? 0;
+        const existingKey = await this.deps.store.getPeerDeliveryKey(deviceId);
+        if (existingKey && updatedAt <= prev) return false;
+      }
+      await this.deps.store.setPeerDeliveryKey(deviceId, keyBase64, updatedAt ?? this.clock());
+      this.onPeerDeliveryKeyAvailable?.(deviceId);
+      return true;
     } catch {
-      // Ignore malformed peer key.
+      return false;
     }
+  }
+
+  async getPeerDeliveryKey(deviceId: string): Promise<string | null> {
+    return this.deps.store.getPeerDeliveryKey(deviceId);
   }
 
   async getGroupDeliveryKey(groupId: string): Promise<string | null> {
@@ -300,7 +230,7 @@ export class SealedSenderService {
   }
 
   async ensureGroupDeliveryKey(groupId: string): Promise<string | null> {
-    let existing = await this.deps.store.getGroupDeliveryKey(groupId);
+    const existing = await this.deps.store.getGroupDeliveryKey(groupId);
     if (existing) return existing;
     if (!this.isConfigured()) return null;
     const fresh = bytesToBase64(generateDeliveryAccessKey());
@@ -315,7 +245,11 @@ export class SealedSenderService {
     else this.capCache.clear();
   }
 
-  /** Clear in-memory sender certs and capability cache on sign-out / duress wipe. */
+  async refreshUserCapabilities(userId: string): Promise<Map<string, DeviceSealedCapabilityDto>> {
+    this.capCache.delete(userId);
+    return this.getUserCapabilitiesMap(userId);
+  }
+
   resetMemory(): void {
     this.cachedCert = null;
     this.cachedLibSignalCert = null;
@@ -335,10 +269,9 @@ export class SealedSenderService {
     }
     const dto = await this.deps.api.getSenderCertificate();
     const certBytes = base64ToBytes(dto.certificateBase64);
-    const pinnedPub = base64ToBytes(cfg.senderCertPublicKey);
     const parsed = verifySenderCertificate({
       certBytes,
-      pinnedCertPublicKey: pinnedPub,
+      pinnedCertPublicKey: base64ToBytes(cfg.senderCertPublicKey),
       expectedServerId: cfg.serverId,
       nowMs: now,
     });
@@ -372,8 +305,11 @@ export class SealedSenderService {
     const dto = await this.deps.api.getSenderCertificate();
     if (!dto.libSignalCertificateBase64) return null;
     const certBytes = base64ToBytes(dto.libSignalCertificateBase64);
-    const trustRoot = base64ToBytes(cfg.libSignalTrustRootPublicKey);
-    const info = await ls.provider.validateSenderCertificate(certBytes, trustRoot, now);
+    const info = await ls.provider.validateSenderCertificate(
+      certBytes,
+      base64ToBytes(cfg.libSignalTrustRootPublicKey),
+      now,
+    );
     if (!info.valid) {
       throw new SealedSenderError("BAD_CERT_SIGNATURE", "Invalid libsignal SenderCertificate");
     }
@@ -444,195 +380,113 @@ export class SealedSenderService {
     return { sealedBase64: bytesToBase64(sealed), accessKeyBase64 };
   }
 
-  /** Try anonymous sealed 1:1 send; returns null when caller should fall back to identified send. */
+  /**
+   * SEC-91: strict anonymous sealed 1:1 / own-device send.
+   * Returns null ONLY when sealed sender is explicitly unconfigured/disabled.
+   */
+  async sendSealedMessageOrThrow(params: {
+    recipientUserId: string;
+    recipientDeviceId: string;
+    messageType: number;
+    ciphertextBase64: string;
+    allowRefreshOn401?: boolean;
+  }): Promise<{ envelopeId: string } | null> {
+    if (!this.isConfigured()) return null;
+    const attempt = async (): Promise<{ envelopeId: string }> => {
+      let caps: Map<string, DeviceSealedCapabilityDto>;
+      try {
+        caps = await this.getUserCapabilitiesMap(params.recipientUserId);
+      } catch (e) {
+        if (isQuietDbCancel(e)) throw e;
+        throw new PeerSealedDeliveryPendingError("capability_unavailable", params.recipientUserId, params.recipientDeviceId, e instanceof Error ? e.message : "Failed to fetch peer capabilities.");
+      }
+      const cap = caps.get(params.recipientDeviceId);
+      if (!cap || !cap.sealedSenderSupported) {
+        throw new PeerSealedDeliveryPendingError("unsupported", params.recipientUserId, params.recipientDeviceId, "Peer device does not advertise sealed sender support.");
+      }
+      if (!cap.allowUnidentifiedFromAnyone) {
+        const peerKey = await this.deps.store.getPeerDeliveryKey(params.recipientDeviceId);
+        if (!peerKey) {
+          throw new PeerSealedDeliveryPendingError("missing_key_closed", params.recipientUserId, params.recipientDeviceId, "Missing peer delivery key and peer does not allow sealed delivery from anyone.");
+        }
+      }
+      let sealed: { sealedBase64: string; accessKeyBase64: string | null } | null;
+      try {
+        sealed = await this.trySealForDevice(params.recipientUserId, params.recipientDeviceId, params.messageType, base64ToBytes(params.ciphertextBase64));
+      } catch (e) {
+        if (isQuietDbCancel(e)) throw e;
+        throw new PeerSealedDeliveryPendingError("capability_unavailable", params.recipientUserId, params.recipientDeviceId, e instanceof Error ? e.message : "Failed to seal message.");
+      }
+      if (!sealed) {
+        throw new PeerSealedDeliveryPendingError("capability_unavailable", params.recipientUserId, params.recipientDeviceId, "Peer verified device or sender certificate unavailable.");
+      }
+      return this.deps.api.sendSealedMessage({
+        recipientUserId: params.recipientUserId,
+        recipientDeviceId: params.recipientDeviceId,
+        sealedBase64: sealed.sealedBase64,
+        accessKeyBase64: sealed.accessKeyBase64,
+      });
+    };
+    try {
+      return await attempt();
+    } catch (e) {
+      if (isQuietDbCancel(e) || e instanceof PeerSealedDeliveryPendingError) throw e;
+      if (e instanceof ApiError && e.status === 401) {
+        this.capCache.delete(params.recipientUserId);
+        await this.deps.store.deletePeerDeliveryKey(params.recipientDeviceId);
+        if (params.allowRefreshOn401 !== false) {
+          try {
+            const refreshedCaps = await this.refreshUserCapabilities(params.recipientUserId);
+            const cap = refreshedCaps.get(params.recipientDeviceId);
+            const hasKey = Boolean(await this.deps.store.getPeerDeliveryKey(params.recipientDeviceId));
+            if (cap?.sealedSenderSupported && (cap.allowUnidentifiedFromAnyone || hasKey)) {
+              return await attempt();
+            }
+          } catch (retryErr) {
+            if (isQuietDbCancel(retryErr) || retryErr instanceof PeerSealedDeliveryPendingError) throw retryErr;
+          }
+        }
+        throw new PeerSealedDeliveryPendingError("key_rejected", params.recipientUserId, params.recipientDeviceId, "Peer delivery key rejected (401); waiting for valid key.");
+      }
+      throw new PeerSealedDeliveryPendingError("network_error", params.recipientUserId, params.recipientDeviceId, e instanceof Error ? e.message : "Sealed send failed.");
+    }
+  }
+
+  /** Legacy nullable helper kept for unit compatibility. */
   async trySendSealedMessage(params: {
     recipientUserId: string;
     recipientDeviceId: string;
     messageType: number;
     ciphertextBase64: string;
   }): Promise<{ envelopeId: string } | null> {
-    if (!this.isConfigured()) return null;
     try {
-      const sealed = await this.trySealForDevice(
-        params.recipientUserId,
-        params.recipientDeviceId,
-        params.messageType,
-        base64ToBytes(params.ciphertextBase64),
-      );
-      if (!sealed) return null;
-      return await this.deps.api.sendSealedMessage({
-        recipientUserId: params.recipientUserId,
-        recipientDeviceId: params.recipientDeviceId,
-        sealedBase64: sealed.sealedBase64,
-        accessKeyBase64: sealed.accessKeyBase64,
-      });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
-        // Peer may have rotated delivery key or disabled sealed sender — invalidate cache & fall back.
-        this.capCache.delete(params.recipientUserId);
-        await this.deps.store.deletePeerDeliveryKey(params.recipientDeviceId);
-        return null;
-      }
+      return await this.sendSealedMessageOrThrow({ ...params, allowRefreshOn401: false });
+    } catch {
       return null;
     }
   }
 
-  /** Try anonymous sealed group send (includes sender own device to prevent exclusion inference). */
-  async trySendSealedGroupMessage(params: {
+  /** SEC-89 + SEC-94: strict anonymous sealed group send (never falls back when configured). */
+  trySendSealedGroupMessage(params: {
     groupId: string;
     targets: { userId: string; deviceId: string }[];
     messageType: number;
     ciphertextBase64: string;
   }): Promise<{ deliveredCount: number } | null> {
-    if (!this.isConfigured() || params.targets.length === 0) return null;
-    try {
-      const ctBytes = base64ToBytes(params.ciphertextBase64);
-      const groupKey = await this.deps.store.getGroupDeliveryKey(params.groupId);
-      const items: SealedGroupRecipientItem[] = [];
-      for (const t of params.targets) {
-        const sealed = await this.trySealForDevice(
-          t.userId,
-          t.deviceId,
-          params.messageType,
-          ctBytes,
-          Boolean(groupKey),
-          params.groupId,
-        );
-        // Seal only when EVERY target device supports sealed sender (dual-accept invariant).
-        if (!sealed) return null;
-        items.push({
-          recipientDeviceId: t.deviceId,
-          sealedBase64: sealed.sealedBase64,
-          accessKeyBase64: groupKey ? null : sealed.accessKeyBase64,
-        });
-      }
-      return await this.deps.api.sendSealedGroupMessage(params.groupId, {
-        sealed: items,
-        accessKeyBase64: groupKey,
-      });
-    } catch (e) {
-      // SEC-89: if a group delivery key was rejected (401 after removal/leave clear),
-      // mark it cleared and throw so caller queues the message instead of downgrading to identified.
-      const hadKey = (await this.deps.store.getGroupDeliveryKey(params.groupId)) !== null;
-      const clearedAt = await this.getGroupDeliveryKeyClearedAt(params.groupId);
-      if (e instanceof ApiError && e.status === 401 && (hadKey || clearedAt !== null)) {
-        const at = clearedAt ?? this.clock();
-        await this.clearGroupDeliveryKey(params.groupId, at);
-        throw new GroupDeliveryKeyRejectedError(params.groupId, at);
-      }
-      return null;
-    }
+    return sendSealedGroupMessageStrict(
+      {
+        deps: this.deps,
+        clock: this.clock,
+        isConfigured: () => this.isConfigured(),
+        getGroupDeliveryKeyClearedAt: (gid) => this.getGroupDeliveryKeyClearedAt(gid),
+        clearGroupDeliveryKey: (gid, at) => this.clearGroupDeliveryKey(gid, at),
+        trySealForDevice: (u, d, t, ct, skip, gid) => this.trySealForDevice(u, d, t, ct, skip, gid),
+      },
+      params,
+    );
   }
 
-  /** Open an inbound sealed envelope, verify its sender cert + verified device list, and check own-echo. */
-  async unsealInboundEnvelope(
-    env: MessageEnvelopeDto,
-  ): Promise<{ envelope: MessageEnvelopeDto; isOwnGroupEcho: boolean; decryptedPlaintext?: string }> {
-    const cfg = this.deps.getServerConfig();
-    const local = await this.deps.getLocalIdentity();
-    if (!local) {
-      throw new SealedSenderError("UNSEAL_FAILED", "Local identity unavailable");
-    }
-    if (this.useLibSignal()) {
-      const ls = this.deps.libSignal!;
-      const trustRoot = base64ToBytes(cfg!.libSignalTrustRootPublicKey!);
-      const sealedBytes = base64ToBytes(env.ciphertextBase64);
-      let dec;
-      try {
-        dec = await ls.provider.sealedSenderDecryptMessage(
-          ls.stores,
-          local.deviceId,
-          1,
-          trustRoot,
-          this.clock(),
-          sealedBytes,
-        );
-      } catch (e) {
-        const msg = (e instanceof Error ? e.message : String(e)).toLowerCase();
-        if (env.groupId && (msg.includes("self-sent") || msg.includes("selfsend"))) {
-          return { envelope: env, isOwnGroupEcho: true };
-        }
-        if (
-          env.groupId &&
-          (msg.includes("no sender key") ||
-            (msg.includes("sender key") && msg.includes("not found")) ||
-            msg.includes("missing sender key") ||
-            msg.includes("invalid key") ||
-            msg.includes("session not found") ||
-            msg.includes("no session"))
-        ) {
-          throw new SealedSenderError("MISSING_SENDER_KEY", "Missing Sender Key for sealed group message");
-        }
-        if (msg.includes("certificate") || msg.includes("expired")) {
-          throw new SealedSenderError("BAD_CERT_SIGNATURE", e instanceof Error ? e.message : String(e));
-        }
-        throw new SealedSenderError("UNSEAL_FAILED", e instanceof Error ? e.message : String(e));
-      }
-      const senderDeviceId = dec.senderUuid;
-      const senderUserId = dec.senderE164 ?? "";
-      const isOwnGroupEcho = Boolean(env.groupId && senderDeviceId === local.deviceId);
-      if (!isOwnGroupEcho) {
-        const verified = await this.deps.lookupVerifiedDevice(senderUserId, senderDeviceId);
-        if (!verified || !verified.active) {
-          throw new SealedSenderError("UNVERIFIED_SENDER", "Sender device is not active in verified device list");
-        }
-        if (
-          dec.senderIdentityKey &&
-          !bytesEqual(normalizeIdentityKey32(verified.identityKey), normalizeIdentityKey32(dec.senderIdentityKey))
-        ) {
-          throw new SealedSenderError("IDENTITY_MISMATCH", "Sender certificate identity key does not match verified device list");
-        }
-      }
-      return {
-        envelope: {
-          ...env,
-          senderUserId,
-          senderDeviceId,
-          messageType: env.groupId ? 4 : dec.ciphertextMessageType,
-          ciphertextBase64: "",
-          sealed: true,
-        },
-        isOwnGroupEcho,
-        decryptedPlaintext: bytesToText(dec.plaintext),
-      };
-    }
-    if (!cfg || !cfg.serverId || !cfg.senderCertPublicKey) {
-      throw new SealedSenderError("BAD_CERT_SIGNATURE", "No pinned senderCertPublicKey for active server");
-    }
-    const opened = unsealEnvelope({
-      sealedBytes: base64ToBytes(env.ciphertextBase64),
-      serverId: cfg.serverId,
-      recipientDeviceId: local.deviceId,
-      recipientIdentityPrivateKey: local.identityPrivateKey,
-      recipientIdentityPublicKey: local.identityPublicKey,
-    });
-    const cert = verifySenderCertificate({
-      certBytes: opened.senderCertBytes,
-      pinnedCertPublicKey: base64ToBytes(cfg.senderCertPublicKey),
-      expectedServerId: cfg.serverId,
-      nowMs: this.clock(),
-    });
-    // Own-device group echo copy: drop immediately after verifying our own cert.
-    const isOwnGroupEcho = Boolean(env.groupId && cert.deviceId === local.deviceId);
-    if (!isOwnGroupEcho) {
-      const verified = await this.deps.lookupVerifiedDevice(cert.userId, cert.deviceId);
-      if (!verified || !verified.active) {
-        throw new SealedSenderError("UNVERIFIED_SENDER", "Sender device is not active in verified device list");
-      }
-      if (!bytesEqual(normalizeIdentityKey32(verified.identityKey), cert.identityKey32)) {
-        throw new SealedSenderError("IDENTITY_MISMATCH", "Sender certificate identity key does not match verified device list");
-      }
-    }
-    return {
-      envelope: {
-        ...env,
-        senderUserId: cert.userId,
-        senderDeviceId: cert.deviceId,
-        messageType: opened.innerMessageType,
-        ciphertextBase64: bytesToBase64(opened.signalCiphertext),
-        sealed: true,
-      },
-      isOwnGroupEcho,
-    };
+  unsealInboundEnvelope(env: MessageEnvelopeDto) {
+    return unsealInboundEnvelopeImpl(this.deps, this.clock, this.useLibSignal(), env);
   }
 }

@@ -46,7 +46,7 @@ export function deliveryIndicatorForStatus(
   if (deliveryStatus === "read") {
     return { text: " ✓✓", tone: "read", label: "Read" };
   }
-  if (deliveryStatus === "waiting_for_group_key") {
+  if (deliveryStatus === "waiting_for_group_key" || deliveryStatus === "waiting_for_peer_key") {
     return { text: " ◷ Waiting for secure delivery", tone: "waiting", label: "Waiting for secure delivery" };
   }
   if (deliveryStatus === "failed") {

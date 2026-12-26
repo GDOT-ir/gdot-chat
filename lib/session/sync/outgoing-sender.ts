@@ -5,35 +5,44 @@ import {
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import { randomUUID } from "@/lib/crypto/random-id";
-import { protocolAddressId, sessionStoreKey } from "@/lib/crypto/signal-address";
+import type { IBlockedSenderStore } from "@/lib/db/blocked-sender-store";
 import type { IConversationStore } from "@/lib/db/conversation-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import type { IGroupStore } from "@/lib/db/group-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { IMessageStore } from "@/lib/db/message-store";
-import type { IOutboxStore, OutboxEntry } from "@/lib/db/outbox-store";
+import type { IOutboxStore } from "@/lib/db/outbox-store";
 import type { ISessionStore } from "@/lib/db/session-store";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
 import type { KtGossip } from "@/lib/identity/kt-verifier";
 import type { IMediaBlobCache } from "@/lib/media/media-blob-cache";
 import { ownCopyKind, serializeSentTranscript } from "@/lib/protocol/own-sync";
 import {
-  parseSignalPlaintext,
-  serializeMediaPayload,
   serializeTextPayload,
   withExpiry,
   type KtGossipHead,
-  type MediaPayload,
 } from "@/lib/protocol/payload";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import type { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import type { Clock } from "@/lib/session/inbound/constants";
 import {
   OUTBOX_MAX_PER_CONVERSATION,
-  OUTBOX_MAX_RESENDS,
   OUTBOX_TTL_MS,
 } from "@/lib/session/outbox-constants";
-import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
+import {
+  PeerSealedDeliveryPendingError,
+  type SealedSenderService,
+} from "@/lib/session/sealed-sender-service";
+import {
+  flushGroupOutboxImpl,
+  handleSessionResetRequestedImpl,
+  type OutboxResenderHost,
+} from "./outbox-resender";
+import {
+  PeerSealedQueueManager,
+  sendOneToOneMessage,
+  type PeerQueueHost,
+} from "./sealed-delivery-queue";
 import { isPermanentSendError, type SendRetryService } from "@/lib/session/send-retry";
 import {
   isSkippableDeviceError,
@@ -57,6 +66,7 @@ export interface OutgoingSenderHost {
   reuploadMediaBlob: SyncServiceInboundDeps["reuploadMediaBlob"] | null;
   attachmentExists: SyncServiceInboundDeps["attachmentExists"] | null;
   groupStore: IGroupStore | null;
+  blockedSenderStore?: IBlockedSenderStore | null;
   ktGossip: KtGossip | null;
   clock: Clock;
   backgroundSends: Set<Promise<unknown>>;
@@ -72,16 +82,27 @@ export interface OutgoingSenderHost {
  * optimistic insert/deliver helpers, outbox resends, and session resets.
  */
 export class SyncOutgoingSender {
-  private waitingFlushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
+  private readonly peerQueue = new PeerSealedQueueManager();
   constructor(private readonly host: OutgoingSenderHost) {}
 
-  async withDeliveryKey(plaintext: string): Promise<string> {
+  async withDeliveryKey(
+    plaintext: string,
+    target?: { userId: string; deviceId: string },
+  ): Promise<string> {
     const sealed = this.host.getSealedSender();
     if (!sealed?.isConfigured() || !plaintext.startsWith("{")) return plaintext;
+    if (target && this.host.blockedSenderStore) {
+      const blocked = await this.host.blockedSenderStore.isBlocked({
+        senderUserId: target.userId,
+        senderDeviceId: target.deviceId,
+      });
+      if (blocked) return plaintext;
+    }
     try {
       const obj = JSON.parse(plaintext) as Record<string, unknown>;
       if (obj && obj.v === 1 && !obj.dk) {
         obj.dk = await sealed.getOwnDeliveryKeyBase64();
+        obj.dkt = this.host.clock();
         return JSON.stringify(obj);
       }
     } catch {}
@@ -150,6 +171,7 @@ export class SyncOutgoingSender {
       let primaryEnvelopeId = "";
       let peerDelivered = 0;
       let peerSkipped: unknown = null;
+      let peerPending: PeerSealedDeliveryPendingError | null = null;
       const sealed = this.host.getSealedSender();
       for (const target of targets) {
         const isPeer = target.userId === conversation.peerUserId;
@@ -157,25 +179,25 @@ export class SyncOutgoingSender {
         if (!isPeer && ownPlaintext === null) continue;
         let result: { envelopeId: string };
         try {
-          const wirePlaintext = await this.withDeliveryKey(isPeer ? plaintext : ownPlaintext!);
+          const wirePlaintext = await this.withDeliveryKey(isPeer ? plaintext : ownPlaintext!, target);
           const payload = await this.host.signalService.encryptOutgoing(
             target.userId,
             target.deviceId,
             wirePlaintext,
           );
-          const sealedRes = await sealed?.trySendSealedMessage({
-            recipientUserId: payload.recipientUserId,
-            recipientDeviceId: payload.recipientDeviceId,
-            messageType: payload.messageType,
-            ciphertextBase64: payload.ciphertextBase64,
-          });
-          result = sealedRes ?? await this.host.messagesApi.send({
+          result = await sendOneToOneMessage({
+            sealed,
+            messagesApi: this.host.messagesApi,
             recipientUserId: payload.recipientUserId,
             recipientDeviceId: payload.recipientDeviceId,
             messageType: payload.messageType,
             ciphertextBase64: payload.ciphertextBase64,
           });
         } catch (e) {
+          if (e instanceof PeerSealedDeliveryPendingError) {
+            if (isPeer) peerPending = e;
+            continue;
+          }
           if (isSkippableDeviceError(e)) {
             if (isPeer) peerSkipped = e;
             continue;
@@ -191,6 +213,7 @@ export class SyncOutgoingSender {
         }
       }
       if (peerDelivered === 0) {
+        if (peerPending) throw peerPending;
         throw peerSkipped instanceof Error
           ? peerSkipped
           : new Error("None of this contact's devices can receive messages right now.");
@@ -255,24 +278,19 @@ export class SyncOutgoingSender {
     let failure: unknown = null;
     for (const d of devices) {
       try {
-        const wireOwn = await this.withDeliveryKey(plaintext);
+        const wireOwn = await this.withDeliveryKey(plaintext, { userId: local.userId, deviceId: d.deviceId });
         const payload = await this.host.signalService.encryptOutgoing(local.userId, d.deviceId, wireOwn);
-        const sealedOwn = await sealed?.trySendSealedMessage({
+        await sendOneToOneMessage({
+          sealed,
+          messagesApi: this.host.messagesApi,
           recipientUserId: payload.recipientUserId,
           recipientDeviceId: payload.recipientDeviceId,
           messageType: payload.messageType,
           ciphertextBase64: payload.ciphertextBase64,
         });
-        if (!sealedOwn) {
-          await this.host.messagesApi.send({
-            recipientUserId: payload.recipientUserId,
-            recipientDeviceId: payload.recipientDeviceId,
-            messageType: payload.messageType,
-            ciphertextBase64: payload.ciphertextBase64,
-          });
-        }
         sent++;
       } catch (e) {
+        if (e instanceof PeerSealedDeliveryPendingError) continue;
         if (isSkippableDeviceError(e)) continue;
         failure = e;
       }
@@ -281,282 +299,75 @@ export class SyncOutgoingSender {
     return sent;
   }
 
-  async handleSessionResetRequested(fromDeviceId: string): Promise<void> {
-    const all = await this.host.conversationStore.listAll();
-    const conversation = all.find((c) => c.peerDeviceId === fromDeviceId);
-    if (!conversation) return;
-    await this.host.sessionStore.delete(
-      sessionStoreKey(conversation.peerUserId, conversation.peerDeviceId),
-    );
-    await this.host.sessionStore.delete(
-      protocolAddressId(conversation.peerUserId, conversation.peerDeviceId),
-    );
-    await this.host.sessionStore.delete(`${conversation.peerUserId}.1`);
-    await this.host.sessionStore.delete(conversation.peerUserId);
-    if (__DEV__) {
-      console.warn("[SyncService] cleared session after SessionResetRequested", fromDeviceId);
-    }
-    await this.resendUnreceiptedAfterSessionReset(conversation);
+  private resenderHost(): OutboxResenderHost {
+    return {
+      clock: this.host.clock,
+      conversationStore: this.host.conversationStore,
+      sessionStore: this.host.sessionStore,
+      outboxStore: this.host.outboxStore,
+      messageStore: this.host.messageStore,
+      mediaBlobCache: this.host.mediaBlobCache,
+      reuploadMediaBlob: this.host.reuploadMediaBlob,
+      attachmentExists: this.host.attachmentExists,
+      getGroupSenderKeyService: () => this.host.getGroupSenderKeyService(),
+      textPlaintext: (text, cid) => this.textPlaintext(text, cid),
+      groupTextPlaintext: (text, cid) => this.groupTextPlaintext(text, cid),
+      stampForMessage: (id, pt) => this.stampForMessage(id, pt),
+      encryptAndPost: (conv, pt) => this.encryptAndPost(conv, pt),
+    };
   }
 
-  private async resendUnreceiptedAfterSessionReset(conversation: Conversation): Promise<void> {
-    const now = this.host.clock();
-    await this.host.outboxStore.purgeExpired(now);
-    if (this.host.mediaBlobCache) {
-      await this.host.mediaBlobCache.purgeExpired(now);
-    }
-    const pendingMeta = await this.host.outboxStore.listPendingMetadataForPeerDevice(
-      conversation.peerDeviceId,
-      now,
-    );
-    for (const meta of pendingMeta) {
-      if (meta.resendCount >= OUTBOX_MAX_RESENDS) continue;
-      try {
-        const entry = await this.host.outboxStore.get(meta.clientMessageId);
-        if (!entry) continue;
-        const built = await this.buildResendPlaintext(conversation, entry, now);
-        if (!built) continue;
-        const plaintext = await this.stampForMessage(entry.localMessageId, built);
-        await this.encryptAndPost(conversation, plaintext);
-        await this.host.outboxStore.incrementResend(entry.clientMessageId, now);
-        const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
-        if (local && local.status === "failed") {
-          await this.host.messageStore.updateStatus(local.id, "sent");
-        }
-      } catch (e) {
-        if (isQuietDbCancel(e)) continue;
-        if (__DEV__) {
-          console.warn(
-            "[SyncService] outbox resend failed",
-            meta.clientMessageId,
-            e instanceof Error ? e.message : e,
-          );
-        }
-      }
-    }
+  handleSessionResetRequested(fromDeviceId: string): Promise<void> {
+    return handleSessionResetRequestedImpl(this.resenderHost(), fromDeviceId);
   }
 
-  private async buildResendPlaintext(
-    conversation: Conversation,
-    entry: OutboxEntry,
-    now: number,
-  ): Promise<string | null> {
-    if (entry.payloadKind !== "media") {
-      return serializeTextPayload(entry.plaintext, entry.clientMessageId);
-    }
-
-    let descriptor: MediaPayload | null = null;
-    try {
-      const parsed = parseSignalPlaintext(entry.plaintext);
-      if (parsed.kind === "media") descriptor = parsed.payload;
-    } catch {
-      descriptor = null;
-    }
-    if (!descriptor) return null;
-    descriptor = { ...descriptor, clientMessageId: entry.clientMessageId };
-
-    const attachmentId = entry.mediaAttachmentId ?? descriptor.attachmentId;
-    let serverOk = false;
-    if (this.host.attachmentExists && attachmentId) {
-      try {
-        serverOk = await this.host.attachmentExists(attachmentId);
-      } catch {
-        serverOk = false;
-      }
-    }
-
-    if (serverOk) {
-      return serializeMediaPayload({ ...descriptor, attachmentId });
-    }
-
-    const blob =
-      this.host.mediaBlobCache != null
-        ? await this.host.mediaBlobCache.get(entry.clientMessageId, now)
-        : null;
-
-    if (blob && this.host.reuploadMediaBlob) {
-      const fresh = await this.host.reuploadMediaBlob({
-        conversation,
-        clientMessageId: entry.clientMessageId,
-        descriptor,
-        ciphertext: blob.ciphertext,
-      });
-      const next = { ...fresh, clientMessageId: entry.clientMessageId };
-      await this.host.outboxStore.upsertPending({
-        clientMessageId: entry.clientMessageId,
-        localMessageId: entry.localMessageId,
-        conversationId: entry.conversationId,
-        peerUserId: entry.peerUserId,
-        peerDeviceId: entry.peerDeviceId,
-        plaintext: serializeMediaPayload(next),
-        createdAt: entry.createdAt,
-        expiresAt: entry.expiresAt,
-        payloadKind: "media",
-        mediaAttachmentId: next.attachmentId,
-        mediaBlobCached: true,
-        resendCount: entry.resendCount,
-      });
-      return serializeMediaPayload(next);
-    }
-
-    return serializeMediaPayload(descriptor);
+  private peerQueueHost(): PeerQueueHost {
+    return {
+      clock: this.host.clock,
+      outboxStore: this.host.outboxStore,
+      messageStore: this.host.messageStore,
+      conversationStore: this.host.conversationStore,
+      sendRetry: this.host.sendRetry,
+      getSealedSender: () => this.host.getSealedSender(),
+      getDisappearing: () => this.host.getDisappearing(),
+      textPlaintext: (text, cid) => this.textPlaintext(text, cid),
+      encryptAndPost: (conv, pt, opts) => this.encryptAndPost(conv, pt, opts),
+    };
   }
 
+  resetPeerSealedBackoff(deviceId: string): void {
+    this.peerQueue.resetBackoffForDevice(deviceId);
+  }
+
+  flushWaitingForPeerKey(
+    conversationId?: string,
+    deviceId?: string,
+    force = false,
+  ): Promise<{ flushed: number; waiting: number }> {
+    return this.peerQueue.flushWaiting(this.peerQueueHost(), conversationId, { force, deviceId });
+  }
 
   /**
    * SEC-89: flush durable 'waiting_for_group_key' group messages strictly in send order
    * once a valid rotated delivery key is available. Never downgrades to identified delivery.
    */
-  async flushWaitingForGroupKey(targetGroupId?: string): Promise<{ flushed: number; waiting: number }> {
-    if (this.waitingFlushInFlight) return this.waitingFlushInFlight;
-    const run = (async () => {
-      const gsk = this.host.getGroupSenderKeyService();
-      if (!gsk || !this.host.outboxStore.listWaitingForGroupKey) {
-        return { flushed: 0, waiting: 0 };
-      }
-      const now = this.host.clock();
-      const sealed = this.host.getSealedSender();
-      const groupIds = targetGroupId
-        ? [targetGroupId]
-        : (await this.host.outboxStore.listWaitingGroupKeyIds?.(now)) ?? [];
-      let flushed = 0;
-      let waiting = 0;
-
-      for (const groupId of groupIds) {
-        const entries = await this.host.outboxStore.listWaitingForGroupKey(groupId, now);
-        if (entries.length === 0) continue;
-        const clearedAt = sealed ? await sealed.getGroupDeliveryKeyClearedAt(groupId) : null;
-        if (clearedAt !== null) {
-          // Still waiting for a new key: if past fallback+grace bound, surface non-blocking UI state.
-          if (now - clearedAt >= GROUP_KEY_WAIT_UI_BOUND_MS) {
-            for (const entry of entries) {
-              const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
-              if (local && local.status === "pending") {
-                await this.host.messageStore.updateStatus(local.id, "waiting_for_group_key");
-              }
-            }
-          }
-          waiting += entries.length;
-          continue;
-        }
-        for (const entry of entries) {
-          // Re-check before every send in case another removal cleared the key mid-flush.
-          if (sealed && (await sealed.getGroupDeliveryKeyClearedAt(groupId)) !== null) {
-            waiting++;
-            continue;
-          }
-          const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
-          if (!local || local.status === "sent" || local.status === "delivered" || local.status === "read") {
-            await this.host.outboxStore.markReceipted(entry.clientMessageId, now);
-            continue;
-          }
-          try {
-            const body = this.groupTextPlaintext(entry.plaintext, entry.clientMessageId);
-            await gsk.encryptAndSendGroupPlaintext(
-              groupId,
-              await this.stampForMessage(entry.localMessageId, body),
-            );
-            await this.host.outboxStore.markReceipted(entry.clientMessageId, now);
-            await this.host.messageStore.updateStatus(local.id, "sent");
-            flushed++;
-          } catch (e) {
-            if (e instanceof GroupDeliveryKeyPendingError) {
-              const overBound = now - e.clearedAt >= GROUP_KEY_WAIT_UI_BOUND_MS;
-              if (overBound && local.status === "pending") {
-                await this.host.messageStore.updateStatus(local.id, "waiting_for_group_key");
-              }
-              waiting += entries.length - flushed;
-              break;
-            }
-            if (isQuietDbCancel(e)) {
-              waiting += entries.length - flushed;
-              break;
-            }
-            // Keep queued to preserve ordering and prevent silent downgrade.
-            waiting += entries.length - flushed;
-            break;
-          }
-        }
-      }
-      return { flushed, waiting };
-    })();
-    this.waitingFlushInFlight = run;
-    try {
-      return await run;
-    } finally {
-      if (this.waitingFlushInFlight === run) this.waitingFlushInFlight = null;
-    }
+  flushWaitingForGroupKey(targetGroupId?: string): Promise<{ flushed: number; waiting: number }> {
+    return this.peerQueue.flushWaitingForGroupKey(
+      {
+        clock: this.host.clock,
+        outboxStore: this.host.outboxStore,
+        messageStore: this.host.messageStore,
+        getGroupSenderKeyService: () => this.host.getGroupSenderKeyService(),
+        getSealedSender: () => this.host.getSealedSender(),
+        getDisappearing: () => this.host.getDisappearing(),
+        groupTextPlaintext: (text, cid) => this.groupTextPlaintext(text, cid),
+      },
+      targetGroupId,
+    );
   }
 
-  async flushGroupOutbox(): Promise<void> {
-    const gsk = this.host.getGroupSenderKeyService();
-    if (!gsk) return;
-    const now = this.host.clock();
-    await this.host.outboxStore.purgeExpired(now);
-    if (this.host.mediaBlobCache) {
-      await this.host.mediaBlobCache.purgeExpired(now);
-    }
-    const pendingMeta = await this.host.outboxStore.listPendingGroupMetadata(now);
-    for (const meta of pendingMeta) {
-      const groupId = meta.groupId;
-      if (!groupId) continue;
-      if (meta.resendCount >= OUTBOX_MAX_RESENDS) continue;
-      try {
-        const local = await this.host.messageStore.getByClientId(meta.clientMessageId);
-        if (meta.payloadKind !== "media") {
-          if (!local || local.status !== "failed") continue;
-        } else if (local && local.status !== "failed" && this.host.attachmentExists) {
-          const attId = meta.mediaAttachmentId;
-          if (attId) {
-            try {
-              if (await this.host.attachmentExists(attId)) continue;
-            } catch {
-              /* treat as missing → resend */
-            }
-          }
-        }
-        const entry = await this.host.outboxStore.get(meta.clientMessageId);
-        if (!entry) continue;
-        const body =
-          entry.payloadKind === "media"
-            ? await this.buildGroupResendPlaintext(entry, now)
-            : this.groupTextPlaintext(entry.plaintext, entry.clientMessageId);
-        if (!body) continue;
-        await gsk.encryptAndSendGroupPlaintext(
-          groupId,
-          await this.stampForMessage(entry.localMessageId, body),
-        );
-        await this.host.outboxStore.incrementResend(entry.clientMessageId, now);
-        if (local && local.status === "failed") {
-          await this.host.messageStore.updateStatus(local.id, "sent");
-        }
-      } catch (e) {
-        if (isQuietDbCancel(e)) continue;
-        if (__DEV__) {
-          console.warn(
-            "[SyncService] group outbox resend failed",
-            meta.clientMessageId,
-            e instanceof Error ? e.message : e,
-          );
-        }
-      }
-    }
-  }
-
-  private async buildGroupResendPlaintext(
-    entry: OutboxEntry,
-    now: number,
-  ): Promise<string | null> {
-    const conversation: Conversation = {
-      id: entry.conversationId,
-      peerUserId: entry.peerUserId,
-      peerUsername: `group:${(entry.groupId ?? "x").slice(0, 8)}`,
-      peerDeviceId: "group",
-      lastMessagePreview: "",
-      lastMessageAt: 0,
-      unreadCount: 0,
-    };
-    return this.buildResendPlaintext(conversation, entry, now);
+  flushGroupOutbox(): Promise<void> {
+    return flushGroupOutboxImpl(this.resenderHost());
   }
 
   async prepareOutgoingText(conversationId: string, text: string): Promise<PreparedOutgoingText> {
@@ -602,6 +413,19 @@ export class SyncOutgoingSender {
     try {
       const conversation = await this.host.conversationStore.getById(conversationId);
       if (!conversation) throw new Error("Conversation not found");
+      // SEC-91: keep strict FIFO ordering when earlier 1:1 messages are already waiting for sealed delivery.
+      const sealed = this.host.getSealedSender();
+      if (sealed?.isConfigured() && this.host.outboxStore.listWaitingForPeerKey) {
+        const queued = await this.host.outboxStore.listWaitingForPeerKey(conversationId, this.host.clock());
+        if (queued.length > 0) {
+          throw new PeerSealedDeliveryPendingError(
+            "capability_unavailable",
+            conversation.peerUserId,
+            conversation.peerDeviceId,
+            "Earlier messages in this chat are waiting for secure delivery; preserving order.",
+          );
+        }
+      }
       const result = await this.encryptAndPost(
         conversation,
         withExpiry(this.textPlaintext(text, clientId), ttlSec),
@@ -633,6 +457,21 @@ export class SyncOutgoingSender {
       });
       await this.host.outboxStore.trimConversation(conversationId, OUTBOX_MAX_PER_CONVERSATION);
     } catch (e) {
+      if (e instanceof PeerSealedDeliveryPendingError) {
+        const conversation = await this.host.conversationStore.getById(conversationId);
+        if (conversation) {
+          await this.peerQueue.enqueueWaiting(this.peerQueueHost(), {
+            conversation,
+            id,
+            clientId,
+            text,
+            createdAt,
+            ttlSec,
+            error: e,
+          });
+          return;
+        }
+      }
       await this.handleDeliveryFailure(id, clientId, conversationId, text, e,
         "Message could not be delivered. Check connection and try again.");
     }
