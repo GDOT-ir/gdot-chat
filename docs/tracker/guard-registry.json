@@ -615,23 +615,27 @@
     },
     {
       "id": "SEC-74",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs, server/GdotChat.Tests/Security/FederatedGroupMessagingSec74To77Tests.cs",
+      "commit": "dc434e4"
     },
     {
       "id": "SEC-75",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs, server/GdotChat.Tests/Security/FederatedGroupMessagingSec74To77Tests.cs",
+      "commit": "8e45b31"
     },
     {
       "id": "SEC-76",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs, server/GdotChat.Tests/Security/FederatedGroupMessagingSec74To77Tests.cs",
+      "commit": "6fc7bb3"
     },
     {
       "id": "SEC-77",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs, server/GdotChat.Tests/Security/FederatedGroupMessagingSec74To77Tests.cs",
+      "commit": "4566642"
     },
     {
       "id": "SEC-78",
@@ -659,6 +663,31 @@
       "status": "Done",
       "guard": "guard: lib/security/no-trigger-disable-guard.test.ts, server/GdotChat.Tests/Security/FederatedGroupSyncSec72To78Tests.cs",
       "commit": "edc18fd"
+    },
+    {
+      "id": "SEC-88",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-89",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-90",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "PERF-44",
+      "status": "Open",
+      "guard": "planned"
+    },
+    {
+      "id": "PERF-45",
+      "status": "Open",
+      "guard": "planned"
     }
   ]
 }
