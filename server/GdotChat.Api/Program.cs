@@ -12,11 +12,13 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.HttpOverrides;
 using GdotChat.Application.Options;
 using GdotChat.Infrastructure;
+using GdotChat.Infrastructure.Http;
 using GdotChat.Infrastructure.Hubs;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
 
@@ -57,12 +59,19 @@ builder.Services.Configure<UpdatesOptions>(builder.Configuration.GetSection(Upda
 builder.Services.Configure<SecurityHeadersOptions>(builder.Configuration.GetSection(SecurityHeadersOptions.SectionName));
 builder.Services.Configure<PushOptions>(builder.Configuration.GetSection(PushOptions.SectionName));
 builder.Services.Configure<SealedSenderOptions>(builder.Configuration.GetSection(SealedSenderOptions.SectionName));
-builder.Services.Configure<KtOptions>(builder.Configuration.GetSection(KtOptions.SectionName));
+builder.Services.AddSingleton<IValidateOptions<KtOptions>, GdotChat.Api.Services.KtOptionsValidator>();
+builder.Services.AddOptions<KtOptions>()
+    .Bind(builder.Configuration.GetSection(KtOptions.SectionName))
+    .ValidateOnStart();
 builder.Services.Configure<FederationOptions>(builder.Configuration.GetSection(FederationOptions.SectionName));
 builder.Services.Configure<ObservabilityOptions>(builder.Configuration.GetSection(ObservabilityOptions.SectionName));
 builder.Services.AddSingleton<GdotMetricsCollector>();
 builder.Services.AddSingleton<ReadinessChecker>();
-builder.Services.AddHttpClient("kt-witness");
+builder.Services.AddSafeOutboundHttpClient("kt-witness", new OutboundHttpOptions
+{
+    MaxResponseBytes = GdotChat.Api.Services.KtWitnessCollectorService.MaxResponseBytes,
+    Timeout = TimeSpan.FromSeconds(10),
+});
 builder.Services.AddHostedService<GdotChat.Api.Services.KtWitnessCollectorService>();
 
 // Round 9: Server-to-Server Federation (OFF by default when Federation:Enabled = false)
