@@ -183,7 +183,12 @@ jwt.SigningKey = signingKeyMaterial;
 builder.Services.PostConfigure<JwtOptions>(opts => opts.SigningKey = signingKeyMaterial);
 // SEC-20: optional previous key, trusted for validation only during a rotation grace window.
 var previousSigningKeyMaterial = JwtSigningKeyResolver.ResolvePrevious(builder.Environment, jwt.PreviousSigningKey);
-builder.Services.PostConfigure<JwtOptions>(opts => opts.PreviousSigningKey = previousSigningKeyMaterial);
+var refreshProtectorKeyMaterial = JwtSigningKeyResolver.ResolveRefreshProtectorKey(builder.Environment, jwt.RefreshProtectorKey);
+builder.Services.PostConfigure<JwtOptions>(opts =>
+{
+    opts.PreviousSigningKey = previousSigningKeyMaterial;
+    opts.RefreshProtectorKey = refreshProtectorKeyMaterial;
+});
 var issuerSigningKeys = new List<SecurityKey> { signingKey };
 if (previousSigningKeyMaterial is not null
     && !string.Equals(previousSigningKeyMaterial, signingKeyMaterial, StringComparison.Ordinal))

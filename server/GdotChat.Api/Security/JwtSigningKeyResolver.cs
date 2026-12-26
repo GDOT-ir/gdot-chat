@@ -115,6 +115,29 @@ public static class JwtSigningKeyResolver
         return key;
     }
 
+    /// <summary>
+    /// SEC-64: validates optional Jwt:RefreshProtectorKey. Returns null when unset/blank so
+    /// RefreshSuccessorProtector derives a domain-separated key from Jwt:SigningKey via HKDF-SHA256.
+    /// </summary>
+    public static string? ResolveRefreshProtectorKey(IHostEnvironment env, string? configuredKey)
+    {
+        var key = configuredKey?.Trim() ?? "";
+        if (key.Length == 0)
+            return null;
+
+        if (key.Length < MinLength)
+            throw new InvalidOperationException(
+                $"Jwt:RefreshProtectorKey is set but shorter than {MinLength} characters. Use a "
+                + "strong random key, or leave Jwt:RefreshProtectorKey empty.");
+
+        if (env.IsProduction() && IsPlaceholder(key))
+            throw new InvalidOperationException(
+                "Jwt:RefreshProtectorKey is a template placeholder. Set a real random key, or "
+                + "leave Jwt:RefreshProtectorKey empty.");
+
+        return key;
+    }
+
     internal static bool IsPlaceholder(string key) =>
         key.Contains("CHANGE_ME", StringComparison.OrdinalIgnoreCase)
         || key.Contains("CHANGEME", StringComparison.OrdinalIgnoreCase)

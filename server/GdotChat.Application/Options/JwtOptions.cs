@@ -26,6 +26,13 @@ public class JwtOptions
     /// </summary>
     public string? PreviousSigningKey { get; set; }
 
+    /// <summary>
+    /// SEC-64: optional dedicated key for encrypting short-lived refresh-token successor payloads.
+    /// When unset, a domain-separated key is derived from <see cref="SigningKey"/> using HKDF-SHA256.
+    /// When set, must be at least 32 characters and not a template placeholder.
+    /// </summary>
+    public string? RefreshProtectorKey { get; set; }
+
     public string Issuer { get; set; } = "gdot-chat";
     public string Audience { get; set; } = "gdot-chat-mobile";
     /// <summary>Short-lived access tokens (Phase 1 step 6): 10 minutes; the refresh token rotates.</summary>

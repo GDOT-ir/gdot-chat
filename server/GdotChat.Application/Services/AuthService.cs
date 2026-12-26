@@ -119,7 +119,15 @@ public class AuthService : IAuthService
                 }
 
                 await tx.CommitAsync(ct);
-                return _successorProtector.Unprotect(payload);
+                try
+                {
+                    return _successorProtector.Unprotect(payload);
+                }
+                catch (Exception ex) when (ex is System.Security.Cryptography.CryptographicException or FormatException)
+                {
+                    // SEC-64: reject legacy/corrupt successor payloads cleanly as invalid credentials.
+                    throw new InvalidCredentialsException();
+                }
             }
 
             existing.SuccessorCiphertext = null;

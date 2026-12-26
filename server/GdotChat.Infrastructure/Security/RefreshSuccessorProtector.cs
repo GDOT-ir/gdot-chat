@@ -10,29 +10,58 @@ namespace GdotChat.Infrastructure.Security;
 
 public sealed class RefreshSuccessorProtector : IRefreshSuccessorProtector
 {
+    public const int MinKeyLength = 32;
+    public const string HkdfInfoLabel = "gdot/refresh-successor/v1";
+    private static readonly byte[] HkdfSalt = Encoding.UTF8.GetBytes("gdot-chat/refresh-successor/salt/v1");
+    private static readonly byte[] HkdfInfo = Encoding.UTF8.GetBytes(HkdfInfoLabel);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
     };
 
     private readonly byte[] _key;
-    /// <summary>SEC-20: previous-key-derived key, used only to decrypt payloads stored before a rotation.</summary>
+    /// <summary>SEC-20: previous-key-derived key, used only to decrypt payloads stored before a signing-key rotation when no dedicated RefreshProtectorKey is configured.</summary>
     private readonly byte[]? _previousKey;
 
     public RefreshSuccessorProtector(IOptions<JwtOptions> jwtOptions)
     {
-        var material = jwtOptions.Value.SigningKey
+        var opts = jwtOptions.Value;
+        var dedicated = opts.RefreshProtectorKey?.Trim();
+        if (!string.IsNullOrEmpty(dedicated))
+        {
+            if (dedicated.Length < MinKeyLength)
+                throw new InvalidOperationException($"Jwt:RefreshProtectorKey must be at least {MinKeyLength} characters.");
+            _key = DeriveKey(dedicated);
+            _previousKey = null;
+            return;
+        }
+
+        var material = opts.SigningKey
             ?? throw new InvalidOperationException("Jwt:SigningKey is required for refresh successor protection.");
+        if (material.Length < MinKeyLength)
+            throw new InvalidOperationException($"Jwt:SigningKey must be at least {MinKeyLength} characters.");
         _key = DeriveKey(material);
 
-        var previous = jwtOptions.Value.PreviousSigningKey?.Trim();
+        var previous = opts.PreviousSigningKey?.Trim();
         _previousKey = !string.IsNullOrEmpty(previous) && !string.Equals(previous, material, StringComparison.Ordinal)
             ? DeriveKey(previous)
             : null;
     }
 
-    private static byte[] DeriveKey(string material) =>
-        SHA256.HashData(Encoding.UTF8.GetBytes("gdot-refresh-successor-v1:" + material));
+    /// <summary>
+    /// SEC-64: derives a 256-bit AES-GCM key via HKDF-SHA256 with fixed salt and domain-separation info label.
+    /// </summary>
+    public static byte[] DeriveKey(string material) =>
+        DeriveKeyWithInfo(material, HkdfInfoLabel);
+
+    public static byte[] DeriveKeyWithInfo(string material, string infoLabel) =>
+        HKDF.DeriveKey(
+            HashAlgorithmName.SHA256,
+            Encoding.UTF8.GetBytes(material),
+            outputLength: 32,
+            salt: HkdfSalt,
+            info: Encoding.UTF8.GetBytes(infoLabel));
 
     public string Protect(AuthResultDto result)
     {

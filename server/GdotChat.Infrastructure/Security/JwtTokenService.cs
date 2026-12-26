@@ -42,6 +42,7 @@ public class JwtTokenService : IJwtTokenService
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
             new Claim("device_id", device.Id.ToString()),
             new Claim(AuthScopes.ClaimType, AuthScopes.Format(effective)),
         };
@@ -91,6 +92,7 @@ public class JwtTokenService : IJwtTokenService
         var claims = new[]
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
             new Claim("device_id", device.Id.ToString()),
             new Claim(AuthScopes.ClaimType, AuthScopes.Notify),
         };
