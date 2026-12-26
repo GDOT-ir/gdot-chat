@@ -645,18 +645,21 @@
     },
     {
       "id": "PERF-38",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs, server/GdotChat.Tests/Performance/Perf38And39MigrationDedupeTests.cs, server/GdotChat.Tests/Performance/Perf38To40DbAndOutboxTests.cs",
+      "commit": "914b384"
     },
     {
       "id": "PERF-39",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs, server/GdotChat.Tests/Performance/Perf38And39MigrationDedupeTests.cs, server/GdotChat.Tests/Performance/Perf38To40DbAndOutboxTests.cs",
+      "commit": "914b384"
     },
     {
       "id": "PERF-40",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Performance/NoSaveChangesInLoopGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/NoSaveChangesInLoopGuardTests.cs, server/GdotChat.Tests/Performance/Perf38To40DbAndOutboxTests.cs",
+      "commit": "f62e8ee"
     },
     {
       "id": "SEC-87",
@@ -676,8 +679,9 @@
     },
     {
       "id": "SEC-90",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Federation/GroupNotSyncedRetrySec90Tests.cs, lib/test/server-e2e/federation.server-e2e.test.ts",
+      "commit": "f6ee883"
     },
     {
       "id": "PERF-44",
