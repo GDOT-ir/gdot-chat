@@ -15,6 +15,8 @@ namespace GdotChat.Infrastructure.Push;
 /// </summary>
 public sealed class FcmPushDispatcher : IPushDispatcher, IDisposable
 {
+    public const string ExpectedTokenUri = "https://oauth2.googleapis.com/token";
+
     private sealed record ServiceAccount(
         string ProjectId,
         string ClientEmail,
@@ -86,11 +88,13 @@ public sealed class FcmPushDispatcher : IPushDispatcher, IDisposable
             _logger.LogWarning("FCM dispatch failed with HTTP {Status}", (int)res.StatusCode);
             return new PushDispatchResult(false, "server_fcm_unreachable");
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            // HTTP client timeout (caller token is still active): treat as transient delivery failure.
+            // Caller/host shutdown cancellation (ct.IsCancellationRequested) propagates untouched.
             return new PushDispatchResult(false, "server_fcm_unreachable");
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "FCM dispatch threw an exception");
             return new PushDispatchResult(false, "server_fcm_unreachable");
@@ -168,7 +172,12 @@ public sealed class FcmPushDispatcher : IPushDispatcher, IDisposable
             ?? throw new InvalidOperationException("Missing private_key in FCM service account JSON.");
         var tokenUri = root.TryGetProperty("token_uri", out var uriProp) && !string.IsNullOrWhiteSpace(uriProp.GetString())
             ? uriProp.GetString()!
-            : "https://oauth2.googleapis.com/token";
+            : ExpectedTokenUri;
+
+        if (!string.Equals(tokenUri, ExpectedTokenUri, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Unsupported FCM service account token_uri; expected '{ExpectedTokenUri}'.");
+        }
 
         return new ServiceAccount(projectId, clientEmail, privateKey, tokenUri);
     }
