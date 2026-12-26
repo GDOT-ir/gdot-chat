@@ -53,7 +53,14 @@ export type GdotHardwareKeysNative = {
   hasKey(alias: string): Promise<boolean>;
   securityLevel(alias: string): Promise<NativeHwLevel | null>;
   deleteKey(alias: string): Promise<void>;
-  /** Android: toggles FLAG_SECURE on the current window (no screenshots / recents preview). iOS: no-op. */
+  /**
+   * Controls screen-capture protection while sensitive content is visible.
+   * - Android: toggles `FLAG_SECURE` on the current window, blocking screenshots, screen recording, and the recents preview.
+   * - iOS: `ScreenCaptureProtector` covers the key window with an opaque privacy overlay while `UIScreen.main.isCaptured`
+   *   (recording/mirroring), hosts the window layer inside a secure `UITextField` canvas sublayer while blocked to blank
+   *   sensitive views, and emits `onScreenshotTaken` on `UIApplication.userDidTakeScreenshotNotification`.
+   *   iOS does not allow apps to prevent a screenshot from being taken.
+   */
   setScreenCaptureBlocked(blocked: boolean): Promise<void>;
   /**
    * Phase 2 round 3 (SEC-23): monotonic ms since boot that include deep sleep and ignore clock
