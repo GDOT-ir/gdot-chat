@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
@@ -59,16 +60,20 @@ public sealed class FederatedOutboxWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOptionsMonitor<FederationOptions> _options;
     private readonly ILogger<FederatedOutboxWorker> _logger;
+    private readonly Func<DateTimeOffset> _utcNow;
+    private readonly ConcurrentDictionary<(string Peer, Guid GroupId), DateTimeOffset> _resyncWindowEndsAt = new();
     private DateTimeOffset _lastPurgeUtc = DateTimeOffset.MinValue;
 
     public FederatedOutboxWorker(
         IServiceScopeFactory scopeFactory,
         IOptionsMonitor<FederationOptions> options,
-        ILogger<FederatedOutboxWorker> logger)
+        ILogger<FederatedOutboxWorker> logger,
+        Func<DateTimeOffset>? utcNow = null)
     {
         _scopeFactory = scopeFactory;
         _options = options;
         _logger = logger;
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -160,7 +165,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
     {
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var now = DateTimeOffset.UtcNow;
+        var now = _utcNow();
         var leaseUntil = now.AddSeconds(opts.EffectiveOutboxLeaseSeconds);
 
         return await db.FederatedOutbox
@@ -245,7 +250,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
         FederationOptions opts,
         CancellationToken ct)
     {
-        var now = DateTimeOffset.UtcNow;
+        var now = _utcNow();
         string status;
         string? lastError;
         var attempts = item.AttemptCount;
@@ -263,12 +268,12 @@ public sealed class FederatedOutboxWorker : BackgroundService
         else if (item.IsRelayEnvelope)
         {
             (status, lastError, attempts, nextAttemptAt, completedAt, usedNextHop) =
-                await ProcessTransitRelayItemAsync(httpClient, routingTable, peerRegistry, circuitBreaker, item, opts, ct);
+                await ProcessTransitRelayItemAsync(httpClient, routingTable, peerRegistry, circuitBreaker, item, opts, now, ct);
         }
         else
         {
             (status, lastError, attempts, nextAttemptAt, completedAt, usedNextHop, usedRelayId) =
-                await ProcessDirectOrFailoverItemAsync(httpClient, routingTable, signer, peerRegistry, circuitBreaker, item, opts, ct);
+                await ProcessDirectOrFailoverItemAsync(db, httpClient, routingTable, signer, peerRegistry, circuitBreaker, item, opts, now, ct);
         }
 
         // Persist immediately (CancellationToken.None: the HTTP side-effect already happened).
@@ -291,6 +296,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
 
     private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop, Guid? RelayId)>
         ProcessDirectOrFailoverItemAsync(
+            AppDbContext db,
             IFederationHttpClient httpClient,
             IMeshRoutingTable? routingTable,
             IFederationSigner? signer,
@@ -298,6 +304,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
             IPeerCircuitBreaker? circuitBreaker,
             FederatedOutboxItem item,
             FederationOptions opts,
+            DateTimeOffset now,
             CancellationToken ct)
     {
         var attempts = item.AttemptCount;
@@ -317,14 +324,36 @@ public sealed class FederatedOutboxWorker : BackgroundService
             attempts++;
             if (directResult.IsSuccess)
             {
-                return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, null, item.RelayId);
+                return (StatusDelivered, null, attempts, item.NextAttemptAt, _utcNow(), null, item.RelayId);
+            }
+
+            // SEC-90 Option B: exact 403 GROUP_NOT_SYNCED is retryable with exponential backoff + deduped group re-sync.
+            // All other 403 responses stay strictly non-retryable (dead_letter).
+            if (GroupNotSyncedRetryPolicy.IsExactGroupNotSynced(directResult.StatusCode, directResult.ResponseBody))
+            {
+                return await HandleGroupNotSyncedAsync(
+                    db, httpClient, routingTable, signer, peerRegistry, circuitBreaker,
+                    item, opts, attempts, now, item.NextHopDomain, item.RelayId, ct);
+            }
+
+            // GAP 2: HTTP 409 from a peer is retryable ONCE to ride out transient concurrent group-sync races.
+            // A second 409 dead-letters the item so persistent conflicts never spin until OutboxMaxAttempts.
+            if (directResult.StatusCode == 409)
+            {
+                var err409 = Truncate(directResult.ErrorMessage ?? "HTTP 409", 1024);
+                if (attempts <= 1 && item.ExpiresAt > now && attempts < Math.Max(1, opts.OutboxMaxAttempts))
+                {
+                    var backoff409 = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+                    return (StatusPending, err409, attempts, now.Add(backoff409), null, item.NextHopDomain, item.RelayId);
+                }
+                return (StatusDeadLetter, err409, attempts, item.NextAttemptAt, _utcNow(), null, item.RelayId);
             }
 
             var nonRetryable = directResult.StatusCode is 400 or 401 or 403 or 404 or 422 or 507;
             if (nonRetryable)
             {
                 var err = Truncate(directResult.ErrorMessage ?? $"HTTP {directResult.StatusCode}", 1024);
-                return (StatusDeadLetter, err, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, null, item.RelayId);
+                return (StatusDeadLetter, err, attempts, item.NextAttemptAt, _utcNow(), null, item.RelayId);
             }
         }
         else
@@ -400,6 +429,27 @@ public sealed class FederatedOutboxWorker : BackgroundService
                             return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, nextHop, relayId);
                         }
 
+                        // SEC-90 Option B: relay reached destination, which returned exact 403 GROUP_NOT_SYNCED.
+                        // Do not penalize the healthy relay hop; retry with backoff and trigger deduped re-sync.
+                        if (GroupNotSyncedRetryPolicy.IsExactGroupNotSynced(relayResult.StatusCode, relayResult.ResponseBody))
+                        {
+                            return await HandleGroupNotSyncedAsync(
+                                db, httpClient, routingTable, signer, peerRegistry, circuitBreaker,
+                                item, opts, attempts, now, nextHop, relayId, ct);
+                        }
+
+                        // GAP 2: relay reached destination and received HTTP 409; retry once without penalizing the healthy hop.
+                        if (relayResult.StatusCode == 409)
+                        {
+                            var err409 = Truncate(relayResult.ErrorMessage ?? "HTTP 409", 1024);
+                            if (attempts <= 1 && item.ExpiresAt > now && attempts < Math.Max(1, opts.OutboxMaxAttempts))
+                            {
+                                var backoff409 = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+                                return (StatusPending, err409, attempts, now.Add(backoff409), null, nextHop, relayId);
+                            }
+                            return (StatusDeadLetter, err409, attempts, item.NextAttemptAt, _utcNow(), nextHop, relayId);
+                        }
+
                         var hopErr = relayResult.ErrorMessage ?? $"HTTP {relayResult.StatusCode}";
                         routingTable.RecordRouteFailure(normDest, nextHop, hopErr);
                         _logger.LogWarning("Relay failover hop {NextHop} for {Dest} failed: {Error}. Trying next disjoint candidate.", nextHop, normDest, hopErr);
@@ -408,18 +458,200 @@ public sealed class FederatedOutboxWorker : BackgroundService
             }
         }
 
-        var now = DateTimeOffset.UtcNow;
+        var finishNow = _utcNow();
         var failureMessage = directResult is not null
             ? Truncate(directResult.ErrorMessage ?? $"HTTP {directResult.StatusCode}", 1024)
             : $"Circuit breaker is open for peer '{item.TargetServerDomain}' and no healthy relay path succeeded.";
 
         if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
         {
-            return (StatusDeadLetter, failureMessage, attempts, item.NextAttemptAt, now, item.NextHopDomain, item.RelayId);
+            return (StatusDeadLetter, failureMessage, attempts, item.NextAttemptAt, finishNow, item.NextHopDomain, item.RelayId);
         }
 
-        var backoffSec = Math.Min(3600, 5 * (int)Math.Pow(2, Math.Min(attempts - 1, 10)));
-        return (StatusPending, failureMessage, attempts, now.AddSeconds(backoffSec), null, item.NextHopDomain, item.RelayId);
+        var backoff = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+        return (StatusPending, failureMessage, attempts, finishNow.Add(backoff), null, item.NextHopDomain, item.RelayId);
+    }
+
+    private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop, Guid? RelayId)>
+        HandleGroupNotSyncedAsync(
+            AppDbContext db,
+            IFederationHttpClient httpClient,
+            IMeshRoutingTable? routingTable,
+            IFederationSigner? signer,
+            IFederationPeerRegistry? peerRegistry,
+            IPeerCircuitBreaker? circuitBreaker,
+            FederatedOutboxItem item,
+            FederationOptions opts,
+            int attempts,
+            DateTimeOffset now,
+            string? nextHop,
+            Guid? relayId,
+            CancellationToken ct)
+    {
+        if (item.ExpiresAt <= now)
+            return (StatusDeadLetter, "Outbox item expired before delivery.", attempts, item.NextAttemptAt, now, nextHop, relayId);
+
+        if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
+            return (StatusDeadLetter, GroupNotSyncedRetryPolicy.ErrorCode, attempts, item.NextAttemptAt, now, nextHop, relayId);
+
+        var backoff = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+        var nextAttemptAt = now.Add(backoff);
+        await TryResyncGroupAsync(db, httpClient, routingTable, signer, peerRegistry, circuitBreaker, item.TargetServerDomain, item.EndpointPath, opts, backoff, now, ct);
+        return (StatusPending, GroupNotSyncedRetryPolicy.ErrorCode, attempts, nextAttemptAt, null, nextHop, relayId);
+    }
+
+    private bool TryReserveResyncWindow(string normalizedPeer, Guid groupId, DateTimeOffset now, TimeSpan window)
+    {
+        var key = (normalizedPeer, groupId);
+        while (true)
+        {
+            if (_resyncWindowEndsAt.TryGetValue(key, out var existingEnd))
+            {
+                if (now < existingEnd)
+                    return false;
+
+                if (_resyncWindowEndsAt.TryUpdate(key, now.Add(window), existingEnd))
+                    return true;
+            }
+            else if (_resyncWindowEndsAt.TryAdd(key, now.Add(window)))
+            {
+                return true;
+            }
+        }
+    }
+
+    private async Task TryResyncGroupAsync(
+        AppDbContext db,
+        IFederationHttpClient httpClient,
+        IMeshRoutingTable? routingTable,
+        IFederationSigner? signer,
+        IFederationPeerRegistry? peerRegistry,
+        IPeerCircuitBreaker? circuitBreaker,
+        string targetServerDomain,
+        string endpointPath,
+        FederationOptions opts,
+        TimeSpan backoffWindow,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        try
+        {
+            if (!GroupNotSyncedRetryPolicy.TryExtractGroupIdFromMessagesPath(endpointPath, out var groupId))
+                return;
+
+            if (!FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain) ||
+                !FederationDomain.TryNormalize(targetServerDomain, out var normPeer))
+                return;
+
+            if (!TryReserveResyncWindow(normPeer, groupId, now, backoffWindow))
+            {
+                _logger.LogDebug("Skipping duplicate GROUP_NOT_SYNCED re-sync for {GroupId} -> {Peer} (within backoff window).", groupId, normPeer);
+                return;
+            }
+
+            var routes = await db.FederatedGroupRoutes
+                .AsNoTracking()
+                .Where(r => r.GroupId == groupId)
+                .ToListAsync(ct);
+
+            // Round 1 SEC-72: only the group's home server may push signed group sync to remote peers.
+            if (routes.Count == 0 || !routes.All(r =>
+                    FederationDomain.TryNormalize(r.HomeServerDomain, out var rh) &&
+                    string.Equals(rh, ownDomain, StringComparison.Ordinal)))
+            {
+                _logger.LogDebug("Skipping GROUP_NOT_SYNCED re-sync for {GroupId} -> {Peer}: local server {Own} is not the group home server.", groupId, normPeer, ownDomain);
+                return;
+            }
+
+            var ops = await db.GroupMembershipOps
+                .AsNoTracking()
+                .Where(o => o.GroupId == groupId)
+                .OrderBy(o => o.Epoch)
+                .ToListAsync(ct);
+
+            var memberDtos = routes
+                .Select(r => new FederatedGroupMemberRouteDto(r.RemoteUserId, r.RemoteServerDomain, r.Role, r.LeftAt == null))
+                .ToList();
+
+            var opDtos = ops
+                .Select(o => new FederatedGroupOpDto(
+                    o.Epoch,
+                    Convert.ToBase64String(o.Body),
+                    Convert.ToBase64String(o.Signature),
+                    o.SignerUserId,
+                    o.SignerDeviceId,
+                    o.CreatedAt))
+                .ToList();
+
+            var syncPath = $"/v1/s2s/groups/{groupId}/sync";
+            var chunks = opDtos.Count == 0
+                ? new List<IReadOnlyList<FederatedGroupOpDto>> { Array.Empty<FederatedGroupOpDto>() }
+                : opDtos.Chunk(FederationInboundCaps.MaxSyncOps).Select(c => (IReadOnlyList<FederatedGroupOpDto>)c).ToList();
+
+            for (var chunkIdx = 0; chunkIdx < chunks.Count; chunkIdx++)
+            {
+                var syncPayload = JsonSerializer.Serialize(
+                    new S2SGroupSyncRequest(groupId, ownDomain, null, memberDtos, chunks[chunkIdx]),
+                    JsonOptions);
+                var idempKey = $"grp-resync:{groupId:N}:{chunkIdx}:{now.ToUnixTimeMilliseconds()}";
+
+                S2SHttpResult? res = null;
+                if (circuitBreaker?.IsOpen(normPeer) != true)
+                {
+                    res = await httpClient.SendSignedAsync(normPeer, HttpMethod.Post, syncPath, syncPayload, idempKey, ct);
+                    if (res.IsSuccess)
+                        continue;
+                }
+
+                // Fallback to destination-encrypted relay if direct sync failed or direct breaker is open.
+                var relayed = false;
+                if (opts.Relay.Enabled && routingTable is not null && signer is not null && signer.IsConfigured && peerRegistry is not null)
+                {
+                    var destPeer = peerRegistry.GetEnabledPeer(normPeer);
+                    if (destPeer is not null && !string.IsNullOrWhiteSpace(destPeer.RelayEncryptionPublicKey))
+                    {
+                        var candidates = routingTable.SelectRelayCandidates(normPeer, maxCandidates: opts.Relay.EffectiveMaxDisjointFailoverPaths);
+                        foreach (var nextHop in candidates)
+                        {
+                            var relayId = Guid.NewGuid();
+                            var outer = RelayEnvelopeCrypto.Seal(
+                                originSigner: signer,
+                                originDomain: ownDomain,
+                                destinationDomain: normPeer,
+                                destinationRelayEncryptionPublicKeyBase64: destPeer.RelayEncryptionPublicKey,
+                                targetPath: syncPath,
+                                payloadJson: syncPayload,
+                                maxHops: opts.Relay.EffectiveMaxHops,
+                                ttl: TimeSpan.FromSeconds(opts.Relay.EffectiveEnvelopeTtlSeconds),
+                                relayId: relayId,
+                                now: now);
+                            var relayRes = await httpClient.SendSignedAsync(
+                                nextHop, HttpMethod.Post, "/v1/s2s/relay",
+                                JsonSerializer.Serialize(outer, JsonOptions), $"relay:{relayId:N}", ct);
+                            if (relayRes.IsSuccess)
+                            {
+                                relayed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!relayed)
+                {
+                    _logger.LogWarning("GROUP_NOT_SYNCED re-sync chunk {Chunk} for {GroupId} -> {Peer} failed (HTTP {Status}).", chunkIdx, groupId, normPeer, res?.StatusCode ?? 0);
+                    break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "GROUP_NOT_SYNCED re-sync failed for {Peer} {Path}.", targetServerDomain, endpointPath);
+        }
     }
 
     private async Task<(string Status, string? LastError, int Attempts, DateTimeOffset NextAttemptAt, DateTimeOffset? CompletedAt, string? NextHop)>
@@ -430,10 +662,10 @@ public sealed class FederatedOutboxWorker : BackgroundService
             IPeerCircuitBreaker? circuitBreaker,
             FederatedOutboxItem item,
             FederationOptions opts,
+            DateTimeOffset now,
             CancellationToken ct)
     {
         var attempts = item.AttemptCount + 1;
-        var now = DateTimeOffset.UtcNow;
 
         RelayOuterEnvelope? envelope;
         try
@@ -502,6 +734,31 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 return (StatusDelivered, null, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, nextHop);
             }
 
+            // SEC-90 Option B: destination rejected relayed group message with exact 403 GROUP_NOT_SYNCED.
+            // Do not penalize the healthy hop; intermediate relays cannot inspect encrypted payloads to push sync,
+            // so retry with exponential backoff up to ExpiresAt / OutboxMaxAttempts.
+            if (GroupNotSyncedRetryPolicy.IsExactGroupNotSynced(res.StatusCode, res.ResponseBody))
+            {
+                if (item.ExpiresAt <= now)
+                    return (StatusDeadLetter, "Outbox item expired before delivery.", attempts, item.NextAttemptAt, now, item.NextHopDomain);
+                if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
+                    return (StatusDeadLetter, GroupNotSyncedRetryPolicy.ErrorCode, attempts, item.NextAttemptAt, now, item.NextHopDomain);
+                var gnsBackoff = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+                return (StatusPending, GroupNotSyncedRetryPolicy.ErrorCode, attempts, now.Add(gnsBackoff), null, item.NextHopDomain);
+            }
+
+            // GAP 2: HTTP 409 from destination over transit relay is retryable once without penalizing the healthy hop.
+            if (res.StatusCode == 409)
+            {
+                var err409 = Truncate(res.ErrorMessage ?? "HTTP 409", 1024);
+                if (attempts <= 1 && item.ExpiresAt > now && attempts < Math.Max(1, opts.OutboxMaxAttempts))
+                {
+                    var backoff409 = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+                    return (StatusPending, err409, attempts, now.Add(backoff409), null, item.NextHopDomain);
+                }
+                return (StatusDeadLetter, err409, attempts, item.NextAttemptAt, _utcNow(), item.NextHopDomain);
+            }
+
             lastError = Truncate(res.ErrorMessage ?? $"HTTP {res.StatusCode}", 1024);
             routingTable?.RecordRouteFailure(finalDest, nextHop, lastError);
             _logger.LogWarning(
@@ -510,11 +767,12 @@ public sealed class FederatedOutboxWorker : BackgroundService
         }
 
         lastError ??= $"No healthy next hop available to reroute relay {envelope.RelayId} toward {finalDest}.";
+        var finishNow = _utcNow();
         if (attempts >= Math.Max(1, opts.OutboxMaxAttempts))
-            return (StatusDeadLetter, lastError, attempts, item.NextAttemptAt, DateTimeOffset.UtcNow, item.NextHopDomain);
+            return (StatusDeadLetter, lastError, attempts, item.NextAttemptAt, finishNow, item.NextHopDomain);
 
-        var backoffSec = Math.Min(3600, 5 * (int)Math.Pow(2, Math.Min(attempts - 1, 10)));
-        return (StatusPending, lastError, attempts, DateTimeOffset.UtcNow.AddSeconds(backoffSec), null, item.NextHopDomain);
+        var backoff = GroupNotSyncedRetryPolicy.ComputeBackoff(attempts);
+        return (StatusPending, lastError, attempts, finishNow.Add(backoff), null, item.NextHopDomain);
     }
 
     private static bool TryVerifyReceiptFromResponse(

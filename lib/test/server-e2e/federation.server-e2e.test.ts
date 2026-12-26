@@ -1276,3 +1276,165 @@ describe("PERF-03 Fair outbox claiming, lease/completion columns & retention pur
     expect(psqlA("SELECT count(*) FROM federated_outbox WHERE \"Id\" = '" + recentId + "'")).toBe("1");
   });
 });
+
+describe("Round 3 / SEC-90 Option B: two-server GROUP_NOT_SYNCED retry + automatic signed re-sync", () => {
+  let serverA: ApiInstance | null = null;
+  let serverB: ApiInstance | null = null;
+  let alice: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let bob: Awaited<ReturnType<typeof makeAuthedContext>>;
+  let psqlA: (sql: string) => string;
+  let psqlB: (sql: string) => string;
+
+  const DOMAIN_A = "sec90-a.local";
+  const DOMAIN_B = "sec90-b.local";
+
+  beforeAll(async () => {
+    const basePg = inject("pgConnectionString");
+    expect(basePg).toBeTruthy();
+    const cid = execFileSync("docker", ["ps", "-q", "--filter", "label=gdot-server-e2e=1"], {
+      encoding: "utf8",
+    }).trim().split("\n")[0];
+    const sfx = randomBytes(4).toString("hex");
+    const dbA = "gdot_sec90_a_" + sfx;
+    const dbB = "gdot_sec90_b_" + sfx;
+    createIsolatedDatabases([dbA, dbB]);
+    const mkPsql = (db: string) => (sql: string) =>
+      execFileSync("docker", ["exec", cid, "psql", "-U", "gdot", "-d", db, "-At", "-c", sql], { encoding: "utf8" }).trim();
+    psqlA = mkPsql(dbA);
+    psqlB = mkPsql(dbB);
+
+    const portA = await freePort();
+    const portB = await freePort();
+    const seedA = randomBytes(32);
+    const seedB = randomBytes(32);
+    const envFor = (domain: string, seed: Buffer, peer: string, peerPort: number, peerSeed: Buffer, pollMs: string) => ({
+      Jwt__SigningKey: randomBytes(32).toString("hex"),
+      Kt__SigningKey: randomBytes(32).toString("base64"),
+      Federation__Enabled: "true",
+      Federation__ServerDomain: domain,
+      Federation__SigningPrivateKeyBase64: seed.toString("base64"),
+      Federation__AllowPrivateAddresses: "true",
+      Federation__OutboxPollIntervalMs: pollMs,
+      Federation__Peers__0__Domain: peer,
+      Federation__Peers__0__BaseUrl: "http://127.0.0.1:" + peerPort,
+      Federation__Peers__0__PublicKeyBase64: ed25519PublicKeyBase64(peerSeed),
+      Federation__Peers__0__Enabled: "true",
+    });
+
+    serverA = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbA),
+      port: portA,
+      env: envFor(DOMAIN_A, seedA, DOMAIN_B, portB, seedB, "200"),
+    });
+    serverB = await startApi({
+      environment: "Testing",
+      connectionString: withDatabase(basePg, dbB),
+      port: portB,
+      env: envFor(DOMAIN_B, seedB, DOMAIN_A, portA, seedA, "60000"),
+    });
+
+    alice = await makeAuthedContext(serverA.apiUrl, await newMikPhone(), newMikAccount(serverA.apiUrl));
+    bob = await makeAuthedContext(serverB.apiUrl, await newMikPhone(), newMikAccount(serverB.apiUrl));
+    // Pre-fetch Bob via Server A so Server A caches Bob's verified device list for re-sync verification.
+    // Device list is already cached from syncFederatedGroup below.
+  }, 180_000);
+
+  afterAll(async () => {
+    await Promise.all([serverA?.stop(), serverB?.stop()]);
+  });
+
+  it("retries exact 403 GROUP_NOT_SYNCED, re-pushes signed group sync, and delivers once synced", async () => {
+    const groupId = randomUUID();
+    const genesisBody = encodeMembershipBody({
+      groupId,
+      epoch: 1,
+      prevHash: new Uint8Array(32),
+      op: "genesis",
+      signerUserId: alice.authRes.userId,
+      signerDeviceId: alice.authRes.deviceId,
+      signerListVersion: 1,
+      members: [
+        { userId: alice.authRes.userId, role: "admin", mik: alice.account.mikPublic, serverDomain: DOMAIN_A },
+        { userId: bob.authRes.userId, role: "member", mik: bob.account.mikPublic, serverDomain: DOMAIN_B },
+      ],
+    });
+    const syncRes = await alice.fedClient.syncFederatedGroup({
+      groupId,
+      encryptedMetadataBase64: null,
+      members: [
+        { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
+        { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
+      ],
+      ops: [
+        {
+          epoch: 1,
+          bodyBase64: bytesToBase64(genesisBody),
+          signatureBase64: bytesToBase64(await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody))),
+          signerUserId: alice.authRes.userId,
+          signerDeviceId: alice.authRes.deviceId,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+    expect(syncRes.peerResults).toEqual([{ serverDomain: DOMAIN_B, synced: true, error: null }]);
+
+    // Simulate Server B having the route anchored but missing the local ChatGroup + ops/members
+    // (the exact state that returns HTTP 403 GROUP_NOT_SYNCED on DeliverGroupMessagesCoreAsync).
+    psqlB(
+      "DELETE FROM group_members WHERE \"GroupId\" = '" + groupId + "';" +
+        "ALTER TABLE group_membership_ops DISABLE TRIGGER group_membership_ops_append_only;" +
+        "DELETE FROM group_membership_ops WHERE \"GroupId\" = '" + groupId + "';" +
+        "ALTER TABLE group_membership_ops ENABLE TRIGGER group_membership_ops_append_only;" +
+        "DELETE FROM chat_groups WHERE \"Id\" = '" + groupId + "';",
+    );
+    expect(psqlB("SELECT count(*) FROM chat_groups WHERE \"Id\" = '" + groupId + "'")).toBe("0");
+
+    // 1. Alice sends group message before Server B has the sync -> Server B returns 403 GROUP_NOT_SYNCED,
+    //    Server A MUST keep the outbox item pending (NOT dead_letter).
+    const payload = bytesToBase64(new TextEncoder().encode("sec90-before-sync-ciphertext"));
+    const sendRes = await alice.fedClient.sendFederatedGroupMessage(groupId, [
+      {
+        recipientServerDomain: DOMAIN_B,
+        recipientUserId: bob.authRes.userId,
+        recipientDeviceId: bob.authRes.deviceId,
+        messageType: 4,
+        ciphertextBase64: payload,
+        sealed: false,
+        clientMessageId: "sec90-msg-" + randomUUID(),
+      },
+    ]);
+    expect(sendRes.deliveries).toHaveLength(1);
+    expect(sendRes.deliveries[0].status).toBe("pending");
+    const outboxId = sendRes.deliveries[0].outboxId;
+    expect(psqlA("SELECT \"LastError\" FROM federated_outbox WHERE \"Id\" = '" + outboxId + "'")).toBe("GROUP_NOT_SYNCED");
+
+    // 2. Deterministically advance both retries past backoff (no flaky 5s/10s sleeps):
+    //    First worker poll hits 403 GROUP_NOT_SYNCED and automatically pushes the signed /sync to Server B.
+    psqlA("UPDATE federated_outbox SET \"NextAttemptAt\" = now() - interval '1 second' WHERE \"Id\" = '" + outboxId + "'");
+    const syncDeadline = Date.now() + 20_000;
+    while (Date.now() < syncDeadline) {
+      if (psqlB("SELECT count(*) FROM chat_groups WHERE \"Id\" = '" + groupId + "'") === "1") break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(psqlB("SELECT count(*) FROM chat_groups WHERE \"Id\" = '" + groupId + "'")).toBe("1");
+    expect(psqlB("SELECT count(*) FROM group_membership_ops WHERE \"GroupId\" = '" + groupId + "'")).toBe("1");
+
+    // 3. Trigger the post-sync retry immediately -> delivered to Bob!
+    psqlA("UPDATE federated_outbox SET \"NextAttemptAt\" = now() - interval '1 second' WHERE \"Id\" = '" + outboxId + "'");
+    const deliverDeadline = Date.now() + 20_000;
+    let status = "";
+    while (Date.now() < deliverDeadline) {
+      status = psqlA("SELECT \"Status\" FROM federated_outbox WHERE \"Id\" = '" + outboxId + "'");
+      if (status === "delivered" || status === "dead_letter") break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    expect(status).toBe("delivered");
+
+    const bobPending = await bob.messagesApi.getPending();
+    const env = bobPending.find((e) => e.groupId === groupId);
+    expect(env).toBeTruthy();
+    expect(env!.ciphertextBase64).toBe(payload);
+    await bob.messagesApi.ack(env!.id);
+  }, 120_000);
+});

@@ -980,6 +980,30 @@ public sealed class FederationProxyController : ControllerBase
                 outboxItem.CompletedAt = DateTimeOffset.UtcNow;
                 outboxItem.LastError = null;
             }
+            else if (GroupNotSyncedRetryPolicy.IsExactGroupNotSynced(res.StatusCode, res.ResponseBody))
+            {
+                // SEC-90 Option B: keep pending with backoff so FederatedOutboxWorker re-syncs and retries.
+                var exhausted = outboxItem.ExpiresAt <= now || outboxItem.AttemptCount >= Math.Max(1, opts.OutboxMaxAttempts);
+                outboxItem.LastError = GroupNotSyncedRetryPolicy.ErrorCode;
+                outboxItem.Status = exhausted ? "dead_letter" : "pending";
+                if (exhausted)
+                    outboxItem.CompletedAt = DateTimeOffset.UtcNow;
+                else
+                    outboxItem.NextAttemptAt = now.Add(GroupNotSyncedRetryPolicy.ComputeBackoff(outboxItem.AttemptCount));
+            }
+            else if (res.StatusCode == StatusCodes.Status409Conflict)
+            {
+                // GAP 2: HTTP 409 conflict from a peer is retryable ONCE (handles transient concurrent group sync races).
+                var canRetryOnce = outboxItem.AttemptCount <= 1
+                    && outboxItem.ExpiresAt > now
+                    && outboxItem.AttemptCount < Math.Max(1, opts.OutboxMaxAttempts);
+                outboxItem.LastError = res.ErrorMessage ?? "HTTP 409";
+                outboxItem.Status = canRetryOnce ? "pending" : "dead_letter";
+                if (canRetryOnce)
+                    outboxItem.NextAttemptAt = now.Add(GroupNotSyncedRetryPolicy.ComputeBackoff(outboxItem.AttemptCount));
+                else
+                    outboxItem.CompletedAt = DateTimeOffset.UtcNow;
+            }
             else
             {
                 var nonRetryable = res.StatusCode is 400 or 401 or 403 or 404 or 422;

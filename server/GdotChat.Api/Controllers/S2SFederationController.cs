@@ -1259,7 +1259,14 @@ public sealed class S2SFederationController : ControllerBase
         if (result is ObjectResult obj)
         {
             var code = obj.StatusCode ?? StatusCodes.Status200OK;
-            return (code, code >= 400 ? obj.Value?.ToString() : null);
+            if (code < 400) return (code, null);
+            if (obj.Value is not null)
+            {
+                var errProp = obj.Value.GetType().GetProperty("error");
+                if (errProp?.GetValue(obj.Value) is string errStr)
+                    return (code, errStr);
+            }
+            return (code, obj.Value?.ToString());
         }
         if (result is StatusCodeResult sc)
             return (sc.StatusCode, sc.StatusCode >= 400 ? $"HTTP {sc.StatusCode}" : null);
