@@ -549,8 +549,9 @@
     },
     {
       "id": "PERF-37",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: lib/perf/select-star-guard.test.ts, lib/db/select-star-perf37.sqlite.test.ts",
+      "commit": "05ac373"
     }
   ]
 }
