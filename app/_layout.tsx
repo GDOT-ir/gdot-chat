@@ -107,14 +107,6 @@ function RootNavigation() {
         <Stack.Screen name="message-requests" options={{ title: "Message requests" }} />
         <Stack.Screen name="blocked-users" options={{ title: "Blocked users" }} />
         <Stack.Screen name="about" options={{ title: "About & Legal" }} />
-        <Stack.Screen
-          name="modal"
-          options={{
-            presentation: "modal",
-            title: "Modal",
-            animation: "fade_from_bottom",
-          }}
-        />
       </Stack>
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
       {/* Decision 2026-12-06 (3): hardware-key failures are hard errors the user must see. */}

@@ -156,10 +156,6 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Internal diagnostics screen.",
   },
-  modal: {
-    access: "internal-only",
-    reason: "Generic internal modal route.",
-  },
   "profile-themes": {
     access: "internal-only",
     reason: "Theme customization screen; internal navigation only.",
