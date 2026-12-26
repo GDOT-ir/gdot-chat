@@ -174,7 +174,14 @@ All remaining advisories are **moderate**, and all of them come from tooling tha
 1. **`glob` 13.0.7** (`@jest/reporters`, `jest-config`, `jest-runtime`) and **`glob` 10.5.0** (`@jest/reporters/node_modules/test-exclude`): GHSA-3g3m-2fjr-6pw4 (glob 10.5.0) and GHSA-qxr8-q827-836c (`ignore` patterns without the braceExpandMax limit). npm 10.9.9 records these overrides (`npm ls` shows `invalid: ... overridden`) but keeps the old versions installed; deleting those nested folders and reinstalling put the same old versions back. Every Jest package that is flagged moderate is flagged only because it depends on these `glob` copies (or on packages that do). Risk: these run only inside the Jest test runner on local glob patterns from the repo. Re-check when Jest or `test-exclude` publishes a release that depends on `glob >= 14.0.6`, or after an npm upgrade that applies these overrides.
 2. **`stream-json` 1.9.1** (Detox -> `bunyamin` / `jest-environment-emit`): GHSA-528h-pc64-c93x, GHSA-hqr4-qq8f-hg3x, GHSA-mjw6-4jj6-33hc. The fix is `stream-json >= 3.6.0`, which is ESM-only and moved its file layout: Detox's `require('stream-json/jsonl/Parser')` fails with `MODULE_NOT_FOUND` on 3.9.1, so the override was reverted. Risk: Detox E2E tooling only, parsing Detox's own JSONL logs. Re-check on the next Detox release.
 
-Regression guard: `lib/deploy/dependency-pins.test.ts` asserts the SEC-23 overrides and the patched lockfile versions.
+### SEC-41 follow-up (2026-12-26)
+
+- **No test-only packages in `dependencies`:** Every test/dev tool (`jest`, `jest-circus`, `jest-expo`, `@testing-library/react-native`, `detox`, `vitest`, `@types/jest`) is already in `devDependencies`. No production dependency changed, so `lib/legal/licenses.json` did not need regeneration.
+- **Already on Jest 30:** `jest` and `jest-circus` are already `~30.5.2`, and `jest-expo@58.0.18` declares `peerDependencies.jest: "^29.0.0 || ^30.0.0"`. The `npm audit` suggestion (`jest-circus@30.4.2`, `isSemVerMajor: true`) is a stale downgrade suggestion from npm's resolver, not an upgrade.
+- **Why `npm audit --omit=dev` still reports 17 moderate advisories:** `expo-router@58.1.2` declares an optional peer dependency on `@testing-library/react-native`, which declares an optional peer dependency on `jest`. npm 10.9.9 therefore flags the Jest tree as `devOptional: true` (included by `npm audit --omit=dev`) rather than `dev: true`, and keeps the four nested `glob` copies (`13.0.7` / `10.5.0`) despite the existing overrides.
+- **Audit counts (before -> after):** `npm audit --omit=dev` remains 17 moderate (0 high, 0 critical); full `npm audit` remains 22 moderate (0 high, 0 critical). Re-check when Jest / `test-exclude` depend on `glob >= 14.0.6` or after an npm major upgrade that enforces the nested overrides.
+
+Regression guard: `lib/deploy/dependency-pins.test.ts` asserts the SEC-23 overrides, the patched lockfile versions, and the SEC-41 invariant (no test-only packages in `dependencies` or strictly production lockfile entries).
 
 ## Rate-Limit Policies (`SEC-42` / `SEC-48`)
 

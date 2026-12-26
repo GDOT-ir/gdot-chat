@@ -160,3 +160,93 @@ describe("FEAT-23: Metro can resolve the Node `buffer` module for native expo ex
     expect(cmp(installed.version, "6.0.3")).toBeGreaterThanOrEqual(0);
   });
 });
+
+/** Test/dev-only package name matchers that must never appear in runtime dependencies. */
+const TEST_ONLY_PACKAGE_RE =
+  /^(?:jest|jest-.+|@jest\/.+|babel-jest|@testing-library\/.+|detox|@wix-pilot\/.+|vitest|@vitest\/.+|react-test-renderer|@types\/jest|eslint|eslint-.+|@typescript-eslint\/.+|patch-package|typescript)$/;
+
+export function findTestPackagesInDependencies(deps: Record<string, string>): string[] {
+  return Object.keys(deps).filter((name) => TEST_ONLY_PACKAGE_RE.test(name)).sort();
+}
+
+describe("SEC-41: test-only packages stay out of production dependencies", () => {
+  const pkg = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+    dependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+
+  it("detector flags synthetic test packages and allows runtime packages", () => {
+    expect(
+      findTestPackagesInDependencies({
+        expo: "~58.1.5",
+        jest: "~30.5.2",
+        "jest-circus": "~30.5.2",
+        "@jest/core": "^30.0.0",
+        "babel-jest": "^30.0.0",
+        "@testing-library/react-native": "^14.1.1",
+        detox: "^20.51.4",
+        vitest: "^5.1.2",
+        "react-test-renderer": "19.3.0",
+        zod: "^4.6.6",
+      }),
+    ).toEqual([
+      "@jest/core",
+      "@testing-library/react-native",
+      "babel-jest",
+      "detox",
+      "jest",
+      "jest-circus",
+      "react-test-renderer",
+      "vitest",
+    ]);
+    expect(findTestPackagesInDependencies({ expo: "~58.1.5", react: "19.3.0" })).toEqual([]);
+  });
+
+  it("no test-only package is declared in package.json dependencies", () => {
+    expect(findTestPackagesInDependencies(pkg.dependencies)).toEqual([]);
+  });
+
+  it("jest and jest-circus are already on Jest 30 and compatible with jest-expo peerDependencies", () => {
+    expect(cmp(pkg.devDependencies["jest"]!.replace(/^[~^]/, ""), "30.5.2")).toBeGreaterThanOrEqual(0);
+    expect(cmp(pkg.devDependencies["jest-circus"]!.replace(/^[~^]/, ""), "30.5.2")).toBeGreaterThanOrEqual(0);
+    const jestExpoPkg = JSON.parse(
+      readFileSync(path.join(root, "node_modules/jest-expo/package.json"), "utf8"),
+    ) as { peerDependencies?: Record<string, string> };
+    expect(jestExpoPkg.peerDependencies?.["jest"]).toContain("30");
+  });
+
+  it("no test runner/framework package is marked strictly production in package-lock.json", () => {
+    // Metro (expo -> @expo/metro -> metro) legitimately uses these six Jest utility libs.
+    const metroUtilityAllowlist = new Set([
+      "node_modules/@jest/schemas",
+      "node_modules/@jest/types",
+      "node_modules/jest-get-type",
+      "node_modules/jest-util",
+      "node_modules/jest-validate",
+      "node_modules/jest-worker",
+    ]);
+    const strictProd: string[] = [];
+    for (const [key, entry] of Object.entries(lock.packages)) {
+      if (!key.startsWith("node_modules/")) continue;
+      const pkgName = key.replace(/^.*node_modules\//, "");
+      if (!TEST_ONLY_PACKAGE_RE.test(pkgName)) continue;
+      if (metroUtilityAllowlist.has(key)) continue;
+      const meta = entry as { dev?: boolean; devOptional?: boolean };
+      if (!meta.dev && !meta.devOptional) {
+        strictProd.push(key);
+      }
+    }
+    expect(strictProd).toEqual([]);
+  });
+
+  it("documents the optional-peer chain that causes npm to mark jest as devOptional", () => {
+    const expoRouterPkg = JSON.parse(
+      readFileSync(path.join(root, "node_modules/expo-router/package.json"), "utf8"),
+    ) as { peerDependenciesMeta?: Record<string, { optional?: boolean }> };
+    const tlrnPkg = JSON.parse(
+      readFileSync(path.join(root, "node_modules/@testing-library/react-native/package.json"), "utf8"),
+    ) as { peerDependenciesMeta?: Record<string, { optional?: boolean }> };
+    expect(expoRouterPkg.peerDependenciesMeta?.["@testing-library/react-native"]?.optional).toBe(true);
+    expect(tlrnPkg.peerDependenciesMeta?.["jest"]?.optional).toBe(true);
+  });
+});
