@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PROFILE_PREF_KEYS, profilePrefsStorage } from "@/lib/storage/profile-prefs-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -41,8 +41,8 @@ export const useMediaStore = create<MediaStore>()(
         set({ videoRecordingQuality }),
     }),
     {
-      name: "smash_media_prefs_v1",
-      storage: createJSONStorage(() => AsyncStorage),
+      name: PROFILE_PREF_KEYS.media,
+      storage: createJSONStorage(() => profilePrefsStorage),
     },
   ),
 );

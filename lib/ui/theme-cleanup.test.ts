@@ -3,6 +3,11 @@ import path from "node:path";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { APP_THEMES, resolveThemeColors, type AppColorScheme } from "@/constants/theme";
+import { syncSystemBackgroundColor } from "@/hooks/use-sync-system-background";
+import { contrastRatio } from "@/lib/ui/contrast";
+import { parseStoredThemeId, useThemeStore } from "@/stores/theme-store";
+
 const setBackgroundColorAsync = vi.fn<(color: string) => Promise<void>>();
 vi.mock("@react-navigation/native", () => ({
   DarkTheme: { dark: true, colors: {} },
@@ -12,11 +17,6 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("expo-system-ui", () => ({
   setBackgroundColorAsync: (color: string) => setBackgroundColorAsync(color),
 }));
-
-import { APP_THEMES, resolveThemeColors, type AppColorScheme } from "@/constants/theme";
-import { syncSystemBackgroundColor } from "@/hooks/use-sync-system-background";
-import { contrastRatio } from "@/lib/ui/contrast";
-import { parseStoredThemeId, useThemeStore } from "@/stores/theme-store";
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 
@@ -78,7 +78,7 @@ describe("theme architecture & cleanup (N4-03, N4-04, N4-05)", () => {
   beforeEach(async () => {
     setBackgroundColorAsync.mockReset();
     setBackgroundColorAsync.mockResolvedValue(undefined);
-    await AsyncStorage.removeItem("smash_theme_palette_v1");
+    await AsyncStorage.removeItem("gdot.prefs.theme_v1");
     useThemeStore.setState({ themeId: "smashPulse", mode: "light", ready: false });
   });
 

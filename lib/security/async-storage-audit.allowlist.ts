@@ -32,21 +32,25 @@ export const ASYNC_STORAGE_ALLOWLIST: Readonly<Record<string, AsyncStorageAllowl
     classification: "non-sensitive",
     reason: "Stores push transport enum (auto/direct/off) under per-profile gdot.push.mode.* key (wiped by profile-wipe and stopAndClear).",
   },
-  "stores/input-store.ts::useInputStore::zustand-persist::gdot_composer_prefs_v1": {
+  "lib/storage/profile-prefs-storage.ts::setItem::setItem::resolveProfilePrefName(name)": {
     classification: "non-sensitive",
-    reason: "Composer UI prefs only (recordMode voice/video and recordHintSeen; drafts live in SQLCipher).",
+    reason: "Profile-scoped AsyncStorage adapter for non-sensitive UI preference stores (gdot.prefs.* / gdot.prefs.p.<id>.*).",
   },
-  "stores/media-store.ts::useMediaStore::zustand-persist::smash_media_prefs_v1": {
+  "stores/input-store.ts::useInputStore::zustand-persist::PROFILE_PREF_KEYS.composer": {
     classification: "non-sensitive",
-    reason: "Non-sensitive media auto-download, autoplay, and quality preference toggles.",
+    reason: "Profile-scoped composer UI prefs only (recordMode voice/video and recordHintSeen; drafts live in SQLCipher).",
   },
-  "stores/settings-store.ts::useSettingsStore::zustand-persist::smash_settings_v1": {
+  "stores/media-store.ts::useMediaStore::zustand-persist::PROFILE_PREF_KEYS.media": {
     classification: "non-sensitive",
-    reason: "Non-sensitive app UI/toggle preferences.",
+    reason: "Profile-scoped non-sensitive media auto-download, autoplay, and quality preference toggles.",
   },
-  "stores/theme-store.ts::useThemeStore::zustand-persist::smash_theme_palette_v1": {
+  "stores/settings-store.ts::useSettingsStore::zustand-persist::PROFILE_PREF_KEYS.settings": {
     classification: "non-sensitive",
-    reason: "App theme palette and color scheme preference.",
+    reason: "Profile-scoped non-sensitive app UI/toggle preferences.",
+  },
+  "stores/theme-store.ts::useThemeStore::zustand-persist::PROFILE_PREF_KEYS.theme": {
+    classification: "non-sensitive",
+    reason: "Profile-scoped app theme palette and color scheme preference.",
   },
 });
 
@@ -56,5 +60,5 @@ export const ASYNC_STORAGE_ALLOWLIST_CAPS: Readonly<Record<string, number>> = Ob
 /** Strict count caps per classification so reviewed entries cannot grow silently. */
 export const ASYNC_STORAGE_CLASSIFICATION_CAPS: Readonly<Record<string, number>> = Object.freeze({
   "encrypted-envelope": 1,
-  "non-sensitive": 7,
+  "non-sensitive": 8,
 });

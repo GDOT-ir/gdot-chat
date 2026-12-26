@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PROFILE_PREF_KEYS, profilePrefsStorage } from "@/lib/storage/profile-prefs-storage";
 import type { Theme } from "@react-navigation/native";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -14,13 +14,13 @@ import {
   type ThemeId,
 } from "@/constants/theme";
 
-const STORAGE_KEY = "smash_theme_palette_v1";
+const STORAGE_KEY = PROFILE_PREF_KEYS.theme;
 
 function isValidThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && APP_THEMES.some((t) => t.id === value);
 }
 
-/** Parses both Zustand persist JSON and legacy plain-string values stored under smash_theme_palette_v1. */
+/** Parses both Zustand persist JSON and plain-string values stored under the profile-scoped theme key. */
 export function parseStoredThemeId(raw: string | null): ThemeId | null {
   if (!raw) return null;
   if (isValidThemeId(raw)) return raw;
@@ -56,7 +56,7 @@ export const useThemeStore = create<ThemeStore>()(
 
       initializeTheme: async () => {
         try {
-          const raw = await AsyncStorage.getItem(STORAGE_KEY);
+          const raw = await profilePrefsStorage.getItem(STORAGE_KEY);
           const stored = parseStoredThemeId(raw);
           if (stored) {
             set({ themeId: stored, ready: true });
@@ -78,7 +78,7 @@ export const useThemeStore = create<ThemeStore>()(
     }),
     {
       name: STORAGE_KEY,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => profilePrefsStorage),
       partialize: (state) => ({
         themeId: state.themeId,
       }),

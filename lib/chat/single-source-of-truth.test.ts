@@ -2,6 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  clearLegacyAccountAsyncStorage,
+  clearLegacyAsyncStorage,
+  LEGACY_ACCOUNT_ASYNC_STORAGE_KEYS,
+} from "@/lib/db/clear-legacy-storage";
+
 const backing = new Map<string, string>();
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
@@ -18,12 +24,6 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
     }),
   },
 }));
-
-import {
-  clearLegacyAccountAsyncStorage,
-  clearLegacyAsyncStorage,
-  LEGACY_ACCOUNT_ASYNC_STORAGE_KEYS,
-} from "@/lib/db/clear-legacy-storage";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const STORES_DIR = path.join(REPO_ROOT, "stores");
@@ -42,10 +42,10 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
 
   it("persists only non-sensitive UI preferences in AsyncStorage (no chats, contacts, messages, reactions, or drafts)", () => {
     const allowedAsyncStorageKeys = new Set([
-      "gdot_composer_prefs_v1",
-      "smash_media_prefs_v1",
-      "smash_settings_v1",
-      "smash_theme_palette_v1",
+      "PROFILE_PREF_KEYS.composer",
+      "PROFILE_PREF_KEYS.media",
+      "PROFILE_PREF_KEYS.settings",
+      "PROFILE_PREF_KEYS.theme",
     ]);
 
     const storeFiles = fs
@@ -57,7 +57,7 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
       if (!src.includes("persist(")) continue;
 
       // Every persisted UI store must use one of the explicitly audited non-sensitive keys.
-      const keyMatches = [...src.matchAll(/["']([a-z0-9_]+_v\d+)["']/g)].map((m) => m[1]!);
+      const keyMatches = [...src.matchAll(/(PROFILE_PREF_KEYS\.[a-z]+|[a-z0-9_]+_v\d+)/g)].map((m) => m[1]);
       expect(keyMatches.length).toBeGreaterThan(0);
       for (const k of keyMatches) {
         expect(allowedAsyncStorageKeys.has(k)).toBe(true);
@@ -86,8 +86,8 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
     }
     backing.set("gdot_messages_extra", "legacy");
     backing.set("gdot_input_extra", "legacy");
-    backing.set("smash_theme_palette_v1", "dark");
-    backing.set("smash_settings_v1", "{}");
+    backing.set("gdot.prefs.theme_v1", "dark");
+    backing.set("gdot.prefs.settings_v1", "{}");
 
     await clearLegacyAccountAsyncStorage();
 
@@ -96,8 +96,8 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
     }
     expect(backing.has("gdot_messages_extra")).toBe(false);
     expect(backing.has("gdot_input_extra")).toBe(false);
-    expect(backing.get("smash_theme_palette_v1")).toBe("dark");
-    expect(backing.get("smash_settings_v1")).toBe("{}");
+    expect(backing.get("gdot.prefs.theme_v1")).toBe("dark");
+    expect(backing.get("gdot.prefs.settings_v1")).toBe("{}");
   });
 
   it("clearLegacyAsyncStorage also removes smash_chats_v1 and smash_contacts_v1", async () => {
@@ -105,13 +105,13 @@ describe("N4-12: SQLCipher single source of truth (no chat/contact/message/react
     backing.set("smash_chats_v1", "legacy");
     backing.set("smash_contacts_v1", "legacy");
     backing.set("gdot_profile_prefs_v1", "legacy");
-    backing.set("smash_theme_palette_v1", "dark");
+    backing.set("gdot.prefs.theme_v1", "dark");
 
     await clearLegacyAsyncStorage();
 
     expect(backing.has("smash_chats_v1")).toBe(false);
     expect(backing.has("smash_contacts_v1")).toBe(false);
     expect(backing.has("gdot_profile_prefs_v1")).toBe(false);
-    expect(backing.get("smash_theme_palette_v1")).toBe("dark");
+    expect(backing.get("gdot.prefs.theme_v1")).toBe("dark");
   });
 });

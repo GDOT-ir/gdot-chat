@@ -19,14 +19,14 @@ describe("input store (composer preferences)", () => {
     useInputStore.getState().setRecordMode("voice");
     useInputStore.getState().markRecordHintSeen();
     await waitFor(async () => {
-      const raw = await AsyncStorage.getItem("gdot_composer_prefs_v1");
+      const raw = await AsyncStorage.getItem("gdot.prefs.composer_v1");
       expect(raw).not.toBeNull();
       expect(JSON.parse(raw!).state).toEqual({ recordMode: "voice", recordHintSeen: true });
     });
   });
 
   it("restores a saved choice on rehydrate", async () => {
-    await AsyncStorage.setItem("gdot_composer_prefs_v1", JSON.stringify({ state: { recordMode: "voice", recordHintSeen: true }, version: 0 }));
+    await AsyncStorage.setItem("gdot.prefs.composer_v1", JSON.stringify({ state: { recordMode: "voice", recordHintSeen: true }, version: 0 }));
     await useInputStore.persist.rehydrate();
     expect(useInputStore.getState().recordMode).toBe("voice");
     expect(useInputStore.getState().recordHintSeen).toBe(true);

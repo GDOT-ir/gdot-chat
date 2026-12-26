@@ -117,6 +117,17 @@ function parseAsyncStorageImports(sf: ts.SourceFile): Set<string> {
   for (const stmt of sf.statements) {
     if (!ts.isImportDeclaration(stmt)) continue;
     if (!ts.isStringLiteral(stmt.moduleSpecifier)) continue;
+    if (stmt.moduleSpecifier.text === "@/lib/storage/profile-prefs-storage") {
+      const c = stmt.importClause;
+      if (c && !c.isTypeOnly && c.namedBindings && ts.isNamedImports(c.namedBindings)) {
+        for (const el of c.namedBindings.elements) {
+          if (!el.isTypeOnly && (el.propertyName ?? el.name).text === "profilePrefsStorage") {
+            names.add(el.name.text);
+          }
+        }
+      }
+      continue;
+    }
     if (stmt.moduleSpecifier.text !== "@react-native-async-storage/async-storage") continue;
     const clause = stmt.importClause;
     if (!clause || clause.isTypeOnly) continue;

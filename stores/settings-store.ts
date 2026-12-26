@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PROFILE_PREF_KEYS, profilePrefsStorage } from "@/lib/storage/profile-prefs-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -103,9 +103,9 @@ export const useSettingsStore = create<SettingsStore>()(
       },
     }),
     {
-      name: "smash_settings_v1",
+      name: PROFILE_PREF_KEYS.settings,
       version: 2,
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => profilePrefsStorage),
       migrate: (persisted) => {
         if (!persisted || typeof persisted !== "object") return persisted as SettingsState;
         const copy = { ...(persisted as Record<string, unknown>) };

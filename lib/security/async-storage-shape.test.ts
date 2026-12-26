@@ -18,6 +18,11 @@ interface ShapeCheckSpec {
 
 const NON_SENSITIVE_SPECS: readonly ShapeCheckSpec[] = [
   {
+    allowlistId: "lib/storage/profile-prefs-storage.ts::setItem::setItem::resolveProfilePrefName(name)",
+    sourceFile: "lib/storage/profile-prefs-storage.ts",
+    extractSnippet: (src) => src.match(/PROFILE_PREF_KEYS\s*=\s*Object\.freeze\(\{([\s\S]{0,200})\}\)/)?.[1] ?? "",
+  },
+  {
     allowlistId: "lib/push/push-transport.ts::PushFallbackController.migrateLegacyModeOnce::setItem::this.storageKey",
     sourceFile: "lib/push/push-transport.ts",
     extractSnippet: (src) => src.match(/type PushMode\s*=[^;]+;/)?.[0] ?? "",
@@ -28,22 +33,22 @@ const NON_SENSITIVE_SPECS: readonly ShapeCheckSpec[] = [
     extractSnippet: (src) => src.match(/type PushMode\s*=[^;]+;/)?.[0] ?? "",
   },
   {
-    allowlistId: "stores/input-store.ts::useInputStore::zustand-persist::gdot_composer_prefs_v1",
+    allowlistId: "stores/input-store.ts::useInputStore::zustand-persist::PROFILE_PREF_KEYS.composer",
     sourceFile: "stores/input-store.ts",
     extractSnippet: (src) => src.match(/partialize:[\s\S]{0,200}\}\),?/)?.[0] ?? "",
   },
   {
-    allowlistId: "stores/media-store.ts::useMediaStore::zustand-persist::smash_media_prefs_v1",
+    allowlistId: "stores/media-store.ts::useMediaStore::zustand-persist::PROFILE_PREF_KEYS.media",
     sourceFile: "stores/media-store.ts",
     extractSnippet: (src) => src.match(/autoDownloadPolicy:[\s\S]{0,220}setAutoDownloadPolicy/)?.[0] ?? "",
   },
   {
-    allowlistId: "stores/settings-store.ts::useSettingsStore::zustand-persist::smash_settings_v1",
+    allowlistId: "stores/settings-store.ts::useSettingsStore::zustand-persist::PROFILE_PREF_KEYS.settings",
     sourceFile: "stores/settings-store.ts",
     extractSnippet: (src) => src.match(/partialize:[\s\S]{0,360}\}\),?/)?.[0] ?? "",
   },
   {
-    allowlistId: "stores/theme-store.ts::useThemeStore::zustand-persist::smash_theme_palette_v1",
+    allowlistId: "stores/theme-store.ts::useThemeStore::zustand-persist::PROFILE_PREF_KEYS.theme",
     sourceFile: "stores/theme-store.ts",
     extractSnippet: (src) => src.match(/partialize:[\s\S]{0,200}\}\),?/)?.[0] ?? "",
   },

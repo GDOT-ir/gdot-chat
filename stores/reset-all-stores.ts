@@ -25,8 +25,8 @@ export async function resetAllStores(): Promise<void> {
   await clearLegacyAccountAsyncStorage();
 }
 
-/** Stores that hold one account’s data (app-wide preferences such as theme and settings stay). */
-export const ACCOUNT_STORE_NAMES = ["recording"] as const;
+/** FEAT-37: All stores (including profile-scoped prefs) belong to one profile and reset on profile sign-out. */
+export const ACCOUNT_STORE_NAMES = ["input", "media", "recording", "settings", "theme"] as const;
 
 /**
  * Round 4: signing out of one server profile while others stay — reset only the account stores,

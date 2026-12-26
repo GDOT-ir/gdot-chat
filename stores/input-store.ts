@@ -1,4 +1,4 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { PROFILE_PREF_KEYS, profilePrefsStorage } from "@/lib/storage/profile-prefs-storage";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -49,8 +49,8 @@ export const useInputStore = create<InputStore>()(
       setFocusedChat: (focusedChatId) => set({ focusedChatId }),
     }),
     {
-      name: "gdot_composer_prefs_v1",
-      storage: createJSONStorage(() => AsyncStorage),
+      name: PROFILE_PREF_KEYS.composer,
+      storage: createJSONStorage(() => profilePrefsStorage),
       partialize: (s) => ({ recordMode: s.recordMode, recordHintSeen: s.recordHintSeen }),
     },
   ),

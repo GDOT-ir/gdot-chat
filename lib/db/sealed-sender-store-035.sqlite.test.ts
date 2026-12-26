@@ -198,7 +198,7 @@ describe.skipIf(!hasSqlite)("SEC-32: SqlSealedSenderStore & migration 035 (SQLit
       [pA + "grp_grp-1"]: "grpA1==",
       [pB + "own_key"]: "ownB==",
       [pB + "peer_dev-9"]: "peerB9==",
-      smash_theme_palette_v1: "default",
+      "gdot.prefs.theme_v1": "default",
     });
 
     const store = new SqlSealedSenderStore(db, {
@@ -216,9 +216,9 @@ describe.skipIf(!hasSqlite)("SEC-32: SqlSealedSenderStore & migration 035 (SQLit
 
     // Active profile legacy keys removed; other profile & UI prefs untouched.
     expect([...storage.data.keys()].sort()).toEqual([
+      "gdot.prefs.theme_v1",
       pB + "own_key",
       pB + "peer_dev-9",
-      "smash_theme_palette_v1",
     ]);
   });
 

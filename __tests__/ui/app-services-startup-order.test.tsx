@@ -213,7 +213,7 @@ jest.mock("@/lib/servers/app-profiles", () => ({
 }));
 jest.mock("@/lib/db/profile-meta-store", () => ({ ProfileMetaStore: mockMakeClass("ProfileMetaStore") }));
 jest.mock("@/lib/servers/active-profile", () => ({
-  activeNames: () => ({ profileId: "default" }),
+  activeNames: () => ({ profileId: "default", asyncPrefix: (base: string) => base }),
   activeProfile: () => ({ id: "default", serverId: "srv", ktWitnesses: [], ktWitnessQuorum: 0 }),
   profileRegistry: () => ({
     ensure: mockMakeFn("profileRegistry.ensure", Promise.resolve()),
