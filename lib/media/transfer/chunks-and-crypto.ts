@@ -99,6 +99,15 @@ export function buildMediaDescriptor(
   return descriptor;
 }
 
+/** SEC-92: thrown when anonymous attachment upload fails while sealed sender is enabled. */
+export class AnonymousAttachmentUploadPendingError extends Error {
+  readonly code = "ANONYMOUS_UPLOAD_PENDING";
+  constructor(message = "Anonymous attachment upload failed; refusing identified upload fallback.") {
+    super(message);
+    this.name = "AnonymousAttachmentUploadPendingError";
+  }
+}
+
 export async function createAttachmentMaybeAnonymous(
   ctx: MediaTransferCtx,
   req:
@@ -112,10 +121,13 @@ export async function createAttachmentMaybeAnonymous(
       const created = await sealedApi.createAnonymousAttachment(uploadTokenBase64, req);
       ctx.anonymousUploadTokens.set(created.attachmentId, uploadTokenBase64);
       return created;
-    } catch {
-      // Fall back to identified attachment upload if unsupported.
+    } catch (e) {
+      throw new AnonymousAttachmentUploadPendingError(
+        e instanceof Error ? e.message : "Anonymous attachment upload failed; refusing identified fallback.",
+      );
     }
   }
+  // sealed-fallback-allow: user-chosen-identified
   return ctx.attachmentsApi.create(req);
 }
 
@@ -128,10 +140,14 @@ export async function putChunkMaybeAnonymous(
 ): Promise<void> {
   const token = ctx.anonymousUploadTokens.get(attachmentId);
   const sealedApi = ctx.getSealedSenderApi();
-  if (token && sealedApi) {
+  if (sealedApi && ctx.isSealedSenderEnabled()) {
+    if (!token) {
+      throw new AnonymousAttachmentUploadPendingError("Missing anonymous upload token for attachment chunk.");
+    }
     await sealedApi.putAnonymousAttachmentChunk(token, attachmentId, index, bytes, signal);
     return;
   }
+  // sealed-fallback-allow: user-chosen-identified
   await ctx.attachmentsApi.putChunk(attachmentId, index, bytes, signal);
 }
 
@@ -141,11 +157,15 @@ export async function completeMaybeAnonymous(
 ): Promise<void> {
   const token = ctx.anonymousUploadTokens.get(attachmentId);
   const sealedApi = ctx.getSealedSenderApi();
-  if (token && sealedApi) {
+  if (sealedApi && ctx.isSealedSenderEnabled()) {
+    if (!token) {
+      throw new AnonymousAttachmentUploadPendingError("Missing anonymous upload token for attachment complete.");
+    }
     await sealedApi.completeAnonymousAttachment(token, attachmentId);
     ctx.anonymousUploadTokens.delete(attachmentId);
     return;
   }
+  // sealed-fallback-allow: user-chosen-identified
   await ctx.attachmentsApi.complete(attachmentId);
 }
 
