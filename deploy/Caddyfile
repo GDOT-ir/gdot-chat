@@ -14,7 +14,7 @@
     }
 
     # Never expose internal Prometheus metrics publicly
-    respond /metrics 404
+    respond /metrics* 404
 
     # Health & readiness probes
     handle /health {
