@@ -425,18 +425,8 @@ public sealed class SealedSenderService : ISealedSenderService
         return VerifyRawKeyAgainstHash(group.DeliveryAccessKeyHash, accessKeyBase64);
     }
 
-    private static bool VerifyRawKeyAgainstHash(byte[] expectedHash, string? accessKeyBase64)
-    {
-        if (string.IsNullOrWhiteSpace(accessKeyBase64))
-            return false;
-        byte[] rawKey;
-        try { rawKey = Convert.FromBase64String(accessKeyBase64); }
-        catch (FormatException) { return false; }
-        if (rawKey.Length != 16)
-            return false;
-        var candidateHash = SenderCertCodec.HashDeliveryAccessKey(rawKey);
-        return SenderCertCodec.FixedTimeHashEquals(expectedHash, candidateHash);
-    }
+    private static bool VerifyRawKeyAgainstHash(byte[] expectedHash, string? accessKeyBase64) =>
+        SenderCertCodec.VerifyRawDeliveryAccessKey(expectedHash, accessKeyBase64);
 
     public static string ResolveServerId(string? configured, byte[] ktPublicKey)
     {

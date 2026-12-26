@@ -258,6 +258,11 @@ public sealed class PendingInboxQuotaSec38Tests
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var now = DateTimeOffset.UtcNow;
+            db.ChatGroups.Add(new ChatGroup { Id = groupId, CreatedByUserId = recA.UserId, CreatedAt = now, LastActivityAt = now });
+            db.GroupMembers.AddRange(
+                new GroupMember { Id = Guid.NewGuid(), GroupId = groupId, UserId = recA.UserId, Role = GroupMemberRole.Admin, JoinedAt = now },
+                new GroupMember { Id = Guid.NewGuid(), GroupId = groupId, UserId = recB.UserId, Role = GroupMemberRole.Member, JoinedAt = now });
             db.FederatedGroupRoutes.Add(new FederatedGroupRoute
             {
                 Id = Guid.NewGuid(),
@@ -266,7 +271,7 @@ public sealed class PendingInboxQuotaSec38Tests
                 RemoteUserId = recA.UserId,
                 RemoteServerDomain = self.Domain,
                 Role = "member",
-                JoinedAt = DateTimeOffset.UtcNow,
+                JoinedAt = now,
             });
             await db.SaveChangesAsync();
         }

@@ -324,25 +324,10 @@ public sealed class S2SFederationController : ControllerBase
             // Enforce contacts-only delivery access key when recipient does not allow unidentified from anyone
             if (!recipient.AllowUnidentifiedFromAnyone)
             {
-                if (recipient.DeliveryAccessKeyHash is null || string.IsNullOrWhiteSpace(request.DeliveryAccessKeyBase64))
+                if (recipient.DeliveryAccessKeyHash is not { Length: 32 } || string.IsNullOrWhiteSpace(request.DeliveryAccessKeyBase64))
                     return StatusCode(StatusCodes.Status403Forbidden, new { error = "DELIVERY_ACCESS_KEY_REQUIRED" });
 
-                byte[] providedKey;
-                try
-                {
-                    providedKey = Convert.FromBase64String(request.DeliveryAccessKeyBase64);
-                }
-                catch (FormatException)
-                {
-                    return StatusCode(StatusCodes.Status403Forbidden, new { error = "INVALID_DELIVERY_ACCESS_KEY" });
-                }
-
-                var prefix = Encoding.UTF8.GetBytes("gdot/delivery-key/v1");
-                var buf = new byte[prefix.Length + providedKey.Length];
-                Buffer.BlockCopy(prefix, 0, buf, 0, prefix.Length);
-                Buffer.BlockCopy(providedKey, 0, buf, prefix.Length, providedKey.Length);
-                var computed = SHA256.HashData(buf);
-                if (!CryptographicOperations.FixedTimeEquals(computed, recipient.DeliveryAccessKeyHash))
+                if (!SenderCertCodec.VerifyRawDeliveryAccessKey(recipient.DeliveryAccessKeyHash, request.DeliveryAccessKeyBase64))
                     return StatusCode(StatusCodes.Status403Forbidden, new { error = "DELIVERY_ACCESS_KEY_MISMATCH" });
             }
         }
@@ -737,7 +722,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SGroupRouteRetireResponse(groupId, request.UserId, removed));
     }
 
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, AccessKey = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec75_RoguePeer_GroupMessagesEnforcesAccessKeyAndRecipientMembership_DirectS2S", Reason = "Open findings: SEC-75, SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec75_RoguePeer_GroupMessagesEnforcesAccessKeyAndRecipientMembership_DirectS2S")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesAsync(
         Guid groupId,
@@ -778,7 +763,16 @@ public sealed class S2SFederationController : ControllerBase
         if (!routeExists)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "GROUP_ROUTE_NOT_AUTHORIZED" });
 
-        var groupExistsLocally = await _db.ChatGroups.AsNoTracking().AnyAsync(g => g.Id == groupId, ct);
+        // SEC-75: Fail closed if this server has not synced the local ChatGroup row yet (no local
+        // GroupMembers or DeliveryAccessKeyHash to verify against; avoids orphaned GroupId = null envelopes).
+        var group = await _db.ChatGroups
+            .AsNoTracking()
+            .Where(g => g.Id == groupId)
+            .Select(g => new { g.Id, g.DeliveryAccessKeyHash })
+            .FirstOrDefaultAsync(ct);
+        if (group is null)
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "GROUP_NOT_SYNCED" });
+
         var now = DateTimeOffset.UtcNow;
         var results = new List<S2SGroupMessageResultDto>(request.Envelopes.Count);
         var toNotify = new List<(Guid DeviceId, Guid EnvelopeId)>();
@@ -815,14 +809,21 @@ public sealed class S2SFederationController : ControllerBase
         // SEC-38: batch check overall per-recipient count/byte quota across all target devices in one query.
         var fedUsageMap = await PendingInboxQuota.GetBatchUsageAsync(
             _db, recipientDeviceIds, senderDeviceId: null, now, ct, includeSealedCount: true);
+        var recipientUserIds = request.Envelopes.Select(e => e.RecipientUserId).Distinct().ToList();
+        var activeMemberUserIds = (await _db.GroupMembers
+                .AsNoTracking()
+                .Where(m => m.GroupId == groupId && m.LeftAt == null && recipientUserIds.Contains(m.UserId))
+                .Select(m => m.UserId)
+                .ToListAsync(ct))
+            .ToHashSet();
+
         var deliverableRecipients = (await _db.Devices
                 .AsNoTracking()
                 .Where(d => recipientDeviceIds.Contains(d.Id) && !d.User.IsDeleted)
                 .Where(DeviceDelivery.Deliverable(_identityClock.UtcNow))
-                .Select(d => new { d.Id, d.UserId })
+                .Select(d => new { d.Id, d.UserId, d.AllowUnidentifiedFromAnyone, d.DeliveryAccessKeyHash })
                 .ToListAsync(ct))
-            .Select(d => (d.Id, d.UserId))
-            .ToHashSet();
+            .ToDictionary(d => (d.Id, d.UserId));
 
         foreach (var item in request.Envelopes)
         {
@@ -857,13 +858,37 @@ public sealed class S2SFederationController : ControllerBase
                 continue;
             }
 
-            if (!deliverableRecipients.Contains((item.RecipientDeviceId, item.RecipientUserId)))
+            // SEC-75: Enforce active local group membership before device existence (keeps non-members,
+            // left members, deleted users, and unknown users indistinguishable per SEC-30).
+            if (!activeMemberUserIds.Contains(item.RecipientUserId))
+            {
+                results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, "RECIPIENT_NOT_IN_GROUP"));
+                continue;
+            }
+
+            if (!deliverableRecipients.TryGetValue((item.RecipientDeviceId, item.RecipientUserId), out var recipientDevice))
             {
                 results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, "RECIPIENT_DEVICE_NOT_FOUND"));
                 continue;
             }
 
-            if (!item.Sealed && item.MessageType is not (2 or 3 or 4))
+            if (item.Sealed)
+            {
+                // SEC-75: Sealed group delivery matches SealedSenderService.SendSealedGroupMessageAsync:
+                // authorize via group key OR recipient AllowUnidentifiedFromAnyone OR recipient device key.
+                var groupAuthorized = SenderCertCodec.VerifyRawDeliveryAccessKey(group.DeliveryAccessKeyHash, item.DeliveryAccessKeyBase64);
+                var deviceAuthorized = recipientDevice.AllowUnidentifiedFromAnyone ||
+                    SenderCertCodec.VerifyRawDeliveryAccessKey(recipientDevice.DeliveryAccessKeyHash, item.DeliveryAccessKeyBase64);
+                if (!groupAuthorized && !deviceAuthorized)
+                {
+                    var keyError = string.IsNullOrWhiteSpace(item.DeliveryAccessKeyBase64)
+                        ? "DELIVERY_ACCESS_KEY_REQUIRED"
+                        : "DELIVERY_ACCESS_KEY_MISMATCH";
+                    results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, keyError));
+                    continue;
+                }
+            }
+            else if (item.MessageType is not (2 or 3 or 4))
             {
                 results.Add(new S2SGroupMessageResultDto(item.IdempotencyKey, null, false, "INVALID_MESSAGE_TYPE"));
                 continue;
@@ -890,7 +915,7 @@ public sealed class S2SFederationController : ControllerBase
                 RecipientDeviceId = item.RecipientDeviceId,
                 MessageType = item.Sealed ? 0 : item.MessageType,
                 Sealed = item.Sealed,
-                GroupId = groupExistsLocally ? groupId : null,
+                GroupId = groupId,
                 Ciphertext = ciphertext,
                 OriginServerDomain = item.Sealed ? null : origin,
                 IdempotencyKey = scopedKey,

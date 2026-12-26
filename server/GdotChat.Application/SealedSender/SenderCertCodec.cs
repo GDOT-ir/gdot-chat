@@ -163,4 +163,20 @@ public static class SenderCertCodec
         expectedHash is { Length: 32 } &&
         candidateHash.Length == 32 &&
         CryptographicOperations.FixedTimeEquals(expectedHash, candidateHash);
+
+    /// <summary>
+    /// Shared constant-time verifier for raw 16-byte delivery access keys (1:1 S2S, group S2S, and anonymous sealed sender).
+    /// </summary>
+    public static bool VerifyRawDeliveryAccessKey(byte[]? expectedHash, string? accessKeyBase64)
+    {
+        if (expectedHash is not { Length: 32 } || string.IsNullOrWhiteSpace(accessKeyBase64))
+            return false;
+        byte[] rawKey;
+        try { rawKey = Convert.FromBase64String(accessKeyBase64); }
+        catch (FormatException) { return false; }
+        if (rawKey.Length != 16)
+            return false;
+        var candidateHash = HashDeliveryAccessKey(rawKey);
+        return FixedTimeHashEquals(expectedHash, candidateHash);
+    }
 }
