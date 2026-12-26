@@ -124,20 +124,32 @@ public sealed class TrustBoundaryContractGuardTests
     [Fact]
     public void Sec81_NoEndpointInContracts_HasUnmappedMissingKnownFinding()
     {
-        var missing = CrossTrustControllers
-            .Concat([typeof(GroupsController)])
-            .SelectMany(c => c.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
-            .Select(m => (Method: m, Attr: m.GetCustomAttribute<TrustBoundaryContractAttribute>(inherit: false)))
-            .Where(x => x.Attr is not null)
-            .Where(x =>
-                x.Attr!.GroupMembership == BoundaryCheck.MissingKnownFinding ||
-                x.Attr.HomeServerBinding == BoundaryCheck.MissingKnownFinding ||
-                x.Attr.SignatureVerification == BoundaryCheck.MissingKnownFinding ||
-                x.Attr.CountCaps == BoundaryCheck.MissingKnownFinding ||
-                x.Attr.AccessKey == BoundaryCheck.MissingKnownFinding)
-            .ToList();
-        // Every MissingKnownFinding must carry a non-empty Reason naming its SEC-* ID.
-        foreach (var (method, attr) in missing)
-            Assert.True(attr!.Reason.Contains("SEC-", StringComparison.Ordinal), $"{method.DeclaringType?.Name}.{method.Name} MissingKnownFinding must name its SEC-* finding ID.");
+        // All SEC-72..78 findings are enforced; MissingKnownFinding is removed and permanently disallowed.
+        Assert.DoesNotContain("MissingKnownFinding", Enum.GetNames<BoundaryCheck>());
+
+        var invalid = new List<string>();
+        foreach (var ctrl in CrossTrustControllers.Concat([typeof(GroupsController)]))
+        {
+            foreach (var m in ctrl.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+            {
+                var attr = m.GetCustomAttribute<TrustBoundaryContractAttribute>(inherit: false);
+                if (attr is null) continue;
+                var checks = new (string Name, BoundaryCheck Value)[]
+                {
+                    ("CallerAuthn", attr.CallerAuthn),
+                    ("GroupMembership", attr.GroupMembership),
+                    ("HomeServerBinding", attr.HomeServerBinding),
+                    ("SignatureVerification", attr.SignatureVerification),
+                    ("CountCaps", attr.CountCaps),
+                    ("AccessKey", attr.AccessKey),
+                };
+                foreach (var (name, val) in checks)
+                {
+                    if (!Enum.IsDefined(val))
+                        invalid.Add($"{ctrl.Name}.{m.Name}.{name} has undefined BoundaryCheck value {(int)val}");
+                }
+            }
+        }
+        Assert.True(invalid.Count == 0, "Invalid BoundaryCheck values:\n" + string.Join("\n", invalid));
     }
 }

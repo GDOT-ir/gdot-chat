@@ -5,7 +5,6 @@ public enum BoundaryCheck
     NotApplicable = 0,
     Enforced = 1,
     PublicMetadata = 2,
-    MissingKnownFinding = 3,
 }
 
 /// <summary>
