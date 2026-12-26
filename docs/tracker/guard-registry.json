@@ -528,6 +528,29 @@
       "status": "Done",
       "guard": "guard: lib/security/group-metadata-plaintext-guard.test.ts, server/GdotChat.Tests/Federation/GroupMetadataGuardTests.cs, lib/test/server-e2e/group-e2e-state.server-e2e.test.ts",
       "commit": "3dfcea7"
+    },
+    {
+      "id": "PERF-34",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/UserSearchIndexPerf34Tests.cs, server/GdotChat.Tests/Integration/UserSearchIndexPerf34IntegrationTests.cs",
+      "commit": "b132e11"
+    },
+    {
+      "id": "PERF-35",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/Perf35WorkerAndJwtGuardTests.cs",
+      "commit": "3dc077c"
+    },
+    {
+      "id": "PERF-36",
+      "status": "Done",
+      "guard": "guard: lib/perf/select-star-guard.test.ts, lib/db/outbox-store-perf36.sqlite.test.ts",
+      "commit": "5636524"
+    },
+    {
+      "id": "PERF-37",
+      "status": "Open",
+      "guard": "planned"
     }
   ]
 }
