@@ -11,6 +11,7 @@ using GdotChat.Application.Identity;
 using GdotChat.Application.Options;
 using GdotChat.Application.Services;
 using GdotChat.Infrastructure.Federation;
+using GdotChat.Tests.Identity;
 using GdotChat.Tests.Integration;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -66,6 +67,14 @@ public sealed class GroupMetadataGuardTests
             => Task.FromResult(S2SStreamResult.Failure(404, "not_found"));
     }
 
+    private sealed class GmStubResolver(Func<Guid, string, DeviceListResolutionResult> fn) : IRemoteDeviceListResolver
+    {
+        public Task<DeviceListResolutionResult> ResolveAsync(Guid userId, string serverDomain, CancellationToken ct = default) => Task.FromResult(fn(userId, serverDomain));
+    }
+    private readonly KitAccount _gmPeerAcct = new();
+    private KitDevice _gmPeerPhone = null!;
+    private IRemoteDeviceListResolver _gmResolver = new GmStubResolver((_, _) => DeviceListResolutionResult.Fail(404, "NOT_FOUND"));
+
     private WebApplicationFactory<Program> CreateFactory(string ownDomain, string peerDomain, string peerPub)
     {
         var ownSeed = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -83,6 +92,8 @@ public sealed class GroupMetadataGuardTests
             {
                 s.RemoveAll<IFederationHttpClient>();
                 s.AddSingleton<IFederationHttpClient>(new NoopFedClient());
+                s.RemoveAll<IRemoteDeviceListResolver>();
+                s.AddSingleton<IRemoteDeviceListResolver>(_gmResolver);
             });
         });
     }
@@ -92,6 +103,11 @@ public sealed class GroupMetadataGuardTests
     {
         using var peerSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
         var peerPub = Convert.ToBase64String(peerSigner.PublicKey);
+        _gmPeerPhone = _gmPeerAcct.NewPhone();
+        var gmPeerList = _gmPeerAcct.SignMik(_gmPeerAcct.Body(1, [_gmPeerAcct.Entry(_gmPeerPhone, _gmPeerAcct.MikCert(_gmPeerPhone), 1)]));
+        _gmResolver = new GmStubResolver((uid, dom) => uid == _gmPeerAcct.AccountId && dom == "meta-b.test"
+            ? DeviceListResolutionResult.Success([new ResolvedDeviceList(1, gmPeerList.List.IssuedAt, DeviceListHashing.ListHash(gmPeerList.Body), gmPeerList.Body, gmPeerList.List)])
+            : DeviceListResolutionResult.Fail(404, "NOT_FOUND"));
         await using var factory = CreateFactory("meta-a.test", "meta-b.test", peerPub);
         using var client = factory.CreateClient();
 
@@ -140,14 +156,24 @@ public sealed class GroupMetadataGuardTests
             Assert.Contains(GroupMetadataGuard.ErrorCode, await s2sResp.Content.ReadAsStringAsync());
         }
 
-        // 4. Null metadata on S2S sync -> 200 OK
+        // 4. Null metadata on S2S sync with valid signed v2 genesis op -> 200 OK
+        var (regAcct, _) = HttpClientExtensions.KitFor(reg.DeviceId);
+        var s2sGroupId = Guid.NewGuid();
+        var s2sPath = $"/v1/s2s/groups/{s2sGroupId}/sync";
+        var s2sGenBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
+            s2sGroupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis,
+            _gmPeerAcct.AccountId, _gmPeerPhone.Id, 1,
+            [
+                new GroupMembershipCodec.MemberPin(_gmPeerAcct.AccountId, GroupMembershipCodec.Role.Admin, _gmPeerAcct.MikPublic, "meta-b.test"),
+                new GroupMembershipCodec.MemberPin(reg.UserId, GroupMembershipCodec.Role.Member, regAcct.MikPublic, "meta-a.test"),
+            ], null, null, null));
         var s2sNullBody = JsonSerializer.Serialize(new S2SGroupSyncRequest(
-            GroupId: groupId,
+            GroupId: s2sGroupId,
             HomeServerDomain: "meta-b.test",
             EncryptedMetadataBase64: null,
-            Members: new[] { new FederatedGroupMemberRouteDto(reg.UserId, "meta-a.test", "admin", true) },
-            Ops: Array.Empty<FederatedGroupOpDto>()), JsonOpts);
-        using (var s2sNullReq = SignS2S(peerSigner, HttpMethod.Post, path, "meta-b.test", "meta-a.test", s2sNullBody))
+            Members: new[] { new FederatedGroupMemberRouteDto(_gmPeerAcct.AccountId, "meta-b.test", "admin", true), new FederatedGroupMemberRouteDto(reg.UserId, "meta-a.test", "member", true) },
+            Ops: new[] { new FederatedGroupOpDto(1, Convert.ToBase64String(s2sGenBody), Convert.ToBase64String(_gmPeerPhone.SignP256(GroupMembershipCodec.SigMessage(s2sGenBody))), _gmPeerAcct.AccountId, _gmPeerPhone.Id, DateTimeOffset.UtcNow) }), JsonOpts);
+        using (var s2sNullReq = SignS2S(peerSigner, HttpMethod.Post, s2sPath, "meta-b.test", "meta-a.test", s2sNullBody))
         {
             var s2sNullResp = await client.SendAsync(s2sNullReq);
             Assert.Equal(HttpStatusCode.OK, s2sNullResp.StatusCode);

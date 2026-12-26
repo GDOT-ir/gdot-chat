@@ -1,4 +1,3 @@
-import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * SEC-71 + E2EE member_profile: Live Two-Server E2E verification.
  *
@@ -27,7 +26,8 @@ import {
   createApiFederationTransport,
   FederationClient,
 } from "@/lib/federation/federation-client";
-import { encodeMembershipBody } from "@/lib/identity/group-membership";
+import { encodeMembershipBody, membershipSigMessage } from "@/lib/identity/group-membership";
+import { DSK_ALIAS } from "@/lib/identity/hardware-keys";
 import {
   GroupMemberKtVerifier,
   resolveGroupMemberDisplay,
@@ -81,6 +81,7 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
     userId: string;
     deviceId: string;
     mikPublic: Uint8Array;
+    phone: Awaited<ReturnType<typeof newMikPhone>>;
     fedClient: FederationClient;
     messagesApi: MessagesApi;
     groupsApi: GroupsApi;
@@ -111,6 +112,7 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
       userId: authRes.userId,
       deviceId: authRes.deviceId,
       mikPublic: account.mikPublic,
+      phone,
       fedClient,
       messagesApi: new MessagesApi(apiClient),
       groupsApi: new GroupsApi(apiClient),
@@ -203,7 +205,7 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(signTestBytes("server-e2e-genesis", genesisBody)),
+          signatureBase64: bytesToBase64(await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody))),
           signerUserId: alice.userId,
           signerDeviceId: alice.deviceId,
           createdAt: new Date().toISOString(),
@@ -213,11 +215,12 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
     expect(syncRes.groupId).toBe(groupId);
 
     // 3. Wire Alice & Bob local GroupStores + SenderKeyServices communicating via the real federated group relay
+    const genesisSig = await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody));
     const aliceStore = new MemoryGroupStore();
     const bobStore = new MemoryGroupStore();
     for (const [st, myRole] of [[aliceStore, "admin"], [bobStore, "member"]] as const) {
       await st.upsertGroup({ id: groupId, encryptedMetadata: null, createdByUserId: alice.userId, createdAt: 1, myRole, lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0, homeServerDomain: DOMAIN_A });
-      await st.appendMembershipOps(groupId, [{ epoch: 1, body: genesisBody, signature: signTestBytes("server-e2e-genesis", genesisBody), signerUserId: alice.userId, signerDeviceId: alice.deviceId }]);
+      await st.appendMembershipOps(groupId, [{ epoch: 1, body: genesisBody, signature: genesisSig, signerUserId: alice.userId, signerDeviceId: alice.deviceId }]);
       await st.upsertMember({ groupId, userId: alice.userId, username: alice.userId.slice(0, 8), role: "admin", joinedAt: 1, leftAt: null, authState: "member", serverDomain: DOMAIN_A });
       await st.upsertMember({ groupId, userId: bob.userId, username: bob.userId.slice(0, 8), role: "member", joinedAt: 1, leftAt: null, authState: "member", serverDomain: DOMAIN_B });
     }

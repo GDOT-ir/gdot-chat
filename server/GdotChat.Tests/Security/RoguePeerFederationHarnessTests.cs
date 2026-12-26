@@ -319,4 +319,51 @@ public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebA
         var resp = await c.SendAsync(req);
         Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
     }
+
+    [Fact]
+    public async Task Sec73_RoguePeer_CannotEnumerateDeviceListsByUserId()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var victim = await c.RegisterAsync(TestData.CreateRegisterRequest($"v_{Guid.NewGuid():N}"[..16]));
+        var deleted = await c.RegisterAsync(TestData.CreateRegisterRequest($"d_{Guid.NewGuid():N}"[..16]));
+        await SeedLocalGroupAsync(env.Factory, admin, victim, "good.test");
+
+        await using (var scope = env.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var delUser = await db.Users.FirstAsync(u => u.Id == deleted.UserId);
+            delUser.IsDeleted = true;
+            await db.SaveChangesAsync();
+        }
+
+        // good.test shares an active group with victim -> 200 OK
+        using var goodReq = SignedS2S(env.GoodPeer, HttpMethod.Get, $"/v1/s2s/users/by-id/{victim.UserId}/device-lists", "good.test", "local.test");
+        var goodResp = await c.SendAsync(goodReq);
+        Assert.Equal(HttpStatusCode.OK, goodResp.StatusCode);
+
+        // evil.test does NOT share a group with victim -> indistinguishable 404 from unknown & deleted users
+        using var evilVictimReq = SignedS2S(env.EvilPeer, HttpMethod.Get, $"/v1/s2s/users/by-id/{victim.UserId}/device-lists", "evil.test", "local.test");
+        var evilVictimResp = await c.SendAsync(evilVictimReq);
+        var evilVictimBody = await evilVictimResp.Content.ReadAsStringAsync();
+
+        var missingId = Guid.NewGuid();
+        using var evilMissingReq = SignedS2S(env.EvilPeer, HttpMethod.Get, $"/v1/s2s/users/by-id/{missingId}/device-lists", "evil.test", "local.test");
+        var evilMissingResp = await c.SendAsync(evilMissingReq);
+        var evilMissingBody = await evilMissingResp.Content.ReadAsStringAsync();
+
+        using var evilDeletedReq = SignedS2S(env.EvilPeer, HttpMethod.Get, $"/v1/s2s/users/by-id/{deleted.UserId}/device-lists", "evil.test", "local.test");
+        var evilDeletedResp = await c.SendAsync(evilDeletedReq);
+        var evilDeletedBody = await evilDeletedResp.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.NotFound, evilVictimResp.StatusCode);
+        Assert.Equal(evilMissingResp.StatusCode, evilVictimResp.StatusCode);
+        Assert.Equal(evilDeletedResp.StatusCode, evilVictimResp.StatusCode);
+        Assert.Equal(evilMissingBody, evilVictimBody);
+        Assert.Equal(evilDeletedBody, evilVictimBody);
+
+        // Relayed envelopes reject device-lists targetPath outright in RelayEnvelopeCrypto.Seal
+        Assert.Throws<ArgumentException>(() =>
+            SignedRelay(env, env.EvilPeer, "evil.test", $"/v1/s2s/users/by-id/{victim.UserId}/device-lists", "{}"));
+    }
 }

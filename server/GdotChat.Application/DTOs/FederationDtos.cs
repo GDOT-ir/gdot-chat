@@ -241,3 +241,11 @@ public sealed record S2SRelayReceiptResponse(
     Guid RelayId,
     bool Accepted,
     string? Error = null);
+
+public sealed record S2SDeviceListsResponse(
+    Guid UserId,
+    string ServerDomain,
+    IReadOnlyList<StoredDeviceListDto> Lists,
+    bool HasMore,
+    KtInclusionDto? KtInclusion = null,
+    KtCheckpointDto? KtCheckpoint = null);

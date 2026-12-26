@@ -123,6 +123,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
 
             // S2S endpoints gated by S2SAuthFilter (Ed25519 request signature + timestamp + nonce).
             ["S2SFederationController.LookupUserAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
+            ["S2SFederationController.GetUserDeviceListsAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.GetPreKeysAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.DeliverMessageAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.GetAttachmentAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
@@ -146,7 +147,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["PUBLIC-BY-DESIGN"] = 25,
-            ["S2S-FILTER-COVERED"] = 11,
+            ["S2S-FILTER-COVERED"] = 12,
             ["TEST-ONLY"] = 5,
         };
 

@@ -51,6 +51,7 @@ public sealed class UnboundedListGuardsTests
             ["GroupsController.ListOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated via afterEpoch/limit clamped to 1..200 (default 200) with X-Has-More / X-Next-After-Epoch headers."),
             ["GroupsController.ListMembersAsync"] = new(ListStatus.Capped, "OK", GroupService.DefaultMaxMembers, "Active-first member list hard-capped at GroupService.MaxMembers (default 256)."),
             ["S2SFederationController.GetGroupOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated via afterEpoch/limit clamped to 1..200 (default 200) with headers and HasMore/NextAfterEpoch; member routes capped at DefaultMaxMembers."),
+            ["S2SFederationController.GetUserDeviceListsAsync"] = new(ListStatus.Capped, "OK", 64, "Paginated via fromVersion/limit clamped to 1..64 with HasMore flag (SEC-73)."),
             ["FederationProxyController.GetGroupOpsAsync"] = new(ListStatus.Capped, "OK", 200, "Paginated local and proxied ops via afterEpoch/limit clamped to 1..200 (default 200) with headers and HasMore/NextAfterEpoch."),
 
             // Bounded by account/device/group domain invariants (explicitly reviewed).

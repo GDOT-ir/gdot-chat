@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -16,7 +18,6 @@ using GdotChat.Tests.Integration;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace GdotChat.Tests.Federation;
@@ -40,6 +41,8 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
     public FederationDeletedUserIndistinguishabilitySec30Tests(GdotChatWebApplicationFactory baseFactory)
     {
         _baseFactory = baseFactory;
+        _sec30PeerPhone = _sec30PeerAcct.NewPhone();
+        _sec30PeerList = _sec30PeerAcct.SignMik(_sec30PeerAcct.Body(1, [_sec30PeerAcct.Entry(_sec30PeerPhone, _sec30PeerAcct.MikCert(_sec30PeerPhone), 1)]));
     }
 
     private sealed class PeerIdentity : IDisposable
@@ -60,6 +63,18 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
         public void Dispose() => Signer.Dispose();
     }
 
+    private readonly KitAccount _sec30PeerAcct = new();
+    private readonly KitDevice _sec30PeerPhone;
+    private readonly SignedDeviceList _sec30PeerList;
+
+    private sealed class Sec30StubResolver(KitAccount acct, SignedDeviceList list) : IRemoteDeviceListResolver
+    {
+        public Task<DeviceListResolutionResult> ResolveAsync(Guid userId, string serverDomain, CancellationToken ct = default) =>
+            Task.FromResult(userId == acct.AccountId
+                ? DeviceListResolutionResult.Success([new ResolvedDeviceList(1, list.List.IssuedAt, DeviceListHashing.ListHash(list.Body), list.Body, list.List)])
+                : DeviceListResolutionResult.Fail(404, "NOT_FOUND"));
+    }
+
     private WebApplicationFactory<Program> CreateServer(PeerIdentity self, params PeerIdentity[] peers)
     {
         return _baseFactory.WithWebHostBuilder(builder =>
@@ -68,6 +83,11 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
             builder.UseSetting("Federation:ServerDomain", self.Domain);
             builder.UseSetting("Federation:SigningPrivateKeyBase64", self.SeedBase64);
             builder.UseSetting("Federation:AllowPrivateAddresses", "true");
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IRemoteDeviceListResolver>();
+                services.AddSingleton<IRemoteDeviceListResolver>(new Sec30StubResolver(_sec30PeerAcct, _sec30PeerList));
+            });
             builder.UseSetting("Federation:OutboxPollIntervalMs", "60000");
             for (var i = 0; i < peers.Length; i++)
             {
@@ -196,15 +216,23 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
 
         // 4. POST /v1/s2s/groups/{groupId}/messages
         var groupId = Guid.NewGuid();
+        var (adminAcct, _) = HttpClientExtensions.KitFor(adminAuth.DeviceId);
+        var genBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
+            groupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis,
+            _sec30PeerAcct.AccountId, _sec30PeerPhone.Id, 1,
+            [
+                new GroupMembershipCodec.MemberPin(_sec30PeerAcct.AccountId, GroupMembershipCodec.Role.Admin, _sec30PeerAcct.MikPublic, peer.Domain),
+                new GroupMembershipCodec.MemberPin(adminAuth.UserId, GroupMembershipCodec.Role.Member, adminAcct.MikPublic, home.Domain),
+            ], null, null, null));
         var syncGroupForMessages = new S2SGroupSyncRequest(
             groupId,
             peer.Domain,
             null,
             [
-                new FederatedGroupMemberRouteDto(adminAuth.UserId, home.Domain, "admin", true),
-                new FederatedGroupMemberRouteDto(Guid.NewGuid(), peer.Domain, "member", true),
+                new FederatedGroupMemberRouteDto(_sec30PeerAcct.AccountId, peer.Domain, "admin", true),
+                new FederatedGroupMemberRouteDto(adminAuth.UserId, home.Domain, "member", true),
             ],
-            []);
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(genBody), Convert.ToBase64String(_sec30PeerPhone.SignP256(GroupMembershipCodec.SigMessage(genBody))), _sec30PeerAcct.AccountId, _sec30PeerPhone.Id, DateTimeOffset.UtcNow)]);
         using (var seedSync = await client.SendAsync(SignedPost(peer, home.Domain, $"/v1/s2s/groups/{groupId}/sync", syncGroupForMessages)))
             Assert.Equal(HttpStatusCode.OK, seedSync.StatusCode);
 
@@ -231,12 +259,10 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
         using var syncMis = await client.SendAsync(SignedPost(peer, home.Domain, $"/v1/s2s/groups/{syncGroupMis}/sync",
             new S2SGroupSyncRequest(syncGroupMis, peer.Domain, null,
                 [new FederatedGroupMemberRouteDto(missingUserId, home.Domain, "member", true)], [])));
-        Assert.Equal(HttpStatusCode.OK, syncDel.StatusCode);
+        // SEC-72/73: unsigned new-group syncs are uniformly rejected with 400 regardless of deleted vs nonexistent user.
+        Assert.Equal(HttpStatusCode.BadRequest, syncDel.StatusCode);
         Assert.Equal(syncMis.StatusCode, syncDel.StatusCode);
-        var syncDelParsed = (await syncDel.Content.ReadFromJsonAsync<S2SGroupSyncResponse>(JsonOpts))!;
-        var syncMisParsed = (await syncMis.Content.ReadFromJsonAsync<S2SGroupSyncResponse>(JsonOpts))!;
-        Assert.Equal(syncMisParsed.SyncedRoutes, syncDelParsed.SyncedRoutes);
-        Assert.Equal(syncMisParsed.SyncedOps, syncDelParsed.SyncedOps);
+        Assert.Equal(await syncMis.Content.ReadAsStringAsync(), await syncDel.Content.ReadAsStringAsync());
 
         using (var scope = factory.Services.CreateScope())
         {
@@ -335,7 +361,9 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
         Assert.DoesNotContain("_db.Users.AnyAsync(u => u.Id == userId, ct)", s2sSrc);
 
         // Group sync and proxy group creation must exclude deleted users.
-        Assert.Contains("localMemberIds.Select(m => m.UserId).Contains(u.Id) && !u.IsDeleted", s2sSrc);
+        Assert.Contains("ownChainIds.Contains(u.Id) && !u.IsDeleted", s2sSrc);
+        var verifierSrc = File.ReadAllText(Path.Combine(Path.GetDirectoryName(s2sPath)!, "..", "..", "GdotChat.Application", "Federation", "FederatedGroupSyncVerifier.cs"));
+        Assert.Contains("ownIds.Contains(u.Id) && !u.IsDeleted", verifierSrc);
         Assert.Contains("localCandidateIds.Contains(u.Id) && !u.IsDeleted", proxySrc);
 
         // S2S delivery lookups must exclude deleted users.

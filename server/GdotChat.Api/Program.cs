@@ -88,6 +88,7 @@ builder.Services.AddScoped<S2SAuthFilter>();
 builder.Services.AddSingleton<GdotChat.Application.Federation.IFederationRelayEncryptionKey>(
     FederationSigningKeyResolver.ResolveRelayEncryptionKey(federationOpts, federationKey.Seed));
 builder.Services.AddSingleton<GdotChat.Infrastructure.Federation.IFederationHttpClient, GdotChat.Infrastructure.Federation.FederationHttpClient>();
+builder.Services.AddSingleton<GdotChat.Application.Federation.IRemoteDeviceListResolver, GdotChat.Infrastructure.Federation.RemoteDeviceListResolver>();
 builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.FederatedOutboxWorker>();
 builder.Services.AddHostedService<GdotChat.Infrastructure.Federation.MeshRouteGossipWorker>();
 

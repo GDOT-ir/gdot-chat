@@ -181,6 +181,7 @@ public sealed class CrossUserAccessMatrixTests
 
             // S2SFederationController
             ["S2SFederationController.GetPreKeysAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint behind S2SAuthFilter."),
+            ["S2SFederationController.GetUserDeviceListsAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint behind S2SAuthFilter."),
             ["S2SFederationController.DeliverMessageAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint with origin anti-spoofing behind S2SAuthFilter."),
             ["S2SFederationController.GetAttachmentAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint plus signed X-Gdot-Download-Token capability."),
             ["S2SFederationController.SyncGroupAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint restricting sync to home server."),

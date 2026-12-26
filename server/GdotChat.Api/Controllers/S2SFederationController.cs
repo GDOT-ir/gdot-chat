@@ -57,6 +57,8 @@ public sealed class S2SFederationController : ControllerBase
     private readonly IMeshRoutingTable? _routingTable;
     private readonly IMeshRateLimiters? _meshRateLimiters;
     private readonly IPeerCircuitBreaker? _circuitBreaker;
+    private readonly IRemoteDeviceListResolver? _remoteDeviceListResolver;
+    private readonly IPeerRateLimiter? _peerRateLimiter;
     private static readonly JsonSerializerOptions RelayJsonOptions = new(JsonSerializerDefaults.Web);
 
     public S2SFederationController(
@@ -83,7 +85,9 @@ public sealed class S2SFederationController : ControllerBase
         IFederationPeerRegistry? peerRegistry = null,
         IMeshRoutingTable? routingTable = null,
         IMeshRateLimiters? meshRateLimiters = null,
-        IPeerCircuitBreaker? circuitBreaker = null)
+        IPeerCircuitBreaker? circuitBreaker = null,
+        IRemoteDeviceListResolver? remoteDeviceListResolver = null,
+        IPeerRateLimiter? peerRateLimiter = null)
     {
         _db = db;
         _userService = userService;
@@ -109,6 +113,8 @@ public sealed class S2SFederationController : ControllerBase
         _routingTable = routingTable;
         _meshRateLimiters = meshRateLimiters;
         _circuitBreaker = circuitBreaker;
+        _remoteDeviceListResolver = remoteDeviceListResolver;
+        _peerRateLimiter = peerRateLimiter;
     }
 
     private string AuthenticatedOrigin =>
@@ -151,6 +157,59 @@ public sealed class S2SFederationController : ControllerBase
             KtInclusion: inclusion,
             KtCheckpoint: checkpoint,
             ServerInfo: serverInfo));
+    }
+
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec73_GetUserDeviceLists_EnforcesSharedGroupAndIndistinguishable404")]
+    [HttpGet("users/by-id/{userId:guid}/device-lists")]
+    public async Task<ActionResult<S2SDeviceListsResponse>> GetUserDeviceListsAsync(
+        Guid userId,
+        [FromQuery] long fromVersion = 1,
+        [FromQuery] int limit = 64,
+        CancellationToken ct = default)
+    {
+        var origin = AuthenticatedOrigin;
+        var maxPerMin = Math.Max(1, _federation.CurrentValue.DefaultPeerRateLimitPerMinute);
+        if (_peerRateLimiter is not null && !_peerRateLimiter.TryAcquire($"dl-origin:{origin}", maxPerMin))
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "DEVICE_LIST_RATE_LIMITED" });
+        }
+
+        if (userId == Guid.Empty)
+            return NotFound(new { error = "USER_NOT_FOUND" });
+
+        // SEC-73 + SEC-30: Single query returning the user ID ONLY when the user exists, is not deleted,
+        // AND shares at least one active federated group with the requesting origin server.
+        // Nonexistent users, deleted users, and unrelated local users all return identical 404 USER_NOT_FOUND.
+        var authorizedUserId = await _db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId && !u.IsDeleted &&
+                _db.FederatedGroupRoutes.Any(r =>
+                    r.LeftAt == null &&
+                    (r.RemoteServerDomain == origin || r.HomeServerDomain == origin) &&
+                    (_db.GroupMembers.Any(gm => gm.GroupId == r.GroupId && gm.UserId == u.Id && gm.LeftAt == null) ||
+                     _db.FederatedGroupRoutes.Any(r2 => r2.GroupId == r.GroupId && r2.RemoteUserId == u.Id && r2.LeftAt == null))))
+            .Select(u => (Guid?)u.Id)
+            .FirstOrDefaultAsync(ct);
+
+        if (authorizedUserId is null)
+            return NotFound(new { error = "USER_NOT_FOUND" });
+
+        var safeFrom = Math.Max(1L, fromVersion);
+        var safeLimit = Math.Clamp(limit, 1, 64);
+        var rows = await _deviceListService.GetListsAsync(authorizedUserId.Value, safeFrom, safeLimit + 1, ct);
+        var hasMore = rows.Count > safeLimit;
+        var page = hasMore ? rows.Take(safeLimit).ToList() : rows.ToList();
+
+        KtInclusionDto? inclusion = null;
+        KtCheckpointDto? checkpoint = null;
+        if (!hasMore && page.Count > 0)
+        {
+            inclusion = await _ktService.GetInclusionAsync(Guid.Empty, authorizedUserId.Value, page[^1].Version, treeSize: null, ct);
+            checkpoint = await _ktService.GetCheckpointAsync(Guid.Empty, ct);
+        }
+
+        var domain = FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var d) ? d : string.Empty;
+        return Ok(new S2SDeviceListsResponse(authorizedUserId.Value, domain, page, hasMore, inclusion, checkpoint));
     }
 
     [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
@@ -437,7 +496,7 @@ public sealed class S2SFederationController : ControllerBase
     /// Registers or updates federated group routes, local shadow group metadata, and signed
     /// membership ops synced from the group's home server.
     /// </summary>
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, HomeServerBinding = BoundaryCheck.MissingKnownFinding, SignatureVerification = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_DirectS2S", Reason = "Open findings: SEC-72, SEC-73, SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_DirectS2S")]
     [HttpPost("groups/{groupId:guid}/sync")]
     public Task<ActionResult<S2SGroupSyncResponse>> SyncGroupAsync(
         Guid groupId,
@@ -465,161 +524,107 @@ public sealed class S2SFederationController : ControllerBase
         if (!string.Equals(origin, homeDomain, StringComparison.Ordinal))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_HOME_SERVER_MAY_SYNC_GROUP" });
 
+        // SEC-78: early shared inbound count check (covers both direct S2S and relayed inner dispatch).
+        var capCheck = FederationInboundCaps.CheckSyncCaps(request.Members, request.Ops);
+        if (!capCheck.Ok)
+            return BadRequest(new { error = capCheck.ErrorCode, message = capCheck.Message });
+
         // SEC-71: reject any non-null/non-empty group metadata on S2S group sync.
         if (!GroupMetadataGuard.IsEmpty(request.EncryptedMetadataBase64))
             return BadRequest(new { error = GroupMetadataGuard.ErrorCode, message = GroupMetadataGuard.ErrorMessage });
 
-        var now = DateTimeOffset.UtcNow;
+        var now = _identityClock.UtcNow;
         var ownDomain = FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var d) ? d : string.Empty;
 
-        // 1. Upsert FederatedGroupRoute entries for all members
+        // SEC-72: HomeServerDomain anchoring — first anchor stays; local-home groups reject foreign sync.
         var existingRoutes = await _db.FederatedGroupRoutes
             .Where(r => r.GroupId == groupId)
             .ToListAsync(ct);
-
-        var syncedRoutes = 0;
-        var localMemberIds = new List<(Guid UserId, string Role)>();
-        // PERF-13: O(1) route lookup instead of a linear scan per member.
-        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
-        foreach (var r in existingRoutes)
-            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
-        foreach (var member in request.Members)
-        {
-            if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
-                return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
-
-            var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
-            routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
-
-            if (existing is null)
-            {
-                _db.FederatedGroupRoutes.Add(new FederatedGroupRoute
-                {
-                    Id = Guid.NewGuid(),
-                    GroupId = groupId,
-                    HomeServerDomain = homeDomain,
-                    RemoteUserId = member.UserId,
-                    RemoteServerDomain = memberDomain,
-                    Role = role,
-                    JoinedAt = now,
-                    LeftAt = member.Active ? null : now,
-                });
-            }
-            else
-            {
-                existing.HomeServerDomain = homeDomain;
-                existing.Role = role;
-                existing.LeftAt = member.Active ? null : (existing.LeftAt ?? now);
-            }
-            syncedRoutes++;
-
-            if (member.Active && string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
-                localMemberIds.Add((member.UserId, role));
-        }
-
-        // 2. Ensure a local ChatGroup shadow row exists if any local users belong to this group
-        var existingLocalUsers = localMemberIds.Count > 0
-            ? await _db.Users
-                .AsNoTracking()
-                .Where(u => localMemberIds.Select(m => m.UserId).Contains(u.Id) && !u.IsDeleted)
-                .Select(u => u.Id)
-                .ToListAsync(ct)
-            : new List<Guid>();
-
         var groupRow = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == groupId, ct);
-        if (groupRow is null && existingLocalUsers.Count > 0)
-        {
-            groupRow = new ChatGroup
-            {
-                Id = groupId,
-                EncryptedMetadata = null,
-                CreatedByUserId = existingLocalUsers[0],
-                CreatedAt = now,
-                LastActivityAt = now,
-            };
-            _db.ChatGroups.Add(groupRow);
-        }
 
-        if (groupRow is not null && existingLocalUsers.Count > 0)
-        {
-            var existingLocalMembers = await _db.GroupMembers
-                .Where(m => m.GroupId == groupId)
-                .ToListAsync(ct);
+        if (existingRoutes.Any(r => !string.Equals(r.HomeServerDomain, homeDomain, StringComparison.Ordinal)))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_HOME_SERVER_MAY_SYNC_GROUP" });
 
-            foreach (var uid in existingLocalUsers)
-            {
-                var roleStr = localMemberIds.First(m => m.UserId == uid).Role;
-                var roleEnum = roleStr == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
-                var gm = existingLocalMembers.FirstOrDefault(m => m.UserId == uid);
-                if (gm is null)
-                {
-                    _db.GroupMembers.Add(new GroupMember
-                    {
-                        GroupId = groupId,
-                        UserId = uid,
-                        Role = roleEnum,
-                        JoinedAt = now,
-                    });
-                }
-                else
-                {
-                    gm.Role = roleEnum;
-                    gm.LeftAt = null;
-                }
-            }
-        }
+        if (groupRow is not null && existingRoutes.Count == 0 && !string.Equals(homeDomain, ownDomain, StringComparison.Ordinal))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_HOME_SERVER_MAY_SYNC_GROUP" });
 
-        // 3. Persist signed membership ops idempotently by (GroupId, Epoch)
+        // SEC-73: Verify entire membership op batch cryptographically (P-256 + verified device list + chain rules)
+        // before ANY write. Any invalid op returns 4xx/503 with zero DB mutations.
+        var isNewGroup = groupRow is null && existingRoutes.Count == 0;
+        var incomingOps = request.Ops ?? Array.Empty<FederatedGroupOpDto>();
+        var verify = await FederatedGroupSyncVerifier.VerifyOpsAsync(
+            _db,
+            groupId,
+            ownDomain,
+            homeDomain,
+            incomingOps,
+            _remoteDeviceListResolver,
+            _identityClock,
+            requireGenesisForNewGroup: isNewGroup,
+            ct);
+
+        if (!verify.Ok)
+            return StatusCode(verify.StatusCode, new { error = verify.ErrorCode, message = verify.Detail });
+
+        // SEC-72 + SEC-73: Commit ops, routes, shadow group, and chain-derived local members in one transaction.
+        var syncedRoutes = 0;
         var syncedOps = 0;
-        if (groupRow is not null && request.Ops.Count > 0)
+        if (verify.State.Epoch > 0)
         {
-            var existingEpochs = (await _db.GroupMembershipOps
-                .AsNoTracking()
-                .Where(o => o.GroupId == groupId)
-                .Select(o => o.Epoch)
-                .ToListAsync(ct))
-                .ToHashSet();
+            await using var tx = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(ct)
+                : null;
 
-            foreach (var op in request.Ops.OrderBy(o => o.Epoch))
+            foreach (var opRec in verify.NewOps)
             {
-                if (existingEpochs.Contains(op.Epoch))
-                    continue;
-
-                byte[] bodyBytes;
-                byte[] sigBytes;
-                try
-                {
-                    bodyBytes = Convert.FromBase64String(op.BodyBase64);
-                    sigBytes = Convert.FromBase64String(op.SignatureBase64);
-                    var decoded = GroupMembershipCodec.Decode(bodyBytes);
-                    if (decoded.GroupId != groupId || decoded.Epoch != op.Epoch)
-                        return BadRequest(new { error = $"INVALID_MEMBERSHIP_OP_EPOCH:{op.Epoch}" });
-                }
-                catch (Exception)
-                {
-                    return BadRequest(new { error = $"MALFORMED_MEMBERSHIP_OP:{op.Epoch}" });
-                }
-
-                if (sigBytes.Length != 64)
-                    return BadRequest(new { error = $"INVALID_OP_SIGNATURE_LENGTH:{op.Epoch}" });
-
-                _db.GroupMembershipOps.Add(new GroupMembershipOpRecord
-                {
-                    Id = Guid.NewGuid(),
-                    GroupId = groupId,
-                    Epoch = op.Epoch,
-                    Body = bodyBytes,
-                    Signature = sigBytes,
-                    SignerUserId = op.SignerUserId,
-                    SignerDeviceId = op.SignerDeviceId,
-                    CreatedAt = op.CreatedAt == default ? now : op.CreatedAt,
-                });
-                existingEpochs.Add(op.Epoch);
+                _db.GroupMembershipOps.Add(opRec);
                 syncedOps++;
             }
+
+            syncedRoutes = FederatedGroupSyncVerifier.SyncRoutesFromChain(
+                _db, groupId, homeDomain, verify.State, existingRoutes, now);
+
+            var ownChainIds = verify.State.Members
+                .Where(m => m.ServerDomain is not null &&
+                            FederationDomain.TryNormalize(m.ServerDomain, out var md) &&
+                            string.Equals(md, ownDomain, StringComparison.Ordinal))
+                .Select(m => m.UserId)
+                .Distinct()
+                .ToList();
+
+            if (groupRow is null && ownChainIds.Count > 0)
+            {
+                var firstLocalUser = await _db.Users
+                    .AsNoTracking()
+                    .Where(u => ownChainIds.Contains(u.Id) && !u.IsDeleted)
+                    .Select(u => (Guid?)u.Id)
+                    .FirstOrDefaultAsync(ct);
+
+                if (firstLocalUser is Guid localCreator)
+                {
+                    groupRow = new ChatGroup
+                    {
+                        Id = groupId,
+                        EncryptedMetadata = null,
+                        CreatedByUserId = localCreator,
+                        CreatedAt = now,
+                        LastActivityAt = now,
+                    };
+                    _db.ChatGroups.Add(groupRow);
+                }
+            }
+
+            if (groupRow is not null)
+            {
+                await FederatedGroupSyncVerifier.SyncLocalMembersFromChainAsync(
+                    _db, groupId, ownDomain, verify.State, now, ct);
+            }
+
+            await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+                await tx.CommitAsync(ct);
         }
 
-        await _db.SaveChangesAsync(ct);
         return Ok(new S2SGroupSyncResponse(groupId, syncedRoutes, syncedOps));
     }
 
@@ -760,6 +765,10 @@ public sealed class S2SFederationController : ControllerBase
 
         if (request.Envelopes is null || request.Envelopes.Count == 0)
             return BadRequest(new { error = "EMPTY_ENVELOPE_BATCH" });
+
+        var msgCap = FederationInboundCaps.CheckMessageCaps(request.Envelopes);
+        if (!msgCap.Ok)
+            return BadRequest(new { error = msgCap.ErrorCode, message = msgCap.Message });
 
         var routeExists = await _db.FederatedGroupRoutes
             .AsNoTracking()
@@ -912,7 +921,7 @@ public sealed class S2SFederationController : ControllerBase
 
     // --- D-04 Option A+: Destination-Encrypted Dynamic S2S Mesh / Relay Endpoints ---
 
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec78_FederationRequestDtos_HaveMaxInboundCountOnAllCollections", Reason = "Open finding: SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec78_FederationRequestDtos_HaveMaxInboundCountOnAllCollections")]
     [HttpPost("routes")]
     public ActionResult<S2SRouteAnnouncementResponse> ReceiveRouteAnnouncement(
         [FromBody] S2SRouteAnnouncementRequest request)
@@ -932,6 +941,10 @@ public sealed class S2SFederationController : ControllerBase
             return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "ROUTE_RATE_LIMITED" });
         }
 
+        var routeCap = FederationInboundCaps.CheckRouteAnnouncementCaps(request.Routes);
+        if (!routeCap.Ok)
+            return BadRequest(new { error = routeCap.ErrorCode, message = routeCap.Message });
+
         var merge = _routingTable.MergeAnnouncement(request, sender);
         if (!merge.Accepted)
         {
@@ -943,7 +956,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SRouteAnnouncementResponse(merge.AcceptedRoutes, merge.RejectedRoutes));
     }
 
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_RelayedInner", Reason = "Open findings: SEC-72, SEC-73, SEC-75, SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_RelayedInner", Reason = "Open finding: SEC-75")]
     [HttpPost("relay")]
     [RequestSizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
     [EnforceBodySizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
@@ -974,6 +987,10 @@ public sealed class S2SFederationController : ControllerBase
 
         if (!FederationDomain.TryNormalize(fed.ServerDomain, out var localDomain))
             return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_LOCAL_DOMAIN" });
+
+        var relayCap = FederationInboundCaps.CheckRelayOuterCaps(envelope.VisitedDomains);
+        if (!relayCap.Ok)
+            return BadRequest(new { error = relayCap.ErrorCode, message = relayCap.Message });
 
         if (envelope.RelayId == Guid.Empty)
             return BadRequest(new { error = "INVALID_RELAY_ID" });

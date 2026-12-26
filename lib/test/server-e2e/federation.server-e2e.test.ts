@@ -1,4 +1,3 @@
-import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Round 9 Phase 9b: Live Two-Server Federation E2E Suite.
  *
@@ -386,7 +385,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(signTestBytes("fed-e2e-genesis", genesisBody)),
+          signatureBase64: bytesToBase64(await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody))),
           signerUserId: alice.authRes.userId,
           signerDeviceId: alice.authRes.deviceId,
           createdAt: new Date().toISOString(),
@@ -455,7 +454,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(signTestBytes("fed-e2e-genesis", genesisBody)),
+          signatureBase64: bytesToBase64(await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody))),
           signerUserId: alice.authRes.userId,
           signerDeviceId: alice.authRes.deviceId,
           createdAt: new Date().toISOString(),

@@ -43,6 +43,8 @@ public sealed class FederationProxyController : ControllerBase
     private readonly IFederationHttpClient _httpClient;
     private readonly IFederationDevicePeerRateLimiter _devicePeerLimiter;
     private readonly ILogger<FederationProxyController> _logger;
+    private readonly IRemoteDeviceListResolver? _remoteDeviceListResolver;
+    private readonly IdentityClock _identityClock;
 
     public FederationProxyController(
         AppDbContext db,
@@ -50,7 +52,9 @@ public sealed class FederationProxyController : ControllerBase
         IFederationPeerRegistry peerRegistry,
         IFederationHttpClient httpClient,
         IFederationDevicePeerRateLimiter devicePeerLimiter,
-        ILogger<FederationProxyController> logger)
+        ILogger<FederationProxyController> logger,
+        IRemoteDeviceListResolver? remoteDeviceListResolver = null,
+        IdentityClock? identityClock = null)
     {
         _db = db;
         _options = options;
@@ -58,6 +62,8 @@ public sealed class FederationProxyController : ControllerBase
         _httpClient = httpClient;
         _devicePeerLimiter = devicePeerLimiter;
         _logger = logger;
+        _remoteDeviceListResolver = remoteDeviceListResolver;
+        _identityClock = identityClock ?? IdentityClock.System;
     }
 
     private ObjectResult BuildPeerRateLimitedResult(string targetDomain, FederationDevicePeerRateLimitResult decision)
@@ -411,7 +417,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-send")]
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_FederationProxy", Reason = "Open findings: SEC-73, SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_FederationProxy")]
     [HttpPost("groups")]
     public async Task<ActionResult<FederatedGroupSyncResponse>> SyncGroupAsync(
         [FromBody] FederatedGroupSyncRequest request,
@@ -429,6 +435,11 @@ public sealed class FederationProxyController : ControllerBase
 
         if (request.Members is null || request.Members.Count == 0)
             return BadRequest(new { error = "MEMBERS_REQUIRED" });
+
+        // SEC-78: early shared inbound count check.
+        var capCheck = FederationInboundCaps.CheckSyncCaps(request.Members, request.Ops);
+        if (!capCheck.Ok)
+            return BadRequest(new { error = capCheck.ErrorCode, message = capCheck.Message });
 
         // SEC-71: reject any non-null/non-empty group metadata on federated proxy sync.
         if (!GroupMetadataGuard.IsEmpty(request.EncryptedMetadataBase64))
@@ -544,7 +555,32 @@ public sealed class FederationProxyController : ControllerBase
 
         var now = DateTimeOffset.UtcNow;
 
-        // 1. Ensure local ChatGroup + local GroupMember rows exist
+        var incomingOps = request.Ops ?? Array.Empty<FederatedGroupOpDto>();
+        FederatedGroupSyncVerifyResult? verify = null;
+        if (incomingOps.Count > 0)
+        {
+            // SEC-73: Verify ops cryptographically BEFORE any DB writes or peer fan-out.
+            verify = await FederatedGroupSyncVerifier.VerifyOpsAsync(
+                _db,
+                request.GroupId,
+                ownDomain,
+                ownDomain,
+                incomingOps,
+                _remoteDeviceListResolver,
+                _identityClock,
+                requireGenesisForNewGroup: false,
+                ct,
+                allowPendingRemoteMemberMikOnHomeCreate: !isExistingGroup);
+
+            if (!verify.Ok)
+                return StatusCode(verify.StatusCode, new { error = verify.ErrorCode, message = verify.Detail });
+        }
+
+        await using var tx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
+
+        // 1. Ensure local ChatGroup exists
         if (group is null)
         {
             group = new ChatGroup
@@ -558,117 +594,93 @@ public sealed class FederationProxyController : ControllerBase
             _db.ChatGroups.Add(group);
         }
 
-        var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
+        var normalizedMembers = new List<FederatedGroupMemberRouteDto>();
         var remotePeers = new HashSet<string>(StringComparer.Ordinal);
 
-        // PERF-13: O(1) route lookup instead of a linear scan per member.
-        var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
-        foreach (var r in existingRoutes)
-            routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
-
-        foreach (var member in request.Members)
+        if (verify is not null && verify.State.Epoch > 0)
         {
-            if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
-                return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
+            // SEC-72: When signed ops are present, derive routes and local GroupMembers strictly from verified chain state.
+            foreach (var opRec in verify.NewOps)
+                _db.GroupMembershipOps.Add(opRec);
 
-            var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
-            normalizedMembers.Add(new FederatedGroupMemberRouteDto(member.UserId, memberDomain, role, member.Active));
+            FederatedGroupSyncVerifier.SyncRoutesFromChain(
+                _db, request.GroupId, ownDomain, verify.State, existingRoutes, now);
+            await FederatedGroupSyncVerifier.SyncLocalMembersFromChainAsync(
+                _db, request.GroupId, ownDomain, verify.State, now, ct);
 
-            routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
-
-            if (existing is null)
+            foreach (var m in verify.State.Members)
             {
-                _db.FederatedGroupRoutes.Add(new FederatedGroupRoute
-                {
-                    Id = Guid.NewGuid(),
-                    GroupId = request.GroupId,
-                    HomeServerDomain = ownDomain,
-                    RemoteUserId = member.UserId,
-                    RemoteServerDomain = memberDomain,
-                    Role = role,
-                    JoinedAt = now,
-                    LeftAt = member.Active ? null : now,
-                });
+                if (m.ServerDomain is null || !FederationDomain.TryNormalize(m.ServerDomain, out var mDomain))
+                    continue;
+                var roleStr = m.Role == GroupMembershipCodec.Role.Admin ? "admin" : "member";
+                normalizedMembers.Add(new FederatedGroupMemberRouteDto(m.UserId, mDomain, roleStr, m.Active));
+                if (!string.Equals(mDomain, ownDomain, StringComparison.Ordinal))
+                    remotePeers.Add(mDomain);
             }
-            else
-            {
-                existing.HomeServerDomain = ownDomain;
-                existing.Role = role;
-                existing.LeftAt = member.Active ? null : (existing.LeftAt ?? now);
-            }
+        }
+        else
+        {
+            // No ops supplied (bootstrap/metadata sync): keep existing SEC-54 behavior; never overwrite HomeServerDomain.
+            var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
+            foreach (var r in existingRoutes)
+                routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
 
-            if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
+            foreach (var member in request.Members)
             {
-                if (!isExistingGroup && localUserIds.Contains(member.UserId))
+                if (!FederationDomain.TryNormalize(member.ServerDomain, out var memberDomain))
+                    return BadRequest(new { error = $"INVALID_MEMBER_DOMAIN:{member.ServerDomain}" });
+
+                var role = string.Equals(member.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member";
+                normalizedMembers.Add(new FederatedGroupMemberRouteDto(member.UserId, memberDomain, role, member.Active));
+
+                routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
+                if (existing is null)
                 {
-                    var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
-                    _db.GroupMembers.Add(new GroupMember
+                    _db.FederatedGroupRoutes.Add(new FederatedGroupRoute
                     {
+                        Id = Guid.NewGuid(),
                         GroupId = request.GroupId,
-                        UserId = member.UserId,
-                        Role = roleEnum,
+                        HomeServerDomain = ownDomain,
+                        RemoteUserId = member.UserId,
+                        RemoteServerDomain = memberDomain,
+                        Role = role,
                         JoinedAt = now,
                         LeftAt = member.Active ? null : now,
                     });
                 }
-            }
-            else
-            {
-                remotePeers.Add(memberDomain);
-            }
-        }
-
-        // 2. Persist signed membership ops idempotently
-        if (request.Ops is not null && request.Ops.Count > 0)
-        {
-            var existingEpochs = (await _db.GroupMembershipOps
-                .AsNoTracking()
-                .Where(o => o.GroupId == request.GroupId)
-                .Select(o => o.Epoch)
-                .ToListAsync(ct))
-                .ToHashSet();
-
-            foreach (var op in request.Ops.OrderBy(o => o.Epoch))
-            {
-                if (existingEpochs.Contains(op.Epoch))
-                    continue;
-
-                byte[] bodyBytes;
-                byte[] sigBytes;
-                try
+                else
                 {
-                    bodyBytes = Convert.FromBase64String(op.BodyBase64);
-                    sigBytes = Convert.FromBase64String(op.SignatureBase64);
-                    var decoded = GroupMembershipCodec.Decode(bodyBytes);
-                    if (decoded.GroupId != request.GroupId || decoded.Epoch != op.Epoch)
-                        return BadRequest(new { error = $"INVALID_MEMBERSHIP_OP_EPOCH:{op.Epoch}" });
-                }
-                catch (Exception)
-                {
-                    return BadRequest(new { error = $"MALFORMED_MEMBERSHIP_OP:{op.Epoch}" });
+                    existing.Role = role;
+                    existing.LeftAt = member.Active ? null : (existing.LeftAt ?? now);
                 }
 
-                if (sigBytes.Length != 64)
-                    return BadRequest(new { error = $"INVALID_OP_SIGNATURE_LENGTH:{op.Epoch}" });
-
-                _db.GroupMembershipOps.Add(new GroupMembershipOpRecord
+                if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
                 {
-                    Id = Guid.NewGuid(),
-                    GroupId = request.GroupId,
-                    Epoch = op.Epoch,
-                    Body = bodyBytes,
-                    Signature = sigBytes,
-                    SignerUserId = op.SignerUserId,
-                    SignerDeviceId = op.SignerDeviceId,
-                    CreatedAt = op.CreatedAt == default ? now : op.CreatedAt,
-                });
-                existingEpochs.Add(op.Epoch);
+                    if (!isExistingGroup && localUserIds.Contains(member.UserId))
+                    {
+                        var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
+                        _db.GroupMembers.Add(new GroupMember
+                        {
+                            GroupId = request.GroupId,
+                            UserId = member.UserId,
+                            Role = roleEnum,
+                            JoinedAt = now,
+                            LeftAt = member.Active ? null : now,
+                        });
+                    }
+                }
+                else
+                {
+                    remotePeers.Add(memberDomain);
+                }
             }
         }
 
         try
         {
             await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+                await tx.CommitAsync(ct);
         }
         catch (DbUpdateException) when (!isExistingGroup)
         {
@@ -822,6 +834,10 @@ public sealed class FederationProxyController : ControllerBase
 
         if (request.Envelopes is null || request.Envelopes.Count == 0)
             return BadRequest(new { error = "EMPTY_ENVELOPES" });
+
+        var msgCap = FederationInboundCaps.CheckMessageCaps(request.Envelopes);
+        if (!msgCap.Ok)
+            return BadRequest(new { error = msgCap.ErrorCode, message = msgCap.Message });
 
         // SEC-55: Require active group membership before rate-limit consumption, outbox writes, or S2S dispatch.
         // Returns 403 NOT_A_MEMBER for both non-members and missing groups to avoid leaking group existence.

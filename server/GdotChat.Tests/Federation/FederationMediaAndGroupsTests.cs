@@ -10,6 +10,7 @@ using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
 using GdotChat.Infrastructure.Federation;
+using GdotChat.Tests.Identity;
 using GdotChat.Tests.Integration;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,6 +33,13 @@ public sealed class FederationMediaAndGroupsTests
     public FederationMediaAndGroupsTests(GdotChatWebApplicationFactory baseFactory)
     {
         _baseFactory = baseFactory;
+    }
+
+
+    private sealed class StubRemoteDeviceListResolver(Func<Guid, string, DeviceListResolutionResult> handler) : IRemoteDeviceListResolver
+    {
+        public Task<DeviceListResolutionResult> ResolveAsync(Guid userId, string serverDomain, CancellationToken ct = default) =>
+            Task.FromResult(handler(userId, serverDomain));
     }
 
     private sealed class StubFederationHttpClient : IFederationHttpClient
@@ -318,22 +326,38 @@ public sealed class FederationMediaAndGroupsTests
         using var peerSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
         var peerPub = Convert.ToBase64String(peerSigner.PublicKey);
 
-        await using var factory = CreateFederatedFactory("grp-b.test", "grp-a.test", peerPub);
+        var aliceAcct = new KitAccount();
+        var alicePhone = aliceAcct.NewPhone();
+        var aliceList = aliceAcct.SignMik(aliceAcct.Body(1, [aliceAcct.Entry(alicePhone, aliceAcct.MikCert(alicePhone), 1)]));
+        var aliceListHash = DeviceListHashing.ListHash(aliceList.Body);
+        var stubResolver = new StubRemoteDeviceListResolver((uid, dom) =>
+            uid == aliceAcct.AccountId && dom == "grp-a.test"
+                ? DeviceListResolutionResult.Success([new ResolvedDeviceList(1, aliceList.List.IssuedAt, aliceListHash, aliceList.Body, aliceList.List)])
+                : DeviceListResolutionResult.Fail(404, "REMOTE_USER_DEVICE_LIST_NOT_FOUND"));
+
+        await using var factory = CreateFederatedFactory("grp-b.test", "grp-a.test", peerPub)
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IRemoteDeviceListResolver>();
+                services.AddSingleton<IRemoteDeviceListResolver>(stubResolver);
+            }));
         using var client = factory.CreateClient();
         var bob = await client.RegisterAsync(TestData.CreateRegisterRequest($"bob_{Guid.NewGuid():N}"[..16]));
+        var (bobAcct, _) = HttpClientExtensions.KitFor(bob.DeviceId);
 
         var groupId = Guid.NewGuid();
-        var aliceId = Guid.NewGuid();
-        var aliceDeviceId = Guid.NewGuid();
+        var aliceId = aliceAcct.AccountId;
+        var aliceDeviceId = alicePhone.Id;
         var genesisBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
             groupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis,
             aliceId, aliceDeviceId, 1,
             new[]
             {
-                new GroupMembershipCodec.MemberPin(aliceId, GroupMembershipCodec.Role.Admin, RandomNumberGenerator.GetBytes(32), "grp-a.test"),
-                new GroupMembershipCodec.MemberPin(bob.UserId, GroupMembershipCodec.Role.Member, RandomNumberGenerator.GetBytes(32), "grp-b.test"),
+                new GroupMembershipCodec.MemberPin(aliceId, GroupMembershipCodec.Role.Admin, aliceAcct.MikPublic, "grp-a.test"),
+                new GroupMembershipCodec.MemberPin(bob.UserId, GroupMembershipCodec.Role.Member, bobAcct.MikPublic, "grp-b.test"),
             },
             null, null, null));
+        var genesisSig = alicePhone.SignP256(GroupMembershipCodec.SigMessage(genesisBody));
 
         var syncReqBody = JsonSerializer.Serialize(new S2SGroupSyncRequest(
             GroupId: groupId,
@@ -349,7 +373,7 @@ public sealed class FederationMediaAndGroupsTests
                 new FederatedGroupOpDto(
                     1,
                     Convert.ToBase64String(genesisBody),
-                    Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("fed-group-genesis", genesisBody)),
+                    Convert.ToBase64String(genesisSig),
                     aliceId,
                     aliceDeviceId,
                     DateTimeOffset.UtcNow),

@@ -6,6 +6,9 @@ using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
 using GdotChat.Tests.Helpers;
+using GdotChat.Tests.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using GdotChat.Tests.Integration;
 using Microsoft.AspNetCore.Mvc.Testing;
 using System.Globalization;
@@ -22,6 +25,14 @@ public sealed class GroupMembershipFuzzTests : IClassFixture<GdotChatWebApplicat
     private readonly GdotChatWebApplicationFactory _baseFactory;
 
     public GroupMembershipFuzzTests(GdotChatWebApplicationFactory baseFactory) => _baseFactory = baseFactory;
+
+    private sealed class FuzzStubResolver(KitAccount acct, SignedDeviceList list) : GdotChat.Application.Federation.IRemoteDeviceListResolver
+    {
+        public Task<GdotChat.Application.Federation.DeviceListResolutionResult> ResolveAsync(Guid userId, string serverDomain, CancellationToken ct = default) =>
+            Task.FromResult(userId == acct.AccountId && serverDomain == "fuzz-peer.test"
+                ? GdotChat.Application.Federation.DeviceListResolutionResult.Success([new GdotChat.Application.Federation.ResolvedDeviceList(1, list.List.IssuedAt, DeviceListHashing.ListHash(list.Body), list.Body, list.List)])
+                : GdotChat.Application.Federation.DeviceListResolutionResult.Fail(404, "NOT_FOUND"));
+    }
 
     private static int GetSeed() =>
         int.TryParse(Environment.GetEnvironmentVariable("GDOT_FUZZ_SEED"), out var s) ? s : 20261226;
@@ -91,6 +102,9 @@ public sealed class GroupMembershipFuzzTests : IClassFixture<GdotChatWebApplicat
         var peerSeed = SHA256.HashData(Encoding.UTF8.GetBytes("sec84-peer"));
         using var peerSigner = new Ed25519FederationSigner(peerSeed);
         var serverSeed = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes("sec84-server")));
+        var adminAcct = new KitAccount();
+        var adminPhone = adminAcct.NewPhone();
+        var adminList = adminAcct.SignMik(adminAcct.Body(1, [adminAcct.Entry(adminPhone, adminAcct.MikCert(adminPhone), 1)]));
         await using var factory = _baseFactory.WithWebHostBuilder(b =>
         {
             b.UseSetting("Federation:Enabled", "true");
@@ -102,17 +116,23 @@ public sealed class GroupMembershipFuzzTests : IClassFixture<GdotChatWebApplicat
             b.UseSetting("Federation:Peers:0:BaseUrl", "http://127.0.0.1:5993");
             b.UseSetting("Federation:Peers:0:PublicKeyBase64", Convert.ToBase64String(peerSigner.PublicKey));
             b.UseSetting("Federation:Peers:0:Enabled", "true");
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<GdotChat.Application.Federation.IRemoteDeviceListResolver>();
+                services.AddSingleton<GdotChat.Application.Federation.IRemoteDeviceListResolver>(new FuzzStubResolver(adminAcct, adminList));
+            });
         });
         using var c = factory.CreateClient();
         var localUser = await c.RegisterAsync(TestData.CreateRegisterRequest($"f_{Guid.NewGuid():N}"[..16]));
-        var groupId = Guid.NewGuid(); var adminId = Guid.NewGuid(); var adminDev = Guid.NewGuid();
+        var (localAcct, _) = HttpClientExtensions.KitFor(localUser.DeviceId);
+        var groupId = Guid.NewGuid(); var adminId = adminAcct.AccountId; var adminDev = adminPhone.Id;
         var body = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
             groupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis, adminId, adminDev, 1,
             [
-                new GroupMembershipCodec.MemberPin(adminId, GroupMembershipCodec.Role.Admin, SHA256.HashData([2]), "fuzz-peer.test"),
-                new GroupMembershipCodec.MemberPin(localUser.UserId, GroupMembershipCodec.Role.Member, SHA256.HashData([3]), "fuzz-local.test"),
+                new GroupMembershipCodec.MemberPin(adminId, GroupMembershipCodec.Role.Admin, adminAcct.MikPublic, "fuzz-peer.test"),
+                new GroupMembershipCodec.MemberPin(localUser.UserId, GroupMembershipCodec.Role.Member, localAcct.MikPublic, "fuzz-local.test"),
             ], null, null, null));
-        var realSig = TestEd25519Signer.SignWithLabel("sec84-op", body);
+        var realSig = adminPhone.SignP256(GroupMembershipCodec.SigMessage(body));
 
         for (var i = 0; i < 10; i++)
         {
