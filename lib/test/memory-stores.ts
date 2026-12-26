@@ -5,7 +5,7 @@ import type { ISessionStore } from "@/lib/db/session-store";
 import type { LocalIdentity, RemoteIdentity , Conversation, LocalAttachment, LocalMessage, MessageStatus } from "@/lib/db/types";
 
 import type { IAttachmentStore } from "@/lib/db/attachment-store";
-import type { IConversationStore } from "@/lib/db/conversation-store";
+import { DEFAULT_CONVERSATION_LIST_LIMIT, GROUP_ANCHOR_PREFIX, type ConversationListOptions, type IConversationStore } from "@/lib/db/conversation-store";
 import type { IMessageStore, SearchMessagesOptions } from "@/lib/db/message-store";
 import type { IReactionStore, ReactionApplyOp } from "@/lib/db/reaction-store";
 import type { Reaction } from "@/components/reactions/types";
@@ -286,6 +286,16 @@ export class MemoryConversationStore implements IConversationStore {
 
   async upsert(conversation: Conversation): Promise<void> {
     this.conversations.set(conversation.id, { ...conversation });
+  }
+
+  async list(options?: ConversationListOptions): Promise<Conversation[]> {
+    const rawLimit = options?.limit ?? DEFAULT_CONVERSATION_LIST_LIMIT;
+    const limit = Math.max(1, Math.min(500, Math.floor(rawLimit)));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const filtered = [...this.conversations.values()]
+      .filter((c) => !options?.excludeGroupAnchors || !c.peerUserId.startsWith(GROUP_ANCHOR_PREFIX))
+      .sort((a, b) => (b.lastMessageAt - a.lastMessageAt) || b.id.localeCompare(a.id));
+    return filtered.slice(offset, offset + limit).map((c) => ({ ...c }));
   }
 
   async listAll(): Promise<Conversation[]> {

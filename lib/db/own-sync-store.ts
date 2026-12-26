@@ -131,20 +131,45 @@ export class SqlOwnSyncStore implements IOwnSyncStore {
   }
 
   async takeParked(keys: string[], nowMs: number): Promise<ParkedRow[]> {
-    const out: ParkedRow[] = [];
-    for (const key of keys) {
-      const r = await this.db.getFirst<ParkRow>(`SELECT ${OWN_SYNC_PARKED_COLUMNS} FROM own_sync_parked WHERE park_key = ?`, [key]);
-      if (!r) continue;
-      await this.db.run("DELETE FROM own_sync_parked WHERE park_key = ?", [key]);
-      if (r.expires_at <= nowMs) continue;
-      out.push({ key: r.park_key, kind: r.kind === "receipt" ? "receipt" : "read", data: parseData(r.data_json), expiresAt: r.expires_at });
-    }
-    return out;
+    if (keys.length === 0) return [];
+    const unique = [...new Set(keys)];
+    const CHUNK_SIZE = 500;
+    return this.db.withTransaction(async () => {
+      const out: ParkedRow[] = [];
+      for (let i = 0; i < unique.length; i += CHUNK_SIZE) {
+        const chunk = unique.slice(i, i + CHUNK_SIZE);
+        const placeholders = chunk.map(() => "?").join(",");
+        const rows = await this.db.getAll<ParkRow>(
+          `SELECT ${OWN_SYNC_PARKED_COLUMNS} FROM own_sync_parked WHERE park_key IN (${placeholders})`,
+          chunk,
+        );
+        if (rows.length > 0) {
+          const foundKeys = rows.map((r) => r.park_key);
+          const delPlaceholders = foundKeys.map(() => "?").join(",");
+          await this.db.run(
+            `DELETE FROM own_sync_parked WHERE park_key IN (${delPlaceholders})`,
+            foundKeys,
+          );
+          for (const r of rows) {
+            if (r.expires_at <= nowMs) continue;
+            out.push({
+              key: r.park_key,
+              kind: r.kind === "receipt" ? "receipt" : "read",
+              data: parseData(r.data_json),
+              expiresAt: r.expires_at,
+            });
+          }
+        }
+      }
+      return out;
+    });
   }
 
   async prune(nowMs: number): Promise<void> {
     await this.db.run("DELETE FROM own_sync_parked WHERE expires_at <= ?", [nowMs]);
-    await this.db.run("DELETE FROM message_reads WHERE message_id NOT IN (SELECT id FROM messages)");
+    await this.db.run(
+      "DELETE FROM message_reads WHERE NOT EXISTS (SELECT 1 FROM messages m WHERE m.id = message_reads.message_id)",
+    );
   }
 }
 

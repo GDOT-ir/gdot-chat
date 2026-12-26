@@ -11,8 +11,19 @@ export function isGroupAnchor(c: Pick<Conversation, "peerUserId">): boolean {
   return typeof c.peerUserId === "string" && c.peerUserId.startsWith(GROUP_ANCHOR_PREFIX);
 }
 
+/** Default page size for paginated conversation listing (PERF-41). */
+export const DEFAULT_CONVERSATION_LIST_LIMIT = 100;
+
+export type ConversationListOptions = {
+  limit?: number;
+  offset?: number;
+  excludeGroupAnchors?: boolean;
+};
+
 export interface IConversationStore {
   upsert(conversation: Conversation): Promise<void>;
+  /** Paginated list ordered by last_message_at DESC (default limit 100). */
+  list?(options?: ConversationListOptions): Promise<Conversation[]>;
   listAll(): Promise<Conversation[]>;
   /** Number of conversations, without hydrating every row. */
   count(): Promise<number>;
@@ -123,6 +134,23 @@ export class ConversationStore implements IConversationStore {
         c.unreadCount,
       ],
     );
+  }
+
+  async list(options?: ConversationListOptions): Promise<Conversation[]> {
+    const rawLimit = options?.limit ?? DEFAULT_CONVERSATION_LIST_LIMIT;
+    const limit = Math.max(1, Math.min(500, Math.floor(rawLimit)));
+    const offset = Math.max(0, Math.floor(options?.offset ?? 0));
+    const where = options?.excludeGroupAnchors
+      ? "WHERE peer_user_id NOT LIKE ?"
+      : "";
+    const params = options?.excludeGroupAnchors
+      ? [`${GROUP_ANCHOR_PREFIX}%`, limit, offset]
+      : [limit, offset];
+    const rows = await this.db.getAll<ConversationRow>(
+      `SELECT ${CONVERSATION_COLUMNS} FROM conversations ${where} ORDER BY last_message_at DESC, id DESC LIMIT ? OFFSET ?`,
+      params,
+    );
+    return rows.map((r) => this.unsealConv(r));
   }
 
   async listAll(): Promise<Conversation[]> {

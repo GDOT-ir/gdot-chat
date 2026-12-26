@@ -32,7 +32,13 @@ export default function ChatsScreen() {
   const isDark = mode === "dark";
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
-  const { conversations, loading } = useConversations();
+  const {
+    conversations,
+    loading,
+    loadingMore: chatsLoadingMore,
+    hasMore: chatsHasMore,
+    loadMore: loadMoreChats,
+  } = useConversations();
   const { groupedRequests } = useMessageRequests();
   const { pendingGroups, pendingGroupIds } = useGroupInvites();
   const {
@@ -207,11 +213,12 @@ export default function ChatsScreen() {
             alwaysBounceVertical={false}
             overScrollMode="never"
             onEndReached={() => {
+              if (chatsHasMore && !chatsLoadingMore) void loadMoreChats();
               if (groupsHasMore && !groupsLoadingMore) void loadMoreGroups();
             }}
             onEndReachedThreshold={0.4}
             ListFooterComponent={
-              groupsLoadingMore ? (
+              chatsLoadingMore || groupsLoadingMore ? (
                 <View style={styles.loadingWrap}>
                   <ActivityIndicator color={colors.tint} />
                 </View>
