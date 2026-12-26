@@ -323,6 +323,17 @@ export class SyncService {
   confirmFirstContactIdentified(conversationId: string): Promise<{ flushed: number; waiting: number }> {
     return this.outgoing.confirmFirstContactIdentified(conversationId);
   }
+
+  needsIdentifiedDeliveryOptIn(conversationId: string): Promise<boolean> {
+    return this.outgoing.needsIdentifiedDeliveryOptIn(conversationId);
+  }
+
+  setAllowIdentifiedDelivery(
+    conversationId: string,
+    allowed: boolean,
+  ): Promise<{ flushed: number; waiting: number }> {
+    return this.outgoing.setAllowIdentifiedDelivery(conversationId, allowed);
+  }
   setControlOutboxFlusher(fn: ((deviceId?: string) => Promise<unknown>) | null): void {
     this.controlOutboxFlusher = fn;
   }

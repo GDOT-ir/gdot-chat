@@ -285,7 +285,18 @@ export class MemoryConversationStore implements IConversationStore {
   conversations = new Map<string, Conversation>();
 
   async upsert(conversation: Conversation): Promise<void> {
-    this.conversations.set(conversation.id, { ...conversation });
+    const prev = this.conversations.get(conversation.id);
+    this.conversations.set(conversation.id, {
+      ...conversation,
+      allowIdentifiedDelivery:
+        conversation.allowIdentifiedDelivery ?? prev?.allowIdentifiedDelivery ?? false,
+    });
+  }
+
+  async setAllowIdentifiedDelivery(id: string, allowed: boolean): Promise<void> {
+    const prev = this.conversations.get(id);
+    if (!prev) return;
+    this.conversations.set(id, { ...prev, allowIdentifiedDelivery: allowed });
   }
 
   async list(options?: ConversationListOptions): Promise<Conversation[]> {

@@ -197,6 +197,7 @@ export class SyncOutgoingSender {
             messageType: payload.messageType,
             ciphertextBase64: payload.ciphertextBase64,
             allowConsentedFirstContact: isPeer && consentedFirstContact,
+            allowIdentifiedDelivery: isPeer && conversation.allowIdentifiedDelivery === true,
           });
         } catch (e) {
           if (e instanceof PeerSealedDeliveryPendingError) {
@@ -384,6 +385,55 @@ export class SyncOutgoingSender {
     }
     this.resetPeerSealedBackoff(conv.peerDeviceId);
     return this.flushWaitingForPeerKey(conversationId, undefined, true);
+  }
+
+  /**
+   * FEAT-46 (Option A): true when sealed sender is configured, the user has NOT opted in
+   * to identified delivery for this conversation, and the peer advertises no sealed sender support.
+   */
+  async needsIdentifiedDeliveryOptIn(conversationId: string): Promise<boolean> {
+    const sealed = this.host.getSealedSender();
+    if (!sealed?.isConfigured()) return false;
+    const conv = await this.host.conversationStore.getById(conversationId);
+    if (!conv || conv.allowIdentifiedDelivery === true) return false;
+    const targets = (await this.resolveFanOutTargets(conv)).filter((t) => t.userId === conv.peerUserId);
+    if (targets.length === 0) return false;
+    let caps: Map<string, { sealedSenderSupported: boolean; allowUnidentifiedFromAnyone: boolean }> | null = null;
+    try {
+      caps = await sealed.refreshUserCapabilities(conv.peerUserId);
+    } catch {
+      return false;
+    }
+    let sawUnsupported = false;
+    for (const t of targets) {
+      const cap = caps?.get(t.deviceId);
+      if (!cap) continue;
+      if (cap.sealedSenderSupported) return false;
+      sawUnsupported = true;
+    }
+    return sawUnsupported;
+  }
+
+  /**
+   * FEAT-46 (Option A): persist per-conversation identified-delivery opt-in and immediately
+   * drain any waiting_for_peer_key messages when turned on.
+   */
+  async setAllowIdentifiedDelivery(
+    conversationId: string,
+    allowed: boolean,
+  ): Promise<{ flushed: number; waiting: number }> {
+    const conv = await this.host.conversationStore.getById(conversationId);
+    if (!conv) return { flushed: 0, waiting: 0 };
+    if (typeof this.host.conversationStore.setAllowIdentifiedDelivery === "function") {
+      await this.host.conversationStore.setAllowIdentifiedDelivery(conversationId, allowed);
+    } else {
+      await this.host.conversationStore.upsert({ ...conv, allowIdentifiedDelivery: allowed });
+    }
+    if (allowed) {
+      this.resetPeerSealedBackoff(conv.peerDeviceId);
+      return this.flushWaitingForPeerKey(conversationId, undefined, true);
+    }
+    return { flushed: 0, waiting: 0 };
   }
   flushWaitingForPeerKey(
     conversationId?: string,

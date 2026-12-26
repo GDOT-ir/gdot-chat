@@ -27,6 +27,8 @@ export const KNOWN_SEND_MODULES = Object.freeze([
 export const ALLOWED_IDENTIFIED_SITES = Object.freeze({
   "lib/session/sync/sealed-delivery-queue.ts::user-consented-first-contact":
     "Explicit user-approved identified first message (SEC-95) gated by allowConsentedFirstContact === true; never used by SEC-93 control sends.",
+  "lib/session/sync/sealed-delivery-queue.ts::user-opted-in-identified-chat":
+    "Explicit per-conversation user opt-in (FEAT-46 Option A) gated by allowIdentifiedDelivery === true and reason === 'unsupported'; never used by SEC-93 control sends, groups, or media.",
   "lib/session/sync/sealed-delivery-queue.ts::user-chosen-identified":
     "User/server explicitly disabled or unconfigured sealed sender (!sealed?.isConfigured()).",
   "lib/session/group-sender-keys/messaging.ts::user-chosen-identified":
@@ -91,7 +93,7 @@ export function scanForSilentSealedFallbacks(
 describe("SEC-91/92/94 no silent sealed -> identified fallback guard", () => {
   it("contains only user-chosen-identified entries in the frozen allowlist", () => {
     for (const key of Object.keys(ALLOWED_IDENTIFIED_SITES)) {
-      expect(key.endsWith("::user-chosen-identified") || key.endsWith("::user-consented-first-contact")).toBe(true);
+      expect(key.endsWith("::user-chosen-identified") || key.endsWith("::user-consented-first-contact") || key.endsWith("::user-opted-in-identified-chat")).toBe(true);
     }
   });
 

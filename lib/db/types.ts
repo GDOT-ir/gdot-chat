@@ -110,6 +110,8 @@ export interface Conversation {
   unreadCount: number;
   /** Round 9: remote peer server domain (null/undefined for local home server). */
   peerServerDomain?: string | null;
+  /** FEAT-46 (Option A): explicit per-chat opt-in for identified delivery when peer lacks sealed sender. */
+  allowIdentifiedDelivery?: boolean;
 }
 
 export interface LocalIdentity {

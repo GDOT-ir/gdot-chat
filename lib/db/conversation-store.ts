@@ -39,10 +39,12 @@ export interface IConversationStore {
   ensureGroupAnchor?(groupId: string): Promise<void>;
   /** Round 1b (history import rollback): remove a chat row that has no messages left. */
   deleteIfEmpty?(id: string): Promise<void>;
+  /** FEAT-46 (Option A): persist explicit per-chat opt-in for identified delivery. */
+  setAllowIdentifiedDelivery?(id: string, allowed: boolean): Promise<void>;
 }
 
 const CONVERSATION_COLUMNS =
-  "id, peer_user_id, peer_username, peer_device_id, last_message_preview, last_message_at, unread_count, peer_server_domain";
+  "id, peer_user_id, peer_username, peer_device_id, last_message_preview, last_message_at, unread_count, peer_server_domain, allow_identified_delivery";
 
 type ConversationRow = {
   id: string;
@@ -53,6 +55,7 @@ type ConversationRow = {
   last_message_at: number;
   unread_count: number;
   peer_server_domain?: string | null;
+  allow_identified_delivery?: number;
 };
 
 function mapRow(row: ConversationRow): Conversation {
@@ -65,6 +68,7 @@ function mapRow(row: ConversationRow): Conversation {
     lastMessageAt: row.last_message_at,
     unreadCount: row.unread_count,
     peerServerDomain: row.peer_server_domain ?? null,
+    allowIdentifiedDelivery: row.allow_identified_delivery === 1,
   };
 }
 
@@ -202,6 +206,13 @@ export class ConversationStore implements IConversationStore {
          last_message_preview, last_message_at, unread_count)
        VALUES (?, ?, 'group', 'group', '', 0, 0)`,
       [groupId, anchor],
+    );
+  }
+
+  async setAllowIdentifiedDelivery(id: string, allowed: boolean): Promise<void> {
+    await this.db.run(
+      "UPDATE conversations SET allow_identified_delivery = ? WHERE id = ?",
+      [allowed ? 1 : 0, id],
     );
   }
 }

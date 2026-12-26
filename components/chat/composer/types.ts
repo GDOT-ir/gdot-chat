@@ -41,6 +41,7 @@ export type RoomComposerProps = {
   sendBlockMessage: string | null;
   composerBlocked: Parameters<typeof SendBlockedBanner>[0]["block"];
   onReloadMessages: () => Promise<void> | void;
+  onOpenChatSettings?: () => void;
   onRecordingLiveChange?: (live: boolean) => void;
   videoOverlayRef?: RefObject<RoomVideoOverlayHandle | null>;
   autoFocusOnMount?: boolean;

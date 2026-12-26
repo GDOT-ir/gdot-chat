@@ -634,6 +634,7 @@ export default function ChatRoomScreen() {
                     sendBlockMessage={sendBlockMessage}
                     composerBlocked={composerBlocked}
                     onReloadMessages={reloadMessages}
+                    onOpenChatSettings={openSafetyNumber}
                     onRecordingLiveChange={setRecordingLive}
                     videoOverlayRef={videoOverlayRef}
                     autoFocusOnMount

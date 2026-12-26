@@ -44,6 +44,12 @@ export type SendOneToOneArgs = {
    * messages (SEC-93), group sends, or media uploads.
    */
   allowConsentedFirstContact?: boolean;
+  /**
+   * FEAT-46 (Option A): true ONLY when the user explicitly turned on per-chat identified
+   * delivery in chat settings for a peer whose device advertises sealedSenderSupported = false.
+   * Never set for control messages (SEC-93), group sends, or media uploads.
+   */
+  allowIdentifiedDelivery?: boolean;
 };
 
 /**
@@ -59,6 +65,7 @@ export async function sendOneToOneMessage(args: SendOneToOneArgs): Promise<{ env
     messageType,
     ciphertextBase64,
     allowConsentedFirstContact,
+    allowIdentifiedDelivery,
   } = args;
   if (sealed?.isConfigured()) {
     try {
@@ -82,6 +89,19 @@ export async function sendOneToOneMessage(args: SendOneToOneArgs): Promise<{ env
         e.reason === "missing_key_closed"
       ) {
         // sealed-fallback-allow: user-consented-first-contact
+        return messagesApi.send({
+          recipientUserId,
+          recipientDeviceId,
+          messageType,
+          ciphertextBase64,
+        });
+      }
+      if (
+        allowIdentifiedDelivery === true &&
+        e instanceof PeerSealedDeliveryPendingError &&
+        e.reason === "unsupported"
+      ) {
+        // sealed-fallback-allow: user-opted-in-identified-chat
         return messagesApi.send({
           recipientUserId,
           recipientDeviceId,

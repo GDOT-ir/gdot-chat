@@ -11,6 +11,7 @@ import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore 
 import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { IDENTIFIED_DELIVERY_WARNING } from "@/components/chat/identified-delivery-banner";
 import { PolicyHistoryList } from "@/components/identity/policy-history-list";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -24,7 +25,7 @@ export default function SafetyNumberScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
-  const { contactTrust, syncService, deviceLinkService, peerDirectory } = useAppServices();
+  const { contactTrust, conversationStore, syncService, deviceLinkService, peerDirectory } = useAppServices();
   const { status, reload } = useContactTrust(peerUserId);
   const uskStale = useSyncExternalStore(
     useCallback(
@@ -41,6 +42,7 @@ export default function SafetyNumberScreen() {
   const policyHistory = peerUserId && peerDirectory?.policyHistoryFor !== undefined ? fetchedPolicyHistory : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadedConv, setLoadedConv] = useState<{ peerUserId: string; id: string; allowed: boolean } | null>(null);
 
   useEffect(() => {
     if (!peerUserId || !peerDirectory?.policyHistoryFor) {
@@ -80,6 +82,46 @@ export default function SafetyNumberScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  useEffect(() => {
+    if (!peerUserId || typeof conversationStore?.getByPeer !== "function") {
+      return;
+    }
+    let cancelled = false;
+    void conversationStore.getByPeer(peerUserId).then(
+      (conv) => {
+        if (cancelled) return;
+        setLoadedConv(
+          conv
+            ? { peerUserId, id: conv.id, allowed: conv.allowIdentifiedDelivery === true }
+            : null,
+        );
+      },
+      () => {
+        if (!cancelled) setLoadedConv(null);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationStore, peerUserId]);
+
+  const conversationId =
+    peerUserId && loadedConv?.peerUserId === peerUserId ? loadedConv.id : null;
+  const allowIdentifiedDelivery =
+    peerUserId && loadedConv?.peerUserId === peerUserId ? loadedConv.allowed : false;
+
+  const onToggleIdentifiedDelivery = (next: boolean) => {
+    if (!conversationId || !peerUserId) return;
+    void run(async () => {
+      if (typeof syncService?.setAllowIdentifiedDelivery === "function") {
+        await syncService.setAllowIdentifiedDelivery(conversationId, next);
+      } else if (typeof conversationStore?.setAllowIdentifiedDelivery === "function") {
+        await conversationStore.setAllowIdentifiedDelivery(conversationId, next);
+      }
+      setLoadedConv({ peerUserId, id: conversationId, allowed: next });
+    });
   };
 
   const onAccept = () =>
@@ -177,6 +219,23 @@ export default function SafetyNumberScreen() {
               value={status.strict}
               disabled={busy}
               onValueChange={(v) => void run(() => contactTrust.setStrict(peerUserId!, v))}
+            />
+          </View>
+        ) : null}
+
+        {conversationId ? (
+          <View style={styles.strictRow}>
+            <View style={styles.strictText}>
+              <ThemedText style={styles.strictTitle}>Allow identified delivery for this chat</ThemedText>
+              <ThemedText style={styles.muted} testID="allow-identified-delivery-warning">
+                {IDENTIFIED_DELIVERY_WARNING}
+              </ThemedText>
+            </View>
+            <Switch
+              testID="allow-identified-delivery-toggle"
+              value={allowIdentifiedDelivery}
+              disabled={busy}
+              onValueChange={onToggleIdentifiedDelivery}
             />
           </View>
         ) : null}

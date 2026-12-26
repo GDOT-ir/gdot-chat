@@ -12,6 +12,7 @@ import { StyleSheet, View } from "react-native";
 
 import { ErrorHandlerButton } from "@/components/error-handler-button";
 import { FirstContactConsentBanner } from "@/components/chat/first-contact-consent-banner";
+import { IdentifiedDeliveryBanner } from "@/components/chat/identified-delivery-banner";
 import { SendBlockedBanner } from "@/components/identity/send-blocked-banner";
 import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -57,6 +58,7 @@ export const RoomComposer = memo(
       sendBlockMessage,
       composerBlocked,
       onReloadMessages,
+      onOpenChatSettings,
       onRecordingLiveChange,
       videoOverlayRef,
       autoFocusOnMount = false,
@@ -67,6 +69,7 @@ export const RoomComposer = memo(
   ) {
     const { hardwareKeys, syncService } = useAppServices();
     const [needsFirstContactConsent, setNeedsFirstContactConsent] = useState(false);
+    const [needsIdentifiedOptIn, setNeedsIdentifiedOptIn] = useState(false);
     const [consentBusy, setConsentBusy] = useState(false);
     const colors = useColors();
     const [composerError, setComposerError] = useState<string | null>(null);
@@ -86,6 +89,23 @@ export const RoomComposer = memo(
         void syncService.needsFirstContactConsent(conversationId).then(
           (v) => { if (active) setNeedsFirstContactConsent(v); },
           () => { if (active) setNeedsFirstContactConsent(false); },
+        );
+      };
+      check();
+      const off = syncService?.onMessagesChanged?.(check);
+      return () => { active = false; off?.(); };
+    }, [conversationId, mode, syncService]);
+
+    useEffect(() => {
+      if (mode !== "direct" || !conversationId || typeof syncService?.needsIdentifiedDeliveryOptIn !== "function") {
+        setNeedsIdentifiedOptIn(false);
+        return;
+      }
+      let active = true;
+      const check = () => {
+        void syncService.needsIdentifiedDeliveryOptIn(conversationId).then(
+          (v) => { if (active) setNeedsIdentifiedOptIn(v); },
+          () => { if (active) setNeedsIdentifiedOptIn(false); },
         );
       };
       check();
@@ -163,6 +183,10 @@ export const RoomComposer = memo(
           visible={mode === "direct" && needsFirstContactConsent}
           busy={consentBusy}
           onConfirm={confirmFirstContact}
+        />
+        <IdentifiedDeliveryBanner
+          visible={mode === "direct" && !needsFirstContactConsent && needsIdentifiedOptIn}
+          onOpenSettings={onOpenChatSettings}
         />
         <View
           style={[
