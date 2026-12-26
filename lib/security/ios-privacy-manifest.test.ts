@@ -29,6 +29,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+  auditNativePackageUsage,
+  collectInstalledNativePackages,
+  extractAppDeclaredCategories,
+} from "./ios-privacy-scanner";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -643,5 +648,77 @@ describe("FEAT-24 regression guard: iOS Privacy Manifests", () => {
     expect(badAppIssues).toContain("Tracking must be boolean false");
     expect(badAppIssues).toContain("invalid purpose 'BadPurpose'");
     expect(badAppIssues).toContain("does not declare NSPrivacyAccessedAPICategoryDiskSpace");
+  });
+});
+
+describe("FEAT-31: app-level declarations cover third-party iOS Required Reason APIs", () => {
+  it("app.json declares DiskSpace, FileTimestamp (C617.1, 3B52.1), and UserDefaults (CA92.1, 1C8F.1) without duplicates", () => {
+    const appJson = JSON.parse(readFileSync(path.join(REPO_ROOT, "app.json"), "utf8")) as {
+      expo: {
+        ios: {
+          privacyManifests: {
+            NSPrivacyAccessedAPITypes: {
+              NSPrivacyAccessedAPIType: string;
+              NSPrivacyAccessedAPITypeReasons: string[];
+            }[];
+          };
+        };
+      };
+    };
+    const entries = appJson.expo.ios.privacyManifests.NSPrivacyAccessedAPITypes;
+    const types = entries.map((e) => e.NSPrivacyAccessedAPIType);
+    expect(new Set(types).size).toBe(types.length);
+    const byType = new Map(entries.map((e) => [e.NSPrivacyAccessedAPIType, e.NSPrivacyAccessedAPITypeReasons]));
+    expect(byType.get("NSPrivacyAccessedAPICategoryDiskSpace")).toEqual(expect.arrayContaining(["E174.1"]));
+    expect(byType.get("NSPrivacyAccessedAPICategoryFileTimestamp")).toEqual(
+      expect.arrayContaining(["C617.1", "3B52.1"]),
+    );
+    expect(byType.get("NSPrivacyAccessedAPICategoryUserDefaults")).toEqual(
+      expect.arrayContaining(["CA92.1", "1C8F.1"]),
+    );
+  });
+
+  it("no installed native package (node_modules or local modules/) uses an undeclared Required Reason API", () => {
+    const appJson = JSON.parse(readFileSync(path.join(REPO_ROOT, "app.json"), "utf8")) as Parameters<
+      typeof extractAppDeclaredCategories
+    >[0];
+    const pkgs = collectInstalledNativePackages(REPO_ROOT);
+    expect(pkgs.length).toBeGreaterThan(0);
+    expect(auditNativePackageUsage(pkgs, extractAppDeclaredCategories(appJson))).toEqual([]);
+  });
+
+  it("scanner unit fixtures flag undeclared usage and respect manifests, app-level declarations, allowlists, and comments", () => {
+    const synthetic = [
+      {
+        name: "pkg-missing",
+        sourceFiles: [{ file: "ios/Foo.swift", content: "let _ = url.resourceValues(forKeys: [.contentModificationDateKey])" }],
+        privacyManifestTexts: [],
+      },
+      {
+        name: "pkg-comment-only",
+        sourceFiles: [{ file: "ios/Bar.swift", content: "// UserDefaults.standard\n/* statfs() */" }],
+        privacyManifestTexts: [],
+      },
+      {
+        name: "pkg-self-declared",
+        sourceFiles: [{ file: "ios/Baz.swift", content: "let _ = ProcessInfo.processInfo.systemUptime" }],
+        privacyManifestTexts: ["<string>NSPrivacyAccessedAPICategorySystemBootTime</string>"],
+      },
+    ];
+    expect(auditNativePackageUsage(synthetic, new Set())).toEqual([
+      {
+        pkg: "pkg-missing",
+        category: "NSPrivacyAccessedAPICategoryFileTimestamp",
+        files: ["ios/Foo.swift"],
+      },
+    ]);
+    expect(
+      auditNativePackageUsage(synthetic, new Set(["NSPrivacyAccessedAPICategoryFileTimestamp"])),
+    ).toEqual([]);
+    expect(
+      auditNativePackageUsage(synthetic, new Set(), {
+        "pkg-missing::NSPrivacyAccessedAPICategoryFileTimestamp": "reviewed false positive",
+      }),
+    ).toEqual([]);
   });
 });
