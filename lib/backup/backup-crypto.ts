@@ -16,11 +16,15 @@
  *
  * Every key is new per file (fresh 16-byte salt and backupId), so (key, nonce) pairs never repeat.
  */
-import { gcm } from "@noble/ciphers/aes.js";
-import { hkdf } from "@noble/hashes/hkdf";
-import { hmac } from "@noble/hashes/hmac";
-import { sha256 } from "@noble/hashes/sha256";
-import { randomBytes } from "@noble/hashes/utils";
+import {
+  aes256GcmDecrypt,
+  aes256GcmEncrypt,
+  createFastSha256,
+  fastHkdfSha256,
+  fastHmacSha256,
+  fastSha256,
+  secureRandomBytes,
+} from "@/lib/crypto/fast-crypto";
 import { deflateSync, inflateSync } from "fflate";
 
 import { base64ToBytes, base64UrlToBytes, bytesToBase64, bytesToBase64Url } from "@/lib/crypto/encoding";
@@ -30,9 +34,12 @@ import { normalizePassphrase } from "./backup-passphrase";
 import { bytesEqual, concatBytes, utf8, zeroize } from "@/lib/identity/bytes";
 
 export const BACKUP_MAGIC = utf8("GDOTBK01");
-/** Round 4: format 2 adds the server tag (srv). Format 1 files still open, on the default server only. */
-export const BACKUP_FORMAT = 2;
-export const BACKUP_FORMATS_READABLE = [1, 2] as const;
+/**
+ * PERF-32 Option 2: format 3 moves bulk AEAD/HKDF/HMAC/SHA-256 to lib/crypto/fast-crypto
+ * with strict chunked streaming. App is unreleased, so legacy formats 1 and 2 are rejected.
+ */
+export const BACKUP_FORMAT = 3;
+export const BACKUP_FORMATS_READABLE = [3] as const;
 export const BACKUP_FILE_EXT = "gdotbackup";
 export const BACKUP_MIME = "application/octet-stream";
 /** Plaintext bytes per chunk. */
@@ -109,7 +116,7 @@ const u32 = (n: number) => {
 };
 
 export function accountTag(accountId: string): string {
-  return bytesToBase64Url(sha256(concatBytes(utf8("gdot/backup/acct/v1"), utf8(accountId))).slice(0, 16));
+  return bytesToBase64Url(fastSha256(concatBytes(utf8("gdot/backup/acct/v1"), utf8(accountId))).slice(0, 16));
 }
 
 export { normalizePassphrase };
@@ -143,7 +150,7 @@ export function encodeHeader(h: BackupHeader): Uint8Array {
     app: h.app,
     created: h.created,
     acct: h.acct,
-    ...(h.format >= 2 ? { srv: h.srv } : {}),
+    srv: h.srv,
     kdf: { alg: h.kdf.alg, m: h.kdf.m, t: h.kdf.t, p: h.kdf.p, salt: h.kdf.salt },
     aead: h.aead,
     chunk: h.chunk,
@@ -172,10 +179,13 @@ export function parseHeader(bytes: Uint8Array): BackupHeader {
     throw new BackupError("CORRUPT", "The backup header cannot be read.");
   }
   if (!o || typeof o !== "object" || Array.isArray(o)) throw new BackupError("CORRUPT", "The backup header cannot be read.");
+  if (typeof o.format === "number" && Number.isInteger(o.format) && o.format < BACKUP_FORMAT) {
+    throw new BackupError("UNSUPPORTED_VERSION", `This backup uses an older unsupported format version (v${o.format}; expected v${BACKUP_FORMAT}).`);
+  }
   if (!(BACKUP_FORMATS_READABLE as readonly unknown[]).includes(o.format)) {
     throw new BackupError("UNSUPPORTED_VERSION", "This backup was made by a newer version of the app.");
   }
-  if (o.format === 1 ? o.srv !== undefined : !b64len(o.srv, 16, true)) throw new BackupError("CORRUPT", "The backup header is not valid.");
+  if (!b64len(o.srv, 16, true)) throw new BackupError("CORRUPT", "The backup header is not valid.");
   const kdf = o.kdf as Record<string, unknown> | undefined;
   validateKdf(kdf);
   if (
@@ -203,10 +213,6 @@ export function parseHeader(bytes: Uint8Array): BackupHeader {
  * profiles) came from the default server, so they open there only.
  */
 export function checkBackupServer(h: BackupHeader, s: { serverId: string | null; isDefault: boolean }): void {
-  if (h.format === 1) {
-    if (!s.isDefault) throw new BackupError("WRONG_SERVER", "This backup was made before server profiles and can only be restored on your original server.");
-    return;
-  }
   if (!s.serverId) throw new BackupError("NO_SERVER_ID", "The app has not reached this server yet. Connect once, then restore.");
   if (h.srv !== backupServerTag(s.serverId)) throw new BackupError("WRONG_SERVER", "This backup belongs to an account on another server.");
 }
@@ -220,12 +226,12 @@ export function newHeader(opts: { accountId: string; serverId: string; app: stri
     created: opts.now,
     acct: accountTag(opts.accountId),
     srv: backupServerTag(opts.serverId),
-    kdf: { alg: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p, salt: bytesToBase64(randomBytes(BACKUP_SALT_BYTES)) },
+    kdf: { alg: "argon2id", m: kdf.m, t: kdf.t, p: kdf.p, salt: bytesToBase64(secureRandomBytes(BACKUP_SALT_BYTES)) },
     aead: "aes-256-gcm",
     chunk: BACKUP_CHUNK_BYTES,
     zip: "deflate",
-    id: bytesToBase64(randomBytes(BACKUP_ID_BYTES)),
-    np: bytesToBase64(randomBytes(BACKUP_NONCE_PREFIX_BYTES)),
+    id: bytesToBase64(secureRandomBytes(BACKUP_ID_BYTES)),
+    np: bytesToBase64(secureRandomBytes(BACKUP_NONCE_PREFIX_BYTES)),
   };
 }
 
@@ -240,7 +246,7 @@ export async function deriveBackupKeys(passphrase: string, header: BackupHeader,
   zeroize(pw);
   if (master.length !== 32) throw new BackupError("CORRUPT", "Key derivation failed.");
   const id = base64ToBytes(header.id);
-  const sub = (x: string) => hkdf(sha256, master, undefined, concatBytes(utf8("gdot/backup/" + x + "/v1"), id), 32);
+  const sub = (x: string) => fastHkdfSha256(master, new Uint8Array(0), concatBytes(utf8("gdot/backup/" + x + "/v1"), id), 32);
   const keys = { header: sub("header"), chunk: sub("chunk"), footer: sub("footer"), commit: sub("commit") };
   zeroize(master);
   return keys;
@@ -251,7 +257,7 @@ export function wipeKeys(k: BackupKeys | null | undefined): void {
 }
 
 export function headerMac(keys: BackupKeys, headerBytes: Uint8Array): Uint8Array {
-  return hmac(sha256, keys.header, concatBytes(utf8("gdot/backup/header/v1"), headerBytes));
+  return fastHmacSha256(keys.header, concatBytes(utf8("gdot/backup/header/v1"), headerBytes));
 }
 
 /** Constant-time comparison of two MACs. */
@@ -288,7 +294,7 @@ export function sealChunk(keys: BackupKeys, headerHash: Uint8Array, np: Uint8Arr
   if (index >= BACKUP_FOOTER_INDEX) throw new BackupError("CORRUPT", "too many chunks");
   const z = maybeCompress(plain);
   const flags = (z ? FLAG_COMPRESSED : 0) | (last ? FLAG_LAST : 0);
-  const ct = gcm(keys.chunk, chunkNonce(np, index), chunkAad(headerHash, index, flags)).encrypt(z ?? plain);
+  const ct = aes256GcmEncrypt(keys.chunk, chunkNonce(np, index), z ?? plain, chunkAad(headerHash, index, flags));
   return { flags, ct };
 }
 
@@ -297,7 +303,7 @@ export function openChunk(keys: BackupKeys, headerHash: Uint8Array, np: Uint8Arr
   if ((flags & ~(FLAG_COMPRESSED | FLAG_LAST)) !== 0) throw new BackupError("CORRUPT", "unknown chunk flags");
   let body: Uint8Array;
   try {
-    body = gcm(keys.chunk, chunkNonce(np, index), chunkAad(headerHash, index, flags)).decrypt(ct);
+    body = aes256GcmDecrypt(keys.chunk, chunkNonce(np, index), ct, chunkAad(headerHash, index, flags));
   } catch {
     throw new BackupError("CORRUPT", "A part of the backup was changed or damaged.");
   }
@@ -319,19 +325,19 @@ export type BackupCounts = Record<string, number>;
 export type BackupFooter = { n: number; counts: BackupCounts; h: Uint8Array; c: Uint8Array };
 
 export function commitOf(keys: BackupKeys, headerHash: Uint8Array, n: number, plainHash: Uint8Array): Uint8Array {
-  return hmac(sha256, keys.commit, concatBytes(utf8("gdot/backup/commit/v1"), headerHash, u32(n), plainHash));
+  return fastHmacSha256(keys.commit, concatBytes(utf8("gdot/backup/commit/v1"), headerHash, u32(n), plainHash));
 }
 
 export function sealFooter(keys: BackupKeys, headerHash: Uint8Array, np: Uint8Array, f: { n: number; counts: BackupCounts; h: Uint8Array }): Uint8Array {
   const c = commitOf(keys, headerHash, f.n, f.h);
   const body = utf8(JSON.stringify({ n: f.n, counts: f.counts, h: bytesToBase64(f.h), c: bytesToBase64(c) }));
-  return gcm(keys.footer, chunkNonce(np, BACKUP_FOOTER_INDEX), footerAad(headerHash)).encrypt(body);
+  return aes256GcmEncrypt(keys.footer, chunkNonce(np, BACKUP_FOOTER_INDEX), body, footerAad(headerHash));
 }
 
 export function openFooter(keys: BackupKeys, headerHash: Uint8Array, np: Uint8Array, ct: Uint8Array): BackupFooter {
   let body: Uint8Array;
   try {
-    body = gcm(keys.footer, chunkNonce(np, BACKUP_FOOTER_INDEX), footerAad(headerHash)).decrypt(ct);
+    body = aes256GcmDecrypt(keys.footer, chunkNonce(np, BACKUP_FOOTER_INDEX), ct, footerAad(headerHash));
   } catch {
     throw new BackupError("CORRUPT", "The end of the backup was changed or damaged.");
   }
@@ -347,4 +353,97 @@ export function openFooter(keys: BackupKeys, headerHash: Uint8Array, np: Uint8Ar
   const counts: BackupCounts = {};
   for (const [k, v] of Object.entries(o.counts as Record<string, unknown>)) if (typeof v === "number" && Number.isFinite(v)) counts[k] = v;
   return { n: o.n, counts, h: base64ToBytes(o.h as string), c: base64ToBytes(o.c as string) };
+}
+
+/**
+ * Streaming backup chunk encryption helper: reads an AsyncIterable of fixed-size plaintext chunks,
+ * holds at most one chunk in memory at a time, hashes plaintext incrementally via fast-crypto, and
+ * emits authenticated chunks + a final footer committing to (totalChunks, plainHash).
+ */
+export type SealedBackupStreamItem =
+  | { kind: "chunk"; index: number; flags: number; ct: Uint8Array }
+  | { kind: "footer"; totalChunks: number; ct: Uint8Array };
+
+export async function* encryptBackupChunkStream(params: {
+  keys: BackupKeys;
+  headerHash: Uint8Array;
+  np: Uint8Array;
+  counts: BackupCounts;
+  chunks: AsyncIterable<Uint8Array>;
+}): AsyncGenerator<SealedBackupStreamItem> {
+  const hasher = createFastSha256();
+  let pending: Uint8Array | null = null;
+  let index = 0;
+
+  for await (const chunk of params.chunks) {
+    if (pending !== null) {
+      hasher.update(pending);
+      const { flags, ct } = sealChunk(params.keys, params.headerHash, params.np, index, pending, false);
+      yield { kind: "chunk", index, flags, ct };
+      index++;
+    }
+    pending = chunk;
+  }
+
+  if (pending === null) {
+    throw new BackupError("CORRUPT", "empty backup stream");
+  }
+  hasher.update(pending);
+  const { flags, ct } = sealChunk(params.keys, params.headerHash, params.np, index, pending, true);
+  yield { kind: "chunk", index, flags, ct };
+  index++;
+  pending = null;
+
+  const footerCt = sealFooter(params.keys, params.headerHash, params.np, {
+    n: index,
+    counts: params.counts,
+    h: hasher.digest(),
+  });
+  yield { kind: "footer", totalChunks: index, ct: footerCt };
+}
+
+/**
+ * Streaming backup chunk decryption helper: authenticates every chunk in strict order with index
+ * and FLAG_LAST in AAD, verifies the footer's total chunk count, plaintext SHA-256, and commit
+ * MAC, and rejects reordered, duplicated, truncated, or trailing items while keeping one chunk live.
+ */
+export async function* decryptBackupChunkStream(params: {
+  keys: BackupKeys;
+  headerHash: Uint8Array;
+  np: Uint8Array;
+  chunkBytes: number;
+  items: AsyncIterable<SealedBackupStreamItem>;
+}): AsyncGenerator<Uint8Array> {
+  const hasher = createFastSha256();
+  let index = 0;
+  let sawLast = false;
+  let sawFooter = false;
+
+  for await (const item of params.items) {
+    if (sawFooter) {
+      throw new BackupError("CORRUPT", "Unexpected data after backup footer.");
+    }
+    if (item.kind === "chunk") {
+      if (sawLast) throw new BackupError("CORRUPT", "Unexpected chunk after final chunk.");
+      if (item.index !== index) throw new BackupError("CORRUPT", "Backup chunk order mismatch.");
+      const plain = openChunk(params.keys, params.headerHash, params.np, index, item.flags, item.ct, params.chunkBytes);
+      hasher.update(plain);
+      if ((item.flags & FLAG_LAST) !== 0) sawLast = true;
+      index++;
+      yield plain;
+    } else {
+      if (!sawLast) throw new BackupError("TRUNCATED", "Backup footer arrived before final chunk.");
+      const footer = openFooter(params.keys, params.headerHash, params.np, item.ct);
+      if (footer.n !== index) throw new BackupError("CORRUPT", "Backup chunk count mismatch.");
+      const digest = hasher.digest();
+      if (!macEqual(digest, footer.h)) throw new BackupError("CORRUPT", "Backup plaintext digest mismatch.");
+      const expectedCommit = commitOf(params.keys, params.headerHash, footer.n, digest);
+      if (!macEqual(expectedCommit, footer.c)) throw new BackupError("CORRUPT", "Backup commit MAC mismatch.");
+      sawFooter = true;
+    }
+  }
+
+  if (!sawFooter) {
+    throw new BackupError("TRUNCATED", "Backup stream ended without footer.");
+  }
 }

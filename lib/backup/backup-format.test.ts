@@ -132,7 +132,9 @@ describe("backup key schedule and header", () => {
     // Not canonical (spaces) → refused.
     const spaced = utf8(JSON.stringify(JSON.parse(new TextDecoder().decode(encodeHeader(a))), null, 1));
     expect(() => parseHeader(spaced)).toThrow(BackupError);
-    expect(() => parseHeader(encodeHeader({ ...a, format: 3 }))).toThrow(/newer version/);
+    expect(() => parseHeader(encodeHeader({ ...a, format: 4 }))).toThrow(/newer version/);
+    expect(() => parseHeader(encodeHeader({ ...a, format: 2 }))).toThrow(/older unsupported/);
+    expect(() => parseHeader(encodeHeader({ ...a, format: 1 }))).toThrow(/older unsupported/);
     expect(() => parseHeader(encodeHeader({ ...a, chunk: 4096 }))).toThrow(BackupError);
     // The account is not stored in clear, only a tag.
     expect(new TextDecoder().decode(encodeHeader(newHeader({ accountId: "alice-account-id", serverId: "srv-1", app: "t", now: 1 })))).not.toContain("alice-account-id");

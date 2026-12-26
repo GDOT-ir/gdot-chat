@@ -6,7 +6,7 @@
  * Playback materializes plaintext into an ephemeral cache directory that is
  * wiped on lock — never leave decrypted bytes in Documents.
  */
-import { gcm } from "@noble/ciphers/aes.js";
+import { aes256GcmDecrypt, aes256GcmEncrypt } from "@/lib/crypto/fast-crypto";
 
 import {
   decryptChunk,
@@ -192,8 +192,7 @@ export function wrapLocalFileV1(params: {
   assertKey(params.key);
   const nonce = getSecureRandomBytes(12);
   const aad = buildLocalAad(params.attachmentId, params.plaintext.byteLength);
-  const cipher = gcm(params.key, nonce, aad);
-  const ct = cipher.encrypt(params.plaintext);
+  const ct = aes256GcmEncrypt(params.key, nonce, params.plaintext, aad);
   const magic = new TextEncoder().encode(MEDIA_AT_REST_MAGIC);
   const out = new Uint8Array(magic.length + 12 + 8 + ct.length);
   out.set(magic, 0);
@@ -220,9 +219,8 @@ export function unwrapLocalFileV1(params: {
   const plainLen = readUint64Be(params.wrapped, magic.length + 12);
   const ct = params.wrapped.subarray(magic.length + 12 + 8);
   const aad = buildLocalAad(params.attachmentId, plainLen);
-  const cipher = gcm(params.key, nonce, aad);
   try {
-    const plain = cipher.decrypt(ct);
+    const plain = aes256GcmDecrypt(params.key, nonce, ct, aad);
     if (plain.byteLength !== plainLen) throw new Error("size mismatch");
     return plain;
   } catch {

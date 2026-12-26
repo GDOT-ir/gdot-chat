@@ -13,12 +13,17 @@
  * Both sides sign the transcript with their hardware device-signing key (DSK), which the other
  * side checks against the verified, MIK-pinned device list.
  */
-import { gcm } from "@noble/ciphers/aes.js";
 import { x25519 } from "@noble/curves/ed25519.js";
-import { hkdf } from "@noble/hashes/hkdf";
-import { hmac } from "@noble/hashes/hmac";
-import { sha256 } from "@noble/hashes/sha256";
-import { randomBytes } from "@noble/hashes/utils";
+
+import {
+  aes256GcmDecrypt,
+  aes256GcmEncrypt,
+  fastHkdfSha256,
+  fastHmacSha256,
+  createFastSha256,
+  fastSha256,
+  secureRandomBytes,
+} from "@/lib/crypto/fast-crypto";
 
 import { randomUUID } from "@/lib/crypto/random-id";
 import { base64ToBytes, base64UrlToBytes, bytesToBase64, bytesToBase64Url } from "@/lib/crypto/encoding";
@@ -97,7 +102,7 @@ export function createHistoryQr(deviceId: string, transferId: string = randomUUI
   if (!isUuid(deviceId) || !isUuid(transferId)) throw new HistoryTransferError("BAD_QR", "bad ids");
   const ephPriv = x25519.utils.randomSecretKey();
   const ephPub = x25519.getPublicKey(ephPriv);
-  const secret = randomBytes(32);
+  const secret = secureRandomBytes(32);
   const qr = { transferId, deviceId, ephPub, secret };
   return { qr, text: encodeHistoryQr(qr, serverId), ephPriv };
 }
@@ -161,14 +166,14 @@ export function historyTranscript(f: TranscriptFields): Uint8Array {
 }
 
 export function sigMessage(role: "source" | "target", transcript: Uint8Array): Uint8Array {
-  return concatBytes(utf8(role === "source" ? "gdot/history/sig/source/v1" : "gdot/history/sig/target/v1"), sha256(transcript));
+  return concatBytes(utf8(role === "source" ? "gdot/history/sig/source/v1" : "gdot/history/sig/target/v1"), fastSha256(transcript));
 }
 
 /** Proof that the sending phone saw the QR: HMAC(key from the QR secret, transcript). */
 export function historyProof(qrSecret: Uint8Array, salt: Uint8Array, transcript: Uint8Array): Uint8Array {
-  const k = hkdf(sha256, qrSecret, salt, utf8("gdot/history/proof/v1"), 32);
+  const k = fastHkdfSha256(qrSecret, salt, utf8("gdot/history/proof/v1"), 32);
   try {
-    return hmac(sha256, k, transcript);
+    return fastHmacSha256(k, transcript);
   } finally {
     zeroize(k);
   }
@@ -179,8 +184,8 @@ export function historyProof(qrSecret: Uint8Array, salt: Uint8Array, transcript:
  * salt and the transcript hash in the info.
  */
 export function historyRootKey(shared: Uint8Array, qrSecret: Uint8Array, salt: Uint8Array, transcript: Uint8Array): Uint8Array {
-  const hSalt = sha256(concatBytes(utf8("gdot/history/qr/v1"), qrSecret, salt));
-  return hkdf(sha256, shared, hSalt, concatBytes(utf8("gdot/history/root/v1"), sha256(transcript)), 32);
+  const hSalt = fastSha256(concatBytes(utf8("gdot/history/qr/v1"), qrSecret, salt));
+  return fastHkdfSha256(shared, hSalt, concatBytes(utf8("gdot/history/root/v1"), fastSha256(transcript)), 32);
 }
 
 /** The sending phone after scanning: its ephemeral key, salt, root key, proof (secret NOT wiped here). */
@@ -192,7 +197,7 @@ export function sourceKeyAgreement(qr: HistoryQr, f: Omit<TranscriptFields, "sou
   proof: Uint8Array;
 } {
   const priv = x25519.utils.randomSecretKey();
-  const salt = randomBytes(32);
+  const salt = secureRandomBytes(32);
   try {
     const sourceEphPub = x25519.getPublicKey(priv);
     const transcript = historyTranscript({ ...f, transferId: qr.transferId, targetDeviceId: qr.deviceId, sourceEphPub, targetEphPub: qr.ephPub, salt });
@@ -226,7 +231,7 @@ export function targetKeyAgreement(
 }
 
 export function segmentKey(root: Uint8Array, seg: number): Uint8Array {
-  return hkdf(sha256, root, undefined, concatBytes(utf8("gdot/history/seg/v1"), u32(seg)), 32);
+  return fastHkdfSha256(root, new Uint8Array(0), concatBytes(utf8("gdot/history/seg/v1"), u32(seg)), 32);
 }
 
 function chunkAad(transferId: string, seg: number, index: number, count: number): Uint8Array {
@@ -239,12 +244,12 @@ function chunkNonce(seg: number, index: number): Uint8Array {
 
 /** AES-256-GCM; position (segment, index, count) is in the nonce and AAD, so chunks cannot move. */
 export function sealChunk(key: Uint8Array, transferId: string, seg: number, index: number, count: number, plain: Uint8Array): Uint8Array {
-  return gcm(key, chunkNonce(seg, index), chunkAad(transferId, seg, index, count)).encrypt(plain);
+  return aes256GcmEncrypt(key, chunkNonce(seg, index), plain, chunkAad(transferId, seg, index, count));
 }
 
 export function openChunk(key: Uint8Array, transferId: string, seg: number, index: number, count: number, ct: Uint8Array): Uint8Array {
   try {
-    return gcm(key, chunkNonce(seg, index), chunkAad(transferId, seg, index, count)).decrypt(ct);
+    return aes256GcmDecrypt(key, chunkNonce(seg, index), ct, chunkAad(transferId, seg, index, count));
   } catch {
     throw new HistoryTransferError("CHUNK_AUTH", "A history chunk failed its integrity check.");
   }
@@ -254,11 +259,11 @@ export function openChunk(key: Uint8Array, transferId: string, seg: number, inde
 export function doneMessage(transferId: string, segs: readonly { seg: number; digest: Uint8Array }[]): Uint8Array {
   const parts: Uint8Array[] = [utf8("gdot/history/done/v1"), uuidToBytes(transferId), u32(segs.length)];
   for (const s of segs) parts.push(u32(s.seg), s.digest);
-  return sha256(concatBytes(...parts));
+  return fastSha256(concatBytes(...parts));
 }
 
 export function segmentDigest(plainChunks: readonly Uint8Array[]): Uint8Array {
-  const h = sha256.create();
+  const h = createFastSha256();
   for (const c of plainChunks) h.update(c);
   return h.digest();
 }
