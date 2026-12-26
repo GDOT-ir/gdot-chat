@@ -177,14 +177,19 @@ public sealed class SealedSenderService : ISealedSenderService
         UpdateGroupDeliveryAccessRequest request,
         CancellationToken ct = default)
     {
+        // SEC-76: Check active membership before loading group so missing groups and non-members
+        // both return the same 403 NotGroupMemberException without leaking group existence.
+        var member = await _db.Set<GroupMember>()
+            .AsNoTracking()
+            .FirstOrDefaultAsync(m => m.GroupId == groupId && m.UserId == callerUserId && m.LeftAt == null, ct);
+        if (member is null)
+            throw new NotGroupMemberException();
+        if (member.Role != GroupMemberRole.Admin)
+            throw new GroupAdminRequiredException();
+
         var group = await _db.Set<ChatGroup>()
             .FirstOrDefaultAsync(g => g.Id == groupId, ct)
-            ?? throw new GroupNotFoundException();
-
-        var isMember = await _db.Set<GroupMember>()
-            .AnyAsync(m => m.GroupId == groupId && m.UserId == callerUserId && m.LeftAt == null, ct);
-        if (!isMember)
-            throw new NotGroupMemberException();
+            ?? throw new NotGroupMemberException();
 
         if (string.IsNullOrEmpty(request.DeliveryAccessKeyHashBase64))
         {

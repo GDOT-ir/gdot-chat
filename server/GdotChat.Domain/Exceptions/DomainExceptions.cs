@@ -115,6 +115,11 @@ public class NotGroupMemberException : Exception
     public NotGroupMemberException() : base("Not a current group member") { }
 }
 
+public class GroupAdminRequiredException : Exception
+{
+    public GroupAdminRequiredException() : base("Only group admins can perform this action") { }
+}
+
 /// <summary>Malformed or rule-breaking device list / account request (400).</summary>
 public class InvalidDeviceListException : Exception
 {

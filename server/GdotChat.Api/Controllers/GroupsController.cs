@@ -129,7 +129,7 @@ public class GroupsController : ControllerBase
     /// <summary>Round 6: set or rotate the group's sealed-delivery access key hash.</summary>
     [EnableRateLimiting("groups-mutate")]
     [RequireActiveDevice]
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec76_NonAdminMember_CannotUpdateGroupDeliveryAccess", Reason = "Open finding: SEC-76 (allows non-admin member to mutate delivery access key)")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, GuardTest = "Sec76_NonAdminMember_CannotUpdateGroupDeliveryAccess")]
     [HttpPut("{groupId:guid}/delivery-access")]
     public async Task<IActionResult> UpdateDeliveryAccessAsync(
         Guid groupId,

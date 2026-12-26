@@ -67,6 +67,7 @@ public class ExceptionHandlingMiddleware
         UserNotFoundException => (404, ex.Message),
         GroupNotFoundException => (404, ex.Message),
         NotGroupMemberException => (403, ex.Message),
+        GroupAdminRequiredException => (403, ex.Message),
         GroupForbiddenException => (403, ex.Message),
         GroupFullException => (409, ex.Message),
         EnvelopeNotFoundException => (404, ex.Message),
