@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Step 9 persistence: migration 016, contact_trust, identity_alerts and kt_heads against a real
  * SQLite engine (system sqlite3 CLI) and their in-memory twins. Each test owns a fresh database.
@@ -88,7 +89,7 @@ if (hasSqlite) trustBackends.push(["sqlite", async () => new ContactTrustStore(a
 describe.each(trustBackends)("contact trust store (%s)", (_n, make) => {
   it("round-trips every field, replaces on save, lists and deletes", async () => {
     const s = await make();
-    const a = trust({ crossSig: randomBytes(64), crossSignedAt: 55, strict: true, mikChangedTo: randomBytes(32), legacyChecked: true, ackVersion: 9 });
+    const a = trust({ crossSig: signTestBytes("trust-cross", new Uint8Array([1])), crossSignedAt: 55, strict: true, mikChangedTo: randomBytes(32), legacyChecked: true, ackVersion: 9 });
     const b = trust();
     await s.save(a);
     await s.save(b);
@@ -137,13 +138,13 @@ describe.skipIf(!hasSqlite)("kt_heads store", () => {
   it("returns null when empty, keeps only the newest head, round-trips bytes", async () => {
     const s = new SqlKtStateStore(await migratedDb());
     expect(await s.load()).toBeNull();
-    const h1 = { treeSize: 3, root: randomBytes(32), issuedAt: 10, signature: randomBytes(64) };
-    const h2 = { treeSize: 7, root: randomBytes(32), issuedAt: 20, signature: randomBytes(64) };
+    const h1 = { treeSize: 3, root: randomBytes(32), issuedAt: 10, signature: signTestBytes("trust-sth", new Uint8Array([2])) };
+    const h2 = { treeSize: 7, root: randomBytes(32), issuedAt: 20, signature: signTestBytes("trust-sth", new Uint8Array([2])) };
     await s.save(h1);
     expect(await s.load()).toEqual(h1);
     await s.save(h2);
     expect(await s.load()).toEqual(h2);
-    const again = { ...h2, issuedAt: 30, signature: randomBytes(64) };
+    const again = { ...h2, issuedAt: 30, signature: signTestBytes("trust-sth", new Uint8Array([2])) };
     await s.save(again);
     expect(await s.load()).toEqual(again);
   });

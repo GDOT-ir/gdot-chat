@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { describe, expect, it, vi } from "vitest";
 
 import type { GroupSummary } from "@/lib/api/groups-api";
@@ -100,8 +101,8 @@ describe("FEAT-29 Option 3: group invite requests and add policy", () => {
     expect(
       resolveGroupAdderUserId({
         ops: [
-          { epoch: 1, body: genesisBody, signature: new Uint8Array(64), signerUserId: FRIEND, signerDeviceId: DEV },
-          { epoch: 2, body: addBody, signature: new Uint8Array(64), signerUserId: STRANGER, signerDeviceId: DEV },
+          { epoch: 1, body: genesisBody, signature: signTestBytes("invite-genesis", genesisBody), signerUserId: FRIEND, signerDeviceId: DEV },
+          { epoch: 2, body: addBody, signature: signTestBytes("invite-add", addBody), signerUserId: STRANGER, signerDeviceId: DEV },
         ],
         me: ME,
         fallbackCreatorUserId: FRIEND,

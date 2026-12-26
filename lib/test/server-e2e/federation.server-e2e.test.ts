@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Round 9 Phase 9b: Live Two-Server Federation E2E Suite.
  *
@@ -385,7 +386,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(randomBytes(64)),
+          signatureBase64: bytesToBase64(signTestBytes("fed-e2e-genesis", genesisBody)),
           signerUserId: alice.authRes.userId,
           signerDeviceId: alice.authRes.deviceId,
           createdAt: new Date().toISOString(),
@@ -454,7 +455,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(randomBytes(64)),
+          signatureBase64: bytesToBase64(signTestBytes("fed-e2e-genesis", genesisBody)),
           signerUserId: alice.authRes.userId,
           signerDeviceId: alice.authRes.deviceId,
           createdAt: new Date().toISOString(),
@@ -634,6 +635,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         "X-Gdot-Destination": DOMAIN_A,
         "X-Gdot-Timestamp": String(Date.now()),
         "X-Gdot-Nonce": randomUUID(),
+        // negative-sig-test: rogue peer with random signature must be rejected with 401/403
         "X-Gdot-Signature": bytesToBase64(randomBytes(64)),
       },
     });

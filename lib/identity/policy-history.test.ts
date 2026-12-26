@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * P2-14 unit tests: pure policy-history extraction from verified signed device-list chains.
  */
@@ -21,13 +22,13 @@ function makeSigned(
       issuedAt,
       mikPublic: new Uint8Array(32),
       uskPublic: new Uint8Array(32),
-      uskCertSig: new Uint8Array(64),
+      uskCertSig: signTestBytes("policy-usk", new Uint8Array([1])),
       policy,
       devices: [],
       removed: [],
     },
     signer,
-    sigs: [new Uint8Array(64)],
+    sigs: [signTestBytes("policy-list", new Uint8Array([2]))],
   };
 }
 

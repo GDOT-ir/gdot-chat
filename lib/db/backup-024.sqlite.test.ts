@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Phase 3 round 3: migration 024 (backup state + restore journal) and the SQL stores a restore
  * rollback uses, on a real SQLite engine. Fresh database and ids per test.
@@ -85,7 +86,7 @@ describe.skipIf(!hasSqlite)("migration 024 + backup store (sqlite)", () => {
     await gs.upsertMember({ groupId: gid, userId: "a", username: "a", role: "member", joinedAt: 1, leftAt: null, authState: "quarantine", reviewState: "pending" });
     await gs.upsertMember({ groupId: gid, userId: "b", username: "b", role: "member", joinedAt: 1, leftAt: null });
     await gs.setMemberMik(gid, "a", { mismatch: true });
-    await gs.appendMembershipOps(gid, [{ epoch: 1, body: new Uint8Array([1]), signature: new Uint8Array(64), signerUserId: "me", signerDeviceId: "d" }]);
+    await gs.appendMembershipOps(gid, [{ epoch: 1, body: new Uint8Array([1]), signature: signTestBytes("backup-024-op", new Uint8Array([1])), signerUserId: "me", signerDeviceId: "d" }]);
     await gs.deleteMember(gid, "a");
     expect((await gs.listMembers(gid, false)).map((m) => m.userId)).toEqual(["b"]);
     await gs.upsertMember({ groupId: gid, userId: "a", username: "a", role: "member", joinedAt: 1, leftAt: null });

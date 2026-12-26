@@ -371,7 +371,7 @@ public sealed class AccountDeletionCoverageTests
                 DeviceId = authA.DeviceId,
                 KeyId = 9001,
                 PublicKey = RandomNumberGenerator.GetBytes(33),
-                Signature = RandomNumberGenerator.GetBytes(64),
+                Signature = GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("acct-del-spk", new byte[] { 1 }),
                 CreatedAt = now,
             });
             db.OneTimePreKeys.Add(new OneTimePreKey
@@ -388,7 +388,7 @@ public sealed class AccountDeletionCoverageTests
                 DeviceId = authA.DeviceId,
                 KeyId = 9003,
                 PublicKey = RandomNumberGenerator.GetBytes(64),
-                Signature = RandomNumberGenerator.GetBytes(64),
+                Signature = GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("acct-del-kyber", new byte[] { 2 }),
                 IsLastResort = false,
                 IsConsumed = false,
                 CreatedAt = now,

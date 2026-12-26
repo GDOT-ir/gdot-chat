@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Group membership codec and chain. Each test builds its own ids.
  */
@@ -61,8 +62,7 @@ describe("group membership codec", () => {
 
   it("signed envelope round-trips and a flipped signature byte does not match", () => {
     const { body } = genesis();
-    const sig = new Uint8Array(64);
-    sig[0] = 7;
+    const sig = signTestBytes("gm-codec-roundtrip", body);
     const env = encodeSignedMembership(body, sig);
     const decoded = decodeSignedMembership(env);
     expect(bytesEqual(decoded.body, body)).toBe(true);

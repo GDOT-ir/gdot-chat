@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -98,7 +99,7 @@ describe.skipIf(!hasSqlite)("PERF-37 explicit column lists across all 17 lib/ SQ
 
     // 4. CryptoKeyStore
     const keyStore = new CryptoKeyStore(db);
-    await keyStore.saveSignedPreKey({ keyId: 1, publicKey: randomBytes(32), privateKey: randomBytes(32), signature: randomBytes(64) });
+    await keyStore.saveSignedPreKey({ keyId: 1, publicKey: randomBytes(32), privateKey: randomBytes(32), signature: signTestBytes("perf37-spk", new Uint8Array([1])) });
     await keyStore.saveOneTimePreKeys([{ keyId: 2, publicKey: randomBytes(32), privateKey: randomBytes(32) }]);
     expect((await keyStore.getSignedPreKey(1))?.keyId).toBe(1);
     expect((await keyStore.getOneTimePreKey(2))?.keyId).toBe(2);

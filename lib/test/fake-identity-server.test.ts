@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * The in-memory FakeIdentityServer must keep the server's step 10/11 rules, or the unit/e2e tests
  * built on it would pass against behaviour the real API refuses: username whitelist, recovery
@@ -20,7 +21,7 @@ const wire = (s: SignedDeviceList) => bytesToBase64(encodeSignedDeviceList(s.bod
 const bundle = (deviceId: string): DeviceBundlePayload => ({
   deviceId,
   registrationId: 1,
-  signedPreKey: { keyId: 1, publicKeyBase64: bytesToBase64(new Uint8Array(33)), signatureBase64: bytesToBase64(new Uint8Array(64)) },
+  signedPreKey: { keyId: 1, publicKeyBase64: bytesToBase64(new Uint8Array(33)), signatureBase64: bytesToBase64(signTestBytes("fake-id-spk", new Uint8Array(33))) },
   oneTimePreKeys: [],
 });
 const status = (p: Promise<unknown>) => p.then(() => 200, (e) => (e instanceof ApiError ? e.status : Promise.reject(e)));

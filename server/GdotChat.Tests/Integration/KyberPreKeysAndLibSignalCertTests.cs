@@ -95,6 +95,7 @@ public sealed class KyberPreKeysAndLibSignalCertTests
 
         // Bad signature
         var lrPub = MakeFakeKyber1024PublicKey();
+        // negative-sig-test: invalid Kyber prekey signature must be rejected with 400
         var badSig = new byte[64];
         RandomNumberGenerator.Fill(badSig);
         var badSigReq = new UploadPreKeysRequest(

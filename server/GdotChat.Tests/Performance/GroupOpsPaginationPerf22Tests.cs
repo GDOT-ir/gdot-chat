@@ -355,7 +355,7 @@ public sealed class GroupOpsPaginationPerf22Tests
                     GroupId = group.Id,
                     Epoch = epoch,
                     Body = dummyBody,
-                    Signature = new byte[64],
+                    Signature = GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("perf22-op", dummyBody),
                     SignerUserId = admin.UserId,
                     SignerDeviceId = admin.DeviceId,
                     CreatedAt = now.AddSeconds(-SeededChainLength + epoch),

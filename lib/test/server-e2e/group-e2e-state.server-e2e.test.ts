@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * SEC-71 + E2EE member_profile: Live Two-Server E2E verification.
  *
@@ -202,7 +203,7 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
         {
           epoch: 1,
           bodyBase64: bytesToBase64(genesisBody),
-          signatureBase64: bytesToBase64(randomBytes(64)),
+          signatureBase64: bytesToBase64(signTestBytes("server-e2e-genesis", genesisBody)),
           signerUserId: alice.userId,
           signerDeviceId: alice.deviceId,
           createdAt: new Date().toISOString(),
@@ -216,7 +217,7 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
     const bobStore = new MemoryGroupStore();
     for (const [st, myRole] of [[aliceStore, "admin"], [bobStore, "member"]] as const) {
       await st.upsertGroup({ id: groupId, encryptedMetadata: null, createdByUserId: alice.userId, createdAt: 1, myRole, lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0, homeServerDomain: DOMAIN_A });
-      await st.appendMembershipOps(groupId, [{ epoch: 1, body: genesisBody, signature: new Uint8Array(64), signerUserId: alice.userId, signerDeviceId: alice.deviceId }]);
+      await st.appendMembershipOps(groupId, [{ epoch: 1, body: genesisBody, signature: signTestBytes("server-e2e-genesis", genesisBody), signerUserId: alice.userId, signerDeviceId: alice.deviceId }]);
       await st.upsertMember({ groupId, userId: alice.userId, username: alice.userId.slice(0, 8), role: "admin", joinedAt: 1, leftAt: null, authState: "member", serverDomain: DOMAIN_A });
       await st.upsertMember({ groupId, userId: bob.userId, username: bob.userId.slice(0, 8), role: "member", joinedAt: 1, leftAt: null, authState: "member", serverDomain: DOMAIN_B });
     }

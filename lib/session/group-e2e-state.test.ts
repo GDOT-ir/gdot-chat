@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { describe, expect, it, vi } from "vitest";
 import { MemoryGroupStore } from "@/lib/db/group-store";
 import { MigrationRunner } from "@/lib/db/migration-runner";
@@ -146,7 +147,7 @@ describe("E2EE member_profile and group_metadata security rules", () => {
     };
     const encoded = encodeMembershipBody(genesisBody);
     await groupStore.appendMembershipOps(G1, [
-      { epoch: 1, body: encoded, signature: new Uint8Array(64), signerUserId: ALICE, signerDeviceId: "10000000-0000-4000-8000-00000000000a" },
+      { epoch: 1, body: encoded, signature: signTestBytes("group-e2e-op", encoded), signerUserId: ALICE, signerDeviceId: "10000000-0000-4000-8000-00000000000a" },
     ]);
     expect(membershipHash(encoded).length).toBe(32);
 

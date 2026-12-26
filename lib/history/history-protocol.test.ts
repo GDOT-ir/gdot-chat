@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Phase 3 round 1b — history-transfer wire format and crypto: the QR, the transcript, the proof
  * that the sender scanned the QR, DSK signatures, the root / segment keys and the chunk AEAD.
@@ -135,7 +136,7 @@ describe("history control messages", () => {
   it("accepts well-formed messages and rejects anything else", () => {
     const tid = randomUUID();
     const b32 = bytesToBase64(new Uint8Array(32));
-    const key = { t: HIST_KEY_TYPE, tid, dst: randomUUID(), eph: b32, salt: b32, lv: 2, mode: "all", sig: bytesToBase64(new Uint8Array(64)), proof: b32, est: 10 };
+    const key = { t: HIST_KEY_TYPE, tid, dst: randomUUID(), eph: b32, salt: b32, lv: 2, mode: "all", sig: bytesToBase64(signTestBytes("hist-proto-key", new Uint8Array(32))), proof: b32, est: 10 };
     expect(parseHistMsg(JSON.stringify(key))?.t).toBe(HIST_KEY_TYPE);
     expect(parseHistMsg(JSON.stringify({ ...key, mode: "everything" }))).toBeNull();
     expect(parseHistMsg(JSON.stringify({ ...key, eph: bytesToBase64(new Uint8Array(31)) }))).toBeNull();

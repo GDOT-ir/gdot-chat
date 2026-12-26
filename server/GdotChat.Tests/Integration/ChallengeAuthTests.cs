@@ -91,6 +91,7 @@ public sealed class ChallengeAuthTests
 
         // A failed attempt burns the challenge too (no grinding on one nonce).
         var ch2 = await ChallengeKit.ChallengeAsync(c, phone.Id);
+        // negative-sig-test: zeroed DSK signature must be rejected with 401 and burn challenge
         var bad = ChallengeKit.Signed(ch2, phone.Id, phone, phone) with { DskSignatureBase64 = Convert.ToBase64String(new byte[64]) };
         Assert.Equal(HttpStatusCode.Unauthorized, (await ChallengeKit.VerifyAsync(c, bad)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await ChallengeKit.VerifyAsync(c, ChallengeKit.Signed(ch2, phone.Id, phone, phone))).StatusCode);

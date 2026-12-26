@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 
@@ -148,7 +149,7 @@ describe("remote KT witness policy (M > 0 fail-closed vs M = 0 warning)", () => 
     const w1 = { privateKey: w1Seed, publicKey: ed25519PublicFromSeed(w1Seed) };
     const w2 = { privateKey: w2Seed, publicKey: ed25519PublicFromSeed(w2Seed) };
     const root = new Uint8Array(randomBytes(32));
-    const head = { treeSize: 5, root, issuedAt: now - 10_000, signature: new Uint8Array(64) };
+    const head = { treeSize: 5, root, issuedAt: now - 10_000, signature: signTestBytes("fed-core-head", root) };
 
     const msg1 = ktWitnessMessage(serverId, head.treeSize, head.root, head.issuedAt, now - 5_000);
     const sig1 = signEd25519(w1.privateKey, msg1);

@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { describe, expect, it, vi } from "vitest";
 import { p256 } from "@noble/curves/p256";
 import { bytesToBase64Url } from "@/lib/crypto/encoding";
@@ -26,7 +27,7 @@ function makeDeviceList(mikPublic: Uint8Array, devices: StoredDeviceList["signed
     signed: {
       body: new Uint8Array(0),
       signer: { kind: "MIK" },
-      sigs: [new Uint8Array(64)],
+      sigs: [signTestBytes("mesh-list", new Uint8Array([1]))],
       list: {
         accountId: "acc-1",
         version: 1,
@@ -34,7 +35,7 @@ function makeDeviceList(mikPublic: Uint8Array, devices: StoredDeviceList["signed
         issuedAt: 1_700_000_000_000,
         mikPublic,
         uskPublic: new Uint8Array(32),
-        uskCertSig: new Uint8Array(64),
+        uskCertSig: signTestBytes("mesh-usk", new Uint8Array([2])),
         policy: { pendingWindowHours: 48, addMode: "pending", removeByDevices: "off" },
         devices,
         removed,
@@ -96,19 +97,19 @@ describe("mesh-beacon-cert manager (SEC-59)", () => {
 
     const lists: Record<string, StoredDeviceList> = {
       "u-own": makeDeviceList(ownMik, [
-        { deviceId: "d-own", identityKey: new Uint8Array(33), dskPublic: ownDsk.publicKey, dskCert: { kind: "MIK", sig: new Uint8Array(64) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
+        { deviceId: "d-own", identityKey: new Uint8Array(33), dskPublic: ownDsk.publicKey, dskCert: { kind: "MIK", sig: signTestBytes("mesh-dsk-cert", new Uint8Array([3])) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
       ]),
       "u-alice": makeDeviceList(
         aliceMik,
         [
-          { deviceId: "d-alice-1", identityKey: new Uint8Array(33), dskPublic: aliceActiveDsk.publicKey, dskCert: { kind: "MIK", sig: new Uint8Array(64) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
-          { deviceId: "d-alice-pending", identityKey: new Uint8Array(33), dskPublic: alicePendingDsk.publicKey, dskCert: { kind: "MIK", sig: new Uint8Array(64) }, hwLevel: "TEE", state: "PENDING", addedInVersion: 1, activatesAt: 9999999999999, encName: new Uint8Array(0) },
-          { deviceId: "d-alice-removed", identityKey: new Uint8Array(33), dskPublic: aliceRemovedDsk.publicKey, dskCert: { kind: "MIK", sig: new Uint8Array(64) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
+          { deviceId: "d-alice-1", identityKey: new Uint8Array(33), dskPublic: aliceActiveDsk.publicKey, dskCert: { kind: "MIK", sig: signTestBytes("mesh-dsk-cert", new Uint8Array([3])) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
+          { deviceId: "d-alice-pending", identityKey: new Uint8Array(33), dskPublic: alicePendingDsk.publicKey, dskCert: { kind: "MIK", sig: signTestBytes("mesh-dsk-cert", new Uint8Array([3])) }, hwLevel: "TEE", state: "PENDING", addedInVersion: 1, activatesAt: 9999999999999, encName: new Uint8Array(0) },
+          { deviceId: "d-alice-removed", identityKey: new Uint8Array(33), dskPublic: aliceRemovedDsk.publicKey, dskCert: { kind: "MIK", sig: signTestBytes("mesh-dsk-cert", new Uint8Array([3])) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
         ],
         [{ deviceId: "d-alice-removed", reason: "REVOKE" }],
       ),
       "u-changed": makeDeviceList(changedMik, [
-        { deviceId: "d-changed", identityKey: new Uint8Array(33), dskPublic: changedDsk.publicKey, dskCert: { kind: "MIK", sig: new Uint8Array(64) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
+        { deviceId: "d-changed", identityKey: new Uint8Array(33), dskPublic: changedDsk.publicKey, dskCert: { kind: "MIK", sig: signTestBytes("mesh-dsk-cert", new Uint8Array([3])) }, hwLevel: "TEE", state: "ACTIVE", addedInVersion: 1, activatesAt: null, encName: new Uint8Array(0) },
       ]),
     };
 

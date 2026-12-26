@@ -48,8 +48,8 @@ public sealed class AccountLifecycleSec22Tests
             confirmUsername,
             Guid.NewGuid(),
             Convert.ToBase64String(new byte[32]),
-            Convert.ToBase64String(new byte[64]),
-            Convert.ToBase64String(new byte[64]));
+            Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("del-dummy-1", System.Text.Encoding.UTF8.GetBytes(confirmUsername))),
+            Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("del-dummy-2", System.Text.Encoding.UTF8.GetBytes(confirmUsername))));
 
     private async Task<DeleteAccountRequest> SignedDeleteRequestAsync(AuthResultDto auth, string confirmUsername)
     {

@@ -349,7 +349,7 @@ public sealed class FederationMediaAndGroupsTests
                 new FederatedGroupOpDto(
                     1,
                     Convert.ToBase64String(genesisBody),
-                    Convert.ToBase64String(RandomNumberGenerator.GetBytes(64)),
+                    Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("fed-group-genesis", genesisBody)),
                     aliceId,
                     aliceDeviceId,
                     DateTimeOffset.UtcNow),

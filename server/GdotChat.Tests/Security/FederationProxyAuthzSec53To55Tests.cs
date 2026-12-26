@@ -214,7 +214,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
             GroupId = groupId,
             Epoch = 1,
             Body = Encoding.UTF8.GetBytes("SECRET_OP_BODY"),
-            Signature = new byte[64],
+            Signature = GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("sec53-op", Encoding.UTF8.GetBytes("SECRET_OP_BODY")),
             SignerUserId = adminUserId,
             SignerDeviceId = Guid.NewGuid(),
             CreatedAt = now,

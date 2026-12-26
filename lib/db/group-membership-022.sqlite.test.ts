@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 /**
  * Phase 3 round 2: migration 022 (signed group membership side tables) and GroupStore on a real
  * SQLite engine. Fresh database and ids per test.
@@ -113,7 +114,7 @@ describe.skipIf(!hasSqlite)("migration 022 + GroupStore membership (sqlite)", ()
     const store = new GroupStore(await freshDb());
     const g = randomUUID();
     await store.upsertGroup(group(g));
-    const op = (epoch: number) => ({ epoch, body: new Uint8Array([epoch, 1, 2]), signature: new Uint8Array(64).fill(epoch), signerUserId: randomUUID(), signerDeviceId: randomUUID() });
+    const op = (epoch: number) => ({ epoch, body: new Uint8Array([epoch, 1, 2]), signature: signTestBytes("gm-022-op", new Uint8Array([epoch, 1, 2])), signerUserId: randomUUID(), signerDeviceId: randomUUID() });
     await store.appendMembershipOps(g, [op(1), op(2)]);
     await store.appendMembershipOps(g, [op(3)]);
     const ops = await store.listMembershipOps(g);

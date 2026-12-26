@@ -137,6 +137,7 @@ public sealed class AccountLifecycleSec24Tests
     public async Task DeleteMe_RejectsMissingOrMalformedStepUpFields_With400_WithoutDeleting()
     {
         var validB64Nonce = Convert.ToBase64String(new byte[32]);
+        // negative-sig-test: malformed step-up fields must be rejected with 400
         var validB64Sig = Convert.ToBase64String(new byte[64]);
 
         // Split across two fresh users to stay below the per-user account-delete rate limit (5/window).

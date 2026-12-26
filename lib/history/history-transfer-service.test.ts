@@ -282,6 +282,7 @@ describe("chat-history transfer service", () => {
     await seed(a, 5);
     tamper = (_to, p) => {
       const m = JSON.parse(p) as { t: string; sig?: string };
+      // negative-sig-test: forged accept signature must stop transfer
       if (m.t === HIST_ACCEPT_TYPE) m.sig = bytesToBase64(new Uint8Array(64).fill(1));
       return JSON.stringify(m);
     };
@@ -298,6 +299,7 @@ describe("chat-history transfer service", () => {
     log.length = 0;
     tamper = (_to, p) => {
       const m = JSON.parse(p) as { t: string; sig?: string };
+      // negative-sig-test: forged sender key signature must prevent receiver accept
       if (m.t === HIST_KEY_TYPE) m.sig = bytesToBase64(new Uint8Array(64).fill(2));
       return JSON.stringify(m);
     };

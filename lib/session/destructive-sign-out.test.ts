@@ -1,3 +1,4 @@
+import { signTestBytes } from "@/lib/test/sign-test-helper";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as stubFs from "@/lib/test/expo-file-system-stub";
 
@@ -411,7 +412,7 @@ function fakeCrypto() {
       keyId: 1,
       publicKey: key(3),
       privateKey: key(4),
-      signature: new Uint8Array(64).fill(5),
+      signature: signTestBytes("sign-out-op", new Uint8Array([5])),
     }),
     generatePreKeys: async (start: number, count: number) =>
       Array.from({ length: count }, (_, i) => ({

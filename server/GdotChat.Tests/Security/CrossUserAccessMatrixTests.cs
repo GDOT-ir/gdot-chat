@@ -779,9 +779,9 @@ public sealed class CrossUserAccessMatrixTests
             ("LinkSessions.CosignDraft [B wrong secret]", () => clientB.PostAsJsonAsync($"/v1/link-sessions/{fx.LinkId}/cosign-draft", new CosignDraftRequest(Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), "AAAA", "AAAA", "AAAA"))),
             ("LinkSessions.CosignDraft [pending]", () => clientPending.PostAsJsonAsync($"/v1/link-sessions/{fx.LinkId}/cosign-draft", new CosignDraftRequest(fx.LinkSecretB64, "AAAA", "AAAA", "AAAA"))),
             ("LinkSessions.CosignDraft [anon]", () => anon.PostAsJsonAsync($"/v1/link-sessions/{fx.LinkId}/cosign-draft", new CosignDraftRequest(fx.LinkSecretB64, "AAAA", "AAAA", "AAAA"))),
-            ("LinkSessions.Cosign [B]", () => clientB.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(new byte[64])))),
-            ("LinkSessions.Cosign [pending]", () => clientPending.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(new byte[64])))),
-            ("LinkSessions.Cosign [anon]", () => anon.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(new byte[64])))),
+            ("LinkSessions.Cosign [B]", () => clientB.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-cosign", new byte[] { 1 }))))),
+            ("LinkSessions.Cosign [pending]", () => clientPending.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-cosign", new byte[] { 1 }))))),
+            ("LinkSessions.Cosign [anon]", () => anon.PostAsJsonAsync($"/v1/link-sessions/{fx.CosignLinkId}/cosign", new CosignRequest(Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-cosign", new byte[] { 1 }))))),
 
             // MessagesController
             ("Messages.Send [pending]", () => TestFlows.SendOpaqueAsync(clientPending, fx.AuthC, "x")),
@@ -791,8 +791,8 @@ public sealed class CrossUserAccessMatrixTests
             ("Messages.Ack [anon]", () => anon.PostAsync($"/v1/messages/{fx.EnvelopeId}/ack", null)),
 
             // AccountsController.DeleteMeAsync
-            ("Accounts.DeleteMe [B with A challenge]", () => SendRawAsync(clientB, HttpMethod.Delete, "/v1/accounts/me", new DeleteAccountRequest("any", fx.ChallengeIdForA, fx.NonceForA, Convert.ToBase64String(new byte[64]), Convert.ToBase64String(new byte[64])))),
-            ("Accounts.DeleteMe [pending]", () => SendRawAsync(clientPending, HttpMethod.Delete, "/v1/accounts/me", new DeleteAccountRequest("any", fx.ChallengeIdForA, fx.NonceForA, Convert.ToBase64String(new byte[64]), Convert.ToBase64String(new byte[64])))),
+            ("Accounts.DeleteMe [B with A challenge]", () => SendRawAsync(clientB, HttpMethod.Delete, "/v1/accounts/me", new DeleteAccountRequest("any", fx.ChallengeIdForA, fx.NonceForA, Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-del-1", new byte[] { 1 })), Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-del-2", new byte[] { 2 }))))),
+            ("Accounts.DeleteMe [pending]", () => SendRawAsync(clientPending, HttpMethod.Delete, "/v1/accounts/me", new DeleteAccountRequest("any", fx.ChallengeIdForA, fx.NonceForA, Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-del-1", new byte[] { 1 })), Convert.ToBase64String(GdotChat.Tests.Helpers.TestEd25519Signer.SignWithLabel("cam-del-2", new byte[] { 2 }))))),
             ("Accounts.DeleteMe [anon]", () => SendRawAsync(anon, HttpMethod.Delete, "/v1/accounts/me", null)),
 
             // SealedSenderController.IssueUploadTokenAsync
