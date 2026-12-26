@@ -22,6 +22,19 @@
 - [ ] iOS and Android parity preserved (or platform gap documented in `docs/IOS_ANDROID_PARITY.md`).
 - [ ] UI changes use theme tokens (no hardcoded colors).
 
+## Security & performance checklist
+
+Before merging a change that introduces any of the following, confirm the matching ratchet guard passes (any new allow-list entry must include a tracker ID or written by-design reason):
+
+- [ ] **New API endpoint?** Auth, rate limit, body cap, and cross-user isolation enforced by `server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs`, `WriteEndpointLimitsTests.cs`, `CrossUserAccessMatrixTests.cs`, and `AllowlistReasonVerificationTests.cs`.
+- [ ] **New network listener or native transport?** Bounded executors, no raw transport threads, and capped peer registries enforced by `lib/security/native-network-guards.test.ts`.
+- [ ] **New outbound HTTP client?** Register via `OutboundHttpClientExtensions.AddSafeOutboundHttpClient` (HTTPS-only, `AllowAutoRedirect=false`, `SsrfGuard`, size cap) and use bounded reads; enforced by `server/GdotChat.Tests/Security/OutboundHttpGuardsTests.cs`.
+- [ ] **New regex on untrusted input?** Specify a finite `matchTimeout` or `RegexOptions.NonBacktracking` (and escape literal dots); enforced by `server/GdotChat.Tests/Security/RegexSafetyGuardsTests.cs`.
+- [ ] **New crypto use?** Route AES-256-GCM / HKDF / HMAC / SHA-256 through `lib/crypto/fast-crypto.ts` instead of importing `@noble/ciphers` or `@noble/hashes` directly; enforced by `lib/security/noble-crypto-guard.test.ts`.
+- [ ] **New UI that differs between 1:1 and group?** Keep `ChatRoom.tsx` / `GroupRoom.tsx` (and `ChatInfo.tsx` / `GroupInfo.tsx` when added) in parity or document a reviewed reason; enforced by `lib/security/room-component-parity.test.ts` and `__tests__/ui/chat-room-parity.test.tsx`.
+- [ ] **New media/image rendering?** Use `expo-image` with `cachePolicy="memory"` or `"none"` (never plain `react-native` `Image`) for message media/decrypted content; enforced by `lib/perf/decrypted-image-cache-guard.test.ts`.
+- [ ] **New CI workflow step?** Pin third-party actions to 40-char SHAs, avoid un-gated `continue-on-error: true` on security steps, and keep `npm audit` gating at `high+`; enforced by `lib/deploy/github-workflows-hardening.test.ts` and `lib/security/ci-strictness-guards.test.ts`.
+
 ## Verification
 <!-- Paste commands run and exact pass/fail counts. -->
 - [ ] `npm run security:check`

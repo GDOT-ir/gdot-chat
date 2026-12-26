@@ -204,3 +204,18 @@ Every write endpoint and every sensitive GET endpoint carries an explicit `[Enab
 | `account-read` | 120 / 60s | device | `GET /v1/accounts/{userId}/device-lists` |
 | `kt-read` | 120 / 60s | device | `GET /v1/kt/{head,checkpoint,inclusion,consistency}` (authenticated; anonymous `public-*` remain on `kt-public` per hashed IP) |
 | `profile-read` | 120 / 60s | device | `GET /v1/users/{userId}`, `GET /v1/users/{userId}/sealed-capabilities` |
+
+## Audit v6 Ratchet Guards & By-Design Allow-list Verification
+
+These guards intentionally do **not** allow-list Audit v6 findings so they fail loudly until each underlying finding is fixed (synthetic positive/negative fixture tests stay separate and pass):
+
+| Guard | Gate | File(s) | Catches / Verifies |
+| --- | --- | --- | --- |
+| Server regex safety | `security:check` | `server/GdotChat.Tests/Security/RegexSafetyGuardsTests.cs` | Unbounded regexes / missing `matchTimeout` or `NonBacktracking` + strict `FederationDomain.TryNormalize` fuzz (`SEC-58`) |
+| Outbound HTTP client safety | `security:check` | `server/GdotChat.Infrastructure/Http/OutboundHttpClientExtensions.cs`, `server/GdotChat.Tests/Security/OutboundHttpGuardsTests.cs` | Bare `AddHttpClient` / `new HttpClient` / unbounded `GetStringAsync` & `ReadAs*Async` (`SEC-60`) |
+| Native network code | `security:check` | `lib/security/native-network-guards.{ts,test.ts}` | `newCachedThreadPool`, unbounded `newFixedThreadPool`, raw transport `Thread {`, Swift `concurrentPerform`/`Thread(`, uncapped `*Registry*` (`SEC-59`, `SEC-63`, `SEC-61`) |
+| `@noble` crypto layer | `perf:check` | `lib/security/noble-crypto-guard.{ts,allowlist.ts,test.ts}` | Direct `@noble/{ciphers,hashes}` imports outside `lib/crypto/fast-crypto*.ts` (`PERF-32`) |
+| 1:1 vs group parity | `security:check` | `lib/security/room-component-parity.{ts,test.ts}` | Unreviewed component diffs between `ChatRoom.tsx` and `GroupRoom.tsx` (`FEAT-34`) |
+| CI workflow strictness | `security:check` | `lib/security/ci-strictness-guards.{ts,test.ts}` | Un-gated `continue-on-error: true`, `npm audit` critical-only threshold or `|| true`, SHA-pin guard presence (`SEC-62`) |
+| Decrypted image caching | `perf:check` | `lib/perf/decrypted-image-cache-guard.{ts,test.ts}` | `react-native` `Image` or missing/disk `cachePolicy` on `expo-image` in media/image components (`PERF-33`) |
+| Allow-list rationale verification | `security:check` | `server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs`, `server/GdotChat.Tests/Integration/AccountDeletionSec22VerificationTests.cs`, `lib/security/async-storage-shape.test.ts` | Verifies `PUBLIC-BY-DESIGN`, `S2S-FILTER-COVERED`, `TEST-ONLY` (404 in Production), `GLOBAL-CAP-COVERED` (<= 2 MiB), `SEC-47` (413 over `ChunkSizeBytes`), `SEC-22` (triggers/RESTRICT FKs), and `AsyncStorage` `non-sensitive` value shapes |
