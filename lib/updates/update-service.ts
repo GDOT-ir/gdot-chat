@@ -209,7 +209,13 @@ export class UpdateService {
       return false;
     }
     try {
-      return await this.native.installApk(this.state.downloadedPath);
+      if (!this.state.available) {
+        throw new Error("No verified update manifest available for installation.");
+      }
+      const supportedAbis =
+        typeof this.native.getSupportedAbis === "function" ? this.native.getSupportedAbis() : [];
+      const selected = selectApkForAbis(this.state.available, supportedAbis);
+      return await this.native.installApk(this.state.downloadedPath, selected.apkSha256);
     } catch (err) {
       this.emit({
         status: "error",

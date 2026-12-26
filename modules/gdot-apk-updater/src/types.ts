@@ -26,7 +26,7 @@ export interface GdotApkUpdaterNative {
     expectedSizeBytes: number,
   ): Promise<ApkDownloadResult>;
   /** Hand off a verified APK inside cacheDir/updates/ to Android's package installer via FileProvider. */
-  installApk(localPath: string): Promise<boolean>;
+  installApk(localPath: string, expectedSha256Hex: string): Promise<boolean>;
   /** Delete all cached update APKs in cacheDir/updates/ (used on cleanup and duress wipe). */
   clearCachedUpdates(): Promise<number>;
 }

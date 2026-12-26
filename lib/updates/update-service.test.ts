@@ -69,7 +69,7 @@ describe("UpdateService", () => {
 
     const installed = await svc.installDownloadedUpdate();
     expect(installed).toBe(true);
-    expect(native.installApk).toHaveBeenCalledWith("/cache/updates/gdot-update-5.apk");
+    expect(native.installApk).toHaveBeenCalledWith("/cache/updates/gdot-update-5.apk", "b".repeat(64));
   });
 
   it("treats 404 from /v1/updates/manifest as up_to_date", async () => {
