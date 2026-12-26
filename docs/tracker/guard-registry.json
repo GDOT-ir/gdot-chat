@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-26",
   "note": "Machine-readable guard registry for all SEC-* and PERF-* tracker items. Whoever adds, reopens, or closes a SEC-* or PERF-* item in the Complete Master TODO Tracker MUST update this file. Enforced by lib/security/tracker-guard-field.test.ts (wired into npm run security:check). Allowed values: 'guard: <repo-relative-test-file>' (comma-separated if multiple), 'none: <reason>', 'planned' (Open/Backlog only), or 'n/a' (non-code items).",
   "items": [
     {
@@ -300,13 +300,13 @@
     },
     {
       "id": "SEC-40",
-      "status": "Backlog",
-      "guard": "none: historical git commits on origin; owner history/rotation decision"
+      "status": "Done",
+      "guard": "guard: lib/deploy/caddyfile.test.ts"
     },
     {
       "id": "SEC-41",
-      "status": "Backlog",
-      "guard": "none: dev-only npm audit snapshot tracked by CI/Dependabot"
+      "status": "Done",
+      "guard": "guard: lib/deploy/dependency-pins.test.ts"
     },
     {
       "id": "PERF-21",
