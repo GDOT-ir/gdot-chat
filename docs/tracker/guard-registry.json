@@ -522,6 +522,12 @@
       "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs, server/GdotChat.Tests/Security/Sec70ChunkBodySizeGuardTests.cs",
       "commit": "75ed80a"
+    },
+    {
+      "id": "SEC-71",
+      "status": "Done",
+      "guard": "guard: lib/security/group-metadata-plaintext-guard.test.ts, server/GdotChat.Tests/Federation/GroupMetadataGuardTests.cs, lib/test/server-e2e/group-e2e-state.server-e2e.test.ts",
+      "commit": "3dfcea7"
     }
   ]
 }
