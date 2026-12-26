@@ -266,6 +266,7 @@ describe("PERF-31 fast-crypto adapter", () => {
     }
   });
 
+  // The 12 MiB benchmark takes ~7 s on a loaded machine, over vitest's 5 s default, so give it an explicit timeout.
   it("benchmarks 12 MiB AES-256-GCM and SHA-256 (noble vs native-equivalent node:crypto)", () => {
     const size = 12 * 1024 * 1024;
     const payload = new Uint8Array(size);
@@ -298,5 +299,5 @@ describe("PERF-31 fast-crypto adapter", () => {
     console.log(
       "[PERF-31 bench 12MiB] AES-256-GCM: noble=" + nobleGcmMs.toFixed(1) + "ms, node=" + nodeGcmMs.toFixed(1) + "ms (" + gcmX + "x) | SHA-256: noble=" + nobleShaMs.toFixed(1) + "ms, node=" + nodeShaMs.toFixed(1) + "ms (" + shaX + "x)",
     );
-  });
+  }, 30_000);
 });
