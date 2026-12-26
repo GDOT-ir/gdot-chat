@@ -64,6 +64,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/process-docs-checklist.test.ts",
   "lib/security/no-fake-signatures-guard.test.ts",
   "lib/security/no-trigger-disable-guard.test.ts",
+  "lib/security/no-sealed-identified-fallback-guard.test.ts",
 ]);
 
 export const DOTNET_SECURITY_FILTER = [

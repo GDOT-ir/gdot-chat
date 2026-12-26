@@ -18,7 +18,7 @@ import {
   serializeGroupControlPayload,
   type GroupControlEvent,
 } from "@/lib/protocol/payload";
-import { GroupDeliveryKeyRejectedError } from "@/lib/session/sealed-sender-service";
+import { GroupDeliveryKeyRejectedError, GroupSealedSendPendingError } from "@/lib/session/sealed-sender-service";
 import { GroupDeliveryKeyPendingError } from "./delivery-key-rotation";
 import {
   ensureOwnLibSignalDistributionId,
@@ -72,31 +72,40 @@ export async function encryptAndSendGroupPlaintext(
 
   const sealedSender = host.getSealedSender();
   const resolveSealedTargets = host.getResolveSealedTargets();
-  if (sealedSender?.isConfigured() && resolveSealedTargets) {
-    // SEC-89: if a removal/leave cleared this group's delivery key, NEVER downgrade to identified delivery.
-    // Throw so OutgoingSender holds the message durably in SQLCipher until a valid rotated key arrives.
+  if (sealedSender?.isConfigured()) {
+    // SEC-89 + SEC-94: while sealed sender is configured, NEVER downgrade to identified groupsApi.send.
+    // Hold durably in waiting_for_group_key for cleared keys, empty targets, unsealed targets, or transient errors.
     const clearedAt = await sealedSender.getGroupDeliveryKeyClearedAt(groupId);
     if (clearedAt !== null) {
       throw new GroupDeliveryKeyPendingError(groupId, clearedAt);
     }
+    if (!resolveSealedTargets) {
+      throw new GroupDeliveryKeyPendingError(groupId, host.getDeps().clock ? host.getDeps().clock!() : Date.now());
+    }
     const targets = await resolveSealedTargets(groupId).catch(() => []);
-    if (targets.length > 0) {
-      try {
-        const sealedRes = await sealedSender.trySendSealedGroupMessage({
-          groupId,
-          targets,
-          messageType: sealedInnerType,
-          ciphertextBase64: ctBase64,
-        });
-        if (sealedRes) return { envelopeIds: [] };
-      } catch (e) {
-        if (e instanceof GroupDeliveryKeyRejectedError) {
-          throw new GroupDeliveryKeyPendingError(groupId, e.clearedAt);
-        }
-        throw e;
+    if (targets.length === 0) {
+      throw new GroupDeliveryKeyPendingError(groupId, host.getDeps().clock ? host.getDeps().clock!() : Date.now());
+    }
+    try {
+      const sealedRes = await sealedSender.trySendSealedGroupMessage({
+        groupId,
+        targets,
+        messageType: sealedInnerType,
+        ciphertextBase64: ctBase64,
+      });
+      if (sealedRes) return { envelopeIds: [] };
+      throw new GroupDeliveryKeyPendingError(groupId, host.getDeps().clock ? host.getDeps().clock!() : Date.now());
+    } catch (e) {
+      if (e instanceof GroupDeliveryKeyRejectedError) {
+        throw new GroupDeliveryKeyPendingError(groupId, e.clearedAt);
       }
+      if (e instanceof GroupSealedSendPendingError) {
+        throw new GroupDeliveryKeyPendingError(groupId, e.clearedAt ?? (host.getDeps().clock ? host.getDeps().clock!() : Date.now()));
+      }
+      throw new GroupDeliveryKeyPendingError(groupId, host.getDeps().clock ? host.getDeps().clock!() : Date.now());
     }
   }
+  // sealed-fallback-allow: user-chosen-identified
   const result = await host.getDeps().groupsApi.send(groupId, {
     messageType: SENDER_KEY_MESSAGE_TYPE,
     ciphertextBase64: ctBase64,
