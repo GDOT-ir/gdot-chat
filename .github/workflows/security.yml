@@ -104,12 +104,12 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      - name: Audit npm production dependencies (report-only baseline until Expo major upgrade)
+      - name: Audit npm production dependencies (fails on high or critical)
         id: npm_audit
-        continue-on-error: true
         run: |
-          set +e
-          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json"
+          set -euo pipefail
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit.json" || AUDIT_EXIT=$?
+          AUDIT_EXIT="${AUDIT_EXIT:-0}"
           node -e '
             const fs = require("node:fs");
             const data = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/npm-audit.json", "utf8"));
@@ -117,21 +117,17 @@ jobs:
             const summary = `npm audit (--omit=dev): critical=${v.critical ?? 0}, high=${v.high ?? 0}, moderate=${v.moderate ?? 0}, low=${v.low ?? 0}, total=${v.total ?? 0}`;
             console.log(summary);
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### npm Production Audit\n" + summary + "\n");
-            if ((v.critical ?? 0) > 0) {
-              console.log("::error::Critical npm production vulnerability detected.");
+            if ((v.critical ?? 0) > 0 || (v.high ?? 0) > 0) {
+              console.log("::error::High or critical npm production vulnerability detected.");
               process.exit(1);
             }
-            if ((v.high ?? 0) > 0) {
-              console.log("::warning::High npm production advisories present (see docs/SECURITY_CI.md for the Expo SDK 58 transitive baseline).");
+            if ((v.moderate ?? 0) > 0) {
+              console.log("::warning::Moderate npm production advisories present.");
             }
           '
-          EXIT=$?
-          npm audit --omit=dev --audit-level=high || true
-          exit $EXIT
-
-      - name: Fail on critical npm production vulnerabilities
-        if: steps.npm_audit.outcome == 'failure'
-        run: exit 1
+          if [ "$AUDIT_EXIT" -ne 0 ]; then
+            npm audit --omit=dev --audit-level=high
+          fi
 
       - name: Restore .NET solution
         run: dotnet restore server/GdotChat.slnx
