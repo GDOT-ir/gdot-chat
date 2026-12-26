@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Interfaces;
@@ -347,6 +348,7 @@ public class AttachmentService : IAttachmentService
         await DeleteStorageAndRowAsync(attachment, ct);
     }
 
+    [AllowSaveChangesInLoop("Bounded batch purge (PERF-09): commits each deleted MinIO+DB batch and fallback token batch.")]
     public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;

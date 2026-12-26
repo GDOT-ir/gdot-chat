@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
@@ -165,6 +166,7 @@ public class HistoryBlobService : IHistoryBlobService
         await DeleteStorageAndRowAsync(blob, ct);
     }
 
+    [AllowSaveChangesInLoop("Bounded batch purge (PERF-09): commits each deleted MinIO+DB batch so partial failures stay retryable.")]
     public async Task<int> PurgeExpiredAsync(CancellationToken ct = default)
     {
         var now = _clock.UtcNow;

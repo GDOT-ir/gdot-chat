@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
@@ -366,6 +367,7 @@ public class GroupService : IGroupService
             .ToList();
     }
 
+    [AllowSaveChangesInLoop("Chained-epoch transaction: authority.VerifyNextAsync reads the prior epoch saved inside tx.")]
     public async Task AddMembersAsync(
         Guid callerUserId,
         Guid callerDeviceId,
