@@ -552,6 +552,104 @@
       "status": "Done",
       "guard": "guard: lib/perf/select-star-guard.test.ts, lib/db/select-star-perf37.sqlite.test.ts",
       "commit": "05ac373"
+    },
+    {
+      "id": "SEC-81",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs",
+      "commit": "a1e3325"
+    },
+    {
+      "id": "SEC-82",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs",
+      "commit": "a0c0295"
+    },
+    {
+      "id": "SEC-83",
+      "status": "Done",
+      "guard": "guard: lib/security/no-fake-signatures-guard.test.ts",
+      "commit": "d3821f7"
+    },
+    {
+      "id": "SEC-84",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/GroupMembershipFuzzTests.cs",
+      "commit": "ec44d14"
+    },
+    {
+      "id": "SEC-85",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/InboundCountCapGuardTests.cs",
+      "commit": "d7d24bd"
+    },
+    {
+      "id": "SEC-86",
+      "status": "Done",
+      "guard": "guard: lib/security/process-docs-checklist.test.ts",
+      "commit": "08fe8f1"
+    },
+    {
+      "id": "PERF-42",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs",
+      "commit": "a0571df"
+    },
+    {
+      "id": "PERF-43",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Performance/NoSaveChangesInLoopGuardTests.cs",
+      "commit": "11bdbda"
+    },
+    {
+      "id": "SEC-72",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-73",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/GroupMembershipFuzzTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-74",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-75",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-76",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-77",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "SEC-78",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Security/InboundCountCapGuardTests.cs, server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+    },
+    {
+      "id": "PERF-38",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs"
+    },
+    {
+      "id": "PERF-39",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Performance/UniqueIndexInvariantGuardTests.cs"
+    },
+    {
+      "id": "PERF-40",
+      "status": "Open",
+      "guard": "guard: server/GdotChat.Tests/Performance/NoSaveChangesInLoopGuardTests.cs"
     }
   ]
 }
