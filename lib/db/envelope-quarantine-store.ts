@@ -27,6 +27,8 @@ export type QuarantinedEnvelope = {
   updatedAt: number;
 };
 
+export type QuarantinedEnvelopeMetadata = Omit<QuarantinedEnvelope, "ciphertext">;
+
 export type InsertQuarantineInput = {
   serverEnvelopeId: string;
   senderDeviceId: string;
@@ -48,6 +50,8 @@ export interface IEnvelopeQuarantineStore {
     serverEnvelopeId: string,
   ): Promise<QuarantinedEnvelope | null>;
   listPendingMessageRequests(): Promise<QuarantinedEnvelope[]>;
+  /** PERF-37: lightweight message-request scan omitting ciphertext BLOB. */
+  listPendingMessageRequestMetadata?(): Promise<QuarantinedEnvelopeMetadata[]>;
   listPendingIdentityForPeer(peerUserId: string): Promise<QuarantinedEnvelope[]>;
   updateStatus(
     id: string,
@@ -57,6 +61,11 @@ export interface IEnvelopeQuarantineStore {
   expireBefore(now: number): Promise<number>;
   delete(id: string): Promise<void>;
 }
+
+const QUARANTINE_FULL_COLUMNS =
+  "id, server_envelope_id, sender_device_id, sender_user_id, sender_username, conversation_id, kind, message_type, ciphertext, error_class, error_name, created_at, expires_at, status, updated_at";
+const QUARANTINE_META_COLUMNS =
+  "id, server_envelope_id, sender_device_id, sender_user_id, sender_username, conversation_id, kind, message_type, error_class, error_name, created_at, expires_at, status, updated_at";
 
 type Row = {
   id: string;
@@ -152,7 +161,7 @@ export class EnvelopeQuarantineStore implements IEnvelopeQuarantineStore {
     serverEnvelopeId: string,
   ): Promise<QuarantinedEnvelope | null> {
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM envelope_quarantine WHERE server_envelope_id = ?`,
+      `SELECT ${QUARANTINE_FULL_COLUMNS} FROM envelope_quarantine WHERE server_envelope_id = ?`,
       [serverEnvelopeId],
     );
     return row ? mapRow(row) : null;
@@ -160,18 +169,42 @@ export class EnvelopeQuarantineStore implements IEnvelopeQuarantineStore {
 
   async listPendingMessageRequests(): Promise<QuarantinedEnvelope[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM envelope_quarantine
+      `SELECT ${QUARANTINE_FULL_COLUMNS} FROM envelope_quarantine
        WHERE status = 'pending' AND kind = 'message_request'
        ORDER BY created_at ASC`,
     );
     return rows.map(mapRow);
   }
 
+  async listPendingMessageRequestMetadata(): Promise<QuarantinedEnvelopeMetadata[]> {
+    const rows = await this.db.getAll<Omit<Row, "ciphertext">>(
+      `SELECT ${QUARANTINE_META_COLUMNS} FROM envelope_quarantine
+       WHERE status = 'pending' AND kind = 'message_request'
+       ORDER BY created_at ASC`,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      serverEnvelopeId: row.server_envelope_id,
+      senderDeviceId: row.sender_device_id,
+      senderUserId: row.sender_user_id ?? undefined,
+      senderUsername: row.sender_username ?? undefined,
+      conversationId: row.conversation_id ?? undefined,
+      kind: row.kind as QuarantineKind,
+      messageType: row.message_type,
+      errorClass: row.error_class,
+      errorName: row.error_name,
+      createdAt: row.created_at,
+      expiresAt: row.expires_at ?? undefined,
+      status: row.status as QuarantineStatus,
+      updatedAt: row.updated_at,
+    }));
+  }
+
   async listPendingIdentityForPeer(
     peerUserId: string,
   ): Promise<QuarantinedEnvelope[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM envelope_quarantine
+      `SELECT ${QUARANTINE_FULL_COLUMNS} FROM envelope_quarantine
        WHERE status = 'pending' AND kind = 'identity_key' AND sender_user_id = ?
        ORDER BY created_at ASC`,
       [peerUserId],
@@ -241,6 +274,10 @@ export class MemoryEnvelopeQuarantineStore implements IEnvelopeQuarantineStore {
       .filter((r) => r.status === "pending" && r.kind === "message_request")
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((r) => ({ ...r, ciphertext: new Uint8Array(r.ciphertext) }));
+  }
+
+  async listPendingMessageRequestMetadata(): Promise<QuarantinedEnvelopeMetadata[]> {
+    return (await this.listPendingMessageRequests()).map(({ ciphertext: _ignored, ...meta }) => meta);
   }
 
   async listPendingIdentityForPeer(

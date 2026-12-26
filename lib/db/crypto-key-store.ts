@@ -47,6 +47,8 @@ export class IdentityKeyNotSavedError extends Error {
   }
 }
 
+const PREKEY_COLUMNS = "key_id, key_type, public_key, private_key, signature";
+
 type PreKeyRow = {
   key_id: number;
   key_type: string;
@@ -81,7 +83,7 @@ export class CryptoKeyStore implements ICryptoKeyStore {
 
   async getSignedPreKey(keyId: number): Promise<SignedPreKey | null> {
     const row = await this.db.getFirst<PreKeyRow>(
-      `SELECT * FROM crypto_prekeys WHERE key_type = 'signed' AND key_id = ?`,
+      `SELECT ${PREKEY_COLUMNS} FROM crypto_prekeys WHERE key_type = 'signed' AND key_id = ?`,
       [keyId],
     );
     if (!row) return null;
@@ -104,7 +106,7 @@ export class CryptoKeyStore implements ICryptoKeyStore {
 
   async getOneTimePreKey(keyId: number): Promise<PreKey | null> {
     const row = await this.db.getFirst<PreKeyRow>(
-      `SELECT * FROM crypto_prekeys WHERE key_type = 'onetime' AND key_id = ? AND consumed = 0`,
+      `SELECT ${PREKEY_COLUMNS} FROM crypto_prekeys WHERE key_type = 'onetime' AND key_id = ? AND consumed = 0`,
       [keyId],
     );
     if (!row) return null;
@@ -240,7 +242,7 @@ export class CryptoKeyStore implements ICryptoKeyStore {
 
   async listOneTimePreKeys(): Promise<PreKey[]> {
     const rows = await this.db.getAll<PreKeyRow>(
-      "SELECT * FROM crypto_prekeys WHERE key_type = 'onetime' AND consumed = 0",
+      `SELECT ${PREKEY_COLUMNS} FROM crypto_prekeys WHERE key_type = 'onetime' AND consumed = 0`,
     );
     return rows.map((row) => ({
       keyId: row.key_id,
@@ -251,7 +253,7 @@ export class CryptoKeyStore implements ICryptoKeyStore {
 
   async listSignedPreKeys(): Promise<SignedPreKey[]> {
     const rows = await this.db.getAll<PreKeyRow>(
-      "SELECT * FROM crypto_prekeys WHERE key_type = 'signed'",
+      `SELECT ${PREKEY_COLUMNS} FROM crypto_prekeys WHERE key_type = 'signed'`,
     );
     return rows.map((row) => ({
       keyId: row.key_id,

@@ -177,7 +177,7 @@ function mapMember(r: MemberRow): LocalGroupMember {
   };
 }
 
-const GROUP_SELECT = `SELECT g.*, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
+const GROUP_SELECT = `SELECT g.id, g.encrypted_metadata, g.created_by_user_id, g.created_at, g.my_role, g.last_message_preview, g.last_message_at, g.unread_count, g.home_server_domain, g.invite_state, g.invited_by_user_id, g.title, g.title_updated_at, g.title_actor_user_id, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
   FROM local_groups g LEFT JOIN group_membership_state s ON s.group_id = g.id`;
 const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, m.server_domain, m.username_source, m.username_updated_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
     k.mismatch AS mik_mismatch, k.accepted_mik

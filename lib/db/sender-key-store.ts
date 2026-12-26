@@ -22,6 +22,9 @@ export interface ISenderKeyStore {
   deleteOwn(groupId: string, senderUserId: string, senderDeviceId: string): Promise<void>;
 }
 
+const SENDER_KEY_COLUMNS =
+  "group_id, sender_user_id, sender_device_id, key_id, iteration, chain_key, mac_key, signing_public_key, signing_private_key, is_own, updated_at";
+
 type Row = {
   group_id: string;
   sender_user_id: string;
@@ -99,14 +102,14 @@ export class SenderKeyStore implements ISenderKeyStore {
   ): Promise<StoredSenderKey | null> {
     if (keyId !== undefined) {
       const row = await this.db.getFirst<Row>(
-        `SELECT * FROM sender_key_states
+        `SELECT ${SENDER_KEY_COLUMNS} FROM sender_key_states
          WHERE group_id=? AND sender_user_id=? AND sender_device_id=? AND key_id=?`,
         [groupId, senderUserId, senderDeviceId, keyId],
       );
       return row ? map(row) : null;
     }
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM sender_key_states
+      `SELECT ${SENDER_KEY_COLUMNS} FROM sender_key_states
        WHERE group_id=? AND sender_user_id=? AND sender_device_id=?
          AND signing_public_key IS NOT NULL
        ORDER BY updated_at DESC LIMIT 1`,
@@ -121,7 +124,7 @@ export class SenderKeyStore implements ISenderKeyStore {
     senderDeviceId: string,
   ): Promise<StoredSenderKey | null> {
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM sender_key_states
+      `SELECT ${SENDER_KEY_COLUMNS} FROM sender_key_states
        WHERE group_id=? AND sender_user_id=? AND sender_device_id=? AND is_own=1
          AND signing_private_key IS NOT NULL
        ORDER BY updated_at DESC LIMIT 1`,
@@ -132,7 +135,7 @@ export class SenderKeyStore implements ISenderKeyStore {
 
   async listForGroup(groupId: string): Promise<StoredSenderKey[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM sender_key_states WHERE group_id=?`,
+      `SELECT ${SENDER_KEY_COLUMNS} FROM sender_key_states WHERE group_id=?`,
       [groupId],
     );
     return rows.map(map).filter((r): r is StoredSenderKey => r !== null);

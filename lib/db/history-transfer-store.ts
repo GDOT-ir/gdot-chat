@@ -43,6 +43,9 @@ export interface IHistoryTransferStore {
   listItems(transferId: string): Promise<ImportItem[]>;
 }
 
+const HISTORY_TRANSFER_COLUMNS =
+  "transfer_id, role, peer_device_id, state, media_mode, root_key, transcript, list_version, next_seg, cursor_json, acked_json, pending_json, stats_json, error, created_at, updated_at";
+
 type Row = {
   transfer_id: string;
   role: string;
@@ -103,12 +106,12 @@ export class SqlHistoryTransferStore implements IHistoryTransferStore {
   constructor(private readonly db: IDatabase) {}
 
   async get(transferId: string): Promise<HistoryTransferRow | null> {
-    const r = await this.db.getFirst<Row>(`SELECT * FROM history_transfers WHERE transfer_id = ?`, [transferId]);
+    const r = await this.db.getFirst<Row>(`SELECT ${HISTORY_TRANSFER_COLUMNS} FROM history_transfers WHERE transfer_id = ?`, [transferId]);
     return r ? mapRow(r) : null;
   }
 
   async list(): Promise<HistoryTransferRow[]> {
-    return (await this.db.getAll<Row>(`SELECT * FROM history_transfers ORDER BY created_at`)).map(mapRow);
+    return (await this.db.getAll<Row>(`SELECT ${HISTORY_TRANSFER_COLUMNS} FROM history_transfers ORDER BY created_at`)).map(mapRow);
   }
 
   async save(row: HistoryTransferRow): Promise<void> {

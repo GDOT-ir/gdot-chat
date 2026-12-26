@@ -30,6 +30,9 @@ export interface IConversationStore {
   deleteIfEmpty?(id: string): Promise<void>;
 }
 
+const CONVERSATION_COLUMNS =
+  "id, peer_user_id, peer_username, peer_device_id, last_message_preview, last_message_at, unread_count, peer_server_domain";
+
 type ConversationRow = {
   id: string;
   peer_user_id: string;
@@ -124,7 +127,7 @@ export class ConversationStore implements IConversationStore {
 
   async listAll(): Promise<Conversation[]> {
     const rows = await this.db.getAll<ConversationRow>(
-      `SELECT * FROM conversations ORDER BY last_message_at DESC`,
+      `SELECT ${CONVERSATION_COLUMNS} FROM conversations ORDER BY last_message_at DESC`,
     );
     return rows.map((r) => this.unsealConv(r));
   }
@@ -138,7 +141,7 @@ export class ConversationStore implements IConversationStore {
 
   async getByPeer(peerUserId: string): Promise<Conversation | null> {
     const row = await this.db.getFirst<ConversationRow>(
-      `SELECT * FROM conversations WHERE peer_user_id = ?`,
+      `SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE peer_user_id = ?`,
       [peerUserId],
     );
     return row ? this.unsealConv(row) : null;
@@ -146,7 +149,7 @@ export class ConversationStore implements IConversationStore {
 
   async getById(id: string): Promise<Conversation | null> {
     const row = await this.db.getFirst<ConversationRow>(
-      `SELECT * FROM conversations WHERE id = ?`,
+      `SELECT ${CONVERSATION_COLUMNS} FROM conversations WHERE id = ?`,
       [id],
     );
     return row ? this.unsealConv(row) : null;

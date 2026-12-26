@@ -35,6 +35,9 @@ export interface IDisappearingStore {
 }
 
 type TimerRow = { ttl_sec: number; rev: number; rev_device: string; updated_at: number };
+const MESSAGE_EXPIRY_COLUMNS =
+  "message_id, conversation_id, is_group, direction, ttl_sec, expires_at_ms, displayed_at_ms";
+
 type ExpiryRow = {
   message_id: string;
   conversation_id: string;
@@ -87,7 +90,7 @@ export class SqlDisappearingStore implements IDisappearingStore {
   }
 
   async get(messageId: string): Promise<ExpiryEntry | null> {
-    const r = await this.db.getFirst<ExpiryRow>(`SELECT * FROM message_expiry WHERE message_id = ?`, [messageId]);
+    const r = await this.db.getFirst<ExpiryRow>(`SELECT ${MESSAGE_EXPIRY_COLUMNS} FROM message_expiry WHERE message_id = ?`, [messageId]);
     return r ? mapExpiry(r) : null;
   }
 
@@ -109,7 +112,7 @@ export class SqlDisappearingStore implements IDisappearingStore {
 
   async listDue(nowMs: number, limit: number): Promise<ExpiryEntry[]> {
     const rows = await this.db.getAll<ExpiryRow>(
-      `SELECT * FROM message_expiry WHERE expires_at_ms <= ? ORDER BY expires_at_ms ASC LIMIT ?`,
+      `SELECT ${MESSAGE_EXPIRY_COLUMNS} FROM message_expiry WHERE expires_at_ms <= ? ORDER BY expires_at_ms ASC LIMIT ?`,
       [nowMs, limit],
     );
     return rows.map(mapExpiry);

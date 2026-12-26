@@ -40,6 +40,9 @@ export interface IPendingReceiptStore {
   get(clientMessageId: string): Promise<PendingReceipt | null>;
 }
 
+const PENDING_RECEIPT_COLUMNS =
+  "client_message_id, conversation_id, peer_user_id, peer_device_id, created_at, next_attempt_at, attempt_count, last_error";
+
 type Row = {
   client_message_id: string;
   conversation_id: string;
@@ -92,7 +95,7 @@ export class PendingReceiptStore implements IPendingReceiptStore {
 
   async listDue(now: number, limit: number): Promise<PendingReceipt[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM pending_delivery_receipts
+      `SELECT ${PENDING_RECEIPT_COLUMNS} FROM pending_delivery_receipts
        WHERE next_attempt_at <= ?
        ORDER BY next_attempt_at ASC, created_at ASC
        LIMIT ?`,
@@ -107,7 +110,7 @@ export class PendingReceiptStore implements IPendingReceiptStore {
     limit: number,
   ): Promise<PendingReceipt[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM pending_delivery_receipts
+      `SELECT ${PENDING_RECEIPT_COLUMNS} FROM pending_delivery_receipts
        WHERE conversation_id = ? AND next_attempt_at <= ?
        ORDER BY next_attempt_at ASC, created_at ASC
        LIMIT ?`,
@@ -165,7 +168,7 @@ export class PendingReceiptStore implements IPendingReceiptStore {
 
   async get(clientMessageId: string): Promise<PendingReceipt | null> {
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM pending_delivery_receipts WHERE client_message_id = ?`,
+      `SELECT ${PENDING_RECEIPT_COLUMNS} FROM pending_delivery_receipts WHERE client_message_id = ?`,
       [clientMessageId],
     );
     return row ? mapRow(row) : null;

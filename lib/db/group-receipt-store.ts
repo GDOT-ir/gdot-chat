@@ -32,6 +32,9 @@ export interface IGroupReceiptStore {
   ): Promise<GroupReceiptAggregate>;
 }
 
+const GROUP_RECEIPT_COLUMNS =
+  "group_id, client_message_id, from_user_id, from_device_id, kind, at";
+
 type Row = {
   group_id: string;
   client_message_id: string;
@@ -71,7 +74,7 @@ export class GroupReceiptStore implements IGroupReceiptStore {
     clientMessageId: string,
   ): Promise<GroupReceipt[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM group_receipts WHERE group_id=? AND client_message_id=?`,
+      `SELECT ${GROUP_RECEIPT_COLUMNS} FROM group_receipts WHERE group_id=? AND client_message_id=?`,
       [groupId, clientMessageId],
     );
     return rows.map((r) => ({

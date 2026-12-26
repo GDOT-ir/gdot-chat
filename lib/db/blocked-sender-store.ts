@@ -40,6 +40,9 @@ export function normalizeBlockedSenderKey(sender: SenderLookup): string {
   throw new Error("Blocked sender requires senderUserId or senderDeviceId");
 }
 
+const BLOCKED_SENDER_COLUMNS =
+  "sender_key, sender_user_id, sender_username, sender_device_id, blocked_at_ms";
+
 type Row = {
   sender_key: string;
   sender_user_id: string | null;
@@ -81,7 +84,7 @@ export class SqlBlockedSenderStore implements IBlockedSenderStore {
     );
 
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM blocked_senders WHERE sender_key = ?`,
+      `SELECT ${BLOCKED_SENDER_COLUMNS} FROM blocked_senders WHERE sender_key = ?`,
       [senderKey],
     );
     return row
@@ -126,7 +129,7 @@ export class SqlBlockedSenderStore implements IBlockedSenderStore {
 
   async list(): Promise<BlockedSender[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM blocked_senders ORDER BY blocked_at_ms DESC`,
+      `SELECT ${BLOCKED_SENDER_COLUMNS} FROM blocked_senders ORDER BY blocked_at_ms DESC`,
     );
     return rows.map(mapRow);
   }

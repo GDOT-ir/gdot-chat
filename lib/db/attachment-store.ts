@@ -23,6 +23,9 @@ export interface IAttachmentStore {
   delete(attachmentId: string): Promise<void>;
 }
 
+const ATTACHMENT_COLUMNS =
+  "attachment_id, message_id, kind, mime_type, plain_size_bytes, duration_ms, width, height, chunk_size, chunk_count, media_key, nonce_prefix, local_uri, source_uri, transfer_state, uploaded_chunks, downloaded_chunks, created_at, updated_at, group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked, server_domain, download_token";
+
 type AttachmentRow = {
   attachment_id: string;
   message_id: string;
@@ -138,7 +141,7 @@ export class AttachmentStore implements IAttachmentStore {
 
   async get(attachmentId: string): Promise<LocalAttachment | null> {
     const row = await this.db.getFirst<AttachmentRow>(
-      `SELECT * FROM local_attachments WHERE attachment_id = ?`,
+      `SELECT ${ATTACHMENT_COLUMNS} FROM local_attachments WHERE attachment_id = ?`,
       [attachmentId],
     );
     return row ? mapRow(row) : null;
@@ -146,7 +149,7 @@ export class AttachmentStore implements IAttachmentStore {
 
   async getByMessageId(messageId: string): Promise<LocalAttachment | null> {
     const row = await this.db.getFirst<AttachmentRow>(
-      `SELECT * FROM local_attachments WHERE message_id = ?`,
+      `SELECT ${ATTACHMENT_COLUMNS} FROM local_attachments WHERE message_id = ?`,
       [messageId],
     );
     return row ? mapRow(row) : null;
@@ -154,7 +157,7 @@ export class AttachmentStore implements IAttachmentStore {
 
   async listIncomplete(): Promise<LocalAttachment[]> {
     const rows = await this.db.getAll<AttachmentRow>(
-      `SELECT * FROM local_attachments WHERE transfer_state IN ('pending','uploading','downloading','ready')`,
+      `SELECT ${ATTACHMENT_COLUMNS} FROM local_attachments WHERE transfer_state IN ('pending','uploading','downloading','ready')`,
     );
     return rows.map(mapRow);
   }

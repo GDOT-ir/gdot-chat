@@ -20,6 +20,9 @@ type LocalIdentityRow = {
   created_at: number;
 };
 
+const REMOTE_IDENTITY_COLUMNS =
+  "peer_device_id, peer_user_id, identity_key_public, safety_number, verified, key_changed, last_key_fingerprint";
+
 type RemoteIdentityRow = {
   peer_device_id: string;
   peer_user_id: string;
@@ -76,7 +79,7 @@ export class IdentityStore implements IIdentityStore {
 
   async getRemoteIdentity(peerAddressId: string): Promise<RemoteIdentity | null> {
     const row = await this.db.getFirst<RemoteIdentityRow>(
-      `SELECT * FROM remote_identities WHERE peer_device_id = ?`,
+      `SELECT ${REMOTE_IDENTITY_COLUMNS} FROM remote_identities WHERE peer_device_id = ?`,
       [peerAddressId],
     );
     if (!row) return null;
@@ -126,7 +129,7 @@ export class IdentityStore implements IIdentityStore {
 
   async listRemoteIdentities(): Promise<RemoteIdentity[]> {
     const rows = await this.db.getAll<RemoteIdentityRow>(
-      "SELECT * FROM remote_identities",
+      `SELECT ${REMOTE_IDENTITY_COLUMNS} FROM remote_identities`,
     );
     return rows.map((row) => ({
       peerUserId: row.peer_user_id,

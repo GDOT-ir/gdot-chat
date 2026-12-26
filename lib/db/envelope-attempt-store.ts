@@ -26,6 +26,9 @@ export interface IEnvelopeAttemptStore {
   isExhausted(record: EnvelopeAttemptRecord, now: number): boolean;
 }
 
+const ENVELOPE_ATTEMPT_COLUMNS =
+  "server_envelope_id, attempt_count, first_attempt_at, last_attempt_at, last_error_class, last_error_name";
+
 type Row = {
   server_envelope_id: string;
   attempt_count: number;
@@ -91,7 +94,7 @@ export class EnvelopeAttemptStore implements IEnvelopeAttemptStore {
 
   async get(serverEnvelopeId: string): Promise<EnvelopeAttemptRecord | null> {
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM envelope_attempts WHERE server_envelope_id = ?`,
+      `SELECT ${ENVELOPE_ATTEMPT_COLUMNS} FROM envelope_attempts WHERE server_envelope_id = ?`,
       [serverEnvelopeId],
     );
     return row ? mapRow(row) : null;

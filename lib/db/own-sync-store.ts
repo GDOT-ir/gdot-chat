@@ -33,6 +33,10 @@ export interface IOwnSyncStore {
 }
 
 type ReadRow = { message_id: string };
+const READ_SYNC_OUTBOX_COLUMNS =
+  "id, items_json, created_at, next_attempt_at, attempts";
+const OWN_SYNC_PARKED_COLUMNS = "park_key, kind, data_json, expires_at";
+
 type OutboxRow = { id: string; items_json: string; created_at: number; next_attempt_at: number; attempts: number };
 type ParkRow = { park_key: string; kind: string; data_json: string; expires_at: number };
 
@@ -94,7 +98,7 @@ export class SqlOwnSyncStore implements IOwnSyncStore {
 
   async listReadSyncDue(nowMs: number, limit: number): Promise<ReadSyncOutboxRow[]> {
     const rows = await this.db.getAll<OutboxRow>(
-      "SELECT * FROM read_sync_outbox WHERE next_attempt_at <= ? ORDER BY created_at ASC LIMIT ?",
+      `SELECT ${READ_SYNC_OUTBOX_COLUMNS} FROM read_sync_outbox WHERE next_attempt_at <= ? ORDER BY created_at ASC LIMIT ?`,
       [nowMs, limit],
     );
     return rows.map((r) => ({
@@ -129,7 +133,7 @@ export class SqlOwnSyncStore implements IOwnSyncStore {
   async takeParked(keys: string[], nowMs: number): Promise<ParkedRow[]> {
     const out: ParkedRow[] = [];
     for (const key of keys) {
-      const r = await this.db.getFirst<ParkRow>("SELECT * FROM own_sync_parked WHERE park_key = ?", [key]);
+      const r = await this.db.getFirst<ParkRow>(`SELECT ${OWN_SYNC_PARKED_COLUMNS} FROM own_sync_parked WHERE park_key = ?`, [key]);
       if (!r) continue;
       await this.db.run("DELETE FROM own_sync_parked WHERE park_key = ?", [key]);
       if (r.expires_at <= nowMs) continue;

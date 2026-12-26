@@ -74,6 +74,9 @@ export class MemoryMediaBlobCache implements IMediaBlobCache {
   }
 }
 
+const MEDIA_BLOB_CACHE_COLUMNS =
+  "client_message_id, ciphertext_b64, created_at, expires_at, byte_length";
+
 type BlobRow = {
   client_message_id: string;
   ciphertext_b64: string;
@@ -116,7 +119,7 @@ export class MediaBlobCacheStore implements IMediaBlobCache {
 
   async get(clientMessageId: string, now: number): Promise<MediaBlobEntry | null> {
     const row = await this.db.getFirst<BlobRow>(
-      `SELECT * FROM media_blob_cache WHERE client_message_id = ?`,
+      `SELECT ${MEDIA_BLOB_CACHE_COLUMNS} FROM media_blob_cache WHERE client_message_id = ?`,
       [clientMessageId],
     );
     if (!row) return null;

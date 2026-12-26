@@ -77,7 +77,9 @@ export async function rejectMessageRequestsFromSender(
   const idSet = new Set(quarantineIds);
   if (idSet.size === 0) return;
 
-  const all = await rt.deps.quarantineStore.listPendingMessageRequests();
+  const all = rt.deps.quarantineStore.listPendingMessageRequestMetadata
+    ? await rt.deps.quarantineStore.listPendingMessageRequestMetadata()
+    : await rt.deps.quarantineStore.listPendingMessageRequests();
   const rows = all.filter((r) => idSet.has(r.id));
   if (rows.length === 0) return;
 
@@ -109,7 +111,9 @@ export async function blockSender(
   const idSet = new Set(input.quarantineIds ?? []);
   const targetUid = input.senderUserId?.trim().toLowerCase() || null;
   const targetDid = input.senderDeviceId?.trim().toLowerCase() || null;
-  const all = await rt.deps.quarantineStore.listPendingMessageRequests();
+  const all = rt.deps.quarantineStore.listPendingMessageRequestMetadata
+    ? await rt.deps.quarantineStore.listPendingMessageRequestMetadata()
+    : await rt.deps.quarantineStore.listPendingMessageRequests();
   const now = rt.clock();
   let rejectedAny = false;
   for (const row of all) {

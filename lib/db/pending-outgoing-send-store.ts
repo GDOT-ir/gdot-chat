@@ -5,6 +5,9 @@ import type {
   PendingOutgoingSend,
 } from "@/lib/session/send-retry";
 
+const PENDING_OUTGOING_SEND_COLUMNS =
+  "client_message_id, local_message_id, conversation_id, plaintext, created_at, next_attempt_at, attempt_count, last_error";
+
 type Row = {
   client_message_id: string;
   local_message_id: string;
@@ -52,7 +55,7 @@ export class PendingOutgoingSendStore implements IPendingOutgoingSendStore {
 
   async listDue(now: number, limit: number): Promise<PendingOutgoingSend[]> {
     const rows = await this.db.getAll<Row>(
-      `SELECT * FROM pending_outgoing_sends
+      `SELECT ${PENDING_OUTGOING_SEND_COLUMNS} FROM pending_outgoing_sends
        WHERE next_attempt_at <= ?
        ORDER BY next_attempt_at ASC, created_at ASC
        LIMIT ?`,
@@ -103,7 +106,7 @@ export class PendingOutgoingSendStore implements IPendingOutgoingSendStore {
 
   async get(clientMessageId: string): Promise<PendingOutgoingSend | null> {
     const row = await this.db.getFirst<Row>(
-      `SELECT * FROM pending_outgoing_sends WHERE client_message_id = ?`,
+      `SELECT ${PENDING_OUTGOING_SEND_COLUMNS} FROM pending_outgoing_sends WHERE client_message_id = ?`,
       [clientMessageId],
     );
     return row ? mapRow(row) : null;

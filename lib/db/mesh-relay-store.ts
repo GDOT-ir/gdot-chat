@@ -178,6 +178,11 @@ function normalizeSettings(raw: Partial<MeshSettings> | null | undefined): MeshS
   };
 }
 
+const MESH_RELAY_QUEUE_COLUMNS =
+  "envelope_id, is_own, is_media, byte_size, hop_count, max_hops, expires_at, created_at, envelope_blob, status";
+const MESH_MEDIA_TRANSFER_COLUMNS =
+  "transfer_id, direction, peer_id, file_path, file_sha256, total_bytes, chunk_size, total_chunks, acked_bitmap, active_transport, state, updated_at";
+
 type QueueRow = {
   envelope_id: string;
   is_own: number;
@@ -322,7 +327,7 @@ export class MeshRelayStore implements IMeshRelayStore {
 
   async getQueued(envelopeId: string): Promise<MeshRelayQueueItem | null> {
     const row = await this.db.getFirst<QueueRow>(
-      "SELECT * FROM mesh_relay_queue WHERE envelope_id = ?",
+      `SELECT ${MESH_RELAY_QUEUE_COLUMNS} FROM mesh_relay_queue WHERE envelope_id = ?`,
       [envelopeId],
     );
     return row ? mapQueueRow(row) : null;
@@ -330,7 +335,7 @@ export class MeshRelayStore implements IMeshRelayStore {
 
   async listQueued(nowMs: number = Date.now()): Promise<MeshRelayQueueItem[]> {
     const rows = await this.db.getAll<QueueRow>(
-      `SELECT * FROM mesh_relay_queue
+      `SELECT ${MESH_RELAY_QUEUE_COLUMNS} FROM mesh_relay_queue
         WHERE expires_at > ? AND status = 'queued'
         ORDER BY is_own DESC, created_at ASC`,
       [nowMs],
@@ -440,7 +445,7 @@ export class MeshRelayStore implements IMeshRelayStore {
 
   async getMediaTransfer(transferId: string): Promise<MeshMediaTransferRecord | null> {
     const row = await this.db.getFirst<TransferRow>(
-      "SELECT * FROM mesh_media_transfers WHERE transfer_id = ?",
+      `SELECT ${MESH_MEDIA_TRANSFER_COLUMNS} FROM mesh_media_transfers WHERE transfer_id = ?`,
       [transferId],
     );
     return row ? mapTransferRow(row) : null;
@@ -449,11 +454,11 @@ export class MeshRelayStore implements IMeshRelayStore {
   async listMediaTransfers(state?: MeshMediaTransferState): Promise<MeshMediaTransferRecord[]> {
     const rows = state
       ? await this.db.getAll<TransferRow>(
-          "SELECT * FROM mesh_media_transfers WHERE state = ? ORDER BY updated_at DESC",
+          `SELECT ${MESH_MEDIA_TRANSFER_COLUMNS} FROM mesh_media_transfers WHERE state = ? ORDER BY updated_at DESC`,
           [state],
         )
       : await this.db.getAll<TransferRow>(
-          "SELECT * FROM mesh_media_transfers ORDER BY updated_at DESC",
+          `SELECT ${MESH_MEDIA_TRANSFER_COLUMNS} FROM mesh_media_transfers ORDER BY updated_at DESC`,
         );
     return rows.map(mapTransferRow);
   }
