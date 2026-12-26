@@ -111,7 +111,7 @@ describe("GroupSyncService — FEAT-34 federation domain sync", () => {
 
     await svc.syncAll();
 
-    expect(fetchOps).toHaveBeenCalledWith("g-remote", "remote-x.test");
+    expect(fetchOps).toHaveBeenCalledWith("g-remote");
     expect((await groupStore.getGroup("g-remote"))?.homeServerDomain).toBe("remote-x.test");
     const members = await groupStore.listMembers("g-remote", true);
     expect(members.find((m) => m.userId === "u-me")?.serverDomain).toBeNull();

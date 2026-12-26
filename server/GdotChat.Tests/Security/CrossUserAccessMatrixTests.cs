@@ -1029,10 +1029,10 @@ public sealed class CrossUserAccessMatrixTests
         Assert.True((int)s2sUnauth.StatusCode is 401 or 403 or 404);
 
         // FederationProxyController checks
-        var proxyOpsAnon = await anon.GetAsync($"/v1/federation/groups/{group.Id}/ops?homeServerDomain={ownDomain}");
+        var proxyOpsAnon = await anon.GetAsync($"/v1/federation/groups/{group.Id}/ops");
         Assert.Equal(HttpStatusCode.Unauthorized, proxyOpsAnon.StatusCode);
 
-        var proxyOpsB = await clientB.GetAsync($"/v1/federation/groups/{group.Id}/ops?homeServerDomain={ownDomain}");
+        var proxyOpsB = await clientB.GetAsync($"/v1/federation/groups/{group.Id}/ops");
         var proxyOpsBBody = await proxyOpsB.Content.ReadAsStringAsync();
 
         var proxySyncB = await clientB.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
@@ -1049,7 +1049,7 @@ public sealed class CrossUserAccessMatrixTests
         var proxyAttNoTok = await clientB.GetAsync($"/v1/federation/attachments/{peerCDomain}/{Guid.NewGuid()}");
         var proxyAttNoTokBody = await proxyAttNoTok.Content.ReadAsStringAsync();
 
-        var proxyOpsPending = await clientPending.GetAsync($"/v1/federation/groups/{group.Id}/ops?homeServerDomain={ownDomain}");
+        var proxyOpsPending = await clientPending.GetAsync($"/v1/federation/groups/{group.Id}/ops");
 
         _output.WriteLine($"FederationProxy.GetGroupOps [B]: HTTP {(int)proxyOpsB.StatusCode} body={proxyOpsBBody.Substring(0, Math.Min(proxyOpsBBody.Length, 250))}");
         _output.WriteLine($"FederationProxy.SyncGroup [B]: HTTP {(int)proxySyncB.StatusCode} body={proxySyncBBody.Substring(0, Math.Min(proxySyncBBody.Length, 250))}");

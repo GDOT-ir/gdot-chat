@@ -415,8 +415,8 @@ public sealed class GroupOpsPaginationPerf22Tests
         Assert.Equal(SeededChainLength, s2sCollected.Count);
         Assert.Equal(Enumerable.Range(1, SeededChainLength), s2sCollected.Select(o => o.Epoch));
 
-        // 2. Local FederationProxy endpoint pages and clamps identically.
-        var proxyResp = await adminClient.GetAsync($"/v1/federation/groups/{group.Id}/ops?homeServerDomain={homeDomain}&limit=0");
+        // 2. Local FederationProxy endpoint pages and clamps identically (uses stored home domain).
+        var proxyResp = await adminClient.GetAsync($"/v1/federation/groups/{group.Id}/ops?limit=0");
         Assert.Equal(HttpStatusCode.OK, proxyResp.StatusCode);
         var proxyDto = await proxyResp.Content.ReadFromJsonAsync<S2SGroupOpsResponse>(JsonOpts);
         Assert.Single(proxyDto!.Ops);
@@ -426,16 +426,26 @@ public sealed class GroupOpsPaginationPerf22Tests
         Assert.Equal("1", Header(proxyResp, "X-Next-After-Epoch"));
         Assert.Equal(GroupService.DefaultMaxMembers, proxyDto.Members.Count);
 
-        // 3. Remote FederationProxy branch clamps limit, forwards it to S2S, and mirrors headers.
+        // 3. Remote FederationProxy branch clamps limit, forwards it to stored HomeServerDomain, and mirrors headers.
+        var remoteGroupId = Guid.NewGuid();
+        using (var rScope = factory.Services.CreateScope())
+        {
+            var rdb = rScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var rNow = DateTimeOffset.UtcNow;
+            rdb.ChatGroups.Add(new ChatGroup { Id = remoteGroupId, CreatedByUserId = admin.UserId, CreatedAt = rNow, LastActivityAt = rNow });
+            rdb.GroupMembers.Add(new GroupMember { Id = Guid.NewGuid(), GroupId = remoteGroupId, UserId = admin.UserId, Role = GroupMemberRole.Admin, JoinedAt = rNow });
+            rdb.FederatedGroupRoutes.Add(new FederatedGroupRoute { Id = Guid.NewGuid(), GroupId = remoteGroupId, HomeServerDomain = peerDomain, RemoteUserId = admin.UserId, RemoteServerDomain = homeDomain, Role = "admin", JoinedAt = rNow });
+            await rdb.SaveChangesAsync();
+        }
         stub.Handler = (_, method, path, _, _) =>
         {
             Assert.Equal(HttpMethod.Get, method);
-            Assert.Equal($"/v1/s2s/groups/{group.Id}/ops?afterEpoch=0&limit=200", path);
+            Assert.Equal($"/v1/s2s/groups/{remoteGroupId}/ops?afterEpoch=0&limit=200", path);
             var body = JsonSerializer.Serialize(new S2SGroupOpsResponse(
-                group.Id, peerDomain, [], [], HasMore: true, NextAfterEpoch: 200), JsonOpts);
+                remoteGroupId, peerDomain, [], [], HasMore: true, NextAfterEpoch: 200), JsonOpts);
             return Task.FromResult(new S2SHttpResult(true, 200, body));
         };
-        var remoteResp = await adminClient.GetAsync($"/v1/federation/groups/{group.Id}/ops?homeServerDomain={peerDomain}&afterEpoch=-3&limit=500");
+        var remoteResp = await adminClient.GetAsync($"/v1/federation/groups/{remoteGroupId}/ops?afterEpoch=-3&limit=500");
         Assert.Equal(HttpStatusCode.OK, remoteResp.StatusCode);
         var remoteDto = await remoteResp.Content.ReadFromJsonAsync<S2SGroupOpsResponse>(JsonOpts);
         Assert.True(remoteDto!.HasMore);

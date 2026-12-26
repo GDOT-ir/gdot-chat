@@ -340,7 +340,7 @@ public sealed class FederationProxyHardeningTests
                     new(Guid.NewGuid(), "peer-b.local", "member", true),
                 },
                 Array.Empty<FederatedGroupOpDto>()))),
-            ("groups-ops", await client.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain=peer-b.local")),
+            ("groups-ops", await client.GetAsync($"/v1/federation/groups/{groupId}/ops")),
             ("groups-messages", await client.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
                 new List<FederatedGroupMessageEnvelopeDto>
                 {

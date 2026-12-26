@@ -49,15 +49,15 @@ describe("FederationClient.fetchFederatedGroupOps pagination (PERF-22)", () => {
       } as T;
     });
 
-    const res = await client.fetchFederatedGroupOps(GROUP_ID, "server-a.example", 0, 999);
+    const res = await client.fetchFederatedGroupOps(GROUP_ID, 0, 999);
     expect(res.ops).toHaveLength(450);
     expect(res.ops.map((o) => o.epoch)).toEqual(all.map((o) => o.epoch));
     expect(res.hasMore).toBe(false);
     expect(res.nextAfterEpoch).toBeNull();
     expect(paths).toEqual([
-      `/federation/groups/${GROUP_ID}/ops?homeServerDomain=server-a.example&afterEpoch=0&limit=200`,
-      `/federation/groups/${GROUP_ID}/ops?homeServerDomain=server-a.example&afterEpoch=200&limit=200`,
-      `/federation/groups/${GROUP_ID}/ops?homeServerDomain=server-a.example&afterEpoch=400&limit=200`,
+      `/federation/groups/${GROUP_ID}/ops?afterEpoch=0&limit=200`,
+      `/federation/groups/${GROUP_ID}/ops?afterEpoch=200&limit=200`,
+      `/federation/groups/${GROUP_ID}/ops?afterEpoch=400&limit=200`,
     ]);
   });
 
@@ -80,11 +80,11 @@ describe("FederationClient.fetchFederatedGroupOps pagination (PERF-22)", () => {
       });
 
     const client = makeClient(getJson as FederationClientTransport["getJson"]);
-    const legacy = await client.fetchFederatedGroupOps(GROUP_ID, "server-a.example");
+    const legacy = await client.fetchFederatedGroupOps(GROUP_ID);
     expect(legacy.ops.map((o) => o.epoch)).toEqual([1, 2]);
     expect(getJson).toHaveBeenCalledTimes(1);
 
-    const stuck = await client.fetchFederatedGroupOps(GROUP_ID, "server-a.example", 5);
+    const stuck = await client.fetchFederatedGroupOps(GROUP_ID, 5);
     expect(stuck.ops.map((o) => o.epoch)).toEqual([5]);
     expect(getJson).toHaveBeenCalledTimes(2);
   });

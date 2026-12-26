@@ -396,7 +396,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     expect(syncRes.peerResults).toEqual([{ serverDomain: DOMAIN_B, synced: true, error: null }]);
 
     // Bob fetches the signed membership ops from Server A through Server B's proxy
-    const ops = await bob.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0);
+    const ops = await bob.fedClient.fetchFederatedGroupOps(groupId, 0);
     expect(ops.homeServerDomain).toBe(DOMAIN_A);
     expect(ops.ops.length).toBe(1);
     expect(ops.ops[0].epoch).toBe(1);
@@ -471,7 +471,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
         ops: [],
       }),
     ).rejects.toMatchObject({ status: 403, message: expect.stringContaining("NOT_A_MEMBER") });
-    await expect(alice2.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0)).rejects.toMatchObject({
+    await expect(alice2.fedClient.fetchFederatedGroupOps(groupId, 0)).rejects.toMatchObject({
       status: 403,
       message: expect.stringContaining("NOT_A_MEMBER"),
     });
@@ -490,13 +490,13 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     ).rejects.toMatchObject({ status: 403, message: expect.stringContaining("NOT_A_MEMBER") });
 
     // Non-member on remote peer Server B (malloryB) is rejected on remote ops proxy branch
-    await expect(malloryB.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0)).rejects.toMatchObject({
+    await expect(malloryB.fedClient.fetchFederatedGroupOps(groupId, 0)).rejects.toMatchObject({
       status: 403,
       message: expect.stringContaining("NOT_A_MEMBER"),
     });
 
     // Legitimate member Bob still sees untouched ops and receives no forged message from alice2
-    const opsAfter = await bob.fedClient.fetchFederatedGroupOps(groupId, DOMAIN_A, 0);
+    const opsAfter = await bob.fedClient.fetchFederatedGroupOps(groupId, 0);
     expect(opsAfter.ops).toHaveLength(1);
     expect(opsAfter.members.some((m) => m.userId === alice2.authRes.userId)).toBe(false);
     const bobPending = await bob.messagesApi.getPending();

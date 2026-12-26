@@ -729,11 +729,10 @@ public sealed class FederationProxyController : ControllerBase
     /// </summary>
     [RequireActiveDevice]
     [EnableRateLimiting("federation-lookup")]
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec77_FederationProxy_GetGroupOpsIgnoresMismatchedHomeServerDomain", Reason = "Open finding: SEC-77")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec77_FederationProxy_GetGroupOpsIgnoresMismatchedHomeServerDomain")]
     [HttpGet("groups/{groupId:guid}/ops")]
     public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
         Guid groupId,
-        [FromQuery] string homeServerDomain,
         [FromQuery] int afterEpoch = 0,
         [FromQuery] int? limit = null,
         CancellationToken ct = default)
@@ -742,8 +741,8 @@ public sealed class FederationProxyController : ControllerBase
         if (!opts.Enabled)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
 
-        if (!FederationDomain.TryNormalize(homeServerDomain, out var targetDomain))
-            return BadRequest(new { error = "INVALID_HOME_SERVER_DOMAIN" });
+        if (!FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain))
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_OWN_DOMAIN" });
 
         // SEC-53: Require active local membership before serving locally or proxying to the home server.
         // Returns 403 NOT_A_MEMBER for both non-members and missing groups to avoid leaking group existence.
@@ -751,11 +750,27 @@ public sealed class FederationProxyController : ControllerBase
         if (callerMember is null)
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "NOT_A_MEMBER" });
 
+        // SEC-77 (Option 3): Bind exclusively to the stored HomeServerDomain (client query param removed).
+        var storedHomeRaw = await _db.FederatedGroupRoutes
+            .AsNoTracking()
+            .Where(r => r.GroupId == groupId)
+            .Select(r => r.HomeServerDomain)
+            .FirstOrDefaultAsync(ct);
+
+        string targetDomain;
+        if (string.IsNullOrWhiteSpace(storedHomeRaw))
+        {
+            targetDomain = ownDomain;
+        }
+        else if (!FederationDomain.TryNormalize(storedHomeRaw, out targetDomain))
+        {
+            return StatusCode(StatusCodes.Status500InternalServerError, new { error = "INVALID_STORED_HOME_DOMAIN" });
+        }
+
         var safeAfter = Math.Max(0, afterEpoch);
         var clampedLimit = GroupMembershipAuthority.ClampOpsLimit(limit);
 
-        if (FederationDomain.TryNormalize(opts.ServerDomain, out var ownDomain) &&
-            string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
+        if (string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
         {
             var routes = await _db.FederatedGroupRoutes
                 .AsNoTracking()
@@ -801,8 +816,13 @@ public sealed class FederationProxyController : ControllerBase
             return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_GROUP_OPS_FAILED" });
 
         var dto = JsonSerializer.Deserialize<S2SGroupOpsResponse>(res.ResponseBody, JsonOpts);
-        if (dto is null)
+        if (dto is null ||
+            dto.GroupId != groupId ||
+            !FederationDomain.TryNormalize(dto.HomeServerDomain, out var respHome) ||
+            !string.Equals(respHome, targetDomain, StringComparison.Ordinal))
+        {
             return StatusCode(StatusCodes.Status502BadGateway, new { error = "INVALID_PEER_RESPONSE" });
+        }
 
         Response.Headers["X-Has-More"] = dto.HasMore ? "true" : "false";
         if (dto.NextAfterEpoch is int proxyNext)

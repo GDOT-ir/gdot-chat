@@ -39,7 +39,7 @@ public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebA
         public Task<S2SHttpResult> SendSignedAsync(string peer, HttpMethod method, string path, string? json = null, string? key = null, CancellationToken ct = default)
         {
             Calls.Enqueue((peer, method.Method, path));
-            return Task.FromResult(new S2SHttpResult(true, 200, JsonSerializer.Serialize(new S2SGroupOpsResponse(Guid.Empty, peer, [], []), JsonOpts)));
+            return Task.FromResult(new S2SHttpResult(true, 200, JsonSerializer.Serialize(new S2SGroupOpsResponse(path.StartsWith("/v1/s2s/groups/", StringComparison.Ordinal) && path.Length >= "/v1/s2s/groups/".Length + 36 && Guid.TryParseExact(path.AsSpan("/v1/s2s/groups/".Length, 36), "D", out var pg) ? pg : Guid.Empty, peer, [], []), JsonOpts)));
         }
         public Task<S2SBinaryResult> SendSignedBinaryAsync(string peer, HttpMethod method, string path, IReadOnlyDictionary<string, string>? h = null, long maxBytes = 0, CancellationToken ct = default) =>
             Task.FromResult(new S2SBinaryResult(false, 503, [], ErrorMessage: "stub"));

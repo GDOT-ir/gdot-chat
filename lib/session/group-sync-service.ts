@@ -386,7 +386,7 @@ export class GroupSyncService {
     const fedClient = this.federationClient ?? this.deps.federationClient;
     if (resolvedHomeDomain && fedClient?.fetchFederatedGroupOps) {
       try {
-        const fedOps = await fedClient.fetchFederatedGroupOps(groupId, resolvedHomeDomain);
+        const fedOps = await fedClient.fetchFederatedGroupOps(groupId);
         resolvedHomeDomain = normalizeServerDomain(fedOps?.homeServerDomain) ?? resolvedHomeDomain;
         for (const fm of fedOps?.members ?? []) {
           if (fm.userId === me) continue;

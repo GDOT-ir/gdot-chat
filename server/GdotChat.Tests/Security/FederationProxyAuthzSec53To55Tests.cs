@@ -56,7 +56,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
             {
                 var body = JsonSerializer.Serialize(
                     new S2SGroupOpsResponse(
-                        Guid.Empty,
+                        Guid.TryParseExact(pathAndQuery.AsSpan("/v1/s2s/groups/".Length, 36), "D", out var pg) ? pg : Guid.Empty,
                         targetPeerDomain,
                         Array.Empty<FederatedGroupMemberRouteDto>(),
                         Array.Empty<FederatedGroupOpDto>()),
@@ -238,7 +238,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         using var outsiderClient = TestFlows.ClientFor(host, outsider);
 
         // SEC-53 local branch
-        var opsLocal = await outsiderClient.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OwnDomain}");
+        var opsLocal = await outsiderClient.GetAsync($"/v1/federation/groups/{groupId}/ops");
         var opsLocalBody = await opsLocal.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.Forbidden, opsLocal.StatusCode);
         Assert.Contains("NOT_A_MEMBER", opsLocalBody, StringComparison.Ordinal);
@@ -246,7 +246,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         Assert.DoesNotContain("SECRET_OP_BODY", opsLocalBody, StringComparison.Ordinal);
 
         // SEC-53 remote branch (must not dial home server)
-        var opsRemote = await outsiderClient.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OtherHomeDomain}");
+        var opsRemote = await outsiderClient.GetAsync($"/v1/federation/groups/{groupId}/ops?afterEpoch=0");
         Assert.Equal(HttpStatusCode.Forbidden, opsRemote.StatusCode);
         Assert.Contains("NOT_A_MEMBER", await opsRemote.Content.ReadAsStringAsync(), StringComparison.Ordinal);
 
@@ -270,7 +270,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
 
         // Missing group returns the same 403 NOT_A_MEMBER (no existence oracle)
         var missingGroupId = Guid.NewGuid();
-        var missingOps = await outsiderClient.GetAsync($"/v1/federation/groups/{missingGroupId}/ops?homeServerDomain={OwnDomain}");
+        var missingOps = await outsiderClient.GetAsync($"/v1/federation/groups/{missingGroupId}/ops");
         var missingSend = await outsiderClient.PostAsJsonAsync($"/v1/federation/groups/{missingGroupId}/messages", new FederatedGroupSendRequest(
             [new FederatedGroupMessageEnvelopeDto(PeerDomain, remoteMemberId, Guid.NewGuid(), 4, Convert.ToBase64String([1, 2, 3, 4]))]));
         Assert.Equal(HttpStatusCode.Forbidden, missingOps.StatusCode);
@@ -325,11 +325,21 @@ public sealed class FederationProxyAuthzSec53To55Tests
         Assert.Equal(GroupMemberRole.Admin, db.GroupMembers.AsNoTracking().Single(m => m.GroupId == groupId && m.UserId == admin.UserId).Role);
         Assert.Equal(GroupMemberRole.Member, db.GroupMembers.AsNoTracking().Single(m => m.GroupId == groupId && m.UserId == member.UserId).Role);
 
-        // Legitimate non-admin member CAN read ops (local + remote) and send group messages
-        var opsLocal = await memberClient.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OwnDomain}");
+        // Legitimate non-admin member CAN read ops (local group + remote-homed group) and send group messages
+        var opsLocal = await memberClient.GetAsync($"/v1/federation/groups/{groupId}/ops");
         Assert.Equal(HttpStatusCode.OK, opsLocal.StatusCode);
 
-        var opsRemote = await memberClient.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OtherHomeDomain}");
+        var remoteGroupId = Guid.NewGuid();
+        using (var rScope = host.Services.CreateScope())
+        {
+            var rdb = rScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var rNow = DateTimeOffset.UtcNow;
+            rdb.ChatGroups.Add(new ChatGroup { Id = remoteGroupId, CreatedByUserId = admin.UserId, CreatedAt = rNow, LastActivityAt = rNow });
+            rdb.GroupMembers.Add(new GroupMember { Id = Guid.NewGuid(), GroupId = remoteGroupId, UserId = member.UserId, Role = GroupMemberRole.Member, JoinedAt = rNow });
+            rdb.FederatedGroupRoutes.Add(new FederatedGroupRoute { Id = Guid.NewGuid(), GroupId = remoteGroupId, HomeServerDomain = OtherHomeDomain, RemoteUserId = member.UserId, RemoteServerDomain = OwnDomain, Role = "member", JoinedAt = rNow });
+            await rdb.SaveChangesAsync();
+        }
+        var opsRemote = await memberClient.GetAsync($"/v1/federation/groups/{remoteGroupId}/ops");
         Assert.Equal(HttpStatusCode.OK, opsRemote.StatusCode);
 
         var sendRes = await memberClient.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
@@ -489,7 +499,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         Assert.Equal(HttpStatusCode.OK, updateMeta.StatusCode);
 
         // Legitimate admin reads ops and sends message
-        var opsRes = await adminClient.GetAsync($"/v1/federation/groups/{newGroupId}/ops?homeServerDomain={OwnDomain}");
+        var opsRes = await adminClient.GetAsync($"/v1/federation/groups/{newGroupId}/ops");
         Assert.Equal(HttpStatusCode.OK, opsRes.StatusCode);
 
         var sendRes = await adminClient.PostAsJsonAsync($"/v1/federation/groups/{newGroupId}/messages", new FederatedGroupSendRequest(
@@ -525,11 +535,11 @@ public sealed class FederationProxyAuthzSec53To55Tests
             [new FederatedGroupMessageEnvelopeDto(PeerDomain, remoteMemberId, Guid.NewGuid(), 4, Convert.ToBase64String([1, 2]))]);
 
         Assert.Equal(HttpStatusCode.Unauthorized, (await anon.PostAsJsonAsync("/v1/federation/groups", syncPayload)).StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OwnDomain}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync($"/v1/federation/groups/{groupId}/ops")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anon.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", sendPayload)).StatusCode);
 
         var pSync = await pendingClient.PostAsJsonAsync("/v1/federation/groups", syncPayload);
-        var pOps = await pendingClient.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain={OwnDomain}");
+        var pOps = await pendingClient.GetAsync($"/v1/federation/groups/{groupId}/ops");
         var pSend = await pendingClient.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", sendPayload);
 
         Assert.Equal(HttpStatusCode.Forbidden, pSync.StatusCode);

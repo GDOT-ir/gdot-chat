@@ -470,20 +470,15 @@ export class FederationClient {
 
   async fetchFederatedGroupOpsPage(
     groupId: string,
-    homeServerDomain: string,
     afterEpoch = 0,
     limit = DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE,
   ): Promise<FederatedGroupOpsResponse> {
-    const norm = normalizeServerDomain(homeServerDomain);
-    if (!norm) throw new Error("Invalid home server domain: " + homeServerDomain);
     const safeAfter = Math.max(0, Math.trunc(afterEpoch));
     const clampedLimit = Math.min(DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE, Math.max(1, Math.trunc(limit)));
     return this.transport.getJson<FederatedGroupOpsResponse>(
       "/federation/groups/" +
         encodeURIComponent(groupId) +
-        "/ops?homeServerDomain=" +
-        encodeURIComponent(norm) +
-        "&afterEpoch=" +
+        "/ops?afterEpoch=" +
         safeAfter +
         "&limit=" +
         clampedLimit,
@@ -492,7 +487,6 @@ export class FederationClient {
 
   async fetchFederatedGroupOps(
     groupId: string,
-    homeServerDomain: string,
     afterEpoch = 0,
     limit = DEFAULT_FEDERATED_GROUP_OPS_PAGE_SIZE,
   ): Promise<FederatedGroupOpsResponse> {
@@ -502,7 +496,7 @@ export class FederationClient {
     let first: FederatedGroupOpsResponse | null = null;
     let lastMembers: FederatedGroupMemberRoute[] = [];
     while (true) {
-      const page = await this.fetchFederatedGroupOpsPage(groupId, homeServerDomain, cursor, limit);
+      const page = await this.fetchFederatedGroupOpsPage(groupId, cursor, limit);
       if (!first) first = page;
       lastMembers = page.members;
       for (const op of page.ops) {

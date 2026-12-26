@@ -197,7 +197,7 @@ describe("FederationClient", () => {
     });
     expect(synced.peerResults[0].synced).toBe(true);
 
-    const ops = await client.fetchFederatedGroupOps(UUID_G, "server-a.example");
+    const ops = await client.fetchFederatedGroupOps(UUID_G);
     expect(ops.homeServerDomain).toBe("server-a.example");
 
     const sent = await client.sendFederatedGroupMessage(UUID_G, [
