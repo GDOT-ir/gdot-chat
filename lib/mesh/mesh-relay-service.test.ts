@@ -7,7 +7,7 @@ import { createMeshEnvelope, encodeMeshEnvelope } from "@/lib/mesh/mesh-envelope
 import { InMemoryMeshFileIO } from "@/lib/mesh/mesh-media-transfer";
 import { MeshRelayService } from "@/lib/mesh/mesh-relay-service";
 import { MeshEnvelopeFlags } from "@/lib/mesh/mesh-types";
-import { SimulatedMeshNetwork } from "@/lib/mesh/simulated-mesh-transport";
+import { SimulatedMeshNetwork } from "@/lib/test/simulated-mesh-transport";
 
 const ENCODER = new TextEncoder();
 

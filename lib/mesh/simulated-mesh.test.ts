@@ -24,7 +24,7 @@ import {
   shouldPromptBleSpeedup,
   type MeshSettings,
 } from "./mesh-types";
-import { SimulatedMeshNetwork } from "./simulated-mesh-transport";
+import { SimulatedMeshNetwork } from "@/lib/test/simulated-mesh-transport";
 
 const ACTIVE_SETTINGS: MeshSettings = {
   ...DEFAULT_MESH_SETTINGS,

@@ -10,7 +10,7 @@ import {
   type MeshTransport,
   type MeshTransportKind,
   type MeshTransportStatus,
-} from "./mesh-types";
+} from "@/lib/mesh/mesh-types";
 
 export interface SimulatedLinkOptions {
   transports: MeshTransportKind[];

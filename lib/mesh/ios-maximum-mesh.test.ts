@@ -9,7 +9,7 @@ import {
 } from "./mesh-types";
 import { InMemoryMeshFileIO } from "./mesh-media-transfer";
 import { MeshRelayService } from "./mesh-relay-service";
-import { SimulatedMeshNetwork } from "./simulated-mesh-transport";
+import { SimulatedMeshNetwork } from "@/lib/test/simulated-mesh-transport";
 import { MemoryMeshRelayStore } from "../db/mesh-relay-store";
 import { patchMeshInfoPlist } from "../../plugins/with-gdot-mesh.js";
 
