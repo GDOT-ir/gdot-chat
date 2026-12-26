@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
@@ -28,6 +29,7 @@ public class KtController : ControllerBase
     }
 
     [EnableRateLimiting("kt-read")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork")]
     [HttpGet("head")]
     public async Task<ActionResult<KtTreeHeadDto>> HeadAsync(CancellationToken ct)
     {
@@ -36,6 +38,7 @@ public class KtController : ControllerBase
 
     /// <summary>Round 6 Part 6b: signed tree head bundled with all verified witness cosignatures.</summary>
     [EnableRateLimiting("kt-read")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork")]
     [HttpGet("checkpoint")]
     public async Task<ActionResult<KtCheckpointDto>> CheckpointAsync(CancellationToken ct)
     {
@@ -43,6 +46,7 @@ public class KtController : ControllerBase
     }
 
     [EnableRateLimiting("kt-read")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork")]
     [HttpGet("inclusion")]
     public async Task<ActionResult<KtInclusionDto>> InclusionAsync(
         [FromQuery] Guid userId,
@@ -54,6 +58,7 @@ public class KtController : ControllerBase
     }
 
     [EnableRateLimiting("kt-read")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork")]
     [HttpGet("consistency")]
     public async Task<ActionResult<KtConsistencyDto>> ConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
     {
@@ -66,6 +71,7 @@ public class KtController : ControllerBase
     /// </summary>
     [AllowAnonymous]
     [EnableRateLimiting("kt-witness")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork", Reason = "Public witness submission verified by Ed25519 signature against Kt:Witnesses.")]
     [HttpPost("/v1/witnesses/cosignatures")]
     public async Task<ActionResult<KtWitnessCosignatureDto>> SubmitCosignatureAsync(
         [FromBody] SubmitKtCosignatureRequest request,
@@ -77,6 +83,7 @@ public class KtController : ControllerBase
     /// <summary>Public STH for standalone witnesses (no user PII; purely cryptographic commitment).</summary>
     [AllowAnonymous]
     [EnableRateLimiting("kt-public")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork", Reason = "Public signed KT tree head for cross-server pinning.")]
     [HttpGet("public-head")]
     public async Task<ActionResult<KtTreeHeadDto>> PublicHeadAsync(CancellationToken ct)
     {
@@ -86,6 +93,7 @@ public class KtController : ControllerBase
     /// <summary>Public consistency proof for standalone witnesses.</summary>
     [AllowAnonymous]
     [EnableRateLimiting("kt-public")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork", Reason = "Public KT consistency proof.")]
     [HttpGet("public-consistency")]
     public async Task<ActionResult<KtConsistencyDto>> PublicConsistencyAsync([FromQuery] long from, [FromQuery] long to, CancellationToken ct)
     {
@@ -95,6 +103,7 @@ public class KtController : ControllerBase
     /// <summary>Convenience for operators/dev: the key the app must pin. Clients must NOT trust it from here.</summary>
     [AllowAnonymous]
     [EnableRateLimiting("kt-public")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Checkpoint_BundlesVerifiedCosignatures_RejectsInvalidAndUnknown_AndOmitsOnFork", Reason = "Public KT signing key discovery.")]
     [HttpGet("public-key")]
     public ActionResult<KtPublicKeyDto> PublicKey()
     {

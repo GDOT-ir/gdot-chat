@@ -49,6 +49,7 @@ public sealed class SealedSenderController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("sealed-cert")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts")]
     [HttpGet("sender-certificate")]
     [HttpGet("/v1/sealed-sender/certificate")]
     public async Task<ActionResult<SenderCertificateDto>> GetSenderCertificateAsync(CancellationToken ct)
@@ -61,6 +62,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-send-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous sealed sender submission gated by DeliveryAccessKey.")]
     [HttpPost("messages")]
     public async Task<ActionResult<SendMessageResponse>> SendSealedMessageAsync(
         [FromBody] SendSealedMessageRequest request,
@@ -73,6 +75,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-group-send-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous sealed group submission gated by group DeliveryAccessKey.")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public async Task<ActionResult<SendSealedGroupMessageResponse>> SendSealedGroupMessageAsync(
         Guid groupId,
@@ -87,6 +90,7 @@ public sealed class SealedSenderController : ControllerBase
     [Authorize(Policy = ScopePolicies.Attachments)]
     [RequireActiveDevice]
     [EnableRateLimiting("sealed-upload-token")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts")]
     [HttpPost("attachments/upload-token")]
     public async Task<ActionResult<IssueUploadTokenResponse>> IssueUploadTokenAsync(
         [FromBody] IssueUploadTokenRequest request,
@@ -104,6 +108,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-attachments-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous upload gated by short-lived upload token.")]
     [HttpPost("attachments")]
     public async Task<ActionResult<CreateAttachmentResponse>> CreateAnonymousAttachmentAsync(
         [FromBody] CreateAttachmentRequest request,
@@ -117,6 +122,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-attachments-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous chunk upload gated by upload token and chunk byte cap.")]
     [HttpPut("attachments/{attachmentId:guid}/chunks/{index:int}")]
     [DisableRequestSizeLimit]
     public async Task<IActionResult> PutAnonymousChunkAsync(
@@ -149,6 +155,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-attachments-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous upload completion gated by upload token.")]
     [HttpPost("attachments/{attachmentId:guid}/complete")]
     public async Task<IActionResult> CompleteAnonymousAttachmentAsync(
         Guid attachmentId,
@@ -162,6 +169,7 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-attachments-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous upload cancel gated by upload token.")]
     [HttpDelete("attachments/{attachmentId:guid}")]
     public async Task<IActionResult> DeleteAnonymousAttachmentAsync(
         Guid attachmentId,

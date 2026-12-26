@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Options;
@@ -45,6 +46,7 @@ public sealed class WellKnownFederationController : ControllerBase
         _relayEncryptionKey = relayEncryptionKey ?? new DisabledFederationRelayEncryptionKey();
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public federation discovery metadata.")]
     [HttpGet(".well-known/gdot-federation")]
     public ActionResult<FederationServerInfoDto> GetWellKnown()
     {
@@ -54,6 +56,7 @@ public sealed class WellKnownFederationController : ControllerBase
         return Ok(BuildInfo(fed));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public federation discovery metadata.")]
     [HttpGet("v1/federation/info")]
     public ActionResult<FederationServerInfoDto> GetInfo()
     {

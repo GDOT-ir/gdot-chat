@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using System.Buffers;
 using System.Globalization;
 using System.Text.Json;
@@ -70,6 +71,7 @@ public sealed class FederationProxyController : ControllerBase
         });
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "NonMember_AndMissingGroup_AreBlockedOnAllThree_WithZeroDbWritesOrS2SCalls", Reason = "Authenticated Users-scope federation status.")]
     [HttpGet("status")]
     public ActionResult<FederationStatusDto> GetStatus()
     {
@@ -85,6 +87,7 @@ public sealed class FederationProxyController : ControllerBase
 
     [RequireActiveDevice]
     [EnableRateLimiting("federation-lookup")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpGet("lookup")]
     public async Task<ActionResult<S2SUserLookupResponse>> LookupAsync(
         [FromQuery] string? handle,
@@ -135,6 +138,7 @@ public sealed class FederationProxyController : ControllerBase
 
     [RequireActiveDevice]
     [EnableRateLimiting("federation-lookup")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpGet("prekeys")]
     public async Task<ActionResult<S2SPreKeyBundlesResponse>> GetPreKeysAsync(
         [FromQuery] string? serverDomain,
@@ -170,6 +174,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-send")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpPost("messages")]
     public async Task<ActionResult<FederatedSendMessageResponse>> SendMessageAsync(
         [FromBody] FederatedSendMessageRequest request,
@@ -306,6 +311,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-media")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "ProxyAttachment_ForwardsCapabilityTokenAndStreamsFromPeer")]
     [HttpGet("attachments/{serverDomain}/{attachmentId:guid}")]
     public async Task<IActionResult> DownloadAttachmentAsync(
         string serverDomain,
@@ -405,6 +411,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-send")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_FederationProxy", Reason = "Open findings: SEC-73, SEC-78")]
     [HttpPost("groups")]
     public async Task<ActionResult<FederatedGroupSyncResponse>> SyncGroupAsync(
         [FromBody] FederatedGroupSyncRequest request,
@@ -710,6 +717,7 @@ public sealed class FederationProxyController : ControllerBase
     /// </summary>
     [RequireActiveDevice]
     [EnableRateLimiting("federation-lookup")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec77_FederationProxy_GetGroupOpsIgnoresMismatchedHomeServerDomain", Reason = "Open finding: SEC-77")]
     [HttpGet("groups/{groupId:guid}/ops")]
     public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
         Guid groupId,
@@ -798,6 +806,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-send")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec74_FederationProxy_SendGroupMessagesRejectsUnroutedTargetDomain", Reason = "Open findings: SEC-74, SEC-78")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public async Task<ActionResult<FederatedGroupSendResponse>> SendGroupMessagesAsync(
         Guid groupId,

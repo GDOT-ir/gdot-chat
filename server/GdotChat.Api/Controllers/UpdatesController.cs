@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using System.Text.RegularExpressions;
 using GdotChat.Application.Options;
 using Microsoft.AspNetCore.Authorization;
@@ -44,6 +45,7 @@ public sealed partial class UpdatesController : ControllerBase
     private static partial Regex ChannelPattern();
 
     [EnableRateLimiting("updates-manifest")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public signed APK update manifest.")]
     [HttpGet("manifest")]
     public async Task<IActionResult> GetManifest([FromQuery] string? channel = null, CancellationToken ct = default)
     {
@@ -78,6 +80,7 @@ public sealed partial class UpdatesController : ControllerBase
     }
 
     [EnableRateLimiting("updates-apk")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public signed APK download.")]
     [HttpGet("apk/{versionCode}")]
     public IActionResult GetApk([FromRoute] string versionCode)
     {
@@ -107,6 +110,7 @@ public sealed partial class UpdatesController : ControllerBase
     }
 
     [EnableRateLimiting("updates-apk")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public signed ABI APK download.")]
     [HttpGet("apk/{versionCode}/{abi}")]
     public IActionResult GetApkByAbi([FromRoute] string versionCode, [FromRoute] string abi)
     {

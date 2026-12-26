@@ -114,6 +114,7 @@ public sealed class S2SFederationController : ControllerBase
     private string AuthenticatedOrigin =>
         (string)HttpContext.Items[S2SAuthFilter.OriginDomainItemKey]!;
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpGet("users/{username}")]
     public async Task<ActionResult<S2SUserLookupResponse>> LookupUserAsync(
         string username,
@@ -152,6 +153,7 @@ public sealed class S2SFederationController : ControllerBase
             ServerInfo: serverInfo));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpGet("users/{userId:guid}/prekeys")]
     public async Task<ActionResult<S2SPreKeyBundlesResponse>> GetPreKeysAsync(
         Guid userId,
@@ -186,6 +188,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SPreKeyBundlesResponse(userId, domain, bundles));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpPost("messages")]
     public Task<ActionResult<S2SDeliverMessageResponse>> DeliverMessageAsync(
         [FromBody] S2SDeliverMessageRequest request,
@@ -341,6 +344,7 @@ public sealed class S2SFederationController : ControllerBase
     /// capability token (<c>X-Gdot-Download-Token</c>) carried inside the E2EE message.
     /// Does not expose MinIO or require recipient identity.
     /// </summary>
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "S2SAttachment_RequiresValidCapabilityToken_AndStreamsEncryptedBytes")]
     [HttpGet("attachments/{attachmentId:guid}")]
     public async Task<IActionResult> GetAttachmentAsync(
         Guid attachmentId,
@@ -433,6 +437,7 @@ public sealed class S2SFederationController : ControllerBase
     /// Registers or updates federated group routes, local shadow group metadata, and signed
     /// membership ops synced from the group's home server.
     /// </summary>
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, HomeServerBinding = BoundaryCheck.MissingKnownFinding, SignatureVerification = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_DirectS2S", Reason = "Open findings: SEC-72, SEC-73, SEC-78")]
     [HttpPost("groups/{groupId:guid}/sync")]
     public Task<ActionResult<S2SGroupSyncResponse>> SyncGroupAsync(
         Guid groupId,
@@ -621,6 +626,7 @@ public sealed class S2SFederationController : ControllerBase
     /// <summary>
     /// Serves signed group membership ops from the group's home server to participating peer servers.
     /// </summary>
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "S2SFederatedGroups_SyncOpsAndBatchedMessagesDeliverAndDeduplicate")]
     [HttpGet("groups/{groupId:guid}/ops")]
     public async Task<ActionResult<S2SGroupOpsResponse>> GetGroupOpsAsync(
         Guid groupId,
@@ -694,6 +700,7 @@ public sealed class S2SFederationController : ControllerBase
     /// rows and is authenticated by the deleted user's home server via S2SAuthFilter; spoofed
     /// requests from any other server are rejected with 403.
     /// </summary>
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, HomeServerBinding = BoundaryCheck.Enforced, GuardTest = "S2SFederatedGroups_SyncOpsAndBatchedMessagesDeliverAndDeduplicate")]
     [HttpPost("groups/{groupId:guid}/routes/retire")]
     public async Task<ActionResult<S2SGroupRouteRetireResponse>> RetireGroupRouteAsync(
         Guid groupId,
@@ -725,6 +732,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SGroupRouteRetireResponse(groupId, request.UserId, removed));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, AccessKey = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec75_RoguePeer_GroupMessagesEnforcesAccessKeyAndRecipientMembership_DirectS2S", Reason = "Open findings: SEC-75, SEC-78")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public Task<ActionResult<S2SGroupMessagesResponse>> DeliverGroupMessagesAsync(
         Guid groupId,
@@ -904,6 +912,7 @@ public sealed class S2SFederationController : ControllerBase
 
     // --- D-04 Option A+: Destination-Encrypted Dynamic S2S Mesh / Relay Endpoints ---
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec78_FederationRequestDtos_HaveMaxInboundCountOnAllCollections", Reason = "Open finding: SEC-78")]
     [HttpPost("routes")]
     public ActionResult<S2SRouteAnnouncementResponse> ReceiveRouteAnnouncement(
         [FromBody] S2SRouteAnnouncementRequest request)
@@ -934,6 +943,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SRouteAnnouncementResponse(merge.AcceptedRoutes, merge.RejectedRoutes));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_RelayedInner", Reason = "Open findings: SEC-72, SEC-73, SEC-75, SEC-78")]
     [HttpPost("relay")]
     [RequestSizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
     [EnforceBodySizeLimit(FederationRelayOptions.DefaultMaxRelayBodyBytes)]
@@ -1123,6 +1133,7 @@ public sealed class S2SFederationController : ControllerBase
         return Ok(new S2SRelayResponse(envelope.RelayId, "delivered", Receipt: receipt));
     }
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401")]
     [HttpPost("relay/receipt")]
     public ActionResult<S2SRelayReceiptResponse> ReceiveRelayReceipt(
         [FromBody] RelayReceiptDto receipt)

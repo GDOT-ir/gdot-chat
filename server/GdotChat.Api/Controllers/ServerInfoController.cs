@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -87,6 +88,7 @@ public sealed class ServerInfoController : ControllerBase
         string? TermsUrl = null,
         string? OperatorContact = null);
 
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "ServerInfo_AllowsExplicitZeroQuorumForIntranet", Reason = "Public server capability and pinning metadata.")]
     [HttpGet("info")]
     public ActionResult<ServerInfoDto> GetInfo()
     {

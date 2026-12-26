@@ -1,3 +1,4 @@
+using GdotChat.Api.Security;
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
 using GdotChat.Application.DTOs;
@@ -34,6 +35,7 @@ public class AccountsController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("auth-register")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous account registration verified by MIK-signed device list v1.")]
     [HttpPost]
     public async Task<ActionResult<CreateAccountResult>> CreateAsync([FromBody] CreateAccountRequest request, CancellationToken ct)
     {
@@ -44,6 +46,7 @@ public class AccountsController : ControllerBase
     /// <summary>Rate-limited pre-check so the app can reject a taken name before showing the 24 words.</summary>
     [AllowAnonymous]
     [EnableRateLimiting("username-check")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Public rate-limited username availability check.")]
     [HttpGet("username-available")]
     public async Task<ActionResult<UsernameAvailabilityDto>> UsernameAvailableAsync([FromQuery] string? username, CancellationToken ct) =>
         Ok(await _lists.UsernameAvailableAsync(username, ct));
@@ -51,6 +54,7 @@ public class AccountsController : ControllerBase
     /// <summary>Step 10: account recovery on a new phone starts here (MIK public key from the 24 words).</summary>
     [AllowAnonymous]
     [EnableRateLimiting("auth-login")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous recovery lookup by MIK public key.")]
     [HttpGet("recovery")]
     public async Task<ActionResult<RecoveryLookupDto>> RecoveryLookupAsync([FromQuery] string? mik, CancellationToken ct) =>
         Ok(await _lists.LookupByMikAsync(mik, ct));
@@ -60,6 +64,7 @@ public class AccountsController : ControllerBase
     [RequireActiveDevice]
     [EnableRateLimiting("account-export")]
     [ProducesResponseType(typeof(AccountExportDto), StatusCodes.Status200OK)]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "ExportMe_RequiresFullSessionAuth")]
     [HttpGet("me/export")]
     public async Task ExportMeAsync(CancellationToken ct)
     {
@@ -111,6 +116,7 @@ public class AccountsController : ControllerBase
     [Authorize]
     [RequireActiveDevice]
     [EnableRateLimiting("account-delete")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "DeleteMe_RequiresFullSessionAuth")]
     [HttpDelete("me")]
     public async Task<ActionResult<DeleteAccountResponse>> DeleteMeAsync(
         [FromBody] DeleteAccountRequest? request,
@@ -122,6 +128,7 @@ public class AccountsController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("auth-login")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, SignatureVerification = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous device-list chain update verified by MIK/DSK signatures.")]
     [HttpPost("{userId:guid}/device-lists")]
     public async Task<ActionResult<SubmitDeviceListResult>> SubmitAsync(
         Guid userId,
@@ -131,6 +138,7 @@ public class AccountsController : ControllerBase
 
     [Authorize(Policy = ScopePolicies.Users)]
     [EnableRateLimiting("account-read")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts")]
     [HttpGet("{userId:guid}/device-lists")]
     public async Task<ActionResult<IReadOnlyList<StoredDeviceListDto>>> GetAsync(
         Guid userId,
