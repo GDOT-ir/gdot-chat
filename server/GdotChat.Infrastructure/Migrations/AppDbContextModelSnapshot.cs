@@ -1146,6 +1146,11 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("Username")
                     .IsUnique();
 
+                b.HasIndex(new[] { "Username" }, "ix_users_username_prefix_active")
+                    .HasFilter("\"IsDeleted\" = false");
+
+                NpgsqlIndexBuilderExtensions.HasOperators(b.HasIndex(new[] { "Username" }, "ix_users_username_prefix_active"), new[] { "text_pattern_ops" });
+
                 b.ToTable("users");
             });
 
