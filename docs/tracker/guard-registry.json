@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-26",
+  "updatedAt": "2026-12-27",
   "note": "Machine-readable guard registry for all SEC-* and PERF-* tracker items. Whoever adds, reopens, or closes a SEC-* or PERF-* item in the Complete Master TODO Tracker MUST update this file. Enforced by lib/security/tracker-guard-field.test.ts (wired into npm run security:check). Allowed values: 'guard: <repo-relative-test-file>' (comma-separated if multiple), 'none: <reason>', 'planned' (Open/Backlog only), or 'n/a' (non-code items).",
   "items": [
     {
@@ -687,13 +687,15 @@
     },
     {
       "id": "PERF-44",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: lib/intranet/build-scripts.test.ts",
+      "commit": "005d73b"
     },
     {
       "id": "PERF-45",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: __tests__/ui/auth-screens.test.tsx",
+      "commit": "18075f8"
     },
     {
       "id": "SEC-79",
@@ -716,8 +718,8 @@
     {
       "id": "SEC-92",
       "status": "Done",
-      "commit": "d4a9ef5",
-      "guard": "guard: lib/media/anonymous-upload-sec92.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
+      "commit": "d4a9ef5, aefcdff",
+      "guard": "guard: lib/media/anonymous-upload-sec92.test.ts, lib/media/anonymous-upload-retry-sec92.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
     },
     {
       "id": "SEC-93",
@@ -729,6 +731,12 @@
       "status": "Done",
       "commit": "ecbcd69",
       "guard": "guard: lib/session/group-sealed-non401-sec94.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
+    },
+    {
+      "id": "PERF-41",
+      "status": "Done",
+      "commit": "ed68d0f",
+      "guard": "guard: lib/db/own-sync-perf41.sqlite.test.ts"
     }
   ]
 }
