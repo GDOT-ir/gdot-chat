@@ -987,7 +987,28 @@ public sealed class S2SFederationController : ControllerBase
 
         if (toNotify.Count > 0)
         {
+            // FEAT-45: Bump ChatGroup.LastActivityAt atomically and monotonically when inbound
+            // federated group envelopes are persisted, matching SealedSenderService.SendSealedGroupMessageAsync.
+            await using var tx = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
+                ? await _db.Database.BeginTransactionAsync(ct)
+                : null;
             await _db.SaveChangesAsync(ct);
+            if (_db.Database.IsRelational())
+            {
+                await _db.ChatGroups
+                    .Where(g => g.Id == groupId && g.LastActivityAt < now)
+                    .ExecuteUpdateAsync(s => s.SetProperty(g => g.LastActivityAt, now), ct);
+            }
+            else
+            {
+                var tracked = await _db.ChatGroups.FirstOrDefaultAsync(g => g.Id == groupId, ct);
+                if (tracked is not null && tracked.LastActivityAt < now)
+                {
+                    tracked.LastActivityAt = now;
+                    await _db.SaveChangesAsync(ct);
+                }
+            }
+            if (tx is not null) await tx.CommitAsync(ct);
             foreach (var (deviceId, envId) in toNotify)
             {
                 if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(deviceId, envId)))

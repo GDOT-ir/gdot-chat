@@ -296,9 +296,19 @@ describe("SEC-71 + E2EE member_profile (live two-server E2E)", () => {
       listMemberDevices: async (uid) => uid === alice.userId ? [{ deviceId: alice.deviceId }] : [],
     });
 
+    // FEAT-45: Capture Bob's group LastActivityAt on Server B before inbound federated delivery.
+    const beforeList = await bob.groupsApi.listMine();
+    const beforeActivity = Date.parse(beforeList.items.find((g) => g.id === groupId)!.lastActivityAt);
+    await new Promise((r) => setTimeout(r, 30));
+
     // Alice distributes SKD + member_profile, sets title (broadcasts group_metadata E2EE)
     await aliceKeys.distributeOwnKey(groupId);
     await aliceKeys.setGroupTitle(groupId, SECRET_TITLE);
+
+    // FEAT-45: Verify inbound federated group messages bumped LastActivityAt on Server B.
+    const afterList = await bob.groupsApi.listMine();
+    const afterActivity = Date.parse(afterList.items.find((g) => g.id === groupId)!.lastActivityAt);
+    expect(afterActivity).toBeGreaterThan(beforeActivity);
 
     // Bob drains Server B inbox and ingests Alice's SKD + profile + title
     const bobPending = await bob.messagesApi.getPending();
