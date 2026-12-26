@@ -467,6 +467,31 @@
       "id": "SEC-67",
       "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionSec22VerificationTests.cs, server/GdotChat.Tests/Integration/GroupMembershipOpsAppendOnlySec67Tests.cs"
+    },
+    {
+      "id": "SEC-59",
+      "status": "Done",
+      "guard": "guard: lib/security/native-network-guards.test.ts, lib/mesh/mesh-beacon.test.ts, lib/mesh/mesh-beacon-cert.test.ts, modules/gdot-mesh/android/src/test/java/expo/modules/gdotmesh/MeshSecurityTest.kt"
+    },
+    {
+      "id": "SEC-61",
+      "status": "Done",
+      "guard": "guard: lib/security/native-network-guards.test.ts, modules/gdot-apk-updater/android/src/test/java/expo/modules/gdotapkupdater/ApkUpdateVerifierTest.kt, lib/updates/update-service.test.ts"
+    },
+    {
+      "id": "SEC-63",
+      "status": "Done",
+      "guard": "guard: lib/security/native-network-guards.test.ts, modules/gdot-mesh/android/src/test/java/expo/modules/gdotmesh/MeshSecurityTest.kt"
+    },
+    {
+      "id": "PERF-32",
+      "status": "Done",
+      "guard": "guard: lib/security/noble-crypto-guard.test.ts, lib/backup/backup-streaming.test.ts, lib/history/history-protocol.test.ts"
+    },
+    {
+      "id": "PERF-33",
+      "status": "Done",
+      "guard": "guard: lib/perf/decrypted-image-cache-guard.test.ts, __tests__/ui/attachment-bubbles.test.tsx"
     }
   ]
 }
