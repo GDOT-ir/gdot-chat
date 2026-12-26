@@ -332,9 +332,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("GroupId");
-
-                b.HasIndex("GroupId", "RemoteUserId", "RemoteServerDomain");
+                b.HasIndex("GroupId", "RemoteUserId", "RemoteServerDomain")
+                    .IsUnique();
 
                 b.ToTable("federated_group_routes");
             });
@@ -506,7 +505,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("GroupId", "LeftAt");
 
-                b.HasIndex("GroupId", "UserId");
+                b.HasIndex("GroupId", "UserId")
+                    .IsUnique()
+                    .HasFilter("\"LeftAt\" IS NULL");
 
                 b.HasIndex("UserId", "LeftAt", "GroupId");
 

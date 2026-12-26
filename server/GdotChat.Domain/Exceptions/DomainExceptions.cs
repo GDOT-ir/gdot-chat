@@ -105,6 +105,13 @@ public class GroupForbiddenException : Exception
     public GroupForbiddenException(string message = "Group action forbidden") : base(message) { }
 }
 
+public class GroupSyncConflictException : Exception
+{
+    public const string DefaultCode = "GROUP_SYNC_CONFLICT";
+    public GroupSyncConflictException(string message = DefaultCode, Exception? innerException = null)
+        : base(message, innerException) { }
+}
+
 public class GroupFullException : Exception
 {
     public GroupFullException() : base("Group member limit reached") { }

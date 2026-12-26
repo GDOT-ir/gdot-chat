@@ -227,7 +227,16 @@ public sealed class GroupMembershipAuthority
         foreach (var sm in state.Members)
             stateByUser.TryAdd(sm.UserId, sm); // First(...) semantics: keep the first occurrence
         var known = state.Members.Select(m => m.UserId).ToHashSet();
-        var rowUserIds = rows.Select(r => r.UserId).ToHashSet();
+        // PERF-39: Pick one canonical row per user (active first, then latest) so rejoin never reactivates two rows.
+        var canonicalByUser = rows
+            .GroupBy(r => r.UserId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(r => r.LeftAt == null)
+                    .ThenByDescending(r => r.JoinedAt)
+                    .ThenByDescending(r => r.Id)
+                    .First());
+        var rowUserIds = canonicalByUser.Keys.ToHashSet();
         foreach (var row in rows)
         {
             if (!known.Contains(row.UserId))
@@ -238,6 +247,11 @@ public sealed class GroupMembershipAuthority
             var m = stateByUser[row.UserId];
             var role = m.Role == GroupMembershipCodec.Role.Admin ? GroupMemberRole.Admin : GroupMemberRole.Member;
             row.Role = role;
+            if (!ReferenceEquals(row, canonicalByUser[row.UserId]))
+            {
+                if (row.LeftAt is null) row.LeftAt = now;
+                continue;
+            }
             if (m.Active) row.LeftAt = null;
             else if (row.LeftAt is null) row.LeftAt = now;
         }

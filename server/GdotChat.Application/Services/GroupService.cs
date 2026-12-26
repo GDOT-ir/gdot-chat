@@ -161,7 +161,7 @@ public class GroupService : IGroupService
         _db.Set<ChatGroup>().Add(group);
         // One SaveChanges → the group, its genesis statement and its members commit together.
         await authority.PersistAsync(group.Id, verified, now, ct);
-        await _db.SaveChangesAsync(ct);
+        await SaveGroupAuthorityChangesAsync(ct);
 
         await NotifyMembershipAsync(
             group.Id,
@@ -438,7 +438,7 @@ public class GroupService : IGroupService
                 throw new InvalidMessageRequestException("Signed statement is not an add");
 
             await authority.PersistAsync(groupId, verified, now, ct);
-            await _db.SaveChangesAsync(ct);
+            await SaveGroupAuthorityChangesAsync(ct);
             activeMemberIds.Add(uid);
             everMemberIds.Add(uid);
             currentCount += 1;
@@ -478,7 +478,7 @@ public class GroupService : IGroupService
 
         var now = DateTimeOffset.UtcNow;
         await authority.PersistAsync(groupId, verified, now, ct);
-        await _db.SaveChangesAsync(ct);
+        await SaveGroupAuthorityChangesAsync(ct);
         await NotifyMembershipAsync(groupId, "removed", callerUserId, subjectUserId, now, ct);
     }
 
@@ -501,7 +501,7 @@ public class GroupService : IGroupService
 
         var now = DateTimeOffset.UtcNow;
         await authority.PersistAsync(groupId, verified, now, ct);
-        await _db.SaveChangesAsync(ct);
+        await SaveGroupAuthorityChangesAsync(ct);
         await NotifyMembershipAsync(groupId, "left", callerUserId, callerUserId, now, ct);
     }
 
@@ -559,7 +559,20 @@ public class GroupService : IGroupService
             throw new InvalidMessageRequestException("Confirmation can only include current members");
         var now = DateTimeOffset.UtcNow;
         await authority.PersistAsync(groupId, verified, now, ct);
-        await _db.SaveChangesAsync(ct);
+        await SaveGroupAuthorityChangesAsync(ct);
+    }
+
+    private async Task SaveGroupAuthorityChangesAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (GdotChat.Application.Federation.PostgresUniqueViolation.IsUniqueViolation(ex))
+        {
+            _db.ChangeTracker.Clear();
+            throw new GroupSyncConflictException(GroupSyncConflictException.DefaultCode, ex);
+        }
     }
 
     public async Task<SendGroupMessageResponse> SendAsync(

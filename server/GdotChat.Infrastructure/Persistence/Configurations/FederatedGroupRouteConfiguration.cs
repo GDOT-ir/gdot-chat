@@ -14,7 +14,6 @@ public class FederatedGroupRouteConfiguration : IEntityTypeConfiguration<Federat
         builder.Property(r => r.HomeServerDomain).HasMaxLength(255).IsRequired();
         builder.Property(r => r.RemoteServerDomain).HasMaxLength(255).IsRequired();
         builder.Property(r => r.Role).HasMaxLength(32).HasDefaultValue("member").IsRequired();
-        builder.HasIndex(r => new { r.GroupId, r.RemoteUserId, r.RemoteServerDomain });
-        builder.HasIndex(r => r.GroupId);
+        builder.HasIndex(r => new { r.GroupId, r.RemoteUserId, r.RemoteServerDomain }).IsUnique();
     }
 }

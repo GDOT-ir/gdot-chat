@@ -605,9 +605,19 @@ public sealed class S2SFederationController : ControllerBase
                     _db, groupId, ownDomain, verify.State, now, ct);
             }
 
-            await _db.SaveChangesAsync(ct);
-            if (tx is not null)
-                await tx.CommitAsync(ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                if (tx is not null)
+                    await tx.CommitAsync(ct);
+            }
+            catch (DbUpdateException ex) when (PostgresUniqueViolation.IsUniqueViolation(ex))
+            {
+                if (tx is not null)
+                    await tx.RollbackAsync(CancellationToken.None);
+                _db.ChangeTracker.Clear();
+                return StatusCode(StatusCodes.Status409Conflict, new { error = GroupSyncConflictException.DefaultCode });
+            }
         }
 
         return Ok(new S2SGroupSyncResponse(groupId, syncedRoutes, syncedOps));

@@ -347,10 +347,19 @@ public static class FederatedGroupSyncVerifier
             .ToListAsync(ct))
             .ToHashSet();
 
-        var existingRows = (await db.Set<GroupMember>()
+        var allRows = await db.Set<GroupMember>()
             .Where(gm => gm.GroupId == groupId)
-            .ToListAsync(ct))
-            .ToDictionary(gm => gm.UserId);
+            .ToListAsync(ct);
+
+        // PERF-39: Pick one canonical row per user (active first, then latest) so rejoin never violates partial unique index.
+        var existingRows = allRows
+            .GroupBy(gm => gm.UserId)
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(gm => gm.LeftAt == null)
+                    .ThenByDescending(gm => gm.JoinedAt)
+                    .ThenByDescending(gm => gm.Id)
+                    .First());
 
         foreach (var m in ownMembers)
         {
@@ -359,14 +368,16 @@ public static class FederatedGroupSyncVerifier
 
             if (!existingRows.TryGetValue(m.UserId, out var row))
             {
-                db.Set<GroupMember>().Add(new GroupMember
+                var created = new GroupMember
                 {
                     GroupId = groupId,
                     UserId = m.UserId,
                     Role = roleEnum,
                     JoinedAt = now,
                     LeftAt = m.Active ? null : now,
-                });
+                };
+                db.Set<GroupMember>().Add(created);
+                existingRows[m.UserId] = created;
             }
             else
             {
@@ -384,8 +395,9 @@ public static class FederatedGroupSyncVerifier
         IReadOnlyList<FederatedGroupRoute> existingRoutes,
         DateTimeOffset now)
     {
+        // PERF-38: Prefer active/latest row and track newly added routes so duplicate entries upsert cleanly.
         var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
-        foreach (var r in existingRoutes)
+        foreach (var r in existingRoutes.OrderByDescending(x => x.LeftAt == null).ThenByDescending(x => x.JoinedAt).ThenByDescending(x => x.Id))
             routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
 
         var synced = 0;
@@ -397,7 +409,7 @@ public static class FederatedGroupSyncVerifier
             var role = m.Role == GroupMembershipCodec.Role.Admin ? "admin" : "member";
             if (!routesByMember.TryGetValue((m.UserId, mDomain), out var existing))
             {
-                db.Set<FederatedGroupRoute>().Add(new FederatedGroupRoute
+                var created = new FederatedGroupRoute
                 {
                     Id = Guid.NewGuid(),
                     GroupId = groupId,
@@ -407,7 +419,9 @@ public static class FederatedGroupSyncVerifier
                     Role = role,
                     JoinedAt = now,
                     LeftAt = m.Active ? null : now,
-                });
+                };
+                db.Set<FederatedGroupRoute>().Add(created);
+                routesByMember[(m.UserId, mDomain)] = created;
             }
             else
             {

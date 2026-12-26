@@ -11,6 +11,7 @@ using GdotChat.Application.Federation;
 using GdotChat.Application.Options;
 using GdotChat.Application.Services;
 using GdotChat.Domain.Entities;
+using GdotChat.Domain.Exceptions;
 using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
@@ -621,9 +622,11 @@ public sealed class FederationProxyController : ControllerBase
         else
         {
             // No ops supplied (bootstrap/metadata sync): keep existing SEC-54 behavior; never overwrite HomeServerDomain.
+            // PERF-38: Prefer active/latest row and track newly added routes so duplicate entries upsert in-memory.
             var routesByMember = new Dictionary<(Guid UserId, string Domain), FederatedGroupRoute>();
-            foreach (var r in existingRoutes)
+            foreach (var r in existingRoutes.OrderByDescending(x => x.LeftAt == null).ThenByDescending(x => x.JoinedAt).ThenByDescending(x => x.Id))
                 routesByMember.TryAdd((r.RemoteUserId, r.RemoteServerDomain), r);
+            var addedLocalUsers = new HashSet<Guid>();
 
             foreach (var member in request.Members)
             {
@@ -636,7 +639,7 @@ public sealed class FederationProxyController : ControllerBase
                 routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
                 if (existing is null)
                 {
-                    _db.FederatedGroupRoutes.Add(new FederatedGroupRoute
+                    var created = new FederatedGroupRoute
                     {
                         Id = Guid.NewGuid(),
                         GroupId = request.GroupId,
@@ -646,7 +649,9 @@ public sealed class FederationProxyController : ControllerBase
                         Role = role,
                         JoinedAt = now,
                         LeftAt = member.Active ? null : now,
-                    });
+                    };
+                    _db.FederatedGroupRoutes.Add(created);
+                    routesByMember[(member.UserId, memberDomain)] = created;
                 }
                 else
                 {
@@ -656,7 +661,7 @@ public sealed class FederationProxyController : ControllerBase
 
                 if (string.Equals(memberDomain, ownDomain, StringComparison.Ordinal))
                 {
-                    if (!isExistingGroup && localUserIds.Contains(member.UserId))
+                    if (!isExistingGroup && localUserIds.Contains(member.UserId) && addedLocalUsers.Add(member.UserId))
                     {
                         var roleEnum = role == "admin" ? GroupMemberRole.Admin : GroupMemberRole.Member;
                         _db.GroupMembers.Add(new GroupMember
@@ -682,15 +687,26 @@ public sealed class FederationProxyController : ControllerBase
             if (tx is not null)
                 await tx.CommitAsync(ct);
         }
-        catch (DbUpdateException) when (!isExistingGroup)
+        catch (DbUpdateException ex) when (!isExistingGroup)
         {
+            if (tx is not null)
+                await tx.RollbackAsync(CancellationToken.None);
             _db.ChangeTracker.Clear();
             if (await _db.ChatGroups.AsNoTracking().AnyAsync(g => g.Id == request.GroupId, ct) ||
                 await _db.FederatedGroupRoutes.AsNoTracking().AnyAsync(r => r.GroupId == request.GroupId, ct))
             {
                 return Conflict(new { error = "GROUP_ALREADY_EXISTS" });
             }
+            if (PostgresUniqueViolation.IsUniqueViolation(ex))
+                return Conflict(new { error = GroupSyncConflictException.DefaultCode });
             throw;
+        }
+        catch (DbUpdateException ex) when (PostgresUniqueViolation.IsUniqueViolation(ex))
+        {
+            if (tx is not null)
+                await tx.RollbackAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
+            return Conflict(new { error = GroupSyncConflictException.DefaultCode });
         }
 
         // 3. Push sync to each distinct remote peer server (O(servers))

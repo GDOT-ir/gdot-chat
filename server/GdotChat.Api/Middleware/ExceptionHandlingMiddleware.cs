@@ -69,6 +69,7 @@ public class ExceptionHandlingMiddleware
         NotGroupMemberException => (403, ex.Message),
         GroupAdminRequiredException => (403, ex.Message),
         GroupForbiddenException => (403, ex.Message),
+        GroupSyncConflictException => (409, ex.Message),
         GroupFullException => (409, ex.Message),
         EnvelopeNotFoundException => (404, ex.Message),
         AttachmentNotFoundException => (404, ex.Message),

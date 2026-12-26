@@ -56,7 +56,12 @@ public class TestHooksController : ControllerBase
     public async Task<IActionResult> GhostMember([FromBody] GhostMemberRequest request, CancellationToken ct)
     {
         if (!_options.TestHooksEnabled) return NotFound();
-        var row = await _db.Set<GroupMember>().FirstOrDefaultAsync(m => m.GroupId == request.GroupId && m.UserId == request.UserId, ct);
+        var row = await _db.Set<GroupMember>()
+            .Where(m => m.GroupId == request.GroupId && m.UserId == request.UserId)
+            .OrderByDescending(m => m.LeftAt == null)
+            .ThenByDescending(m => m.JoinedAt)
+            .ThenByDescending(m => m.Id)
+            .FirstOrDefaultAsync(ct);
         if (row is null)
         {
             _db.Set<GroupMember>().Add(new GroupMember
