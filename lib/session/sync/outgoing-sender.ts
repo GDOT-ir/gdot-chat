@@ -300,13 +300,15 @@ export class SyncOutgoingSender {
     if (this.host.mediaBlobCache) {
       await this.host.mediaBlobCache.purgeExpired(now);
     }
-    const pending = await this.host.outboxStore.listPendingForPeerDevice(
+    const pendingMeta = await this.host.outboxStore.listPendingMetadataForPeerDevice(
       conversation.peerDeviceId,
       now,
     );
-    for (const entry of pending) {
-      if (entry.resendCount >= OUTBOX_MAX_RESENDS) continue;
+    for (const meta of pendingMeta) {
+      if (meta.resendCount >= OUTBOX_MAX_RESENDS) continue;
       try {
+        const entry = await this.host.outboxStore.get(meta.clientMessageId);
+        if (!entry) continue;
         const built = await this.buildResendPlaintext(conversation, entry, now);
         if (!built) continue;
         const plaintext = await this.stampForMessage(entry.localMessageId, built);
@@ -321,7 +323,7 @@ export class SyncOutgoingSender {
         if (__DEV__) {
           console.warn(
             "[SyncService] outbox resend failed",
-            entry.clientMessageId,
+            meta.clientMessageId,
             e instanceof Error ? e.message : e,
           );
         }
@@ -403,16 +405,17 @@ export class SyncOutgoingSender {
     if (this.host.mediaBlobCache) {
       await this.host.mediaBlobCache.purgeExpired(now);
     }
-    const pending = await this.host.outboxStore.listPendingGroups(now);
-    for (const entry of pending) {
-      if (!entry.groupId) continue;
-      if (entry.resendCount >= OUTBOX_MAX_RESENDS) continue;
+    const pendingMeta = await this.host.outboxStore.listPendingGroupMetadata(now);
+    for (const meta of pendingMeta) {
+      const groupId = meta.groupId;
+      if (!groupId) continue;
+      if (meta.resendCount >= OUTBOX_MAX_RESENDS) continue;
       try {
-        const local = await this.host.messageStore.getByClientId(entry.clientMessageId);
-        if (entry.payloadKind !== "media") {
+        const local = await this.host.messageStore.getByClientId(meta.clientMessageId);
+        if (meta.payloadKind !== "media") {
           if (!local || local.status !== "failed") continue;
         } else if (local && local.status !== "failed" && this.host.attachmentExists) {
-          const attId = entry.mediaAttachmentId;
+          const attId = meta.mediaAttachmentId;
           if (attId) {
             try {
               if (await this.host.attachmentExists(attId)) continue;
@@ -421,13 +424,15 @@ export class SyncOutgoingSender {
             }
           }
         }
+        const entry = await this.host.outboxStore.get(meta.clientMessageId);
+        if (!entry) continue;
         const body =
           entry.payloadKind === "media"
             ? await this.buildGroupResendPlaintext(entry, now)
             : this.groupTextPlaintext(entry.plaintext, entry.clientMessageId);
         if (!body) continue;
         await gsk.encryptAndSendGroupPlaintext(
-          entry.groupId,
+          groupId,
           await this.stampForMessage(entry.localMessageId, body),
         );
         await this.host.outboxStore.incrementResend(entry.clientMessageId, now);
@@ -439,7 +444,7 @@ export class SyncOutgoingSender {
         if (__DEV__) {
           console.warn(
             "[SyncService] group outbox resend failed",
-            entry.clientMessageId,
+            meta.clientMessageId,
             e instanceof Error ? e.message : e,
           );
         }

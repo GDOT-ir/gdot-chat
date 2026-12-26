@@ -22,6 +22,8 @@ export type OutboxEntry = {
   receiptedAt?: number;
 };
 
+export type OutboxMetadata = Omit<OutboxEntry, "plaintext">;
+
 export type OutboxUpsertInput = Omit<
   OutboxEntry,
   "resendCount" | "receiptedAt" | "lastResentAt" | "payloadKind" | "mediaBlobCached"
@@ -39,6 +41,10 @@ export interface IOutboxStore {
   listPendingForPeerDevice(peerDeviceId: string, now: number): Promise<OutboxEntry[]>;
   listPendingForConversation(conversationId: string, now: number): Promise<OutboxEntry[]>;
   listPendingGroups(now: number): Promise<OutboxEntry[]>;
+  /** PERF-36: lightweight queue scans omitting plaintext until actually sending. */
+  listPendingMetadataForPeerDevice(peerDeviceId: string, now: number): Promise<OutboxMetadata[]>;
+  listPendingMetadataForConversation(conversationId: string, now: number): Promise<OutboxMetadata[]>;
+  listPendingGroupMetadata(now: number): Promise<OutboxMetadata[]>;
   incrementResend(clientMessageId: string, at: number): Promise<number>;
   updateMediaAttachment(
     clientMessageId: string,
@@ -51,6 +57,53 @@ export interface IOutboxStore {
   get(clientMessageId: string): Promise<OutboxEntry | null>;
   /** Round 6: drop the entry of a message that disappeared (never resent). */
   delete(clientMessageId: string): Promise<void>;
+}
+
+const OUTBOX_META_COLUMNS =
+  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id";
+const OUTBOX_FULL_COLUMNS =
+  "client_message_id, local_message_id, conversation_id, peer_user_id, peer_device_id, plaintext, created_at, expires_at, resend_count, last_resent_at, receipted_at, payload_kind, media_attachment_id, media_blob_cached, group_id";
+
+type OutboxMetaRow = {
+  client_message_id: string;
+  local_message_id: string;
+  conversation_id: string;
+  peer_user_id: string;
+  peer_device_id: string;
+  created_at: number;
+  expires_at: number;
+  resend_count: number;
+  last_resent_at: number | null;
+  receipted_at: number | null;
+  payload_kind?: string | null;
+  media_attachment_id?: string | null;
+  media_blob_cached?: number | null;
+  group_id?: string | null;
+};
+
+function mapMetaRow(row: OutboxMetaRow): OutboxMetadata {
+  const kind = row.payload_kind === "media" ? "media" : "text";
+  return {
+    clientMessageId: row.client_message_id,
+    localMessageId: row.local_message_id,
+    conversationId: row.conversation_id,
+    peerUserId: row.peer_user_id,
+    peerDeviceId: row.peer_device_id,
+    payloadKind: kind,
+    mediaAttachmentId: row.media_attachment_id ?? undefined,
+    mediaBlobCached: (row.media_blob_cached ?? 0) === 1,
+    groupId: row.group_id ?? undefined,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+    resendCount: row.resend_count,
+    lastResentAt: row.last_resent_at ?? undefined,
+    receiptedAt: row.receipted_at ?? undefined,
+  };
+}
+
+function stripPlaintext(entry: OutboxEntry): OutboxMetadata {
+  const { plaintext: _ignored, ...meta } = entry;
+  return meta;
 }
 
 type OutboxRow = {
@@ -146,7 +199,7 @@ export class OutboxStore implements IOutboxStore {
     now: number,
   ): Promise<OutboxEntry[]> {
     const rows = await this.db.getAll<OutboxRow>(
-      `SELECT * FROM message_outbox
+      `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox
        WHERE peer_device_id = ? AND receipted_at IS NULL AND expires_at > ?
        ORDER BY created_at ASC`,
       [peerDeviceId, now],
@@ -159,7 +212,7 @@ export class OutboxStore implements IOutboxStore {
     now: number,
   ): Promise<OutboxEntry[]> {
     const rows = await this.db.getAll<OutboxRow>(
-      `SELECT * FROM message_outbox
+      `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox
        WHERE conversation_id = ? AND receipted_at IS NULL AND expires_at > ?
        ORDER BY created_at ASC`,
       [conversationId, now],
@@ -169,12 +222,48 @@ export class OutboxStore implements IOutboxStore {
 
   async listPendingGroups(now: number): Promise<OutboxEntry[]> {
     const rows = await this.db.getAll<OutboxRow>(
-      `SELECT * FROM message_outbox
+      `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox
        WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ?
        ORDER BY created_at ASC`,
       [now],
     );
     return rows.map(mapRow);
+  }
+
+  async listPendingMetadataForPeerDevice(
+    peerDeviceId: string,
+    now: number,
+  ): Promise<OutboxMetadata[]> {
+    const rows = await this.db.getAll<OutboxMetaRow>(
+      `SELECT ${OUTBOX_META_COLUMNS} FROM message_outbox
+       WHERE peer_device_id = ? AND receipted_at IS NULL AND expires_at > ?
+       ORDER BY created_at ASC`,
+      [peerDeviceId, now],
+    );
+    return rows.map(mapMetaRow);
+  }
+
+  async listPendingMetadataForConversation(
+    conversationId: string,
+    now: number,
+  ): Promise<OutboxMetadata[]> {
+    const rows = await this.db.getAll<OutboxMetaRow>(
+      `SELECT ${OUTBOX_META_COLUMNS} FROM message_outbox
+       WHERE conversation_id = ? AND receipted_at IS NULL AND expires_at > ?
+       ORDER BY created_at ASC`,
+      [conversationId, now],
+    );
+    return rows.map(mapMetaRow);
+  }
+
+  async listPendingGroupMetadata(now: number): Promise<OutboxMetadata[]> {
+    const rows = await this.db.getAll<OutboxMetaRow>(
+      `SELECT ${OUTBOX_META_COLUMNS} FROM message_outbox
+       WHERE group_id IS NOT NULL AND receipted_at IS NULL AND expires_at > ?
+       ORDER BY created_at ASC`,
+      [now],
+    );
+    return rows.map(mapMetaRow);
   }
 
   async incrementResend(clientMessageId: string, at: number): Promise<number> {
@@ -220,19 +309,18 @@ export class OutboxStore implements IOutboxStore {
     conversationId: string,
     maxPending: number,
   ): Promise<number> {
-    const rows = await this.db.getAll<OutboxRow>(
-      `SELECT * FROM message_outbox
+    const rows = await this.db.getAll<{ client_message_id: string }>(
+      `SELECT client_message_id FROM message_outbox
        WHERE conversation_id = ? AND receipted_at IS NULL
        ORDER BY created_at ASC`,
       [conversationId],
     );
-    const pending = rows.map(mapRow);
-    if (pending.length <= maxPending) return 0;
-    const drop = pending.slice(0, pending.length - maxPending);
+    if (rows.length <= maxPending) return 0;
+    const drop = rows.slice(0, rows.length - maxPending);
     for (const e of drop) {
       await this.db.run(
         `DELETE FROM message_outbox WHERE client_message_id = ?`,
-        [e.clientMessageId],
+        [e.client_message_id],
       );
     }
     return drop.length;
@@ -244,7 +332,7 @@ export class OutboxStore implements IOutboxStore {
 
   async get(clientMessageId: string): Promise<OutboxEntry | null> {
     const row = await this.db.getFirst<OutboxRow>(
-      `SELECT * FROM message_outbox WHERE client_message_id = ?`,
+      `SELECT ${OUTBOX_FULL_COLUMNS} FROM message_outbox WHERE client_message_id = ?`,
       [clientMessageId],
     );
     return row ? mapRow(row) : null;
@@ -314,6 +402,24 @@ export class MemoryOutboxStore implements IOutboxStore {
           r.expiresAt > now,
       )
       .sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async listPendingMetadataForPeerDevice(
+    peerDeviceId: string,
+    now: number,
+  ): Promise<OutboxMetadata[]> {
+    return (await this.listPendingForPeerDevice(peerDeviceId, now)).map(stripPlaintext);
+  }
+
+  async listPendingMetadataForConversation(
+    conversationId: string,
+    now: number,
+  ): Promise<OutboxMetadata[]> {
+    return (await this.listPendingForConversation(conversationId, now)).map(stripPlaintext);
+  }
+
+  async listPendingGroupMetadata(now: number): Promise<OutboxMetadata[]> {
+    return (await this.listPendingGroups(now)).map(stripPlaintext);
   }
 
   async incrementResend(clientMessageId: string, at: number): Promise<number> {
