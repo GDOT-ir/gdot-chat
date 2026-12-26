@@ -1,3 +1,5 @@
+using GdotChat.Application.Validation;
+
 namespace GdotChat.Application.DTOs;
 
 public sealed record FederationWitnessDto(string Id, string PublicKey);
@@ -88,8 +90,8 @@ public sealed record S2SGroupSyncRequest(
     Guid GroupId,
     string HomeServerDomain,
     string? EncryptedMetadataBase64,
-    IReadOnlyList<FederatedGroupMemberRouteDto> Members,
-    IReadOnlyList<FederatedGroupOpDto> Ops);
+    [MaxInboundCount(256)] IReadOnlyList<FederatedGroupMemberRouteDto> Members,
+    [MaxInboundCount(200)] IReadOnlyList<FederatedGroupOpDto> Ops);
 
 public sealed record S2SGroupSyncResponse(
     Guid GroupId,
@@ -126,7 +128,7 @@ public sealed record S2SGroupMessageItemDto(
 
 public sealed record S2SGroupMessagesRequest(
     string OriginServerDomain,
-    IReadOnlyList<S2SGroupMessageItemDto> Envelopes);
+    [MaxInboundCount(1024)] IReadOnlyList<S2SGroupMessageItemDto> Envelopes);
 
 public sealed record S2SGroupMessageResultDto(
     string IdempotencyKey,
@@ -141,8 +143,8 @@ public sealed record S2SGroupMessagesResponse(
 public sealed record FederatedGroupSyncRequest(
     Guid GroupId,
     string? EncryptedMetadataBase64,
-    IReadOnlyList<FederatedGroupMemberRouteDto> Members,
-    IReadOnlyList<FederatedGroupOpDto> Ops);
+    [MaxInboundCount(256)] IReadOnlyList<FederatedGroupMemberRouteDto> Members,
+    [MaxInboundCount(200)] IReadOnlyList<FederatedGroupOpDto> Ops);
 
 public sealed record FederatedGroupPeerSyncStatusDto(
     string ServerDomain,
@@ -165,7 +167,7 @@ public sealed record FederatedGroupMessageEnvelopeDto(
     string? ClientMessageId = null);
 
 public sealed record FederatedGroupSendRequest(
-    IReadOnlyList<FederatedGroupMessageEnvelopeDto> Envelopes);
+    [MaxInboundCount(1024)] IReadOnlyList<FederatedGroupMessageEnvelopeDto> Envelopes);
 
 public sealed record FederatedGroupServerDeliveryResult(
     string TargetServerDomain,
@@ -183,13 +185,13 @@ public sealed record FederatedGroupSendResponse(
 public sealed record S2SRouteEntryDto(
     string DestinationDomain,
     int HopCount,
-    IReadOnlyList<string> PathDomains);
+    [MaxInboundCount(6)] IReadOnlyList<string> PathDomains);
 
 public sealed record S2SRouteAnnouncementRequest(
     string AnnouncerDomain,
     DateTimeOffset IssuedAtUtc,
     DateTimeOffset ExpiresAtUtc,
-    IReadOnlyList<S2SRouteEntryDto> Routes,
+    [MaxInboundCount(256)] IReadOnlyList<S2SRouteEntryDto> Routes,
     string SignatureBase64);
 
 public sealed record S2SRouteAnnouncementResponse(
@@ -206,7 +208,7 @@ public sealed record RelayOuterEnvelope(
     string DestinationDomain,
     int HopCount,
     int MaxHops,
-    IReadOnlyList<string> VisitedDomains,
+    [MaxInboundCount(6)] IReadOnlyList<string> VisitedDomains,
     DateTimeOffset ExpiresAtUtc,
     string EphemeralPublicKeyBase64,
     string NonceBase64,
