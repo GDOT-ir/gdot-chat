@@ -7,7 +7,8 @@
 import type { AppColorScheme } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useEffect, useMemo, useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { Image } from "expo-image";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { CircularProgressRing } from "@/components/circular-progress-ring";
 import { ImageViewerModal } from "@/components/image-viewer-modal";
@@ -141,7 +142,8 @@ export function ImageMessageBubble({
           <Image
             source={{ uri: shown }}
             style={StyleSheet.absoluteFill}
-            resizeMode="cover"
+            contentFit="cover"
+            cachePolicy="memory"
             blurRadius={activeFullUri ? 0 : 6}
             testID={activeFullUri ? `image-bubble-full-${messageId}` : `image-bubble-thumb-${messageId}`}
           />

@@ -100,10 +100,14 @@ describe("image bubble", () => {
     expect(screen.getByTestId(`image-bubble-thumb-${row.messageId}`)).toBeTruthy();
     releaseBytes();
     const full = await screen.findByTestId(`image-bubble-full-${row.messageId}`);
-    expect(full.props.source.uri).toMatch(/^data:image\/jpeg;base64,/);
+    const fullUri = Array.isArray(full.props.source) ? full.props.source[0]?.uri : full.props.source?.uri;
+    expect(fullUri).toMatch(/^data:image\/jpeg;base64,/);
+    expect(full.props.cachePolicy).toBe("memory");
     expect(r.services.mediaVault.readPlaintext).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: row.attachmentId }));
     await fireEvent.press(screen.getByTestId(`image-bubble-${row.messageId}`));
-    expect(await screen.findByTestId(`image-viewer-${row.messageId}-image`)).toBeTruthy();
+    const viewerImg = await screen.findByTestId(`image-viewer-${row.messageId}-image`);
+    expect(viewerImg).toBeTruthy();
+    expect(viewerImg.props.cachePolicy).toBe("memory");
     await fireEvent.press(screen.getByTestId(`image-viewer-${row.messageId}-close`));
     await waitFor(() => expect(screen.queryByTestId(`image-viewer-${row.messageId}-image`)).toBeNull());
   });

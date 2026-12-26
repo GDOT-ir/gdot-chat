@@ -2,7 +2,8 @@ import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { Ionicons } from "@expo/vector-icons";
 import React, { useMemo } from "react";
-import { Image, Modal, Pressable, StyleSheet, View } from "react-native";
+import { Image } from "expo-image";
+import { Modal, Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 
@@ -25,7 +26,8 @@ export function ImageViewerModal({ uri, title, onClose, testID = "image-viewer" 
           <Image
             source={{ uri }}
             style={styles.image}
-            resizeMode="contain"
+            contentFit="contain"
+            cachePolicy="memory"
             accessibilityIgnoresInvertColors
             testID={`${testID}-image`}
           />
