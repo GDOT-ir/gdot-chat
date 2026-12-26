@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace GdotChat.Infrastructure.Persistence.Configurations;
 
+[ExpectUniqueIndex("GroupId", "RemoteUserId", "RemoteServerDomain")]
 public class FederatedGroupRouteConfiguration : IEntityTypeConfiguration<FederatedGroupRoute>
 {
     public void Configure(EntityTypeBuilder<FederatedGroupRoute> builder)

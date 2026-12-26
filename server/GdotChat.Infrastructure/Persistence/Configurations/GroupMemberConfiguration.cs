@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace GdotChat.Infrastructure.Persistence.Configurations;
 
+[ExpectUniqueIndex("GroupId", "UserId", Filter = "\"LeftAt\" IS NULL")]
 public class GroupMemberConfiguration : IEntityTypeConfiguration<GroupMember>
 {
     public void Configure(EntityTypeBuilder<GroupMember> builder)
