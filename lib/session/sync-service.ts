@@ -453,6 +453,7 @@ export class SyncService {
         void this.sendRetry?.flushDue();
         void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
       } else {
         this.transport.startPolling();
       }
@@ -467,11 +468,13 @@ export class SyncService {
     void this.sendRetry?.flushDue();
     void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
     if (!this.peerSealedRetryTimer) {
       this.peerSealedRetryTimer = setInterval(() => {
         if (!this.started || !this.appInForeground) return;
         void this.flushWaitingForPeerKey().catch(() => undefined);
         void this.flushWaitingForGroupKey().catch(() => undefined);
+        void this.mediaTransfer?.flushWaitingAnonymousUploads().catch(() => undefined);
       }, 30_000);
     }
   }
@@ -592,6 +595,9 @@ export class SyncService {
     return this.outgoing.flushGroupOutbox();
   }
 
+  flushWaitingAnonymousUploads(force = false): Promise<{ flushed: number; waiting: number }> {
+    return this.mediaTransfer?.flushWaitingAnonymousUploads(force) ?? Promise.resolve({ flushed: 0, waiting: 0 });
+  }
   flushWaitingForGroupKey(groupId?: string): Promise<{ flushed: number; waiting: number }> {
     return this.outgoing.flushWaitingForGroupKey(groupId);
   }

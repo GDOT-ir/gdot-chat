@@ -18,6 +18,7 @@ import { OUTBOX_TTL_MS } from "@/lib/session/outbox-constants";
 import {
   buildMediaDescriptor,
   buildOutgoingAttachmentExtras,
+  AnonymousAttachmentUploadPendingError,
   createAttachmentMaybeAnonymous,
   uploadRemainingChunks,
 } from "./chunks-and-crypto";
@@ -231,6 +232,7 @@ export async function sendOutgoingMedia(
     ...extra,
     sourceUri: input.uri,
     localUri: input.uri,
+    groupId: input.groupId,
     transferState: "uploading",
     uploadedChunks: [],
     downloadedChunks: [],
@@ -293,6 +295,18 @@ export async function sendOutgoingMedia(
       input.groupId,
     );
   } catch (e) {
+    if (e instanceof AnonymousAttachmentUploadPendingError) {
+      const waitStatus = input.groupId ? "waiting_for_group_key" : "waiting_for_peer_key";
+      await ctx.messageStore.updateStatus(messageId, waitStatus);
+      const stored = await ctx.attachmentStore.getByMessageId(messageId);
+      if (stored) {
+        await ctx.attachmentStore.updateTransfer(stored.attachmentId, {
+          transferState: "pending",
+        });
+      }
+      ctx.onAnonymousUploadPending?.(messageId, input.groupId);
+      return;
+    }
     await ctx.messageStore.updateStatus(messageId, "failed");
     const stored = await ctx.attachmentStore.getByMessageId(messageId);
     if (stored) {

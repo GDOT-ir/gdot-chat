@@ -19,7 +19,10 @@ import { sanitizeMedia, type MediaSanitizer } from "@/lib/media/sanitize";
 import type { MediaPayload } from "@/lib/protocol/payload";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import { systemClock, type Clock } from "@/lib/session/inbound/constants";
-import { reuploadFromCachedCiphertext as reuploadFromCachedCiphertextImpl } from "./transfer/chunks-and-crypto";
+import {
+  AnonymousAttachmentUploadPendingError,
+  reuploadFromCachedCiphertext as reuploadFromCachedCiphertextImpl,
+} from "./transfer/chunks-and-crypto";
 import { attachmentExists as attachmentExistsImpl } from "./transfer/federation";
 import {
   downloadAttachment as downloadAttachmentImpl,
@@ -62,6 +65,8 @@ export class MediaTransferService {
   private sealedSenderApi: SealedSenderApi | null = null;
   private isSealedSenderEnabled: () => boolean = () => false;
   private anonymousUploadTokens = new Map<string, string>();
+  private readonly uploadBackoff = new Map<string, { attempts: number; nextRetryAt: number }>();
+  private uploadFlushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
   private readonly ctx: MediaTransferCtx;
 
   constructor(
@@ -110,6 +115,7 @@ export class MediaTransferService {
       getDisappearing: () => this.disappearing,
       getSealedSenderApi: () => this.sealedSenderApi,
       isSealedSenderEnabled: () => this.isSealedSenderEnabled(),
+      onAnonymousUploadPending: (messageId) => this.recordAnonymousUploadPending(messageId),
       getSendGroupPlaintext: () => this.sendGroupPlaintext,
     };
   }
@@ -159,6 +165,54 @@ export class MediaTransferService {
     return downloadAttachmentImpl(this.ctx, attachmentId);
   }
 
+  private recordAnonymousUploadPending(messageId: string): void {
+    const now = this.clock();
+    const prev = this.uploadBackoff.get(messageId);
+    const attempts = (prev?.attempts ?? 0) + 1;
+    const delay = Math.min(10_000 * 2 ** (attempts - 1), 5 * 60 * 1000);
+    this.uploadBackoff.set(messageId, { attempts, nextRetryAt: now + delay });
+  }
+
+  /** SEC-92: retry outgoing attachments held waiting for anonymous upload tokens with backoff. */
+  async flushWaitingAnonymousUploads(force = false): Promise<{ flushed: number; waiting: number }> {
+    if (this.uploadFlushInFlight) return this.uploadFlushInFlight;
+    const run = (async () => {
+      const now = this.clock();
+      let flushed = 0;
+      let waiting = 0;
+      const rows = await this.attachmentStore.listIncomplete();
+      for (const row of rows) {
+        if (row.transferState !== "pending" && row.transferState !== "uploading") continue;
+        const msg = await this.messageStore.getById(row.messageId);
+        if (!msg || msg.direction !== "outgoing") continue;
+        if (msg.status !== "waiting_for_peer_key" && msg.status !== "waiting_for_group_key") continue;
+        const state = this.uploadBackoff.get(row.messageId);
+        if (!force && state && state.nextRetryAt > now) {
+          waiting++;
+          continue;
+        }
+        try {
+          await resumeOutgoingImpl(this.ctx, row);
+          this.uploadBackoff.delete(row.messageId);
+          flushed++;
+        } catch (e) {
+          if (e instanceof AnonymousAttachmentUploadPendingError) {
+            waiting++;
+          } else {
+            this.recordAnonymousUploadPending(row.messageId);
+            waiting++;
+          }
+        }
+      }
+      return { flushed, waiting };
+    })();
+    this.uploadFlushInFlight = run;
+    try {
+      return await run;
+    } finally {
+      this.uploadFlushInFlight = null;
+    }
+  }
   async resumeInterrupted(): Promise<void> {
     return resumeInterruptedImpl(this.ctx);
   }

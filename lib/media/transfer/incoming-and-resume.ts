@@ -18,12 +18,14 @@ import { MetadataStripError, openSanitized } from "@/lib/media/sanitize";
 import { mediaPreviewLabel, type MediaPayload } from "@/lib/protocol/payload";
 import { useMediaStore } from "@/stores/media-store";
 import {
+  AnonymousAttachmentUploadPendingError,
+  createAttachmentMaybeAnonymous,
   sortChunkIndices,
   uploadRemainingChunks,
   uploadRemainingFromDurableCipher,
   verifyStatusMatchesDescriptor,
 } from "./chunks-and-crypto";
-import { isNotFoundTransferError, remoteFederationSource } from "./federation";
+import { federationFieldsFromCreate, isNotFoundTransferError, remoteFederationSource } from "./federation";
 import { finishOutgoingSignal, persistOutgoingAtRest } from "./outgoing";
 import type { MediaTransferCtx } from "./types";
 
@@ -330,7 +332,18 @@ export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment
     isAtRestUri(row.localUri) &&
     ctx.mediaVault
   ) {
-    encryptedBlob = await uploadRemainingFromDurableCipher(ctx, row);
+    try {
+      encryptedBlob = await uploadRemainingFromDurableCipher(ctx, row);
+    } catch (e) {
+      if (e instanceof AnonymousAttachmentUploadPendingError) {
+        const waitStatus = groupId ? "waiting_for_group_key" : "waiting_for_peer_key";
+        await ctx.messageStore.updateStatus(row.messageId, waitStatus);
+        await ctx.attachmentStore.updateTransfer(row.attachmentId, { transferState: "pending" });
+        ctx.onAnonymousUploadPending?.(row.messageId, groupId);
+        throw e;
+      }
+      throw e;
+    }
   } else if (row.sourceUri) {
     const sourceUri = row.sourceUri;
     let source: RandomAccessFile;
@@ -353,8 +366,44 @@ export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment
       throw e;
     }
     try {
-      encryptedBlob = await uploadRemainingChunks(ctx, row, source);
-      working = await persistOutgoingAtRest(ctx, row, encryptedBlob);
+      if (working.attachmentId.startsWith("local-")) {
+        const created = await createAttachmentMaybeAnonymous(
+          ctx,
+          groupId
+            ? { groupId, sizeBytes: source.size }
+            : conversation.peerServerDomain
+              ? { recipientUserId: conversation.peerUserId, sizeBytes: source.size, federated: true }
+              : { recipientUserId: conversation.peerUserId, sizeBytes: source.size },
+        );
+        const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+        const nextRow: LocalAttachment = {
+          ...working,
+          attachmentId: created.attachmentId,
+          chunkSize: created.chunkSizeBytes,
+          chunkCount: created.chunkCount,
+          transferState: "uploading",
+          uploadedChunks: [],
+          updatedAt: ctx.clock(),
+          ...fedFields,
+        };
+        await ctx.attachmentStore.upsert(nextRow);
+        await ctx.messageStore.updateAttachmentId(working.messageId, created.attachmentId);
+        await ctx.attachmentStore.delete(working.attachmentId);
+        working = nextRow;
+      }
+      encryptedBlob = await uploadRemainingChunks(ctx, working, source);
+      working = await persistOutgoingAtRest(ctx, working, encryptedBlob);
+    } catch (e) {
+      if (e instanceof AnonymousAttachmentUploadPendingError) {
+        const waitStatus = groupId ? "waiting_for_group_key" : "waiting_for_peer_key";
+        await ctx.messageStore.updateStatus(working.messageId, waitStatus);
+        await ctx.attachmentStore.updateTransfer(working.attachmentId, {
+          transferState: "pending",
+        });
+        ctx.onAnonymousUploadPending?.(working.messageId, groupId);
+        throw e;
+      }
+      throw e;
     } finally {
       await source.close();
     }

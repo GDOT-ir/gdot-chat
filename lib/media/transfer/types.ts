@@ -119,6 +119,7 @@ export interface MediaTransferCtx {
   getDisappearing(): DisappearingMediaHooks | null;
   getSealedSenderApi(): SealedSenderApi | null;
   isSealedSenderEnabled(): boolean;
+  onAnonymousUploadPending?(messageId: string, groupId?: string): void;
   getSendGroupPlaintext():
     | ((groupId: string, plaintext: string) => Promise<{ envelopeIds: string[] }>)
     | null;

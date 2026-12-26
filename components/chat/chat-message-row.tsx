@@ -243,7 +243,9 @@ function ChatMessageRowImpl({
               <ActivityIndicator color={colors.primary} />
             )}
             <ThemedText style={{ color: colors.text }}>
-              {item.transferState === "uploading"
+              {item.deliveryStatus === "waiting_for_peer_key" || item.deliveryStatus === "waiting_for_group_key"
+                ? "Waiting for secure delivery"
+                : item.transferState === "uploading"
                 ? "Uploading…"
                 : item.transferState === "downloading"
                   ? "Downloading…"

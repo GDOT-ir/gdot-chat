@@ -370,6 +370,7 @@ export function wireProfilesAndStartupSweeps(deps: {
   appLockStore.onUnlock(() => {
     void syncService.flushWaitingForGroupKey().catch(() => undefined);
     void syncService.flushWaitingForPeerKey().catch(() => undefined);
+    void syncService.flushWaitingAnonymousUploads().catch(() => undefined);
   });
 
   return { profiles, profileMeta };
