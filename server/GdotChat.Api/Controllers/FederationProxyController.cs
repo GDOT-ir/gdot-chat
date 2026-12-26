@@ -818,7 +818,7 @@ public sealed class FederationProxyController : ControllerBase
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-send")]
-    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.MissingKnownFinding, CountCaps = BoundaryCheck.MissingKnownFinding, GuardTest = "Sec74_FederationProxy_SendGroupMessagesRejectsUnroutedTargetDomain", Reason = "Open findings: SEC-74, SEC-78")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, GroupMembership = BoundaryCheck.Enforced, CountCaps = BoundaryCheck.Enforced, GuardTest = "Sec74_FederationProxy_SendGroupMessagesRejectsUnroutedTargetDomain")]
     [HttpPost("groups/{groupId:guid}/messages")]
     public async Task<ActionResult<FederatedGroupSendResponse>> SendGroupMessagesAsync(
         Guid groupId,
@@ -852,12 +852,51 @@ public sealed class FederationProxyController : ControllerBase
             if (!FederationDomain.TryNormalize(env.RecipientServerDomain, out var targetDomain))
                 return BadRequest(new { error = $"INVALID_SERVER_DOMAIN:{env.RecipientServerDomain}" });
 
+            if (string.Equals(targetDomain, ownDomain, StringComparison.Ordinal))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "SELF_SERVER_DOMAIN_NOT_ALLOWED" });
+
             if (!grouped.TryGetValue(targetDomain, out var list))
             {
                 list = new List<FederatedGroupMessageEnvelopeDto>();
                 grouped[targetDomain] = list;
             }
             list.Add(env);
+        }
+
+        // SEC-74 (Option 2): Reject the whole batch with 403 before consuming rate limits or writing
+        // outbox rows if ANY target domain or (RecipientUserId, targetDomain) lacks an active route.
+        var activeRoutes = await _db.FederatedGroupRoutes
+            .AsNoTracking()
+            .Where(r => r.GroupId == groupId && r.LeftAt == null)
+            .Select(r => new { r.RemoteUserId, r.RemoteServerDomain, r.HomeServerDomain })
+            .ToListAsync(ct);
+
+        var allowedDomains = new HashSet<string>(StringComparer.Ordinal);
+        var activeUserRoutes = new HashSet<(Guid UserId, string Domain)>();
+        foreach (var r in activeRoutes)
+        {
+            if (FederationDomain.TryNormalize(r.RemoteServerDomain, out var remDom) &&
+                !string.Equals(remDom, ownDomain, StringComparison.Ordinal))
+            {
+                allowedDomains.Add(remDom);
+                activeUserRoutes.Add((r.RemoteUserId, remDom));
+            }
+            if (FederationDomain.TryNormalize(r.HomeServerDomain, out var homeDom) &&
+                !string.Equals(homeDom, ownDomain, StringComparison.Ordinal))
+            {
+                allowedDomains.Add(homeDom);
+            }
+        }
+
+        foreach (var (targetDomain, batch) in grouped)
+        {
+            if (!allowedDomains.Contains(targetDomain))
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "GROUP_ROUTE_NOT_AUTHORIZED" });
+            foreach (var env in batch)
+            {
+                if (!activeUserRoutes.Contains((env.RecipientUserId, targetDomain)))
+                    return StatusCode(StatusCodes.Status403Forbidden, new { error = "GROUP_ROUTE_NOT_AUTHORIZED" });
+            }
         }
 
         var limitDecision = _devicePeerLimiter.TryAcquireAll(

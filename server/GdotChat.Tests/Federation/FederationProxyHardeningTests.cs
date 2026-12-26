@@ -445,6 +445,8 @@ public sealed class FederationProxyHardeningTests
 
         // Multi-peer group fan-out checks fair-share BEFORE writing outbox or calling _httpClient
         var groupId = Guid.NewGuid();
+        var peerBUserId = Guid.NewGuid();
+        var peerCUserId = Guid.NewGuid();
         using (var seedScope = factory.Services.CreateScope())
         {
             var sdb = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -464,12 +466,15 @@ public sealed class FederationProxyHardeningTests
                 Role = GroupMemberRole.Admin,
                 JoinedAt = now,
             });
+            sdb.FederatedGroupRoutes.AddRange(
+                new FederatedGroupRoute { Id = Guid.NewGuid(), GroupId = groupId, HomeServerDomain = "alpha.local", RemoteUserId = peerBUserId, RemoteServerDomain = "peer-b.local", Role = "member", JoinedAt = now },
+                new FederatedGroupRoute { Id = Guid.NewGuid(), GroupId = groupId, HomeServerDomain = "alpha.local", RemoteUserId = peerCUserId, RemoteServerDomain = "peer-c.local", Role = "member", JoinedAt = now });
             await sdb.SaveChangesAsync();
         }
         var send1 = await c1.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
             new List<FederatedGroupMessageEnvelopeDto>
             {
-                new("peer-b.local", Guid.NewGuid(), Guid.NewGuid(), 4, TestData.B64(32), false, null, "g1"),
+                new("peer-b.local", peerBUserId, Guid.NewGuid(), 4, TestData.B64(32), false, null, "g1"),
             }));
         Assert.Equal(HttpStatusCode.OK, send1.StatusCode);
 
@@ -477,8 +482,8 @@ public sealed class FederationProxyHardeningTests
         var send2 = await c1.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
             new List<FederatedGroupMessageEnvelopeDto>
             {
-                new("peer-b.local", Guid.NewGuid(), Guid.NewGuid(), 4, TestData.B64(32), false, null, "g2"),
-                new("peer-c.local", Guid.NewGuid(), Guid.NewGuid(), 4, TestData.B64(32), false, null, "g3"),
+                new("peer-b.local", peerBUserId, Guid.NewGuid(), 4, TestData.B64(32), false, null, "g2"),
+                new("peer-c.local", peerCUserId, Guid.NewGuid(), 4, TestData.B64(32), false, null, "g3"),
             }));
         Assert.Equal(HttpStatusCode.TooManyRequests, send2.StatusCode);
         Assert.Equal(callsBefore, stub.Calls.Count);
