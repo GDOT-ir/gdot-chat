@@ -41,7 +41,7 @@ describe("useConversations: live refresh", () => {
     const store = new MemoryConversationStore();
     const c = chat(3);
     await store.upsert(c);
-    const listAll = jest.spyOn(store, "listAll");
+    const listAll = jest.spyOn(store, "list");
     const bus = new MessageChangeBus();
     (useAppServices as jest.Mock).mockReturnValue({
       conversationStore: store,
