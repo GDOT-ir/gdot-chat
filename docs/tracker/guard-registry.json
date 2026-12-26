@@ -723,14 +723,21 @@
     },
     {
       "id": "SEC-93",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: lib/session/control-sealed-sec93.test.ts, lib/session/first-contact-consent-sec95.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts",
+      "commit": "cfdd2d0, c0997e6"
     },
     {
       "id": "SEC-94",
       "status": "Done",
       "commit": "ecbcd69",
       "guard": "guard: lib/session/group-sealed-non401-sec94.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
+    },
+    {
+      "id": "SEC-95",
+      "status": "Done",
+      "guard": "guard: lib/session/first-contact-consent-sec95.test.ts, __tests__/ui/first-contact-consent-and-qr.test.tsx, lib/security/no-sealed-identified-fallback-guard.test.ts, lib/test/server-e2e/first-contact-options.server-e2e.test.ts",
+      "commit": "cfdd2d0, c0997e6"
     },
     {
       "id": "PERF-41",
