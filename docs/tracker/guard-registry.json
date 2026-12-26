@@ -708,15 +708,27 @@
       "commit": "cc5e025"
     },
     {
-      "id": "FEAT-43",
+      "id": "SEC-91",
       "status": "Done",
-      "commit": "6472b4f",
-      "guard": "guard: server/GdotChat.Tests/Push/FcmPushDispatcherFeat43Tests.cs"
+      "commit": "0c6e26d",
+      "guard": "guard: lib/security/no-sealed-identified-fallback-guard.test.ts, lib/session/peer-sealed-queue-sec91.test.ts, lib/session/inbound-peer-delivery-key-sec91.test.ts, __tests__/ui/waiting-for-peer-key-sec91.test.tsx, lib/test/server-e2e/peer-sealed-queue-sec91.server-e2e.test.ts"
     },
     {
-      "id": "SEC-91",
+      "id": "SEC-92",
+      "status": "Done",
+      "commit": "d4a9ef5",
+      "guard": "guard: lib/media/anonymous-upload-sec92.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
+    },
+    {
+      "id": "SEC-93",
       "status": "Open",
-      "guard": "guard: planned (1:1 silent sealed->identified fallback on 401/error in lib/session/sync/outgoing-sender.ts:161-171 and lib/session/sealed-sender-service.ts:442-456)"
+      "guard": "planned"
+    },
+    {
+      "id": "SEC-94",
+      "status": "Done",
+      "commit": "ecbcd69",
+      "guard": "guard: lib/session/group-sealed-non401-sec94.test.ts, lib/security/no-sealed-identified-fallback-guard.test.ts"
     }
   ]
 }
