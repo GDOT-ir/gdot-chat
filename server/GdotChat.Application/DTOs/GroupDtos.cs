@@ -12,14 +12,16 @@ public record GroupSummaryDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset LastActivityAt,
     int MemberCount,
-    string MyRole);
+    string MyRole,
+    string? HomeServerDomain = null);
 
 public record GroupMemberDto(
     Guid UserId,
     string Username,
     string Role,
     DateTimeOffset JoinedAt,
-    DateTimeOffset? LeftAt);
+    DateTimeOffset? LeftAt,
+    string? ServerDomain = null);
 
 public record AddGroupMembersRequest(IReadOnlyList<Guid> UserIds, IReadOnlyList<string>? SignedMembershipBase64 = null);
 

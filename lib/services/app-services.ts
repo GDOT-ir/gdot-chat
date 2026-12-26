@@ -167,6 +167,7 @@ const { federatedTrustStore, federationClient, meshRelayStore, meshRelayService 
     hardwareKeys: appHardwareKeys,
   });
 federationClientRef.current = federationClient;
+identity.groupSyncService.setFederationClient(federationClient);
 
 export const appServices = {
   authStore,

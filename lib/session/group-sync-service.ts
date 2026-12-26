@@ -12,6 +12,8 @@ import {
 import type { IGroupStore, LocalGroup, LocalGroupMember } from "@/lib/db/group-store";
 import type { GroupAddPolicy } from "@/stores/settings-store";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
+import type { FederationClient } from "@/lib/federation/federation-client";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import { bytesEqual } from "@/lib/identity/bytes";
 import { decodeMembershipBody, membershipHash, type ChainState } from "@/lib/identity/group-membership";
 import {
@@ -87,6 +89,8 @@ export type GroupSyncDeps = {
   pageSize?: number;
   /** Hard cap on /groups pages per syncAll (defensive). */
   maxPages?: number;
+  /** FEAT-34: optional federation client used to sync remote-home group routes/domains. */
+  federationClient?: Pick<FederationClient, "fetchFederatedGroupOps">;
 };
 
 export type GroupInvitePolicyDeps = Pick<
@@ -148,9 +152,16 @@ export class GroupSyncService {
   private readonly chains = new Map<string, Promise<unknown>>();
   private inviteDeps: GroupInvitePolicyDeps = {};
 
+  private federationClient?: Pick<FederationClient, "fetchFederatedGroupOps">;
+
   /** FEAT-29 Option 3: attach late-wired dependencies (conversationStore, blockedSenderStore). */
   setInvitePolicyDeps(deps: GroupInvitePolicyDeps): void {
     this.inviteDeps = { ...this.inviteDeps, ...deps };
+  }
+
+  /** FEAT-34: attach late-wired federation client after wireFederationAndMesh runs. */
+  setFederationClient(client: Pick<FederationClient, "fetchFederatedGroupOps"> | undefined): void {
+    this.federationClient = client;
   }
   private syncAllInFlight: Promise<GroupSyncResult[]> | null = null;
   /** groupId:epoch heads a peer reported that we already refetched for (no refetch loops). */
@@ -364,6 +375,39 @@ export class GroupSyncService {
       chain = loaded.epoch > 0 ? loaded : null;
     }
 
+    const resolvedSummaryEarly = summary ?? (existingGroup ? null : await this.findSummary(groupId));
+    let resolvedHomeDomain = normalizeServerDomain(
+      resolvedSummaryEarly?.homeServerDomain !== undefined
+        ? resolvedSummaryEarly.homeServerDomain
+        : (existingGroup?.homeServerDomain ?? null),
+    );
+    const fedDomainByUser = new Map<string, string>();
+    const fedClient = this.federationClient ?? this.deps.federationClient;
+    if (resolvedHomeDomain && fedClient?.fetchFederatedGroupOps) {
+      try {
+        const fedOps = await fedClient.fetchFederatedGroupOps(groupId, resolvedHomeDomain);
+        resolvedHomeDomain = normalizeServerDomain(fedOps?.homeServerDomain) ?? resolvedHomeDomain;
+        for (const fm of fedOps?.members ?? []) {
+          if (fm.userId === me) continue;
+          const dom = normalizeServerDomain(fm.serverDomain);
+          if (dom) fedDomainByUser.set(fm.userId, dom);
+        }
+      } catch {
+        // Offline or transient S2S failure: keep server DTO / previously cached domains.
+      }
+    }
+    const resolveMemberDomain = (
+      userId: string,
+      srv: GroupMember | undefined,
+      prev: LocalGroupMember | undefined,
+    ): string | null => {
+      if (srv && srv.serverDomain !== undefined) {
+        return normalizeServerDomain(srv.serverDomain);
+      }
+      if (userId === me) return null;
+      return fedDomainByUser.get(userId) ?? normalizeServerDomain(prev?.serverDomain ?? null);
+    };
+
     const joinedNow = !beforeActive.has(me);
     const rows: LocalGroupMember[] = [];
     const serverById = new Map(serverMembers.map((m) => [m.userId, m]));
@@ -376,7 +420,7 @@ export class GroupSyncService {
       leftAt: null,
       authState: "quarantine",
       reviewState: prevById.get(m.userId)?.reviewState === "reviewed" ? "reviewed" : "pending",
-      serverDomain: m.serverDomain ?? prevById.get(m.userId)?.serverDomain ?? null,
+      serverDomain: resolveMemberDomain(m.userId, m, prevById.get(m.userId)),
     });
     let myRole: string | null = null;
 
@@ -404,7 +448,7 @@ export class GroupSyncService {
             joinedEpoch: cm.joinedEpoch,
             leftEpoch: null,
             pinnedMik: cm.mik,
-            serverDomain: srv?.serverDomain ?? prev?.serverDomain ?? null,
+            serverDomain: resolveMemberDomain(cm.userId, srv, prev),
           });
         } else {
           const serverSaysActive = !!srv && srv.leftAt == null && cm.userId !== me;
@@ -420,7 +464,7 @@ export class GroupSyncService {
             joinedEpoch: cm.joinedEpoch,
             leftEpoch: cm.leftEpoch,
             pinnedMik: cm.mik,
-            serverDomain: srv?.serverDomain ?? prev?.serverDomain ?? null,
+            serverDomain: resolveMemberDomain(cm.userId, srv, prev),
           });
         }
       }
@@ -448,13 +492,13 @@ export class GroupSyncService {
           leftAt: s.leftAt ? parseTime(s.leftAt, now) : null,
           authState: prev?.authState === "member" ? "member" : "legacy",
           reviewState: prev?.reviewState ?? "legacy",
-          serverDomain: s.serverDomain ?? prev?.serverDomain ?? null,
+          serverDomain: resolveMemberDomain(s.userId, s, prev),
         });
       }
     }
 
     const meActive = myRole !== null;
-    const resolvedSummary = summary ?? (existingGroup ? null : await this.findSummary(groupId));
+    const resolvedSummary = resolvedSummaryEarly;
     const admins = rows
       .filter((m) => m.role === "admin" && m.authState !== "quarantine")
       .sort((a, b) => a.joinedAt - b.joinedAt);
@@ -526,7 +570,7 @@ export class GroupSyncService {
       unreadCount: existingGroup?.unreadCount ?? 0,
       membershipEpoch: chain?.epoch ?? 0,
       membershipConfirmed: !!chain,
-      homeServerDomain: resolvedSummary?.homeServerDomain ?? existingGroup?.homeServerDomain ?? null,
+      homeServerDomain: resolvedHomeDomain,
       inviteState: nextInviteState,
       invitedByUserId: nextInvitedByUserId,
     };

@@ -15,7 +15,11 @@ import { createHash, createPrivateKey, randomBytes, randomUUID, sign as edSign }
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 
 import { ApiClient } from "@/lib/api/api-client";
+import { GroupsApi } from "@/lib/api/groups-api";
+import { DSK_ALIAS } from "@/lib/identity/hardware-keys";
 import { MessagesApi } from "@/lib/api/messages-api";
+import { MemoryGroupStore } from "@/lib/db/group-store";
+import { GroupSyncService } from "@/lib/session/group-sync-service";
 import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import {
@@ -29,7 +33,9 @@ import {
 import {
   decodeMembershipBody,
   encodeMembershipBody,
+  encodeSignedMembership,
   GM_VERSION_2,
+  membershipSigMessage,
 } from "@/lib/identity/group-membership";
 import { MemoryAuthStore } from "@/lib/session/memory-auth-store";
 import { freePort, startApi, type ApiInstance } from "./api-process";
@@ -495,6 +501,128 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     expect(opsAfter.members.some((m) => m.userId === alice2.authRes.userId)).toBe(false);
     const bobPending = await bob.messagesApi.getPending();
     expect(bobPending.some((e) => e.groupId === groupId)).toBe(false);
+  });
+
+  it("4c. FEAT-34: emits homeServerDomain and member serverDomain across both servers and populates GroupSyncService store", async () => {
+    const groupId = randomUUID();
+    const genesisBody = encodeMembershipBody({
+      groupId,
+      epoch: 1,
+      prevHash: new Uint8Array(32),
+      op: "genesis",
+      signerUserId: alice.authRes.userId,
+      signerDeviceId: alice.authRes.deviceId,
+      signerListVersion: 1,
+      members: [
+        { userId: alice.authRes.userId, role: "admin", mik: alice.account.mikPublic, serverDomain: DOMAIN_A },
+        { userId: bob.authRes.userId, role: "member", mik: bob.account.mikPublic, serverDomain: DOMAIN_B },
+      ],
+    });
+    const genesisSig = await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(genesisBody));
+
+    await alice.fedClient.syncFederatedGroup({
+      groupId,
+      members: [
+        { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
+        { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
+      ],
+      ops: [
+        {
+          epoch: 1,
+          bodyBase64: bytesToBase64(genesisBody),
+          signatureBase64: bytesToBase64(genesisSig),
+          signerUserId: alice.authRes.userId,
+          signerDeviceId: alice.authRes.deviceId,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    });
+
+    const aliceGroupsApi = new GroupsApi(alice.api);
+    const bobGroupsApi = new GroupsApi(bob.api);
+
+    // Home server A: homeServerDomain is null (group is local-home), remote Bob carries DOMAIN_B
+    const alicePage = await aliceGroupsApi.listMine();
+    const aliceSummary = alicePage.items.find((g) => g.id === groupId);
+    expect(aliceSummary).toBeTruthy();
+    expect(aliceSummary!.homeServerDomain ?? null).toBeNull();
+    expect(aliceSummary!.memberCount).toBe(2);
+
+    const aliceMembers = await aliceGroupsApi.listMembers(groupId);
+    expect(aliceMembers.find((m) => m.userId === alice.authRes.userId)?.serverDomain ?? null).toBeNull();
+    expect(aliceMembers.find((m) => m.userId === bob.authRes.userId)?.serverDomain).toBe(DOMAIN_B);
+
+    // Remote peer server B: homeServerDomain is DOMAIN_A, remote Alice carries DOMAIN_A, local Bob is null
+    const bobPage = await bobGroupsApi.listMine();
+    const bobSummary = bobPage.items.find((g) => g.id === groupId);
+    expect(bobSummary).toBeTruthy();
+    expect(bobSummary!.homeServerDomain).toBe(DOMAIN_A);
+    expect(bobSummary!.memberCount).toBe(2);
+
+    const bobMembers = await bobGroupsApi.listMembers(groupId);
+    expect(bobMembers.find((m) => m.userId === bob.authRes.userId)?.serverDomain ?? null).toBeNull();
+    expect(bobMembers.find((m) => m.userId === alice.authRes.userId)?.serverDomain).toBe(DOMAIN_A);
+
+    // Verify real GroupSyncService populates local stores on both sides
+    const noopKeys = {
+      distributeOwnKey: async () => undefined,
+      rotateOwnSenderKey: async () => undefined,
+      shareOwnKeyWithUser: async () => undefined,
+      requestCatchUp: async () => undefined,
+    };
+    const aliceStore = new MemoryGroupStore();
+    const aliceSync = new GroupSyncService({
+      groupsApi: aliceGroupsApi,
+      groupStore: aliceStore,
+      senderKeys: noopKeys,
+      localUserId: () => alice.authRes.userId,
+      federationClient: alice.fedClient,
+    });
+    await aliceSync.syncAll();
+    expect((await aliceStore.getGroup(groupId))?.homeServerDomain ?? null).toBeNull();
+    const aliceSyncedMembers = await aliceStore.listMembers(groupId, true);
+    expect(aliceSyncedMembers.find((m) => m.userId === bob.authRes.userId)?.serverDomain).toBe(DOMAIN_B);
+    expect(aliceSyncedMembers.find((m) => m.userId === alice.authRes.userId)?.serverDomain ?? null).toBeNull();
+
+    const bobStore = new MemoryGroupStore();
+    const bobSync = new GroupSyncService({
+      groupsApi: bobGroupsApi,
+      groupStore: bobStore,
+      senderKeys: noopKeys,
+      localUserId: () => bob.authRes.userId,
+      federationClient: bob.fedClient,
+    });
+    await bobSync.syncAll();
+    expect((await bobStore.getGroup(groupId))?.homeServerDomain).toBe(DOMAIN_A);
+    const bobSyncedMembers = await bobStore.listMembers(groupId, true);
+    expect(bobSyncedMembers.find((m) => m.userId === alice.authRes.userId)?.serverDomain).toBe(DOMAIN_A);
+    expect(bobSyncedMembers.find((m) => m.userId === bob.authRes.userId)?.serverDomain ?? null).toBeNull();
+
+    // Purely local group on Server A stays null everywhere
+    const localGroupId = randomUUID();
+    const localGenesis = encodeMembershipBody({
+      groupId: localGroupId,
+      epoch: 1,
+      prevHash: new Uint8Array(32),
+      op: "genesis",
+      signerUserId: alice.authRes.userId,
+      signerDeviceId: alice.authRes.deviceId,
+      signerListVersion: 1,
+      members: [
+        { userId: alice.authRes.userId, role: "admin", mik: alice.account.mikPublic },
+        { userId: alice2.authRes.userId, role: "member", mik: alice2.account.mikPublic },
+      ],
+    });
+    const localSig = await alice.phone.hardwareKeys.sign(DSK_ALIAS, membershipSigMessage(localGenesis));
+    const createdLocal = await aliceGroupsApi.create({
+      memberUserIds: [alice2.authRes.userId],
+      signedMembershipBase64: bytesToBase64(encodeSignedMembership(localGenesis, localSig)),
+    });
+    expect(createdLocal.homeServerDomain ?? null).toBeNull();
+    expect(createdLocal.memberCount).toBe(2);
+    const localMembers = await aliceGroupsApi.listMembers(localGroupId);
+    expect(localMembers).toHaveLength(2);
+    expect(localMembers.every((m) => (m.serverDomain ?? null) === null)).toBe(true);
   });
 
   it("5. rejects unauthorized/unlisted peers on S2S while keeping local Server A messaging unaffected", async () => {

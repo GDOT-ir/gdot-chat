@@ -1,4 +1,5 @@
 using GdotChat.Application.DTOs;
+using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Mapping;
@@ -24,6 +25,7 @@ public class GroupService : IGroupService
     private readonly IEnvelopeNotifyQueue _notifyQueue;
     private readonly RelayOptions _relayOptions;
     private readonly GroupOptions _groupOptions;
+    private readonly IOptionsMonitor<FederationOptions>? _federationOptions;
     private readonly ILogger<GroupService> _logger;
 
     public GroupService(
@@ -34,7 +36,8 @@ public class GroupService : IGroupService
         IOptions<GroupOptions> groupOptions,
         ILogger<GroupService> logger,
         GdotChat.Application.Identity.IdentityClock? identityClock = null,
-        GroupMembershipHideHook? hideHook = null)
+        GroupMembershipHideHook? hideHook = null,
+        IOptionsMonitor<FederationOptions>? federationOptions = null)
     {
         _identityClock = identityClock ?? GdotChat.Application.Identity.IdentityClock.System;
         _hideHook = hideHook;
@@ -43,11 +46,66 @@ public class GroupService : IGroupService
         _notifyQueue = notifyQueue;
         _relayOptions = relayOptions.Value;
         _groupOptions = groupOptions.Value;
+        _federationOptions = federationOptions;
         _logger = logger;
     }
 
     private int MaxMembers =>
         _groupOptions.MaxMembers > 0 ? _groupOptions.MaxMembers : DefaultMaxMembers;
+
+    private string? OwnDomain =>
+        _federationOptions is not null
+        && FederationDomain.TryNormalize(_federationOptions.CurrentValue.ServerDomain, out var d)
+            ? d
+            : null;
+
+    private static string? ResolveHomeServerDomain(IEnumerable<FederatedGroupRoute> routes, string? ownDomain)
+    {
+        string? firstValid = null;
+        foreach (var route in routes)
+        {
+            if (!FederationDomain.TryNormalize(route.HomeServerDomain, out var home))
+                continue;
+            firstValid ??= home;
+            if (ownDomain is null || !string.Equals(home, ownDomain, StringComparison.Ordinal))
+                return home;
+        }
+        return ownDomain is not null && string.Equals(firstValid, ownDomain, StringComparison.Ordinal)
+            ? null
+            : firstValid;
+    }
+
+    private static bool IsRemoteDomain(string? rawDomain, string? ownDomain, out string normalized)
+    {
+        if (!FederationDomain.TryNormalize(rawDomain, out normalized))
+            return false;
+        return ownDomain is null || !string.Equals(normalized, ownDomain, StringComparison.Ordinal);
+    }
+
+    private static Dictionary<Guid, (FederatedGroupRoute Route, string Domain)> DedupeRemoteRoutes(
+        IEnumerable<FederatedGroupRoute> routes,
+        string? ownDomain)
+    {
+        var map = new Dictionary<Guid, (FederatedGroupRoute Route, string Domain)>();
+        foreach (var r in routes)
+        {
+            if (!IsRemoteDomain(r.RemoteServerDomain, ownDomain, out var remoteDomain))
+                continue;
+            if (!map.TryGetValue(r.RemoteUserId, out var existing))
+            {
+                map[r.RemoteUserId] = (r, remoteDomain);
+                continue;
+            }
+            var existingActive = existing.Route.LeftAt == null;
+            var candidateActive = r.LeftAt == null;
+            if ((candidateActive && !existingActive)
+                || (candidateActive == existingActive && r.JoinedAt > existing.Route.JoinedAt))
+            {
+                map[r.RemoteUserId] = (r, remoteDomain);
+            }
+        }
+        return map;
+    }
 
     public async Task<GroupSummaryDto> CreateAsync(
         Guid callerUserId,
@@ -157,6 +215,7 @@ public class GroupService : IGroupService
                 || (x.Group.LastActivityAt == cAt && x.Group.Id.CompareTo(cId) < 0));
         }
 
+        var fedRoutes = _db.Set<FederatedGroupRoute>().AsNoTracking();
         var rows = await q
             .OrderByDescending(x => x.Group.LastActivityAt)
             .ThenByDescending(x => x.Group.Id)
@@ -170,6 +229,7 @@ public class GroupService : IGroupService
                 x.Group.LastActivityAt,
                 x.MyRole,
                 MemberCount = members.Count(mm => mm.GroupId == x.Group.Id && mm.LeftAt == null),
+                HasFedRoutes = fedRoutes.Any(rt => rt.GroupId == x.Group.Id),
             })
             .ToListAsync(ct);
 
@@ -181,14 +241,67 @@ public class GroupService : IGroupService
             next = GroupListCursor.Encode(last.LastActivityAt, last.Id);
         }
 
-        var items = rows.Select(r => new GroupSummaryDto(
-            r.Id,
-            r.EncryptedMetadata is null ? null : Convert.ToBase64String(r.EncryptedMetadata),
-            r.CreatedByUserId,
-            r.CreatedAt,
-            r.LastActivityAt,
-            r.MemberCount,
-            r.MyRole.ToString().ToLowerInvariant())).ToList();
+        var ownDomain = OwnDomain;
+        var pageGroupIds = rows.Where(r => r.HasFedRoutes).Select(r => r.Id).ToList();
+        var routesByGroup = new Dictionary<Guid, List<FederatedGroupRoute>>();
+        var localActiveByGroup = new Dictionary<Guid, HashSet<Guid>>();
+        if (pageGroupIds.Count > 0)
+        {
+            var routeRows = await _db.Set<FederatedGroupRoute>()
+                .AsNoTracking()
+                .Where(rt => pageGroupIds.Contains(rt.GroupId))
+                .ToListAsync(ct);
+            foreach (var rt in routeRows)
+            {
+                if (!routesByGroup.TryGetValue(rt.GroupId, out var list))
+                {
+                    list = new List<FederatedGroupRoute>();
+                    routesByGroup[rt.GroupId] = list;
+                }
+                list.Add(rt);
+            }
+            if (routesByGroup.Count > 0)
+            {
+                var fedIds = routesByGroup.Keys.ToList();
+                var activeLocal = await _db.Set<GroupMember>()
+                    .AsNoTracking()
+                    .Where(m => fedIds.Contains(m.GroupId) && m.LeftAt == null)
+                    .Select(m => new { m.GroupId, m.UserId })
+                    .ToListAsync(ct);
+                foreach (var al in activeLocal)
+                {
+                    if (!localActiveByGroup.TryGetValue(al.GroupId, out var set))
+                    {
+                        set = new HashSet<Guid>();
+                        localActiveByGroup[al.GroupId] = set;
+                    }
+                    set.Add(al.UserId);
+                }
+            }
+        }
+
+        var items = rows.Select(r =>
+        {
+            string? homeServerDomain = null;
+            var memberCount = r.MemberCount;
+            if (routesByGroup.TryGetValue(r.Id, out var groupRoutes))
+            {
+                homeServerDomain = ResolveHomeServerDomain(groupRoutes, ownDomain);
+                var remoteMap = DedupeRemoteRoutes(groupRoutes, ownDomain);
+                localActiveByGroup.TryGetValue(r.Id, out var localSet);
+                memberCount += remoteMap.Count(kv =>
+                    kv.Value.Route.LeftAt == null && (localSet is null || !localSet.Contains(kv.Key)));
+            }
+            return new GroupSummaryDto(
+                r.Id,
+                r.EncryptedMetadata is null ? null : Convert.ToBase64String(r.EncryptedMetadata),
+                r.CreatedByUserId,
+                r.CreatedAt,
+                r.LastActivityAt,
+                memberCount,
+                r.MyRole.ToString().ToLowerInvariant(),
+                homeServerDomain);
+        }).ToList();
 
         return new GroupListPageDto(items, next);
     }
@@ -213,12 +326,51 @@ public class GroupService : IGroupService
             .Take(MaxMembers)
             .ToListAsync(ct);
 
-        return rows.Select(x => new GroupMemberDto(
-            x.UserId,
-            x.Username,
-            x.Role.ToString().ToLowerInvariant(),
-            x.JoinedAt,
-            x.LeftAt)).ToList();
+        var ownDomain = OwnDomain;
+        var routes = await _db.Set<FederatedGroupRoute>()
+            .AsNoTracking()
+            .Where(rt => rt.GroupId == groupId)
+            .ToListAsync(ct);
+        var remoteByUser = routes.Count == 0
+            ? new Dictionary<Guid, (FederatedGroupRoute Route, string Domain)>()
+            : DedupeRemoteRoutes(routes, ownDomain);
+
+        var localIds = new HashSet<Guid>();
+        var result = new List<GroupMemberDto>(rows.Count + remoteByUser.Count);
+        foreach (var x in rows)
+        {
+            localIds.Add(x.UserId);
+            string? serverDomain = remoteByUser.TryGetValue(x.UserId, out var rem) ? rem.Domain : null;
+            result.Add(new GroupMemberDto(
+                x.UserId,
+                x.Username,
+                x.Role.ToString().ToLowerInvariant(),
+                x.JoinedAt,
+                x.LeftAt,
+                serverDomain));
+        }
+
+        foreach (var kv in remoteByUser)
+        {
+            if (localIds.Contains(kv.Key))
+                continue;
+            var route = kv.Value.Route;
+            var remoteDomain = kv.Value.Domain;
+            var shortId = kv.Key.ToString("N")[..8];
+            result.Add(new GroupMemberDto(
+                kv.Key,
+                $"{shortId}@{remoteDomain}",
+                string.Equals(route.Role, "admin", StringComparison.OrdinalIgnoreCase) ? "admin" : "member",
+                route.JoinedAt,
+                route.LeftAt,
+                remoteDomain));
+        }
+
+        return result
+            .OrderBy(m => m.LeftAt != null)
+            .ThenBy(m => m.JoinedAt)
+            .Take(MaxMembers)
+            .ToList();
     }
 
     public async Task AddMembersAsync(
@@ -566,14 +718,28 @@ public class GroupService : IGroupService
             .Select(m => new { m.UserId, m.Role })
             .ToListAsync(ct);
         var mine = members.First(m => m.UserId == callerUserId);
+        var ownDomain = OwnDomain;
+        var routes = await _db.Set<FederatedGroupRoute>()
+            .AsNoTracking()
+            .Where(rt => rt.GroupId == groupId)
+            .ToListAsync(ct);
+        var homeServerDomain = routes.Count == 0 ? null : ResolveHomeServerDomain(routes, ownDomain);
+        var memberCount = members.Count;
+        if (routes.Count > 0)
+        {
+            var localActive = members.Select(m => m.UserId).ToHashSet();
+            memberCount += DedupeRemoteRoutes(routes, ownDomain)
+                .Count(kv => kv.Value.Route.LeftAt == null && !localActive.Contains(kv.Key));
+        }
         return new GroupSummaryDto(
             group.Id,
             group.EncryptedMetadata is null ? null : Convert.ToBase64String(group.EncryptedMetadata),
             group.CreatedByUserId,
             group.CreatedAt,
             group.LastActivityAt,
-            members.Count,
-            mine.Role.ToString().ToLowerInvariant());
+            memberCount,
+            mine.Role.ToString().ToLowerInvariant(),
+            homeServerDomain);
     }
 
     private async Task NotifyMembershipAsync(
