@@ -30,6 +30,8 @@ export type ControlPlaintextContext = {
   senderUserId: string;
   senderDeviceId: string;
   channel: ControlChannel;
+  /** Server-attested groupId when channel === 'group' (cross-group replay check). */
+  groupId?: string;
 };
 
 export type ControlIngestOutcome =
@@ -45,6 +47,18 @@ export type ControlIngestOutcome =
       kind: "request";
       replied: boolean;
       reason?: SenderKeyRejectReason;
+    }
+  | {
+      consumed: true;
+      kind: "member_profile";
+      accepted: boolean;
+      reason?: SenderKeyRejectReason;
+    }
+  | {
+      consumed: true;
+      kind: "group_metadata";
+      accepted: boolean;
+      reason?: SenderKeyRejectReason;
     };
 
 export type SenderKeyRejectReason =
@@ -57,10 +71,14 @@ export type SenderKeyRejectReason =
   | "own_key"
   | "conflicting_key"
   | "rate_limited"
-  | "not_reviewed";
+  | "not_reviewed"
+  | "sender_quarantined"
+  | "not_admin"
+  | "stale_update"
+  | "group_mismatch";
 
 export type SecurityEventLogFn = (event: {
-  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext";
+  kind: "sender_key_distribution" | "sender_key_request" | "group_ciphertext" | "member_profile" | "group_metadata";
   groupId?: string;
   reason: string;
 }) => void;
@@ -80,6 +98,12 @@ export type GroupSenderKeyServiceDeps = {
   clock?: Clock;
   messageStore?: IMessageStore;
   resolveUsername?: (userId: string) => Promise<string | null>;
+  /** E2EE member_profile: local account username to self-attest to group peers. */
+  localUsername?: () => Promise<string | null>;
+  /** E2EE member_profile: optional local server domain for federated peers. */
+  localServerDomain?: () => Promise<string | null>;
+  /** Notify listeners when E2EE group title / member profile changed locally. */
+  onGroupStateChanged?: (groupId: string) => void;
   /**
    * Re-sync one group's membership from the server (GroupSyncService).
    * Used when a control message names a sender we don't (yet) know as a member,

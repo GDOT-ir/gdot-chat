@@ -1,5 +1,6 @@
 import { useFocusEffect } from "@react-navigation/native";
-import { useCallback, useRef, useLayoutEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useLayoutEffect, useState } from "react";
+import { onGroupStateChanged } from "@/lib/chat/group-state-bus";
 
 import {
   DEFAULT_GROUP_LIST_PAGE_SIZE,
@@ -23,8 +24,42 @@ function mergeGroupsById(
 }
 
 export function useGroups() {
-  const { groupsApi, groupSyncService } = useAppServices();
+  const { groupsApi, groupStore, groupSyncService } = useAppServices();
   const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [groupTitles, setGroupTitles] = useState<Record<string, string>>({});
+
+  const refreshLocalTitles = useCallback(async () => {
+    try {
+      const local = await (typeof groupStore?.listGroups === "function" ? groupStore.listGroups() : Promise.resolve([]));
+      const map: Record<string, string> = {};
+      for (const g of local) {
+        if (g.title) map[g.id] = g.title;
+      }
+      setGroupTitles(map);
+    } catch {
+      // ignore
+    }
+  }, [groupStore]);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void (typeof groupStore?.listGroups === "function" ? groupStore.listGroups() : Promise.resolve([])).then((local) => {
+        if (!alive) return;
+        const map: Record<string, string> = {};
+        for (const g of local) {
+          if (g.title) map[g.id] = g.title;
+        }
+        setGroupTitles(map);
+      }).catch(() => undefined);
+    };
+    load();
+    const unsub = onGroupStateChanged(load);
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, [groupStore]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +79,7 @@ export function useGroups() {
         limit: DEFAULT_GROUP_LIST_PAGE_SIZE,
       });
       setGroups(page.items);
+      void refreshLocalTitles();
       // BUG-01: copy server membership into SQLCipher for every listed group.
       void groupSyncService?.syncFromSummaries(page.items).catch(() => undefined);
       nextCursorRef.current = page.nextCursor;
@@ -53,7 +89,7 @@ export function useGroups() {
     } finally {
       setLoading(false);
     }
-  }, [groupsApi, groupSyncService]);
+  }, [groupsApi, groupSyncService, refreshLocalTitles]);
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !nextCursorRef.current) return;
@@ -89,6 +125,7 @@ export function useGroups() {
 
   return {
     groups,
+    groupTitles,
     loading,
     loadingMore,
     hasMore,

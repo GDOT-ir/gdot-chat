@@ -14,6 +14,7 @@ import type { GroupAddPolicy } from "@/stores/settings-store";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import type { FederationClient } from "@/lib/federation/federation-client";
 import { normalizeServerDomain } from "@/lib/federation/handle-parser";
+import { isPlaceholderUsername, isProtectedUsernameSource } from "@/lib/session/group-state-payload";
 import { bytesEqual } from "@/lib/identity/bytes";
 import { decodeMembershipBody, membershipHash, type ChainState } from "@/lib/identity/group-membership";
 import {
@@ -414,7 +415,7 @@ export class GroupSyncService {
     const quarantineRow = (m: GroupMember): LocalGroupMember => ({
       groupId,
       userId: m.userId,
-      username: m.username,
+      username: prevById.get(m.userId) && isProtectedUsernameSource(prevById.get(m.userId)!.usernameSource) ? prevById.get(m.userId)!.username : m.username,
       role: m.role,
       joinedAt: parseTime(m.joinedAt, now),
       leftAt: null,
@@ -428,7 +429,15 @@ export class GroupSyncService {
       for (const cm of chain.members) {
         const prev = prevById.get(cm.userId);
         const srv = serverById.get(cm.userId);
-        const username = srv?.username || prev?.username || cm.userId.slice(0, 8);
+        const keepPrevProfile = prev && isProtectedUsernameSource(prev.usernameSource);
+        const srvName = srv?.username?.trim() || "";
+        const username = keepPrevProfile
+          ? prev.username
+          : srvName && !isPlaceholderUsername(srvName, cm.userId)
+            ? srvName
+            : prev?.username && !isPlaceholderUsername(prev.username, cm.userId)
+              ? prev.username
+              : srvName || prev?.username || cm.userId.slice(0, 8);
         if (cm.userId === me && cm.active) myRole = cm.role;
         if (cm.active) {
           const wasActive = beforeActive.has(cm.userId);
@@ -449,6 +458,9 @@ export class GroupSyncService {
             leftEpoch: null,
             pinnedMik: cm.mik,
             serverDomain: resolveMemberDomain(cm.userId, srv, prev),
+            ...(keepPrevProfile
+              ? { usernameSource: prev.usernameSource, usernameUpdatedAt: prev.usernameUpdatedAt ?? null }
+              : {}),
           });
         } else {
           const serverSaysActive = !!srv && srv.leftAt == null && cm.userId !== me;
@@ -465,6 +477,9 @@ export class GroupSyncService {
             leftEpoch: cm.leftEpoch,
             pinnedMik: cm.mik,
             serverDomain: resolveMemberDomain(cm.userId, srv, prev),
+            ...(keepPrevProfile
+              ? { usernameSource: prev.usernameSource, usernameUpdatedAt: prev.usernameUpdatedAt ?? null }
+              : {}),
           });
         }
       }
@@ -483,16 +498,28 @@ export class GroupSyncService {
           continue;
         }
         if (s.userId === me && s.leftAt == null) myRole = s.role;
+        const keepPrevProfile = prev && isProtectedUsernameSource(prev.usernameSource);
+        const srvName = s.username?.trim() || "";
+        const keptUsername = keepPrevProfile
+          ? prev.username
+          : srvName && !isPlaceholderUsername(srvName, s.userId)
+            ? srvName
+            : prev?.username && !isPlaceholderUsername(prev.username, s.userId)
+              ? prev.username
+              : s.username;
         rows.push({
           groupId,
           userId: s.userId,
-          username: s.username,
+          username: keptUsername,
           role: s.role,
           joinedAt: parseTime(s.joinedAt, now),
           leftAt: s.leftAt ? parseTime(s.leftAt, now) : null,
           authState: prev?.authState === "member" ? "member" : "legacy",
           reviewState: prev?.reviewState ?? "legacy",
           serverDomain: resolveMemberDomain(s.userId, s, prev),
+          ...(keepPrevProfile
+            ? { usernameSource: prev.usernameSource, usernameUpdatedAt: prev.usernameUpdatedAt ?? null }
+            : {}),
         });
       }
     }
@@ -559,8 +586,10 @@ export class GroupSyncService {
 
     const group: LocalGroup = {
       id: groupId,
-      encryptedMetadata:
-        resolvedSummary?.encryptedMetadataBase64 ?? existingGroup?.encryptedMetadata ?? null,
+      encryptedMetadata: null,
+      title: existingGroup?.title ?? null,
+      titleUpdatedAt: existingGroup?.titleUpdatedAt ?? null,
+      titleActorUserId: existingGroup?.titleActorUserId ?? null,
       createdByUserId:
         existingGroup?.createdByUserId ?? resolvedSummary?.createdByUserId ?? admins[0]?.userId ?? "",
       createdAt: existingGroup?.createdAt ?? parseTime(resolvedSummary?.createdAt, now),

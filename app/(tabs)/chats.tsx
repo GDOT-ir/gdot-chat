@@ -17,6 +17,7 @@ import { useGroupInvites } from "@/hooks/use-group-invites";
 import { useGroups } from "@/hooks/use-groups";
 import { useMessageRequests } from "@/hooks/use-message-requests";
 import { filterConversations } from "@/lib/chat/filter-conversations";
+import { fallbackGroupTitle } from "@/lib/session/group-state-payload";
 import { formatConversationTime } from "@/lib/chat/format-conversation-time";
 import { formatMessageRequestPreview } from "@/lib/chat/message-requests";
 import { useColors, useThemeStore } from "@/stores/theme-store";
@@ -36,6 +37,7 @@ export default function ChatsScreen() {
   const { pendingGroups, pendingGroupIds } = useGroupInvites();
   const {
     groups,
+    groupTitles,
     loading: groupsLoading,
     loadingMore: groupsLoadingMore,
     hasMore: groupsHasMore,
@@ -53,12 +55,13 @@ export default function ChatsScreen() {
       .filter((g) => {
         if (pendingGroupIds.has(g.id)) return false;
         if (!q) return true;
-        return g.id.toLowerCase().includes(q);
+        const title = groupTitles[g.id] ?? fallbackGroupTitle(g.id);
+        return title.toLowerCase().includes(q) || g.id.toLowerCase().includes(q);
       })
       .map((g) => ({
         kind: "group" as const,
         id: g.id,
-        title: `Group ${g.id.slice(0, 8)}`,
+        title: groupTitles[g.id] ?? fallbackGroupTitle(g.id),
         preview: "",
         at: Date.parse(g.lastActivityAt || g.createdAt) || 0,
       }));
@@ -94,7 +97,8 @@ export default function ChatsScreen() {
     const groupRequestRows = pendingGroups
       .filter((g) => {
         if (!q) return true;
-        return g.id.toLowerCase().includes(q) || "group invite request".includes(q);
+        const title = g.title ?? groupTitles[g.id] ?? fallbackGroupTitle(g.id);
+        return title.toLowerCase().includes(q) || g.id.toLowerCase().includes(q) || "group invite request".includes(q);
       })
       .map((g) => ({
         kind: "request" as const,
@@ -104,14 +108,14 @@ export default function ChatsScreen() {
         senderUserId: g.invitedByUserId ?? "",
         senderDeviceId: "",
         senderUsername: "",
-        title: `Group ${g.id.slice(0, 8)}`,
+        title: g.title ?? groupTitles[g.id] ?? fallbackGroupTitle(g.id),
         preview: "Group invite request",
         at: g.lastMessageAt || g.createdAt,
         count: 1,
         isGroupInvite: true as const,
       }));
     return [...groupRows, ...chatRows, ...requestRows, ...groupRequestRows].sort((a, b) => b.at - a.at);
-  }, [filteredChats, groups, groupedRequests, pendingGroupIds, pendingGroups, searchQuery]);
+  }, [filteredChats, groups, groupTitles, groupedRequests, pendingGroupIds, pendingGroups, searchQuery]);
 
   return (
     <View style={styles.root}>

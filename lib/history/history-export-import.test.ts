@@ -83,7 +83,7 @@ async function chat(p: Phone, peerUserId = randomUUID()) {
 
 async function group(p: Phone, me: string, other: string) {
   const id = randomUUID();
-  await p.groupStore.upsertGroup({ id, encryptedMetadata: "meta-" + id.slice(0, 4), createdByUserId: me, createdAt: 1000, myRole: "admin", lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
+  await p.groupStore.upsertGroup({ id, encryptedMetadata: null, title: "Title " + id.slice(0, 4), titleUpdatedAt: 1200, titleActorUserId: me, createdByUserId: me, createdAt: 1000, myRole: "admin", lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
   await p.groupStore.upsertMember({ groupId: id, userId: me, username: "me", role: "admin", joinedAt: 1000, leftAt: null });
   await p.groupStore.upsertMember({ groupId: id, userId: other, username: "other", role: "member", joinedAt: 1001, leftAt: null });
   return id;
@@ -211,7 +211,9 @@ describe("history export → import", () => {
     expect(texts(b, g)).toEqual([g1, g2].map((m) => m.plaintext));
     // Groups never show up as 1:1 chats; the group row, members and messages are there.
     expect((await b.conversationStore.listAll()).filter((x) => x.id === g || x.peerUserId === other)).toEqual([]);
-    expect((await b.groupStore.getGroup(g))?.encryptedMetadata).toBe("meta-" + g.slice(0, 4));
+    expect((await b.groupStore.getGroup(g))?.encryptedMetadata).toBeNull();
+    expect((await b.groupStore.getGroup(g))?.title).toBe("Title " + g.slice(0, 4));
+    expect((await b.groupStore.getGroup(g))?.titleUpdatedAt).toBe(1200);
     expect((await b.groupStore.listMembers(g, false)).map((x) => x.userId).sort()).toEqual([me, other].sort());
     // Reactions, read marks (badge = 1 unread: m3), receipts, previews — 1:1 and group alike.
     const bm1 = await b.messageStore.getByClientId(m1.clientId);

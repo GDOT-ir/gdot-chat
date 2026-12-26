@@ -1,6 +1,7 @@
 import type { StoredMembershipOp } from "@/lib/identity/group-membership";
 
 import type { ExpiringTextCodec } from "@/lib/session/disappearing/ephemeral-bucket-cipher";
+import type { MemberUsernameSource } from "@/lib/session/group-state-payload";
 
 import type { IDatabase } from "./database-types";
 
@@ -27,6 +28,10 @@ export type LocalGroup = {
   inviteState?: GroupInviteState;
   /** FEAT-29: user ID who added us to this group (when known). */
   invitedByUserId?: string | null;
+  /** SEC-71: E2EE group title received via admin-signed group_metadata. */
+  title?: string | null;
+  titleUpdatedAt?: number | null;
+  titleActorUserId?: string | null;
 };
 
 export type LocalGroupMember = {
@@ -52,6 +57,9 @@ export type LocalGroupMember = {
   acceptedMik?: Uint8Array | null;
   /** Round 9 / FEAT-34: remote member home server domain (null/undefined for local home server). */
   serverDomain?: string | null;
+  /** E2EE member_profile provenance. */
+  usernameSource?: MemberUsernameSource;
+  usernameUpdatedAt?: number | null;
 };
 
 export interface IGroupStore {
@@ -81,6 +89,12 @@ export interface IGroupStore {
   deleteMembershipOps?(groupId: string): Promise<void>;
   /** Round 3 / 1b (undo of an import): remove one member row it created. */
   deleteMember?(groupId: string, userId: string): Promise<void>;
+  /** SEC-71: store an E2EE group title verified from an active admin. */
+  setGroupTitle?(groupId: string, title: string | null, updatedAt: number | null, actorUserId: string | null): Promise<void>;
+  /** E2EE member_profile: store self-attested/KT username + provenance. */
+  setMemberUsername?(groupId: string, userId: string, username: string, source: MemberUsernameSource, updatedAt: number | null, serverDomain?: string | null): Promise<void>;
+  /** KT check: update only username provenance without altering username text. */
+  setMemberUsernameSource?(groupId: string, userId: string, source: MemberUsernameSource): Promise<void>;
 }
 
 type GroupRow = {
@@ -97,6 +111,9 @@ type GroupRow = {
   home_server_domain?: string | null;
   invite_state?: string | null;
   invited_by_user_id?: string | null;
+  title?: string | null;
+  title_updated_at?: number | null;
+  title_actor_user_id?: string | null;
 };
 
 type MemberRow = {
@@ -114,6 +131,8 @@ type MemberRow = {
   mik_mismatch: number | null;
   accepted_mik: Uint8Array | null;
   server_domain?: string | null;
+  username_source?: string | null;
+  username_updated_at?: number | null;
 };
 
 function mapGroup(r: GroupRow): LocalGroup {
@@ -131,6 +150,9 @@ function mapGroup(r: GroupRow): LocalGroup {
     homeServerDomain: r.home_server_domain ?? null,
     inviteState: r.invite_state === "pending" ? "pending" : "accepted",
     invitedByUserId: r.invited_by_user_id ?? null,
+    title: r.title ?? null,
+    titleUpdatedAt: r.title_updated_at ?? null,
+    titleActorUserId: r.title_actor_user_id ?? null,
   };
 }
 
@@ -150,12 +172,14 @@ function mapMember(r: MemberRow): LocalGroupMember {
     mikMismatch: (r.mik_mismatch ?? 0) === 1,
     acceptedMik: r.accepted_mik ? new Uint8Array(r.accepted_mik) : null,
     serverDomain: r.server_domain ?? null,
+    usernameSource: (r.username_source as MemberUsernameSource | null) ?? "placeholder",
+    usernameUpdatedAt: r.username_updated_at ?? null,
   };
 }
 
 const GROUP_SELECT = `SELECT g.*, s.epoch AS gm_epoch, s.confirmed AS gm_confirmed
   FROM local_groups g LEFT JOIN group_membership_state s ON s.group_id = g.id`;
-const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, m.server_domain, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
+const MEMBER_SELECT = `SELECT m.group_id, m.user_id, m.username, m.role, m.joined_at, m.left_at, m.server_domain, m.username_source, m.username_updated_at, a.auth_state, a.review_state, a.joined_epoch, a.left_epoch, a.pinned_mik,
     k.mismatch AS mik_mismatch, k.accepted_mik
   FROM local_group_members m
   LEFT JOIN group_member_auth a ON a.group_id = m.group_id AND a.user_id = m.user_id
@@ -211,6 +235,21 @@ export class GroupStore implements IGroupStore {
         [group.homeServerDomain ?? null, group.id],
       );
     }
+    if (group.title !== undefined || group.titleUpdatedAt !== undefined || group.titleActorUserId !== undefined) {
+      await this.db.run(
+        `UPDATE local_groups SET
+           title = CASE WHEN ? = 1 THEN ? ELSE title END,
+           title_updated_at = CASE WHEN ? = 1 THEN ? ELSE title_updated_at END,
+           title_actor_user_id = CASE WHEN ? = 1 THEN ? ELSE title_actor_user_id END
+         WHERE id = ?`,
+        [
+          group.title !== undefined ? 1 : 0, group.title ?? null,
+          group.titleUpdatedAt !== undefined ? 1 : 0, group.titleUpdatedAt ?? null,
+          group.titleActorUserId !== undefined ? 1 : 0, group.titleActorUserId ?? null,
+          group.id,
+        ],
+      );
+    }
     if (group.inviteState !== undefined || group.invitedByUserId !== undefined) {
       await this.setGroupInviteState(
         group.id,
@@ -257,6 +296,19 @@ export class GroupStore implements IGroupStore {
       await this.db.run(
         `UPDATE local_group_members SET server_domain = ? WHERE group_id = ? AND user_id = ?`,
         [member.serverDomain ?? null, member.groupId, member.userId],
+      );
+    }
+    if (member.usernameSource !== undefined || member.usernameUpdatedAt !== undefined) {
+      await this.db.run(
+        `UPDATE local_group_members SET
+           username_source = CASE WHEN ? = 1 THEN ? ELSE username_source END,
+           username_updated_at = CASE WHEN ? = 1 THEN ? ELSE username_updated_at END
+         WHERE group_id = ? AND user_id = ?`,
+        [
+          member.usernameSource !== undefined ? 1 : 0, member.usernameSource ?? "placeholder",
+          member.usernameUpdatedAt !== undefined ? 1 : 0, member.usernameUpdatedAt ?? null,
+          member.groupId, member.userId,
+        ],
       );
     }
     const fields = [member.authState, member.reviewState, member.joinedEpoch, member.leftEpoch, member.pinnedMik];
@@ -312,6 +364,34 @@ export class GroupStore implements IGroupStore {
          mismatch = ?,
          accepted_mik = CASE WHEN ? = 1 THEN accepted_mik ELSE ? END`,
       [groupId, userId, acc, v.mismatch ? 1 : 0, v.mismatch ? 1 : 0, keep, acc],
+    );
+  }
+
+  async setGroupTitle(groupId: string, title: string | null, updatedAt: number | null, actorUserId: string | null): Promise<void> {
+    await this.db.run(
+      `UPDATE local_groups SET title=?, title_updated_at=?, title_actor_user_id=? WHERE id=?`,
+      [title, updatedAt, actorUserId, groupId],
+    );
+  }
+
+  async setMemberUsername(groupId: string, userId: string, username: string, source: MemberUsernameSource, updatedAt: number | null, serverDomain?: string | null): Promise<void> {
+    if (serverDomain !== undefined) {
+      await this.db.run(
+        `UPDATE local_group_members SET username=?, username_source=?, username_updated_at=?, server_domain=? WHERE group_id=? AND user_id=?`,
+        [username, source, updatedAt, serverDomain, groupId, userId],
+      );
+    } else {
+      await this.db.run(
+        `UPDATE local_group_members SET username=?, username_source=?, username_updated_at=? WHERE group_id=? AND user_id=?`,
+        [username, source, updatedAt, groupId, userId],
+      );
+    }
+  }
+
+  async setMemberUsernameSource(groupId: string, userId: string, source: MemberUsernameSource): Promise<void> {
+    await this.db.run(
+      `UPDATE local_group_members SET username_source=? WHERE group_id=? AND user_id=?`,
+      [source, groupId, userId],
     );
   }
 
@@ -422,6 +502,8 @@ export class MemoryGroupStore implements IGroupStore {
       mikMismatch: m.mikMismatch ?? false,
       acceptedMik: m.acceptedMik ?? null,
       serverDomain: m.serverDomain ?? null,
+      usernameSource: m.usernameSource ?? "placeholder",
+      usernameUpdatedAt: m.usernameUpdatedAt ?? null,
     };
   }
 
@@ -436,6 +518,9 @@ export class MemoryGroupStore implements IGroupStore {
       inviteState: group.inviteState ?? prev?.inviteState ?? "accepted",
       invitedByUserId:
         group.invitedByUserId !== undefined ? group.invitedByUserId : (prev?.invitedByUserId ?? null),
+      title: group.title !== undefined ? group.title : (prev?.title ?? null),
+      titleUpdatedAt: group.titleUpdatedAt !== undefined ? group.titleUpdatedAt : (prev?.titleUpdatedAt ?? null),
+      titleActorUserId: group.titleActorUserId !== undefined ? group.titleActorUserId : (prev?.titleActorUserId ?? null),
     });
   }
   async getGroup(id: string): Promise<LocalGroup | null> {
@@ -445,6 +530,23 @@ export class MemoryGroupStore implements IGroupStore {
     return [...this.groups.values()].sort(
       (a, b) => b.lastMessageAt - a.lastMessageAt || b.createdAt - a.createdAt,
     );
+  }
+  async setGroupTitle(groupId: string, title: string | null, updatedAt: number | null, actorUserId: string | null): Promise<void> {
+    const prev = this.groups.get(groupId);
+    if (!prev) return;
+    this.groups.set(groupId, { ...prev, title, titleUpdatedAt: updatedAt, titleActorUserId: actorUserId });
+  }
+  async setMemberUsername(groupId: string, userId: string, username: string, source: MemberUsernameSource, updatedAt: number | null, serverDomain?: string | null): Promise<void> {
+    const key = this.mk(groupId, userId);
+    const prev = this.members.get(key);
+    if (!prev) return;
+    this.members.set(key, { ...prev, username, usernameSource: source, usernameUpdatedAt: updatedAt, serverDomain: serverDomain !== undefined ? serverDomain : (prev.serverDomain ?? null) });
+  }
+  async setMemberUsernameSource(groupId: string, userId: string, source: MemberUsernameSource): Promise<void> {
+    const key = this.mk(groupId, userId);
+    const prev = this.members.get(key);
+    if (!prev) return;
+    this.members.set(key, { ...prev, usernameSource: source });
   }
   async setGroupInviteState(groupId: string, state: GroupInviteState, invitedByUserId?: string | null): Promise<void> {
     const prev = this.groups.get(groupId);
@@ -464,6 +566,8 @@ export class MemoryGroupStore implements IGroupStore {
     }
     if (merged.leftEpoch === undefined) merged.leftEpoch = prev?.leftEpoch;
     if (merged.serverDomain === undefined) merged.serverDomain = prev?.serverDomain ?? null;
+    if (merged.usernameSource === undefined) merged.usernameSource = prev?.usernameSource ?? "placeholder";
+    if (merged.usernameUpdatedAt === undefined) merged.usernameUpdatedAt = prev?.usernameUpdatedAt ?? null;
     this.members.set(key, this.withDefaults(merged));
   }
   async listMembers(groupId: string, activeOnly = true): Promise<LocalGroupMember[]> {

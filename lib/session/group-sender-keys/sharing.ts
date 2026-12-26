@@ -1,6 +1,7 @@
 import type { SenderKeyState } from "@/lib/crypto/sender-keys";
 import { serializeSenderKeyRequest } from "@/lib/session/group-control-payload";
 import { shareLogDeviceRef } from "@/lib/session/sender-key-share-log";
+import { shareGroupStateWithDevice } from "./state-sync";
 import {
   buildDistributionPlaintext,
   ensureOwnSendingKey,
@@ -110,7 +111,10 @@ export async function distributeOwnKey(
           recipientDeviceId: d.deviceId,
           plaintext: dist,
         });
-        if (ok) posted.push(shareLogDeviceRef(m.userId, d.deviceId));
+        if (ok) {
+          posted.push(shareLogDeviceRef(m.userId, d.deviceId));
+          await shareGroupStateWithDevice(host, groupId, m.userId, d.deviceId);
+        }
       }
     }
   } finally {
@@ -164,6 +168,7 @@ export async function catchUpMissing(
           if (ok) {
             posted.push(ref);
             shared++;
+            await shareGroupStateWithDevice(host, groupId, m.userId, d.deviceId);
           }
         }
       }
@@ -258,6 +263,7 @@ export async function shareOwnKeyWithDevice(
     plaintext: dist,
   });
   await recordShared(host, groupId, own.keyId, [shareLogDeviceRef(recipientUserId, recipientDeviceId)]);
+  await shareGroupStateWithDevice(host, groupId, recipientUserId, recipientDeviceId);
   return true;
 }
 

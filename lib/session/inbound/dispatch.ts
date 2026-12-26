@@ -39,6 +39,7 @@ export async function dispatchPlaintext(
         channel === "direct" ? conversation.peerUserId : env.senderUserId,
       senderDeviceId: env.senderDeviceId,
       channel,
+      ...(channel === "group" && env.groupId ? { groupId: env.groupId } : {}),
     };
     const ingested = await rt.deps.ingestSenderKeyDistribution(plaintext, ctx);
     if (ingested) {

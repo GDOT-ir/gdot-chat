@@ -9,6 +9,7 @@
  * on a record boundary and segment sizes leak nothing about single messages.
  */
 import type { TimerState } from "@/lib/session/disappearing/timer-policy";
+import type { MemberUsernameSource } from "@/lib/session/group-state-payload";
 
 export const REC_CONV = 1;
 export const REC_GROUP = 2;
@@ -41,8 +42,12 @@ export type GroupMemberRec = {
   pin?: string | null;
   acc?: string | null;
   mm?: boolean;
+  /** E2EE member_profile provenance + timestamp (SEC-71 / member names). */
+  unSrc?: MemberUsernameSource;
+  unAt?: number | null;
+  sd?: string | null;
 };
-export type GroupRec = { id: string; meta: string | null; by: string; at: number; role: string; members: GroupMemberRec[]; timer?: TimerState };
+export type GroupRec = { id: string; meta: string | null; title?: string | null; titleAt?: number | null; titleBy?: string | null; by: string; at: number; role: string; members: GroupMemberRec[]; timer?: TimerState };
 export type MsgRec = {
   /** Source conversation id (1:1) or group id. */
   conv: string;

@@ -57,6 +57,8 @@ import type { LocalMessage } from "@/lib/db/types";
 import { useGroupFederation } from "@/hooks/use-group-federation";
 import { useGroupInvites } from "@/hooks/use-group-invites";
 import { onGroupInvitesChanged } from "@/lib/chat/group-invite-bus";
+import { onGroupStateChanged } from "@/lib/chat/group-state-bus";
+import { resolveGroupMemberDisplay } from "@/lib/session/group-member-display";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { getMessageItemType } from "@/lib/ui/list-item-types";
 import { useSettingsStore } from "@/stores/settings-store";
@@ -88,11 +90,13 @@ type GroupUiMapContext = {
 export default function GroupRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const groupId = id || "";
-  const title = name || "Group";
+  const [localTitle, setLocalTitle] = useState<string | null>(null);
+  const title = localTitle || name || "Group";
 
   const {
     syncService,
     groupStore,
+    conversationStore,
     mediaTransfer,
     contactTrust,
     hardwareKeys,
@@ -171,6 +175,7 @@ export default function GroupRoomScreen() {
       if (!alive) return;
       setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
       setInvitedByUserId(g?.invitedByUserId ?? null);
+      setLocalTitle(g?.title ?? null);
     };
     void loadInvite();
     return () => {
@@ -179,12 +184,14 @@ export default function GroupRoomScreen() {
   }, [groupId, groupStore]);
   useEffect(() => {
     if (!groupId) return;
-    return onGroupInvitesChanged(() => {
-      void groupStore.getGroup(groupId).then((g) => {
-        setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
-        setInvitedByUserId(g?.invitedByUserId ?? null);
-      }).catch(() => undefined);
-    });
+    const syncLocal = () => void groupStore.getGroup(groupId).then((g) => {
+      setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
+      setInvitedByUserId(g?.invitedByUserId ?? null);
+      setLocalTitle(g?.title ?? null);
+    }).catch(() => undefined);
+    const u1 = onGroupInvitesChanged(syncLocal);
+    const u2 = onGroupStateChanged((gid) => { if (gid === groupId) syncLocal(); });
+    return () => { u1(); u2(); };
   }, [groupId, groupStore]);
 
   // FEAT-26 follow-up + FEAT-29: suppress alerts for open accepted group (paused while pending).
@@ -205,14 +212,16 @@ export default function GroupRoomScreen() {
       const list = ((await groupStore.listMembers(groupId, true).catch(() => [])) ?? []).filter(
         (m) => m.userId !== currentUserId,
       );
+      const convs = await conversationStore?.listAll?.().catch(() => []) ?? [];
+      const byPeer = new Map(convs.map((c) => [c.peerUserId, c.peerUsername]));
       if (!cancelled) {
-        setMemberList(list.map((m) => ({ userId: m.userId, username: m.username })));
+        setMemberList(list.map((m) => ({ userId: m.userId, username: resolveGroupMemberDisplay({ userId: m.userId, memberUsername: m.username, usernameSource: m.usernameSource, serverDomain: m.serverDomain, local1to1Username: byPeer.get(m.userId) }).label })));
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [groupId, groupStore, currentUserId]);
+  }, [groupId, groupStore, conversationStore, currentUserId]);
 
   const memberIds = useMemo(() => memberList.map((m) => m.userId), [memberList]);
   const memberAlerts = useUnseenIdentityAlerts(memberIds);
@@ -383,9 +392,10 @@ export default function GroupRoomScreen() {
         const label = deliveredAll
           ? `Delivered to all · Read by ${agg.readUserIds.length}`
           : `Delivered ${agg.deliveredUserIds.length}/${members.length} · Read ${agg.readUserIds.length}`;
-        const nameFor = (uid: string) =>
-          members.find((mem) => mem.userId === uid)?.username ??
-          uid.slice(0, 8);
+        const nameFor = (uid: string) => {
+          const mem = members.find((x) => x.userId === uid);
+          return resolveGroupMemberDisplay({ userId: uid, memberUsername: mem?.username, usernameSource: mem?.usernameSource, serverDomain: mem?.serverDomain, local1to1Username: memberList.find((x) => x.userId === uid)?.username }).label;
+        };
         next[m.id] = {
           label,
           info: [
@@ -433,7 +443,7 @@ export default function GroupRoomScreen() {
     return () => {
       cancelled = true;
     };
-  }, [groupId, isInvitePending, localMessages, groupStore, syncService, currentUserId]);
+  }, [groupId, isInvitePending, localMessages, groupStore, syncService, currentUserId, memberList]);
 
   const prevMessageCount = useRef(messages.length);
   useEffect(() => {

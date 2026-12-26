@@ -8,6 +8,8 @@ import { FederatedDomainBadge } from "@/components/federation/federated-domain-b
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useGroupFederation } from "@/hooks/use-group-federation";
+import { onGroupStateChanged } from "@/lib/chat/group-state-bus";
+import { resolveGroupMemberDisplay, type ResolvedGroupMemberDisplay } from "@/lib/session/group-member-display";
 import type { GroupMember } from "@/lib/api/groups-api";
 import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
@@ -22,13 +24,15 @@ function verificationLabel(status: ContactTrustStatus | undefined): "Verified" |
 
 export default function GroupInfoScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore, federatedTrustStore } = useAppServices();
+  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore, conversationStore, federatedTrustStore, groupMemberKtVerifier } = useAppServices();
   const groupFederation = useGroupFederation(id ?? "", groupStore, federatedTrustStore);
   const colors = useColors();
   const router = useRouter();
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [trust, setTrust] = useState<Record<string, ContactTrustStatus>>({});
   const [memberDomains, setMemberDomains] = useState<Record<string, string>>({});
+  const [memberDisplays, setMemberDisplays] = useState<Record<string, ResolvedGroupMemberDisplay>>({});
+  const [localTitle, setLocalTitle] = useState<string | null>(null);
   /** Server-listed members this phone has no signed statement for (quarantined). */
   const [unauthorized, setUnauthorized] = useState<Set<string>>(new Set());
   /** Members whose current identity key is not the one the signed chain pinned (paused). */
@@ -47,24 +51,46 @@ export default function GroupInfoScreen() {
       }
       setTrust(next);
       try {
+        const g = await (typeof groupStore?.getGroup === "function" ? groupStore.getGroup(id) : Promise.resolve(null)).catch(() => null);
+        setLocalTitle(g?.title ?? null);
         const local = await groupStore.listMembers(id, false);
+        const convs = (await conversationStore?.listAll?.().catch(() => [])) ?? [];
+        const convMap = new Map(convs.map((c) => [c.peerUserId, c.peerUsername]));
         const domains: Record<string, string> = {};
+        const displays: Record<string, ResolvedGroupMemberDisplay> = {};
         for (const m of local) {
           const dom = normalizeServerDomain(m.serverDomain ?? null);
           if (dom) domains[m.userId] = dom;
+          displays[m.userId] = resolveGroupMemberDisplay({
+            userId: m.userId,
+            memberUsername: m.username,
+            usernameSource: m.usernameSource,
+            serverDomain: m.serverDomain,
+            local1to1Username: convMap.get(m.userId),
+          });
         }
         setMemberDomains(domains);
+        setMemberDisplays(displays);
         setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
         setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
+        void groupMemberKtVerifier?.verifyMembers(id, local).catch(() => undefined);
       } catch {
         setMemberDomains({});
+        setMemberDisplays({});
         setUnauthorized(new Set());
         setMismatched(new Set());
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
-  }, [groupsApi, contactTrust, groupStore, id]);
+  }, [groupsApi, contactTrust, groupStore, conversationStore, groupMemberKtVerifier, id]);
+
+  useEffect(() => {
+    if (!id) return;
+    return onGroupStateChanged((gid) => {
+      if (gid === id) void refresh();
+    });
+  }, [id, refresh]);
 
   useEffect(() => {
     let alive = true;
@@ -81,19 +107,34 @@ export default function GroupInfoScreen() {
         if (!alive) return;
         setTrust(next);
         try {
+          const g = await (typeof groupStore?.getGroup === "function" ? groupStore.getGroup(id) : Promise.resolve(null)).catch(() => null);
+          if (alive) setLocalTitle(g?.title ?? null);
           const local = await groupStore.listMembers(id, false);
+          const convs = (await conversationStore?.listAll?.().catch(() => [])) ?? [];
+          const convMap = new Map(convs.map((c) => [c.peerUserId, c.peerUsername]));
           if (!alive) return;
           const domains: Record<string, string> = {};
+          const displays: Record<string, ResolvedGroupMemberDisplay> = {};
           for (const m of local) {
             const dom = normalizeServerDomain(m.serverDomain ?? null);
             if (dom) domains[m.userId] = dom;
+            displays[m.userId] = resolveGroupMemberDisplay({
+              userId: m.userId,
+              memberUsername: m.username,
+              usernameSource: m.usernameSource,
+              serverDomain: m.serverDomain,
+              local1to1Username: convMap.get(m.userId),
+            });
           }
           setMemberDomains(domains);
+          setMemberDisplays(displays);
           setUnauthorized(new Set(local.filter((m) => m.authState === "quarantine").map((m) => m.userId)));
           setMismatched(new Set(local.filter((m) => m.mikMismatch).map((m) => m.userId)));
+          void groupMemberKtVerifier?.verifyMembers(id, local).catch(() => undefined);
         } catch {
           if (!alive) return;
           setMemberDomains({});
+          setMemberDisplays({});
           setUnauthorized(new Set());
           setMismatched(new Set());
         }
@@ -104,11 +145,11 @@ export default function GroupInfoScreen() {
     return () => {
       alive = false;
     };
-  }, [groupsApi, contactTrust, groupStore, id]);
+  }, [groupsApi, contactTrust, groupStore, conversationStore, groupMemberKtVerifier, id]);
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ title: name ? `${name} info` : "Group info" }} />
+      <Stack.Screen options={{ title: (localTitle || name) ? `${localTitle || name} info` : "Group info" }} />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
         <FederatedDomainBadge
           serverDomain={groupFederation.homeServerDomain}
@@ -138,18 +179,26 @@ export default function GroupInfoScreen() {
                 onPress={() => router.push({ pathname: "/safety-number", params: { peerUserId: item.userId } })}
               >
                 <View style={styles.memberHeader}>
-                  <ThemedText>
-                    {item.username} · {item.role}
+                  <ThemedText testID={`member-label-${item.userId}`}>
+                    {memberDisplays[item.userId]?.label ?? item.username} · {item.role}
                   </ThemedText>
                   {(normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]) ? (
                     <FederatedDomainBadge
                       serverDomain={normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]}
                       compact
-                      accessibilityLabel={item.username + " on server " + (normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId])}
+                      accessibilityLabel={(memberDisplays[item.userId]?.label ?? item.username) + " on server " + (normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId])}
                       testID={`member-federated-${item.username}`}
                     />
                   ) : null}
                 </View>
+                {memberDisplays[item.userId]?.ktFailed ? (
+                  <ThemedText
+                    testID={`member-kt-failed-${item.userId}`}
+                    style={[styles.ktWarn, { color: colors.warning, backgroundColor: colors.warningSurface, borderColor: colors.warningBorder }]}
+                  >
+                    Unverified name · directory lookup did not match
+                  </ThemedText>
+                ) : null}
                 {unauthorized.has(item.userId) ? (
                   <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
                     Unauthorized member · not signed in by an admin · gets no messages
@@ -234,6 +283,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1, padding: 16, gap: 12 },
   heading: { fontSize: 18, fontWeight: "700" },
   memberHeader: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6 },
+  ktWarn: { marginTop: 4, alignSelf: "flex-start", paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, borderWidth: 1, fontSize: 12, fontWeight: "600" },
   row: {
     flexDirection: "row",
     justifyContent: "space-between",

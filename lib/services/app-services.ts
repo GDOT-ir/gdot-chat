@@ -28,6 +28,7 @@ import {
 } from "./wiring/maintenance";
 import { wireMediaTransfer, wireMediaVault } from "./wiring/media";
 import { wireFederationAndMesh } from "./wiring/mesh-federation";
+import { GroupMemberKtVerifier } from "@/lib/session/group-member-display";
 import {
   wireCoreStores,
   wirePostVaultStoresAndSignal,
@@ -60,6 +61,20 @@ const identity = wireIdentityAndGroups({
   senderKeyStore: stores.senderKeyStore,
   messageStore: stores.messageStore,
   getDeviceLinkService: () => deviceLinkRef.current!,
+  getConversationStore: () => postVault.conversationStore,
+  getLocalServerDomain: (() => {
+    let cached: string | null | undefined;
+    return async () => {
+      if (cached !== undefined) return cached;
+      try {
+        const info = await core.apiClient.get<{ serverDomain?: string | null }>("/v1/server/info");
+        cached = info?.serverDomain ?? null;
+        return cached;
+      } catch {
+        return null;
+      }
+    };
+  })(),
 });
 
 const { syncService, deviceLinkService } = wireSyncAndLinking({
@@ -168,6 +183,13 @@ const { federatedTrustStore, federationClient, meshRelayStore, meshRelayService 
   });
 federationClientRef.current = federationClient;
 identity.groupSyncService.setFederationClient(federationClient);
+const groupMemberKtVerifier = new GroupMemberKtVerifier({
+  lookup: async (handle) => {
+    const res = await federationClient.lookupFederatedUser(handle);
+    return res ? { userId: res.userId } : null;
+  },
+  groupStore: stores.groupStore,
+});
 
 export const appServices = {
   authStore,
@@ -241,6 +263,7 @@ export const appServices = {
   syncService,
   groupSenderKeyService: identity.groupSenderKeyService,
   groupSyncService: identity.groupSyncService,
+  groupMemberKtVerifier,
 };
 
 export type AppServices = typeof appServices;

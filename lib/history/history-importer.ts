@@ -83,6 +83,9 @@ function memberFromRec(groupId: string, m: GroupMemberRec): LocalGroupMember {
   };
   if (m.pin !== undefined) row.pinnedMik = b64(m.pin);
   if (m.mm === true) row.mikMismatch = true;
+  if (m.unSrc === "placeholder" || m.unSrc === "self_e2ee" || m.unSrc === "kt_verified" || m.unSrc === "kt_failed") row.usernameSource = m.unSrc;
+  if (typeof m.unAt === "number") row.usernameUpdatedAt = m.unAt;
+  if (typeof m.sd === "string") row.serverDomain = m.sd;
   return row;
 }
 
@@ -156,7 +159,10 @@ export class HistoryImporter {
     if (!(await this.d.groupStore.getGroup(groupId))) {
       await this.d.groupStore.upsertGroup({
         id: rec.id,
-        encryptedMetadata: rec.meta,
+        encryptedMetadata: null,
+        title: typeof rec.title === "string" ? rec.title : null,
+        titleUpdatedAt: typeof rec.titleAt === "number" ? rec.titleAt : null,
+        titleActorUserId: typeof rec.titleBy === "string" ? rec.titleBy : null,
         createdByUserId: rec.by,
         createdAt: rec.at,
         myRole: rec.role,

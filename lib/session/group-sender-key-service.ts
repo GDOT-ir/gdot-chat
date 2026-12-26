@@ -4,6 +4,10 @@ import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import {
+  broadcastOwnMemberProfile,
+  setGroupTitle,
+} from "./group-sender-keys/state-sync";
+import {
   ingestControlPlaintext,
   ingestControlPlaintextDetailed,
   ingestDistribution,
@@ -191,6 +195,19 @@ export class GroupSenderKeyService {
   /** This phone's verified membership head for the group (newest stored signed statement). */
   async membershipHead(groupId: string): Promise<{ epoch: number; hash: Uint8Array } | null> {
     return membershipHead(this.host, groupId);
+  }
+
+  /** SEC-71: set/rename the group title locally (admin-only) and broadcast E2EE group_metadata. */
+  async setGroupTitle(
+    groupId: string,
+    rawName: string,
+  ): Promise<{ name: string; updatedAt: number }> {
+    return setGroupTitle(this.host, groupId, rawName);
+  }
+
+  /** Broadcast own self-attested E2EE member_profile over Sender Keys. */
+  async broadcastOwnMemberProfile(groupId: string): Promise<boolean> {
+    return broadcastOwnMemberProfile(this.host, groupId);
   }
 
   async requestSenderKeyFrom(

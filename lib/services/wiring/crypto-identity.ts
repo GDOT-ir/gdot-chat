@@ -30,6 +30,8 @@ import {
 import { LibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { IMessageStore } from "@/lib/db/message-store";
 import { ProfileStore } from "@/lib/db/profile-store";
+import type { ConversationStore } from "@/lib/db/conversation-store";
+import { resolveGroupMemberDisplay } from "@/lib/session/group-member-display";
 
 import { SessionStore } from "@/lib/db/session-store";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
@@ -174,8 +176,12 @@ export function wireIdentityAndGroups(deps: {
   senderKeyStore: HardwareWrappedSenderKeyStore;
   messageStore: IMessageStore;
   getDeviceLinkService: () => DeviceLinkService;
+  getConversationStore?: () => ConversationStore | null;
+  getLocalServerDomain?: () => Promise<string | null>;
 }) {
   const {
+    getConversationStore,
+    getLocalServerDomain,
     core: {
       apiClient,
       identityStore,
@@ -335,7 +341,43 @@ export function wireIdentityAndGroups(deps: {
       });
     },
     messageStore,
+    localUsername: async () => {
+      const uid = groupSenderKeyService.getLocalUserId();
+      if (!uid) return null;
+      try {
+        return (await usersApi.getProfile(uid)).username;
+      } catch {
+        return null;
+      }
+    },
+    localServerDomain: getLocalServerDomain,
     resolveUsername: async (userId) => {
+      try {
+        const conv = await getConversationStore?.()?.getByPeer(userId);
+        if (conv?.peerUsername) {
+          const disp = resolveGroupMemberDisplay({ userId, local1to1Username: conv.peerUsername });
+          if (disp.source === "local_1to1") return disp.label;
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        const groups = await groupStore.listActiveGroupIdsForMember(userId);
+        for (const gid of groups) {
+          const members = await groupStore.listMembers(gid, false);
+          const m = members.find((x) => x.userId === userId);
+          if (m && (m.usernameSource === "self_e2ee" || m.usernameSource === "kt_verified" || m.usernameSource === "kt_failed")) {
+            return resolveGroupMemberDisplay({
+              userId,
+              memberUsername: m.username,
+              usernameSource: m.usernameSource,
+              serverDomain: m.serverDomain ?? null,
+            }).label;
+          }
+        }
+      } catch {
+        // ignore
+      }
       try {
         return (await usersApi.getProfile(userId)).username;
       } catch {
@@ -428,7 +470,11 @@ export function wireIdentityAndGroups(deps: {
     onMembersLeft: async (groupId, departures) => {
       const members = await groupStore.listMembers(groupId, false);
       for (const d of departures) {
-        const name = members.find((m) => m.userId === d.userId)?.username || "A member";
+        const mem = members.find((m) => m.userId === d.userId);
+        const conv = await getConversationStore?.()?.getByPeer(d.userId).catch(() => null);
+        const name = mem
+          ? resolveGroupMemberDisplay({ userId: d.userId, memberUsername: mem.username, usernameSource: mem.usernameSource, serverDomain: mem.serverDomain, local1to1Username: conv?.peerUsername }).label
+          : "A member";
         const n = memberLeftNotice(groupId, d.userId, d.epoch, name);
         await groupSenderKeyService.insertSystemNotice(groupId, n.text, n.key);
       }
@@ -437,7 +483,11 @@ export function wireIdentityAndGroups(deps: {
     onMembersAdded: async (groupId, userIds) => {
       const members = await groupStore.listMembers(groupId, false);
       for (const id of userIds) {
-        const name = members.find((m) => m.userId === id)?.username || "A member";
+        const mem = members.find((m) => m.userId === id);
+        const conv = await getConversationStore?.()?.getByPeer(id).catch(() => null);
+        const name = mem
+          ? resolveGroupMemberDisplay({ userId: id, memberUsername: mem.username, usernameSource: mem.usernameSource, serverDomain: mem.serverDomain, local1to1Username: conv?.peerUsername }).label
+          : "A member";
         const status = await contactTrust.status(id).catch(() => null);
         const state = status?.mikChanged ? "safety number changed" : status?.verified ? "verified" : "not verified";
         await groupSenderKeyService.insertSystemNotice(

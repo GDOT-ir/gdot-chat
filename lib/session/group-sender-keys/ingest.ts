@@ -11,7 +11,9 @@ import {
 import type { StoredSenderKey } from "@/lib/db/sender-key-store";
 import { zeroize } from "@/lib/identity/bytes";
 import { parseSenderKeyRequest } from "@/lib/session/group-control-payload";
+import { parseGroupMetadata, parseMemberProfile } from "@/lib/session/group-state-payload";
 import { mayShareWith, shareOwnKeyWithDevice } from "./sharing";
+import { handleIncomingGroupMetadata, handleIncomingMemberProfile } from "./state-sync";
 import {
   MAX_DISTRIBUTION_CHAIN_GAP,
   MEMBERSHIP_REFRESH_MIN_INTERVAL_MS,
@@ -67,6 +69,30 @@ export async function ingestControlPlaintextDetailed(
       });
     }
     return { consumed: true, kind: "distribution", ...outcome };
+  }
+  const memberProfile = parseMemberProfile(plaintext);
+  if (memberProfile) {
+    const outcome = await handleIncomingMemberProfile(host, memberProfile, ctx);
+    if (!outcome.accepted && outcome.reason) {
+      host.getDeps().logSecurityEvent?.({
+        kind: "member_profile",
+        groupId: memberProfile.groupId,
+        reason: outcome.reason,
+      });
+    }
+    return { consumed: true, kind: "member_profile", ...outcome };
+  }
+  const groupMeta = parseGroupMetadata(plaintext);
+  if (groupMeta) {
+    const outcome = await handleIncomingGroupMetadata(host, groupMeta, ctx);
+    if (!outcome.accepted && outcome.reason) {
+      host.getDeps().logSecurityEvent?.({
+        kind: "group_metadata",
+        groupId: groupMeta.groupId,
+        reason: outcome.reason,
+      });
+    }
+    return { consumed: true, kind: "group_metadata", ...outcome };
   }
   const req = parseSenderKeyRequest(plaintext);
   if (!req) return { consumed: false };

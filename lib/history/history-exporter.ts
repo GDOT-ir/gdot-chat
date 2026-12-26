@@ -190,6 +190,9 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
         role: m.role,
         joinedAt: m.joinedAt,
         leftAt: m.leftAt,
+        ...(m.usernameSource && m.usernameSource !== "placeholder" ? { unSrc: m.usernameSource } : {}),
+        ...(m.usernameUpdatedAt != null ? { unAt: m.usernameUpdatedAt } : {}),
+        ...(m.serverDomain ? { sd: m.serverDomain } : {}),
         ...(details
           ? {
               auth: m.authState ?? "legacy",
@@ -202,7 +205,7 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
             }
           : {}),
       }));
-      yield { record: { k: "group", v: { id: g.id, meta: g.encryptedMetadata, by: g.createdByUserId, at: g.createdAt, role: g.myRole, members, ...(timer ? { timer } : {}) } } };
+      yield { record: { k: "group", v: { id: g.id, meta: null, ...(g.title ? { title: g.title } : {}), ...(g.titleUpdatedAt != null ? { titleAt: g.titleUpdatedAt } : {}), ...(g.titleActorUserId ? { titleBy: g.titleActorUserId } : {}), by: g.createdByUserId, at: g.createdAt, role: g.myRole, members, ...(timer ? { timer } : {}) } } };
     } else {
       const c = convById.get(e.id)!;
       yield { record: { k: "conv", v: { id: c.id, peer: c.peerUserId, name: c.peerUsername, pdev: c.peerDeviceId, ...(timer ? { timer } : {}) } } };
