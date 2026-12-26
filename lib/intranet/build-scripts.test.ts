@@ -24,6 +24,49 @@ function makeExternalTempDir(): string {
   return dir;
 }
 
+/**
+ * Deterministic keytool shim (PERF-44): avoids spawning a JVM and running 4096-bit
+ * RSA keygen three times under parallel load, while still verifying script flags,
+ * file permissions, overwrite refusal, and SHA256 fingerprint parsing.
+ */
+function makeFakeKeytoolBin(dir: string): { binDir: string; logPath: string } {
+  const binDir = path.join(dir, "fake-bin");
+  const logPath = path.join(dir, "keytool-calls.log");
+  fs.mkdirSync(binDir, { recursive: true });
+  const shimPath = path.join(binDir, "keytool");
+  const script = [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    `echo "$*" >> "${logPath}"`,
+    'MODE=""',
+    'KS=""',
+    'PREV=""',
+    'for arg in "$@"; do',
+    '  if [[ "$arg" == "-genkeypair" ]]; then MODE="gen"; fi',
+    '  if [[ "$arg" == "-list" ]]; then MODE="list"; fi',
+    '  if [[ "$PREV" == "-keystore" ]]; then KS="$arg"; fi',
+    '  PREV="$arg"',
+    "done",
+    'if [[ "$MODE" == "gen" ]]; then',
+    '  echo "FAKE-PKCS12-KEYSTORE" > "$KS"',
+    "  exit 0",
+    "fi",
+    'if [[ "$MODE" == "list" ]]; then',
+    '  echo "Certificate fingerprints:"',
+    '  echo "  SHA256: AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD"',
+    "  exit 0",
+    "fi",
+    "exit 0",
+    "",
+  ].join("\n");
+  fs.writeFileSync(shimPath, script, { mode: 0o755 });
+  return { binDir, logPath };
+}
+
+function pathWithShim(binDir: string): string {
+  return `${binDir}${path.delimiter}${process.env.PATH ?? ""}`;
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
@@ -65,8 +108,10 @@ describe("tools/build/ release scripts", () => {
   it("generate-release-keystore.sh creates a PKCS12 keystore outside the repo, prints SHA256, and refuses overwrite", () => {
     const dir = makeExternalTempDir();
     const ksPath = path.join(dir, "gdot-test-release.keystore");
+    const { binDir, logPath } = makeFakeKeytoolBin(dir);
     const env = {
       ...process.env,
+      PATH: pathWithShim(binDir),
       GDOT_RELEASE_STORE_PASSWORD: "test-store-pass-9876",
       GDOT_RELEASE_KEY_PASSWORD: "test-key-pass-9876",
     };
@@ -79,7 +124,14 @@ describe("tools/build/ release scripts", () => {
 
     expect(fs.existsSync(ksPath)).toBe(true);
     expect(stdout).toContain("Release keystore generated successfully.");
+    expect(fs.statSync(ksPath).mode & 0o777).toBe(0o600);
     expect(stdout).toMatch(/SHA256:\s+[0-9A-F:]{20,}/);
+    const callLog = fs.readFileSync(logPath, "utf8");
+    expect(callLog).toContain("-storetype PKCS12");
+    expect(callLog).toContain("-keyalg RSA");
+    expect(callLog).toContain("-keysize 4096");
+    expect(callLog).toContain("-sigalg SHA256withRSA");
+    expect(callLog).toContain("-alias gdot-test");
 
     // Refuses to overwrite existing keystore.
     let overwriteFailed = false;
@@ -115,9 +167,11 @@ describe("tools/build/ release scripts", () => {
     // 2) Generate a real keystore in an external temp dir and verify --check-only passes.
     const dir = makeExternalTempDir();
     const ksPath = path.join(dir, "gdot-check.keystore");
+    const { binDir } = makeFakeKeytoolBin(dir);
     execFileSync("bash", [GEN_SCRIPT, ksPath, "--alias", "gdot-check"], {
       env: {
         ...process.env,
+        PATH: pathWithShim(binDir),
         GDOT_RELEASE_STORE_PASSWORD: "check-pass-123456",
         GDOT_RELEASE_KEY_PASSWORD: "check-pass-123456",
       },
@@ -141,7 +195,7 @@ describe("tools/build/ release scripts", () => {
     expect(okOut).toContain("Release build signing configuration verified.");
     expect(okOut).toContain("Offline:  yes");
     expect(okOut).toContain("ABIs:     arm64-v8a armeabi-v7a x86_64 x86 universal");
-  }, 20_000);
+  });
 
   it("build-release-apk.sh collects and stages all 5 split APKs + legacy universal APK for UpdatesController and chains into sign-release.sh", () => {
     const dir = makeExternalTempDir();
@@ -152,9 +206,11 @@ describe("tools/build/ release scripts", () => {
     fs.mkdirSync(fakeGradleDir, { recursive: true });
     fs.mkdirSync(emptySdkDir, { recursive: true });
 
+    const { binDir } = makeFakeKeytoolBin(dir);
     execFileSync("bash", [GEN_SCRIPT, ksPath, "--alias", "gdot-stage"], {
       env: {
         ...process.env,
+        PATH: pathWithShim(binDir),
         GDOT_RELEASE_STORE_PASSWORD: "stage-pass-123456",
         GDOT_RELEASE_KEY_PASSWORD: "stage-pass-123456",
       },
@@ -261,5 +317,5 @@ describe("tools/build/ release scripts", () => {
         "/v1/updates/apk/42/universal",
       );
     }
-  }, 20_000);
+  });
 });
