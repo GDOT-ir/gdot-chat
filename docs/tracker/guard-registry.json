@@ -603,13 +603,15 @@
     },
     {
       "id": "SEC-72",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs",
+      "commit": "afb3a01"
     },
     {
       "id": "SEC-73",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/GroupMembershipFuzzTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/GroupMembershipFuzzTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs",
+      "commit": "afb3a01"
     },
     {
       "id": "SEC-74",
@@ -633,8 +635,9 @@
     },
     {
       "id": "SEC-78",
-      "status": "Open",
-      "guard": "guard: server/GdotChat.Tests/Security/InboundCountCapGuardTests.cs, server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/InboundCountCapGuardTests.cs, server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Security/TrustBoundaryContractGuardTests.cs",
+      "commit": "95048ad"
     },
     {
       "id": "PERF-38",
@@ -650,6 +653,12 @@
       "id": "PERF-40",
       "status": "Open",
       "guard": "guard: server/GdotChat.Tests/Performance/NoSaveChangesInLoopGuardTests.cs"
+    },
+    {
+      "id": "SEC-87",
+      "status": "Done",
+      "guard": "guard: lib/security/no-trigger-disable-guard.test.ts, server/GdotChat.Tests/Security/FederatedGroupSyncSec72To78Tests.cs",
+      "commit": "edc18fd"
     }
   ]
 }
