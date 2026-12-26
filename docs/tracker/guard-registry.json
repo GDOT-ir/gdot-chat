@@ -442,6 +442,31 @@
       "id": "SEC-57",
       "status": "Done",
       "guard": "guard: lib/security/tracker-guard-field.test.ts"
+    },
+    {
+      "id": "SEC-58",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/RegexSafetyGuardsTests.cs, server/GdotChat.Tests/Federation/FederationDomainSec58Tests.cs"
+    },
+    {
+      "id": "SEC-60",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/OutboundHttpGuardsTests.cs, server/GdotChat.Tests/Security/KtWitnessCollectorSec60Tests.cs"
+    },
+    {
+      "id": "SEC-62",
+      "status": "Done",
+      "guard": "guard: lib/security/ci-strictness-guards.test.ts, lib/deploy/github-workflows-hardening.test.ts"
+    },
+    {
+      "id": "SEC-66",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/CrossUserAccessMatrixTests.cs, server/GdotChat.Tests/Security/FederationProxySendMessageGroupAuthzSec66Tests.cs"
+    },
+    {
+      "id": "SEC-67",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/AccountDeletionSec22VerificationTests.cs, server/GdotChat.Tests/Integration/GroupMembershipOpsAppendOnlySec67Tests.cs"
     }
   ]
 }
