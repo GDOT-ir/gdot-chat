@@ -188,6 +188,28 @@ public sealed class FederationProxyController : ControllerBase
         if (!FederationDomain.TryNormalize(opts.ServerDomain, out var localDomain))
             return StatusCode(500, new { error = "SERVER_MISCONFIGURED" });
 
+        // SEC-66: When a 1:1 federated send carries a GroupId (e.g. sender-key distribution),
+        // require both active local membership (and local group existence) and an active
+        // FederatedGroupRoute for targetDomain before consuming rate limits or enqueuing outbox work.
+        if (request.GroupId is Guid groupId)
+        {
+            var groupExists = await _db.ChatGroups
+                .AsNoTracking()
+                .AnyAsync(g => g.Id == groupId, ct);
+            var callerMember = groupExists
+                ? await GroupService.FindCurrentMemberAsync(_db, groupId, User.GetUserId(), ct)
+                : null;
+            if (callerMember is null)
+                return NotFound(new { error = "GROUP_NOT_FOUND" });
+
+            var routeExists = await _db.FederatedGroupRoutes
+                .AsNoTracking()
+                .AnyAsync(r => r.GroupId == groupId && r.LeftAt == null &&
+                    (r.RemoteServerDomain == targetDomain || r.HomeServerDomain == targetDomain), ct);
+            if (!routeExists)
+                return StatusCode(StatusCodes.Status403Forbidden, new { error = "GROUP_ROUTE_NOT_AUTHORIZED" });
+        }
+
         var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Send);
         if (!limitDecision.Allowed)
             return BuildPeerRateLimitedResult(targetDomain, limitDecision);
