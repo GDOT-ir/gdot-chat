@@ -309,4 +309,62 @@ public sealed class FederatedGroupSec72To78PostgresTests
             Assert.Equal(2, await db.FederatedGroupRoutes.AsNoTracking().CountAsync(r => r.GroupId == group.Id));
         }
     }
+
+    [Fact]
+    public async Task RealPostgres_Feat40_SendMessageAsync_BlocksRevokedDeviceAndUnauthorizedGroup()
+    {
+        var stub = new RecordingStubHttp();
+        using var peerBSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        using var peerCSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        using var factory = CreateFactory(stub, peerBSigner, peerCSigner);
+        using var anon = factory.CreateClient();
+
+        var suffix = Guid.NewGuid().ToString("N")[..10];
+        var alice = await anon.RegisterAsync(TestData.CreateRegisterRequest($"f40_a_{suffix}"));
+        var bob = await anon.RegisterAsync(TestData.CreateRegisterRequest($"f40_b_{suffix}"));
+        using var aliceClient = TestFlows.ClientFor(factory, alice);
+        using var bobClient = TestFlows.ClientFor(factory, bob);
+
+        var aliceGroup = await SignedGroup.CreateAsync(aliceClient, alice, [], null);
+
+        // Cross-user Bob passing Alice's groupId must be denied with zero outbox rows.
+        var crossCid = $"f40-cross-{suffix}";
+        var crossRes = await bobClient.PostAsJsonAsync("/v1/federation/messages", new FederatedSendMessageRequest(
+            RecipientServerDomain: "peer-b.sec44.test",
+            RecipientUserId: Guid.NewGuid(),
+            RecipientDeviceId: Guid.NewGuid(),
+            MessageType: 3,
+            CiphertextBase64: TestData.B64(16),
+            ClientMessageId: crossCid,
+            GroupId: aliceGroup.Id), JsonOpts);
+        Assert.True(crossRes.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound);
+
+        // Revoke Alice's device in PostgreSQL; subsequent federated send must be rejected.
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var dev = await db.Devices.SingleAsync(d => d.Id == alice.DeviceId);
+            dev.State = DeviceState.Revoked;
+            await db.SaveChangesAsync();
+        }
+
+        var revokedCid = $"f40-rev-{suffix}";
+        var revokedRes = await aliceClient.PostAsJsonAsync("/v1/federation/messages", new FederatedSendMessageRequest(
+            RecipientServerDomain: "peer-b.sec44.test",
+            RecipientUserId: Guid.NewGuid(),
+            RecipientDeviceId: Guid.NewGuid(),
+            MessageType: 3,
+            CiphertextBase64: TestData.B64(16),
+            ClientMessageId: revokedCid), JsonOpts);
+        Assert.True(revokedRes.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden,
+            $"Revoked device must not send federated messages (got {(int)revokedRes.StatusCode}).");
+
+        Assert.Empty(stub.Calls);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.Equal(0, await db.FederatedOutbox.AsNoTracking().CountAsync(o => o.IdempotencyKey == crossCid || o.IdempotencyKey == revokedCid));
+        }
+    }
 }
+
