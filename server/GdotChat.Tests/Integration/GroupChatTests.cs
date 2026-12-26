@@ -35,7 +35,7 @@ public sealed class GroupChatTests
         var (m1, m1Client) = await RegisterClientAsync();
         var (m2, _) = await RegisterClientAsync();
 
-        var group = await SignedGroup.CreateAsync(adminClient, admin, [m1, m2], Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        var group = await SignedGroup.CreateAsync(adminClient, admin, [m1, m2], null);
         Assert.Equal(3, group.MemberCount);
         Assert.Equal("admin", group.MyRole);
 

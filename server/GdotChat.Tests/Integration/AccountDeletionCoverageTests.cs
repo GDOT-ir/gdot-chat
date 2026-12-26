@@ -266,7 +266,7 @@ public sealed class AccountDeletionCoverageTests
             clientA,
             authA,
             [authB],
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("cov-group")));
+            null);
 
         var now = DateTimeOffset.UtcNow;
         var historyBlobId = Guid.NewGuid();

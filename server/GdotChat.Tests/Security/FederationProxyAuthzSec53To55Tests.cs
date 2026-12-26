@@ -253,7 +253,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // SEC-54 sync
         var syncRes = await outsiderClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             groupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("HIJACKED")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(outsider.UserId, OwnDomain, "admin", true),
                 new FederatedGroupMemberRouteDto(remoteMemberId, PeerDomain, "member", true),
@@ -307,7 +307,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // Non-admin member cannot call SyncGroupAsync (SEC-54)
         var syncRes = await memberClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             groupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("MEMBER_OVERWRITE")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(admin.UserId, OwnDomain, "member", true),
                 new FederatedGroupMemberRouteDto(member.UserId, OwnDomain, "admin", true),
@@ -356,7 +356,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // 1. Admin tries to promote local member without signed op -> 403 MEMBERSHIP_OP_REQUIRED
         var promoteRes = await adminClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             groupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("SHOULD_NOT_SAVE")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(admin.UserId, OwnDomain, "admin", true),
                 new FederatedGroupMemberRouteDto(member.UserId, OwnDomain, "admin", true),
@@ -382,7 +382,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // 3. Even an admin of a remote-anchored shadow group cannot re-anchor it to OwnDomain
         var reanchorRes = await adminClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             remoteGroupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("REANCHOR_ATTEMPT")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(admin.UserId, OwnDomain, "admin", true),
                 new FederatedGroupMemberRouteDto(remoteGroupMember, PeerDomain, "member", true),
@@ -469,7 +469,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // Creating a new group with caller as active admin on OwnDomain succeeds
         var goodCreate = await adminClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             newGroupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("NEW_META_V1")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(admin.UserId, OwnDomain, "admin", true),
                 new FederatedGroupMemberRouteDto(remoteUserId, PeerDomain, "member", true),
@@ -480,7 +480,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         // Legitimate admin updates metadata while keeping authoritative local members unchanged
         var updateMeta = await adminClient.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             newGroupId,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("NEW_META_V2")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(admin.UserId, OwnDomain, "admin", true),
                 new FederatedGroupMemberRouteDto(remoteUserId, PeerDomain, "member", true),
@@ -500,7 +500,7 @@ public sealed class FederationProxyAuthzSec53To55Tests
         using var verifyScope = host.Services.CreateScope();
         var db = verifyScope.ServiceProvider.GetRequiredService<AppDbContext>();
         var grp = db.ChatGroups.AsNoTracking().Single(g => g.Id == newGroupId);
-        Assert.Equal("NEW_META_V2", Encoding.UTF8.GetString(grp.EncryptedMetadata!));
+        Assert.Null(grp.EncryptedMetadata);
         Assert.Equal(admin.UserId, grp.CreatedByUserId);
         Assert.Equal(1, db.FederatedOutbox.AsNoTracking().Count(o => o.EndpointPath.Contains(newGroupId.ToString())));
     }

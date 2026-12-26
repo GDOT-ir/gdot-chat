@@ -338,7 +338,7 @@ public sealed class FederationMediaAndGroupsTests
         var syncReqBody = JsonSerializer.Serialize(new S2SGroupSyncRequest(
             GroupId: groupId,
             HomeServerDomain: "grp-a.test",
-            EncryptedMetadataBase64: Convert.ToBase64String(Encoding.UTF8.GetBytes("enc-meta")),
+            EncryptedMetadataBase64: null,
             Members: new[]
             {
                 new FederatedGroupMemberRouteDto(aliceId, "grp-a.test", "admin", true),

@@ -55,7 +55,7 @@ public sealed class GroupListPaginationTests
         var created = new List<Guid>();
         for (var i = 0; i < 7; i++)
         {
-            var g = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(8)));
+            var g = await SignedGroup.CreateAsync(adminClient, admin, [], null);
             created.Add(g.Id);
             await Task.Delay(5);
         }
@@ -99,10 +99,10 @@ public sealed class GroupListPaginationTests
     {
         var (admin, adminClient) = await RegisterClientAsync();
 
-        var older = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4)));
+        var older = await SignedGroup.CreateAsync(adminClient, admin, [], null);
         await Task.Delay(20);
 
-        var newer = await SignedGroup.CreateAsync(adminClient, admin, [], Convert.ToBase64String(RandomNumberGenerator.GetBytes(4)));
+        var newer = await SignedGroup.CreateAsync(adminClient, admin, [], null);
 
         var before = await adminClient.GetFromJsonAsync<GroupListPageDto>("/v1/groups?limit=10");
         Assert.NotNull(before);

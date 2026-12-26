@@ -199,7 +199,7 @@ public sealed class FederationDeletedUserIndistinguishabilitySec30Tests
         var syncGroupForMessages = new S2SGroupSyncRequest(
             groupId,
             peer.Domain,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("sec30-meta")),
+            null,
             [
                 new FederatedGroupMemberRouteDto(adminAuth.UserId, home.Domain, "admin", true),
                 new FederatedGroupMemberRouteDto(Guid.NewGuid(), peer.Domain, "member", true),

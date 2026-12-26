@@ -376,7 +376,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     // Alice syncs the group on Server A (which pushes /v1/s2s/groups/{id}/sync to Server B)
     const syncRes = await alice.fedClient.syncFederatedGroup({
       groupId,
-      encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("enc-federated-group")),
+      encryptedMetadataBase64: null,
       members: [
         { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
         { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
@@ -445,7 +445,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
 
     await alice.fedClient.syncFederatedGroup({
       groupId,
-      encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("sec53-original-meta")),
+      encryptedMetadataBase64: null,
       members: [
         { userId: alice.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true },
         { userId: bob.authRes.userId, serverDomain: DOMAIN_B, role: "member", active: true },
@@ -466,7 +466,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
     await expect(
       alice2.fedClient.syncFederatedGroup({
         groupId,
-        encryptedMetadataBase64: bytesToBase64(new TextEncoder().encode("sec54-attacker-meta")),
+        encryptedMetadataBase64: null,
         members: [{ userId: alice2.authRes.userId, serverDomain: DOMAIN_A, role: "admin", active: true }],
         ops: [],
       }),

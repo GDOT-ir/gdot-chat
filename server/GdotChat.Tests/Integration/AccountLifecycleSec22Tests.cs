@@ -117,7 +117,7 @@ public sealed class AccountLifecycleSec22Tests
         using var clientB = TestFlows.ClientFor(_factory, authB);
 
         // Create a shared group and send one envelope to A and one to B.
-        var group = await SignedGroup.CreateAsync(clientA, authA, [authB], Convert.ToBase64String(Encoding.UTF8.GetBytes("meta")));
+        var group = await SignedGroup.CreateAsync(clientA, authA, [authB], null);
         Assert.Equal(HttpStatusCode.Created, (await TestFlows.SendOpaqueAsync(clientB, authA, "to-a")).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await TestFlows.SendOpaqueAsync(clientA, authB, "to-b")).StatusCode);
 
@@ -256,7 +256,7 @@ public sealed class AccountLifecycleSec22Tests
         using var clientB = TestFlows.ClientFor(_factory, authB);
 
         // Shared group created by User A containing User B.
-        var group = await SignedGroup.CreateAsync(clientA1, authA1, [authB], Convert.ToBase64String(Encoding.UTF8.GetBytes("g")));
+        var group = await SignedGroup.CreateAsync(clientA1, authA1, [authB], null);
 
         // Incoming envelope to User A and outgoing envelope from User A to User B.
         Assert.Equal(HttpStatusCode.Created, (await TestFlows.SendOpaqueAsync(clientB, authA1, "incoming-for-a")).StatusCode);

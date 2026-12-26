@@ -224,7 +224,7 @@ public sealed class PendingInboxQuotaSec38Tests
         var okMember = await setup.RegisterAsync(TestData.CreateRegisterRequest(UniqueUser("s38go")));
 
         using var clientS = TestFlows.ClientFor(factory, sender);
-        var group = await SignedGroup.CreateAsync(clientS, sender, [fullMember, okMember], Convert.ToBase64String(Encoding.UTF8.GetBytes("g")));
+        var group = await SignedGroup.CreateAsync(clientS, sender, [fullMember, okMember], null);
 
         // Fill fullMember's inbox first.
         var fill = await clientS.PostAsJsonAsync("/v1/messages", MakeMsg(fullMember.UserId, fullMember.DeviceId));

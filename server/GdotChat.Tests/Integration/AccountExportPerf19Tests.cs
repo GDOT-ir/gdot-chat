@@ -61,8 +61,8 @@ public sealed class AccountExportPerf19Tests
         using var clientA = TestFlows.ClientFor(_factory, authA1);
         using var clientB = TestFlows.ClientFor(_factory, authB);
 
-        var groupActive = await SignedGroup.CreateAsync(clientA, authA1, [authB], Convert.ToBase64String(Encoding.UTF8.GetBytes("g1")));
-        var groupLeft = await SignedGroup.CreateAsync(clientA, authA1, [authB], Convert.ToBase64String(Encoding.UTF8.GetBytes("g2")));
+        var groupActive = await SignedGroup.CreateAsync(clientA, authA1, [authB], null);
+        var groupLeft = await SignedGroup.CreateAsync(clientA, authA1, [authB], null);
         Assert.Equal(HttpStatusCode.Created, (await TestFlows.SendOpaqueAsync(clientB, authA1, "pending-for-a")).StatusCode);
 
         var now = DateTimeOffset.UtcNow;

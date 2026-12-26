@@ -298,8 +298,8 @@ public sealed class HotEndpointQueryCountTests
         RecordAndCheck("GET /v1/groups", grpSmall, grpLarge);
 
         // 4. GET /v1/groups/{id}/members
-        var gSmall = await SignedGroup.CreateAsync(cASmall, aSmall, [bSmall], Convert.ToBase64String(Encoding.UTF8.GetBytes("gs")));
-        var gLarge = await SignedGroup.CreateAsync(cALarge, aLarge, [bLarge], Convert.ToBase64String(Encoding.UTF8.GetBytes("gl")));
+        var gSmall = await SignedGroup.CreateAsync(cASmall, aSmall, [bSmall], null);
+        var gLarge = await SignedGroup.CreateAsync(cALarge, aLarge, [bLarge], null);
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();

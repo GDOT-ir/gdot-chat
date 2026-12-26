@@ -460,12 +460,9 @@ public sealed class S2SFederationController : ControllerBase
         if (!string.Equals(origin, homeDomain, StringComparison.Ordinal))
             return StatusCode(StatusCodes.Status403Forbidden, new { error = "ONLY_HOME_SERVER_MAY_SYNC_GROUP" });
 
-        byte[]? metadata = null;
-        if (!string.IsNullOrWhiteSpace(request.EncryptedMetadataBase64))
-        {
-            try { metadata = Convert.FromBase64String(request.EncryptedMetadataBase64); }
-            catch (FormatException) { return BadRequest(new { error = "INVALID_METADATA_BASE64" }); }
-        }
+        // SEC-71: reject any non-null/non-empty group metadata on S2S group sync.
+        if (!GroupMetadataGuard.IsEmpty(request.EncryptedMetadataBase64))
+            return BadRequest(new { error = GroupMetadataGuard.ErrorCode, message = GroupMetadataGuard.ErrorMessage });
 
         var now = DateTimeOffset.UtcNow;
         var ownDomain = FederationDomain.TryNormalize(_federation.CurrentValue.ServerDomain, out var d) ? d : string.Empty;
@@ -530,17 +527,12 @@ public sealed class S2SFederationController : ControllerBase
             groupRow = new ChatGroup
             {
                 Id = groupId,
-                EncryptedMetadata = metadata,
+                EncryptedMetadata = null,
                 CreatedByUserId = existingLocalUsers[0],
                 CreatedAt = now,
                 LastActivityAt = now,
             };
             _db.ChatGroups.Add(groupRow);
-        }
-        else if (groupRow is not null && metadata is not null)
-        {
-            groupRow.EncryptedMetadata = metadata;
-            groupRow.LastActivityAt = now;
         }
 
         if (groupRow is not null && existingLocalUsers.Count > 0)

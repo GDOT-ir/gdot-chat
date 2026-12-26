@@ -13,7 +13,6 @@ import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { bytesToBase64, textToBytes } from "@/lib/crypto/encoding";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
@@ -62,12 +61,10 @@ export default function CreateGroupScreen() {
     setBusy(true);
     setError(null);
     try {
-      const meta = bytesToBase64(
-        textToBytes(JSON.stringify({ name: groupName.trim() })),
-      );
+      const title = groupName.trim();
       const group = await groupsApi.create({
         memberUserIds: selected.map((s) => s.userId),
-        encryptedMetadataBase64: meta,
+        encryptedMetadataBase64: null,
       });
       const local = await identityStore.getLocalIdentity();
       if (local) {
@@ -78,6 +75,11 @@ export default function CreateGroupScreen() {
       // creates + distributes our v2 sender key to every member device.
       await groupSyncService.syncGroup(group.id, group);
       if (local) {
+        try {
+          await groupSenderKeyService.setGroupTitle(group.id, title);
+        } catch {
+          // Saved locally when possible; retries via catch-up.
+        }
         for (const s of selected) {
           try {
             await groupSenderKeyService.sendGroupControl(group.id, "added", {
@@ -90,7 +92,7 @@ export default function CreateGroupScreen() {
       }
       router.replace({
         pathname: "/GroupRoom" as never,
-        params: { id: group.id, name: groupName.trim() },
+        params: { id: group.id, name: title },
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

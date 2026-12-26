@@ -145,21 +145,14 @@ public class GroupService : IGroupService
         if (await _db.Set<ChatGroup>().AnyAsync(g => g.Id == verified.Op.GroupId, ct))
             throw new InvalidMessageRequestException("Group id already exists");
 
-        byte[]? meta = null;
-        if (!string.IsNullOrWhiteSpace(request.EncryptedMetadataBase64))
-        {
-            try { meta = DtoMapper.FromBase64(request.EncryptedMetadataBase64); }
-            catch (FormatException)
-            {
-                throw new InvalidMessageRequestException("EncryptedMetadataBase64 is not valid Base64");
-            }
-        }
+        // SEC-71: group titles travel exclusively inside E2EE group_metadata control messages.
+        GroupMetadataGuard.EnsureEmpty(request.EncryptedMetadataBase64);
 
         var now = DateTimeOffset.UtcNow;
         var group = new ChatGroup
         {
             Id = verified.Op.GroupId,
-            EncryptedMetadata = meta,
+            EncryptedMetadata = null,
             CreatedByUserId = callerUserId,
             CreatedAt = now,
             LastActivityAt = now,

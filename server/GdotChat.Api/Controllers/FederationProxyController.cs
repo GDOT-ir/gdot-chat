@@ -423,12 +423,9 @@ public sealed class FederationProxyController : ControllerBase
         if (request.Members is null || request.Members.Count == 0)
             return BadRequest(new { error = "MEMBERS_REQUIRED" });
 
-        byte[]? metadata = null;
-        if (!string.IsNullOrWhiteSpace(request.EncryptedMetadataBase64))
-        {
-            try { metadata = Convert.FromBase64String(request.EncryptedMetadataBase64); }
-            catch (FormatException) { return BadRequest(new { error = "INVALID_METADATA_BASE64" }); }
-        }
+        // SEC-71: reject any non-null/non-empty group metadata on federated proxy sync.
+        if (!GroupMetadataGuard.IsEmpty(request.EncryptedMetadataBase64))
+            return BadRequest(new { error = GroupMetadataGuard.ErrorCode, message = GroupMetadataGuard.ErrorMessage });
 
         // Pre-validate member domains and reject duplicate (userId, serverDomain) entries.
         var prevalidatedRemotePeers = new HashSet<string>(StringComparer.Ordinal);
@@ -546,17 +543,12 @@ public sealed class FederationProxyController : ControllerBase
             group = new ChatGroup
             {
                 Id = request.GroupId,
-                EncryptedMetadata = metadata,
+                EncryptedMetadata = null,
                 CreatedByUserId = callerUserId,
                 CreatedAt = now,
                 LastActivityAt = now,
             };
             _db.ChatGroups.Add(group);
-        }
-        else if (metadata is not null)
-        {
-            group.EncryptedMetadata = metadata;
-            group.LastActivityAt = now;
         }
 
         var normalizedMembers = new List<FederatedGroupMemberRouteDto>(request.Members.Count);
@@ -687,7 +679,7 @@ public sealed class FederationProxyController : ControllerBase
             new S2SGroupSyncRequest(
                 GroupId: request.GroupId,
                 HomeServerDomain: ownDomain,
-                EncryptedMetadataBase64: request.EncryptedMetadataBase64,
+                EncryptedMetadataBase64: null,
                 Members: normalizedMembers,
                 Ops: request.Ops ?? Array.Empty<FederatedGroupOpDto>()),
             JsonOpts);

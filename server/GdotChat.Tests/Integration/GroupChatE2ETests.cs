@@ -39,7 +39,7 @@ public sealed class GroupChatE2ETests
         var (bob, bobC) = await Reg();
         var (carol, carolC) = await Reg();
 
-        var group = await SignedGroup.CreateAsync(adminC, admin, [bob, carol], Cipher());
+        var group = await SignedGroup.CreateAsync(adminC, admin, [bob, carol], null);
 
         // Concurrent-ish sends during "rotation window" (membership stable): both succeed.
         var t1 = adminC.PostAsJsonAsync(

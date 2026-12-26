@@ -534,7 +534,7 @@ public sealed class CrossUserAccessMatrixTests
 
         // Group owned by A with members A + C (B is NOT a member)
         var groupMetaSecret = Convert.ToBase64String(Encoding.UTF8.GetBytes($"GROUP_SECRET_{Guid.NewGuid():N}"));
-        var group = await SignedGroup.CreateAsync(clientA1, authA1, [authC], groupMetaSecret);
+        var group = await SignedGroup.CreateAsync(clientA1, authA1, [authC], null);
 
         // Attachment created by A for C (chunk 0 uploaded & Ready)
         var attBytes = Encoding.UTF8.GetBytes($"ATT_SECRET_{Guid.NewGuid():N}");
@@ -736,8 +736,8 @@ public sealed class CrossUserAccessMatrixTests
             ("Groups.UpdateDeliveryAccess [non-member B]", () => clientB.PutAsJsonAsync($"/v1/groups/{fx.GroupId}/delivery-access", new UpdateGroupDeliveryAccessRequest(null))),
             ("Groups.UpdateDeliveryAccess [pending]", () => clientPending.PutAsJsonAsync($"/v1/groups/{fx.GroupId}/delivery-access", new UpdateGroupDeliveryAccessRequest(null))),
             ("Groups.UpdateDeliveryAccess [anon]", () => anon.PutAsJsonAsync($"/v1/groups/{fx.GroupId}/delivery-access", new UpdateGroupDeliveryAccessRequest(null))),
-            ("Groups.Create [pending]", () => clientPending.PostAsJsonAsync("/v1/groups", SignedGroup.CreateRequest(fx.AuthA1, [fx.AuthC], "x"))),
-            ("Groups.Create [anon]", () => anon.PostAsJsonAsync("/v1/groups", SignedGroup.CreateRequest(fx.AuthA1, [fx.AuthC], "x"))),
+            ("Groups.Create [pending]", () => clientPending.PostAsJsonAsync("/v1/groups", SignedGroup.CreateRequest(fx.AuthA1, [fx.AuthC], null))),
+            ("Groups.Create [anon]", () => anon.PostAsJsonAsync("/v1/groups", SignedGroup.CreateRequest(fx.AuthA1, [fx.AuthC], null))),
 
             // HistoryBlobsController
             ("HistoryBlobs.Create(to A2) [B]", () => clientB.PostAsJsonAsync("/v1/history-blobs", new CreateHistoryBlobRequest(fx.AuthA2.DeviceId, 16))),
@@ -945,7 +945,7 @@ public sealed class CrossUserAccessMatrixTests
         using var anon = fedHost.CreateClient();
 
         var groupMeta = Convert.ToBase64String(Encoding.UTF8.GetBytes("FED_GROUP_SECRET_META"));
-        var group = await SignedGroup.CreateAsync(clientA, authA, [authC], groupMeta);
+        var group = await SignedGroup.CreateAsync(clientA, authA, [authC], null);
         var remoteMemberId = Guid.NewGuid();
 
         using (var scope = fedHost.Services.CreateScope())
@@ -1036,7 +1036,7 @@ public sealed class CrossUserAccessMatrixTests
 
         var proxySyncB = await clientB.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(
             group.Id,
-            Convert.ToBase64String(Encoding.UTF8.GetBytes("ATTACKER_OVERWRITE")),
+            null,
             [new FederatedGroupMemberRouteDto(authB.UserId, ownDomain, "admin", true)],
             []));
         var proxySyncBBody = await proxySyncB.Content.ReadAsStringAsync();
@@ -1120,7 +1120,7 @@ public sealed class CrossUserAccessMatrixTests
         using var clientPending = TestFlows.ClientFor(fedHost, await AddPendingDeviceAsync(fedHost, authA));
         using var anon = fedHost.CreateClient();
 
-        var group = await SignedGroup.CreateAsync(clientA, authA, [authC], Convert.ToBase64String(Encoding.UTF8.GetBytes("SEND_GROUP_META")));
+        var group = await SignedGroup.CreateAsync(clientA, authA, [authC], null);
         var validReq = new FederatedSendMessageRequest(
             RecipientServerDomain: peerBDomain,
             RecipientUserId: Guid.NewGuid(),

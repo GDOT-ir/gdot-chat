@@ -59,6 +59,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/room-component-parity.test.ts",
   "lib/security/ci-strictness-guards.test.ts",
   "lib/security/async-storage-shape.test.ts",
+  "lib/security/group-metadata-plaintext-guard.test.ts",
 ]);
 
 export const DOTNET_SECURITY_FILTER = [
