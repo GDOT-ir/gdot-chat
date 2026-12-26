@@ -142,7 +142,13 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
-builder.Services.AddControllers();
+var mvcBuilder = builder.Services.AddControllers();
+if (!testHooksEnabled)
+{
+    // SEC-68: exclude TestHooksController from MVC discovery completely when disabled.
+    mvcBuilder.ConfigureApplicationPartManager(parts =>
+        parts.FeatureProviders.Add(new GdotChat.Api.Controllers.ExcludeTestHooksControllerFeatureProvider()));
+}
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {

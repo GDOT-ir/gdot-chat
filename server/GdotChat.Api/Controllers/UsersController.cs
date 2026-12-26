@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace GdotChat.Api.Controllers;
 
 [Authorize(Policy = ScopePolicies.Users)]
+[RequireActiveDevice]
 [ApiController]
 [Route("v1/users")]
 public class UsersController : ControllerBase

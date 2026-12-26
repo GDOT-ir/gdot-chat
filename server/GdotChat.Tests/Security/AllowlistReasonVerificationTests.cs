@@ -172,6 +172,11 @@ public sealed class AllowlistReasonVerificationTests : IClassFixture<EndpointSec
                 failures.Add($"POST {route} returned {(int)res.StatusCode} instead of 404 in Production host.");
         }
 
+        // SEC-68: verify TestHooksController is absent from MVC discovery in Production, not just returning 404 from an action.
+        var prodMap = BuildActionMap(prodFactory.Services);
+        foreach (var key in prodMap.Keys.Where(k => k.StartsWith("TestHooksController.", StringComparison.Ordinal)))
+            failures.Add($"TestHooksController action still registered in Production host: {key}");
+
         Assert.True(failures.Count == 0, "TEST-ONLY Production host failures:\n" + string.Join("\n", failures));
     }
 

@@ -242,6 +242,9 @@ public sealed class ChallengeAuthTests
 
         // The pending device itself cannot talk to anyone (RequireActiveDevice) …
         Assert.Equal(HttpStatusCode.Forbidden, (await TestFlows.SendOpaqueAsync(bClient, carol)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bClient.GetAsync("/v1/users/search?q=a")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bClient.GetAsync($"/v1/users/{carol.UserId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bClient.GetAsync($"/v1/users/{carol.UserId}/sealed-capabilities")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bClient.GetAsync($"/v1/users/{carol.UserId}/devices/{carol.DeviceId}/prekey-bundle")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bClient.PostAsJsonAsync($"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, "AAAA"))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bClient.PostAsJsonAsync("/v1/groups", new CreateGroupRequest([carol.UserId], null))).StatusCode);
@@ -253,6 +256,9 @@ public sealed class ChallengeAuthTests
         var pendingB = acct.Current!.List.Devices.Single(d => d.DeviceId == b.Id);
         var v3 = acct.SignMik(acct.Body(3, [.. acct.Carried(b.Id), pendingB with { State = DeviceListDeviceState.ACTIVE }]));
         Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, v3)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await bClient.GetAsync("/v1/users/search?q=a")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await bClient.GetAsync($"/v1/users/{carol.UserId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await bClient.GetAsync($"/v1/users/{carol.UserId}/sealed-capabilities")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await carolClient.GetAsync($"/v1/users/{acct.AccountId}/devices/{b.Id}/prekey-bundle")).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await TestFlows.SendOpaqueAsync(carolClient, bAuth)).StatusCode);
         send = await carolClient.PostAsJsonAsync($"/v1/groups/{group.Id}/messages", new SendGroupMessageRequest(4, Convert.ToBase64String(Encoding.UTF8.GetBytes("g2"))));
