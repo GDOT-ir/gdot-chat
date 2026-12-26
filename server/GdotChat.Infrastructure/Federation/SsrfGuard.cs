@@ -21,64 +21,122 @@ public sealed class SsrfBlockedException : InvalidOperationException
 /// </summary>
 public static class SsrfGuard
 {
+    /// <summary>
+    /// SEC-79 Option B: Strict allowlist returning true (blocked) for every address that is NOT
+    /// globally reachable public unicast per the IANA IPv4/IPv6 Special-Purpose Address Registries
+    /// (RFC 6890 / 8190 / 9637).
+    /// <para>
+    /// Tunnel/transition handling:
+    /// - IPv4-mapped IPv6 (<c>::ffff:0:0/96</c>): unwrapped and validated as IPv4.
+    /// - 6to4 (<c>2002::/16</c>, RFC 3056): extracts &amp; checks embedded IPv4 and blocks unconditionally
+    ///   (deprecated relay prefix; avoids reflection to non-public relays).
+    /// - Teredo (<c>2001::/32</c>, RFC 4380): blocked unconditionally as part of <c>2001::/23</c>
+    ///   (embeds both server and obfuscated client IPv4 addresses and has no legitimate use in S2S federation).
+    /// - IPv4-compatible (<c>::/96</c>), IPv4-translated (<c>::ffff:0:0:0/96</c>), NAT64 (<c>64:ff9b::/96</c>,
+    ///   <c>64:ff9b:1::/48</c>), ORCHID/ORCHIDv2 (<c>2001:10::/28</c>, <c>2001:20::/28</c>), and documentation
+    ///   (<c>2001:db8::/32</c>, <c>3fff::/20</c>) are all blocked.
+    /// </para>
+    /// </summary>
     public static bool IsPrivateOrRestrictedAddress(IPAddress ip)
     {
         if (ip.IsIPv4MappedToIPv6)
-            ip = ip.MapToIPv4();
+            return IsPrivateOrRestrictedAddress(ip.MapToIPv4());
 
         if (IPAddress.IsLoopback(ip))
             return true;
 
-        if (ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.None) || ip.Equals(IPAddress.IPv6None))
-            return true;
-
         if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            // 0.0.0.0/8 (current network)
-            if (b[0] == 0) return true;
-            // 10.0.0.0/8 (RFC1918)
-            if (b[0] == 10) return true;
-            // 100.64.0.0/10 (CGNAT RFC6598)
-            if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return true;
-            // 127.0.0.0/8 (loopback)
-            if (b[0] == 127) return true;
-            // 169.254.0.0/16 (link-local + cloud metadata 169.254.169.254)
-            if (b[0] == 169 && b[1] == 254) return true;
-            // 172.16.0.0/12 (RFC1918)
-            if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return true;
-            // 192.0.0.0/24 (IETF protocol assignments, RFC 6890)
-            if (b[0] == 192 && b[1] == 0 && b[2] == 0) return true;
-            // 192.168.0.0/16 (RFC1918)
-            if (b[0] == 192 && b[1] == 168) return true;
-            // 198.18.0.0/15 (benchmarking, RFC 2544)
-            if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) return true;
-            // 224.0.0.0/4 (multicast) & 240.0.0.0/4 (reserved/broadcast)
-            if (b[0] >= 224) return true;
-            return false;
-        }
+            return !IsGlobalPublicUnicastIpv4(ip.GetAddressBytes());
 
         if (ip.AddressFamily == AddressFamily.InterNetworkV6)
         {
             if (ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || ip.IsIPv6UniqueLocal)
                 return true;
+
             var b = ip.GetAddressBytes();
-            // fc00::/7 (Unique Local Address)
-            if ((b[0] & 0xfe) == 0xfc) return true;
-            // fe80::/10 (Link-local)
-            if (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) return true;
-            // 64:ff9b::/96 (RFC 6052 NAT64 well-known prefix; embeds arbitrary IPv4 incl. 169.254.169.254)
-            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b &&
-                b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0)
+
+            // 6to4 (2002::/16, RFC 3056): explicitly check embedded IPv4 and reject unconditionally.
+            if (b[0] == 0x20 && b[1] == 0x02)
+            {
+                _ = IsPrivateOrRestrictedAddress(new IPAddress(new[] { b[2], b[3], b[4], b[5] }));
                 return true;
-            // 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
-            if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && b[4] == 0x00 && b[5] == 0x01)
-                return true;
-            // 2001:db8::/32 (documentation, RFC 3849)
-            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8)
-                return true;
-            return false;
+            }
+
+            return !IsGlobalPublicUnicastIpv6(b);
         }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Extracts the embedded IPv4 address from a 6to4 (<c>2002::/16</c>) or IPv4-mapped (<c>::ffff:0:0/96</c>)
+    /// IPv6 address. Returns null for other prefixes.
+    /// </summary>
+    public static IPAddress? TryExtractEmbeddedIpv4(IPAddress ip)
+    {
+        if (ip.AddressFamily != AddressFamily.InterNetworkV6)
+            return null;
+        if (ip.IsIPv4MappedToIPv6)
+            return ip.MapToIPv4();
+        var b = ip.GetAddressBytes();
+        if (b[0] == 0x20 && b[1] == 0x02)
+            return new IPAddress(new[] { b[2], b[3], b[4], b[5] });
+        return null;
+    }
+
+    private static bool IsGlobalPublicUnicastIpv4(byte[] b)
+    {
+        // Only unicast range 1.0.0.0 - 223.255.255.255 can be globally reachable;
+        // excludes 0.0.0.0/8 (this network), 224.0.0.0/4 (multicast), 240.0.0.0/4 (reserved + 255.255.255.255).
+        if (b[0] == 0 || b[0] >= 224) return false;
+        // 10.0.0.0/8 (RFC 1918 private)
+        if (b[0] == 10) return false;
+        // 100.64.0.0/10 (RFC 6598 CGNAT / shared address space)
+        if (b[0] == 100 && b[1] >= 64 && b[1] <= 127) return false;
+        // 127.0.0.0/8 (RFC 1122 loopback)
+        if (b[0] == 127) return false;
+        // 169.254.0.0/16 (RFC 3927 link-local + cloud metadata)
+        if (b[0] == 169 && b[1] == 254) return false;
+        // 172.16.0.0/12 (RFC 1918 private)
+        if (b[0] == 172 && b[1] >= 16 && b[1] <= 31) return false;
+        // 192.0.0.0/24 (RFC 6890 IETF protocol assignments)
+        if (b[0] == 192 && b[1] == 0 && b[2] == 0) return false;
+        // 192.0.2.0/24 (RFC 5737 TEST-NET-1 documentation)
+        if (b[0] == 192 && b[1] == 0 && b[2] == 2) return false;
+        // 192.88.99.0/24 (RFC 7526 deprecated 6to4 relay anycast)
+        if (b[0] == 192 && b[1] == 88 && b[2] == 99) return false;
+        // 192.168.0.0/16 (RFC 1918 private)
+        if (b[0] == 192 && b[1] == 168) return false;
+        // 198.18.0.0/15 (RFC 2544 benchmarking)
+        if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) return false;
+        // 198.51.100.0/24 (RFC 5737 TEST-NET-2 documentation)
+        if (b[0] == 198 && b[1] == 51 && b[2] == 100) return false;
+        // 203.0.113.0/24 (RFC 5737 TEST-NET-3 documentation)
+        if (b[0] == 203 && b[1] == 0 && b[2] == 113) return false;
+        return true;
+    }
+
+    private static bool IsGlobalPublicUnicastIpv6(byte[] b)
+    {
+        // Strict allowlist: ONLY IANA Global Unicast 2000::/3 (top 3 bits == 001).
+        // Automatically blocks ::/128, ::1/128, ::/96 (IPv4-compatible), ::ffff:0:0:0/96 (IPv4-translated),
+        // 64:ff9b::/96 & 64:ff9b:1::/48 (NAT64), 100::/64 (discard-only), 5f00::/16 (SRv6),
+        // fc00::/7 (ULA), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast), and unassigned.
+        if ((b[0] & 0xe0) != 0x20) return false;
+
+        // 2001::/23 (RFC 2928/6890 IETF protocol assignments): covers Teredo 2001::/32 (blocked entirely —
+        // embeds server + obfuscated client IPv4 and has no role in S2S federation), benchmarking 2001:2::/48,
+        // ORCHID 2001:10::/28, ORCHIDv2 2001:20::/28, and Drone Remote ID 2001:30::/28.
+        if (b[0] == 0x20 && b[1] == 0x01 && (b[2] & 0xfe) == 0x00) return false;
+
+        // 2001:db8::/32 (RFC 3849 documentation)
+        if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) return false;
+
+        // 2002::/16 (RFC 3056 6to4)
+        if (b[0] == 0x20 && b[1] == 0x02) return false;
+
+        // 3fff::/20 (RFC 9637 documentation)
+        if (b[0] == 0x3f && b[1] == 0xff && (b[2] & 0xf0) == 0x00) return false;
 
         return true;
     }

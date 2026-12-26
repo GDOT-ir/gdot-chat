@@ -125,7 +125,7 @@ public sealed class SsrfConnectCallbackTests
         await using var server = new LoopbackHttpServer();
         // Call 1 (the ONLY call ConnectCallback makes per connection) returns 169.254.169.254 here, preceded
         // by a separate pre-check call that saw a public IP: proves that a pre-check cannot be "won" by the attacker.
-        var resolver = new FlippingResolver("203.0.113.50", "169.254.169.254");
+        var resolver = new FlippingResolver("1.1.1.1", "169.254.169.254");
 
         // Simulate the legacy "check" step consuming the first (public) answer.
         await SsrfGuard.ValidateUriAsync(new Uri($"http://rebind.sec06.test:{server.Port}/"), allowPrivateAddresses: false, dnsResolver: resolver.Resolve);
@@ -142,7 +142,7 @@ public sealed class SsrfConnectCallbackTests
     public async Task ConnectCallback_DnsReturnsLoopback_BlockedBeforeAnySocket_SingleResolution()
     {
         await using var server = new LoopbackHttpServer();
-        var resolver = new FlippingResolver("127.0.0.1", "203.0.113.50");
+        var resolver = new FlippingResolver("127.0.0.1", "1.1.1.1");
         using var client = CreateGuardedClient(() => false, null, resolver.Resolve);
 
         await AssertSsrfBlockedAsync(() => client.GetAsync($"http://evil.sec06.test:{server.Port}/"));
@@ -158,7 +158,7 @@ public sealed class SsrfConnectCallbackTests
         using var client = CreateGuardedClient(() => false, null, (_, _) =>
         {
             Interlocked.Increment(ref calls);
-            return Task.FromResult(new[] { IPAddress.Parse("203.0.113.50"), IPAddress.Parse("10.0.0.5") });
+            return Task.FromResult(new[] { IPAddress.Parse("1.1.1.1"), IPAddress.Parse("10.0.0.5") });
         });
         await AssertSsrfBlockedAsync(() => client.GetAsync($"http://mixed.sec06.test:{server.Port}/"));
         Assert.Equal(1, calls);
@@ -281,10 +281,10 @@ public sealed class SsrfConnectCallbackTests
     }
 
     [Theory]
-    [InlineData("203.0.113.50")]
-    [InlineData("93.184.216.34")]
+    [InlineData("1.1.1.1")]
+    [InlineData("8.8.8.8")]
     [InlineData("198.20.0.1")]
-    [InlineData("192.0.2.1")]
+    [InlineData("93.184.216.34")]
     [InlineData("2606:4700::1111")]
     public void PublicAddresses_AreNotBlocked(string ip)
     {
