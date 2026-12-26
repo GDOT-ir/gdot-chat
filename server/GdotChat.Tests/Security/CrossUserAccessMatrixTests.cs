@@ -215,19 +215,12 @@ public sealed class CrossUserAccessMatrixTests
         };
 
     // Actions intentionally skipped in the automated HTTP matrix, with tracker ID and exact cap.
+    // Scope A cleared CROSS-USER-SKIP for FederationProxyController.SendMessageAsync.
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> SkippedActions =
-        new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal)
-        {
-            ["FederationProxyController.SendMessageAsync"] = new(
-                "CROSS-USER-SKIP",
-                "Outbound cross-server send to remote peer; checks sender active-device gate and relays to stub peer."),
-        };
+        new Dictionary<string, AllowlistEntry>(StringComparer.Ordinal);
 
     public static readonly IReadOnlyDictionary<string, int> SkippedActionCaps =
-        new Dictionary<string, int>(StringComparer.Ordinal)
-        {
-            ["CROSS-USER-SKIP"] = 1,
-        };
+        new Dictionary<string, int>(StringComparer.Ordinal);
 
     // Known real authorization leaks discovered by this matrix. Cleared after SEC-53/54/55 fixes.
     public static readonly IReadOnlyDictionary<string, AllowlistEntry> KnownLeaks =
@@ -1102,5 +1095,83 @@ public sealed class CrossUserAccessMatrixTests
         var expectedLeakKeys = new SortedSet<string>(KnownLeaks.Keys, StringComparer.Ordinal);
         Assert.Equal(expectedLeakKeys, observedLeakKeys);
         Assert.Empty(EndpointSecurityGuardsTests.CheckAllowlistCaps(KnownLeaks.Values.Select(v => v.TrackerId), KnownLeakCaps));
+    }
+
+    [Fact]
+    public async Task RealPostgres_FederationProxy_SendMessageAsync_CrossUserPendingAndUnauth()
+    {
+        const string ownDomain = "server-a.example";
+        const string peerBDomain = "peer-b.example";
+        const string peerCDomain = "peer-c.example";
+        const string disallowedDomain = "untrusted-d.example";
+
+        using var peerBSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        using var peerCSigner = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        using var fedHost = CreateFederatedFactory(
+            ownDomain,
+            peerBDomain, Convert.ToBase64String(peerBSigner.PublicKey),
+            peerCDomain, Convert.ToBase64String(peerCSigner.PublicKey));
+
+        var authA = await RegisterAccountAsync(fedHost);
+        var authB = await RegisterAccountAsync(fedHost);
+        var authC = await RegisterAccountAsync(fedHost);
+        using var clientA = TestFlows.ClientFor(fedHost, authA);
+        using var clientB = TestFlows.ClientFor(fedHost, authB);
+        using var clientPending = TestFlows.ClientFor(fedHost, await AddPendingDeviceAsync(fedHost, authA));
+        using var anon = fedHost.CreateClient();
+
+        var group = await SignedGroup.CreateAsync(clientA, authA, [authC], Convert.ToBase64String(Encoding.UTF8.GetBytes("SEND_GROUP_META")));
+        var validReq = new FederatedSendMessageRequest(
+            RecipientServerDomain: peerBDomain,
+            RecipientUserId: Guid.NewGuid(),
+            RecipientDeviceId: Guid.NewGuid(),
+            MessageType: 3,
+            CiphertextBase64: Convert.ToBase64String(Encoding.UTF8.GetBytes("CIPHER_HELLO")),
+            ClientMessageId: $"cid-{Guid.NewGuid():N}");
+
+        // 1. Unauthenticated must be 401.
+        var anonRes = await anon.PostAsJsonAsync("/v1/federation/messages", validReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonRes.StatusCode);
+
+        // 2. Pending device must be rejected by [RequireActiveDevice].
+        var pendingRes = await clientPending.PostAsJsonAsync("/v1/federation/messages", validReq);
+        Assert.True((int)pendingRes.StatusCode is 401 or 403,
+            $"Pending device must not send federated messages (got {(int)pendingRes.StatusCode}).");
+
+        // 3. Disallowed remote peer must be rejected with 403 PEER_NOT_ALLOWED.
+        var badPeerRes = await clientB.PostAsJsonAsync("/v1/federation/messages", validReq with
+        {
+            RecipientServerDomain = disallowedDomain,
+            ClientMessageId = $"cid-{Guid.NewGuid():N}",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, badPeerRes.StatusCode);
+
+        // 4. Active owner A sending a 1:1 message to an allow-listed peer succeeds (delivered to stub).
+        var ownerRes = await clientA.PostAsJsonAsync("/v1/federation/messages", validReq);
+        Assert.Equal(HttpStatusCode.OK, ownerRes.StatusCode);
+
+        // 5. Cross-user check: non-member B passing A's private GroupId must be denied and not enqueue outbox work.
+        var crossGroupCid = $"cross-grp-{Guid.NewGuid():N}";
+        var crossGroupRes = await clientB.PostAsJsonAsync("/v1/federation/messages", new FederatedSendMessageRequest(
+            RecipientServerDomain: peerBDomain,
+            RecipientUserId: authC.UserId,
+            RecipientDeviceId: authC.DeviceId,
+            MessageType: 3,
+            CiphertextBase64: Convert.ToBase64String(Encoding.UTF8.GetBytes("ATTACKER_GROUP_SPOOF")),
+            ClientMessageId: crossGroupCid,
+            GroupId: group.Id));
+        var crossGroupBody = await crossGroupRes.Content.ReadAsStringAsync();
+
+        int crossOutboxCount;
+        using (var verifyScope = fedHost.Services.CreateScope())
+        {
+            var vdb = verifyScope.ServiceProvider.GetRequiredService<AppDbContext>();
+            crossOutboxCount = vdb.FederatedOutbox.AsNoTracking().Count(o => o.IdempotencyKey == crossGroupCid);
+        }
+
+        Assert.True(
+            crossGroupRes.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound && crossOutboxCount == 0,
+            $"CROSS-USER LEAK in FederationProxyController.SendMessageAsync: non-member B passed A's GroupId={group.Id} and got HTTP {(int)crossGroupRes.StatusCode} (outboxRows={crossOutboxCount}, body={crossGroupBody}). " +
+            "Fix: Validate caller membership in request.GroupId before queuing/relaying when GroupId is non-null.");
     }
 }
