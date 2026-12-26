@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace GdotChat.Application.Options;
@@ -213,7 +214,9 @@ public sealed class FederationPeerConfig
 /// </summary>
 public static partial class FederationDomain
 {
-    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.Compiled)]
+    // SEC-58: Escaped literal dot, linear-time NonBacktracking mode with bounded match timeout,
+    // strictly ASCII lowercase DNS labels (1..63 chars each, IDNs must arrive as punycode xn--...).
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", RegexOptions.NonBacktracking, matchTimeoutMilliseconds: 250)]
     private static partial Regex HostnameRegex();
 
     public static bool TryNormalize(string? raw, out string normalized)
@@ -221,15 +224,19 @@ public static partial class FederationDomain
         normalized = string.Empty;
         if (string.IsNullOrWhiteSpace(raw)) return false;
 
-        var trimmed = raw.Trim().ToLowerInvariant();
-        if (trimmed.Length is 0 or > 253) return false;
+        var rawTrimmed = raw.Trim();
+        if (rawTrimmed.Length is 0 or > 253) return false;
 
-        // Reject any path, query, fragment, userinfo, whitespace, or control chars.
-        foreach (var ch in trimmed)
+        // SEC-58: Reject all non-ASCII characters BEFORE lowercasing so lookalikes, bidi/format
+        // controls, and Unicode case-folding chars (e.g. Kelvin sign U+212A -> 'k') cannot pass.
+        // Internationalized domain names must be supplied in ASCII punycode form (xn--...).
+        foreach (var ch in rawTrimmed)
         {
-            if (char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '/' or '\\' or '?' or '#' or '@' or '%')
+            if (ch > 0x7F || char.IsControl(ch) || char.IsWhiteSpace(ch) || ch is '/' or '\\' or '?' or '#' or '@' or '%')
                 return false;
         }
+
+        var trimmed = rawTrimmed.ToLowerInvariant();
 
         string hostPart = trimmed;
         string? portPart = null;
@@ -241,10 +248,10 @@ public static partial class FederationDomain
             if (trimmed.IndexOf(':', colonIdx + 1) >= 0) return false;
             hostPart = trimmed[..colonIdx];
             portPart = trimmed[(colonIdx + 1)..];
-            if (!int.TryParse(portPart, out var port) || port is < 1 or > 65535)
+            if (!int.TryParse(portPart, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
                 return false;
             // Canonicalize leading zeros in port
-            portPart = port.ToString();
+            portPart = port.ToString(CultureInfo.InvariantCulture);
         }
 
         if (hostPart.EndsWith('.'))
@@ -252,6 +259,12 @@ public static partial class FederationDomain
 
         if (hostPart.Length is 0 or > 253 || hostPart.Contains("..", StringComparison.Ordinal))
             return false;
+
+        foreach (var label in hostPart.Split('.'))
+        {
+            if (label.Length is 0 or > 63)
+                return false;
+        }
 
         if (!HostnameRegex().IsMatch(hostPart))
             return false;
@@ -263,7 +276,7 @@ public static partial class FederationDomain
     public static string NormalizeOrThrow(string? raw, string paramName = "domain")
     {
         if (!TryNormalize(raw, out var normalized))
-            throw new ArgumentException($"Invalid federated server domain: '{raw}'", paramName);
+            throw new ArgumentException($"Invalid federated server domain: {raw}", paramName);
         return normalized;
     }
 }
