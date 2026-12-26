@@ -29,7 +29,7 @@ public class AttachmentPurgeWorker : BackgroundService
                 if (count > 0)
                     _logger.LogInformation("Attachment purge removed {Count} rows", count);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Attachment purge failed");
             }

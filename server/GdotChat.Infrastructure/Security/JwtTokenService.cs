@@ -1,4 +1,3 @@
-using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
@@ -7,6 +6,7 @@ using GdotChat.Application.Options;
 using GdotChat.Application.Security;
 using GdotChat.Domain.Entities;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 
 namespace GdotChat.Infrastructure.Security;
@@ -15,7 +15,10 @@ public class JwtTokenService : IJwtTokenService
 {
     private readonly JwtOptions _options;
     private readonly SigningCredentials _credentials;
-    private readonly SecurityKey[] _validationKeys;
+    private readonly TokenValidationParameters _validationParameters;
+    // PERF-35: JsonWebTokenHandler is thread-safe and reusable across requests.
+    // MapInboundClaims = true preserves identical claim mapping to JwtSecurityTokenHandler.
+    private readonly JsonWebTokenHandler _handler = new() { MapInboundClaims = true };
 
     public JwtTokenService(IOptions<JwtOptions> options)
     {
@@ -25,9 +28,21 @@ public class JwtTokenService : IJwtTokenService
 
         // SEC-20: signing always uses SigningKey; validation also accepts PreviousSigningKey during rotation.
         var previous = _options.PreviousSigningKey?.Trim();
-        _validationKeys = !string.IsNullOrEmpty(previous) && !string.Equals(previous, _options.SigningKey, StringComparison.Ordinal)
+        SecurityKey[] validationKeys = !string.IsNullOrEmpty(previous) && !string.Equals(previous, _options.SigningKey, StringComparison.Ordinal)
             ? [key, new SymmetricSecurityKey(Encoding.UTF8.GetBytes(previous))]
             : [key];
+
+        _validationParameters = new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = _options.Issuer,
+            ValidateAudience = true,
+            ValidAudience = _options.Audience,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKeys = validationKeys,
+            ValidateLifetime = true,
+            ClockSkew = TimeSpan.FromMinutes(1),
+        };
     }
 
     public string CreateAccessToken(
@@ -39,22 +54,20 @@ public class JwtTokenService : IJwtTokenService
             ? scopes
             : AuthScopes.AllUserScopes;
 
-        var claims = new[]
+        return _handler.CreateToken(new SecurityTokenDescriptor
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
-            new Claim("device_id", device.Id.ToString()),
-            new Claim(AuthScopes.ClaimType, AuthScopes.Format(effective)),
-        };
-
-        var token = new JwtSecurityToken(
-            issuer: _options.Issuer,
-            audience: _options.Audience,
-            claims: claims,
-            expires: GetAccessTokenExpiry().UtcDateTime,
-            signingCredentials: _credentials);
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
+            Issuer = _options.Issuer,
+            Audience = _options.Audience,
+            Expires = GetAccessTokenExpiry().UtcDateTime,
+            SigningCredentials = _credentials,
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Sub] = user.Id.ToString(),
+                [JwtRegisteredClaimNames.Jti] = Guid.NewGuid().ToString("N"),
+                ["device_id"] = device.Id.ToString(),
+                [AuthScopes.ClaimType] = AuthScopes.Format(effective),
+            },
+        });
     }
 
     public string CreateRefreshTokenPlaintext() =>
@@ -68,20 +81,13 @@ public class JwtTokenService : IJwtTokenService
 
     public ClaimsPrincipal ValidateAccessToken(string token)
     {
-        var handler = new JwtSecurityTokenHandler();
-        var parameters = new TokenValidationParameters
+        // Symmetric HMAC validation performs no async I/O; ValidateTokenAsync completes synchronously.
+        var result = _handler.ValidateTokenAsync(token, _validationParameters).GetAwaiter().GetResult();
+        if (!result.IsValid)
         {
-            ValidateIssuer = true,
-            ValidIssuer = _options.Issuer,
-            ValidateAudience = true,
-            ValidAudience = _options.Audience,
-            ValidateIssuerSigningKey = true,
-            IssuerSigningKeys = _validationKeys,
-            ValidateLifetime = true,
-            ClockSkew = TimeSpan.FromMinutes(1),
-        };
-
-        return handler.ValidateToken(token, parameters, out _);
+            throw result.Exception ?? new SecurityTokenException("Token validation failed.");
+        }
+        return new ClaimsPrincipal(result.ClaimsIdentity);
     }
 
     public DateTimeOffset GetAccessTokenExpiry() =>
@@ -89,22 +95,20 @@ public class JwtTokenService : IJwtTokenService
 
     public string CreateNotifyToken(User user, Device device)
     {
-        var claims = new[]
+        return _handler.CreateToken(new SecurityTokenDescriptor
         {
-            new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
-            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
-            new Claim("device_id", device.Id.ToString()),
-            new Claim(AuthScopes.ClaimType, AuthScopes.Notify),
-        };
-
-        var token = new JwtSecurityToken(
-            issuer: _options.Issuer,
-            audience: _options.Audience,
-            claims: claims,
-            expires: GetNotifyTokenExpiry().UtcDateTime,
-            signingCredentials: _credentials);
-
-        return new JwtSecurityTokenHandler().WriteToken(token);
+            Issuer = _options.Issuer,
+            Audience = _options.Audience,
+            Expires = GetNotifyTokenExpiry().UtcDateTime,
+            SigningCredentials = _credentials,
+            Claims = new Dictionary<string, object>
+            {
+                [JwtRegisteredClaimNames.Sub] = user.Id.ToString(),
+                [JwtRegisteredClaimNames.Jti] = Guid.NewGuid().ToString("N"),
+                ["device_id"] = device.Id.ToString(),
+                [AuthScopes.ClaimType] = AuthScopes.Notify,
+            },
+        });
     }
 
     public DateTimeOffset GetNotifyTokenExpiry() =>

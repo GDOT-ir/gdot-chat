@@ -29,7 +29,7 @@ public class EnvelopePurgeWorker : BackgroundService
                 if (count > 0)
                     _logger.LogInformation("Envelope purge removed {Count} rows", count);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogError(ex, "Envelope purge failed");
             }
