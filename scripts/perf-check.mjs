@@ -20,6 +20,8 @@ export const VITEST_PERF_SUITES = Object.freeze([
   "lib/perf/file-size-guard.test.ts",
   "lib/perf/perf-budget.test.ts",
   "lib/perf/perf-ci.test.ts",
+  "lib/security/noble-crypto-guard.test.ts",
+  "lib/perf/decrypted-image-cache-guard.test.ts",
 ]);
 
 export const DOTNET_PERF_FILTER = "FullyQualifiedName~GdotChat.Tests.Performance";

@@ -55,6 +55,9 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/test/release-hardening.test.ts",
   "lib/test/ci-workflows.test.ts",
   "lib/test/security-ci.test.ts",
+  "lib/security/native-network-guards.test.ts",
+  "lib/security/room-component-parity.test.ts",
+  "lib/security/ci-strictness-guards.test.ts",
 ]);
 
 export const DOTNET_SECURITY_FILTER = [
@@ -93,6 +96,8 @@ export const DOTNET_SECURITY_FILTER = [
   "FullyQualifiedName~EndpointSecurityGuardsTests",
   "FullyQualifiedName~AccountDeletionCoverageTests",
   "FullyQualifiedName~CrossUserAccessMatrixTests",
+  "FullyQualifiedName~RegexSafetyGuardsTests",
+  "FullyQualifiedName~OutboundHttpGuardsTests",
 ].join("|");
 
 const SENSITIVE_PATH_RE = /(^|\/)\.env($|\.(?!example$))|\.(jks|keystore|p12|pfx|pem|key)$/i;
