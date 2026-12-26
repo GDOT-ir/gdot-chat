@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 namespace GdotChat.Application.DTOs;
 
 public record SenderCertificateDto(
@@ -34,7 +35,7 @@ public record SealedGroupRecipientItem(
     string? AccessKeyBase64 = null);
 
 public record SendSealedGroupMessageRequest(
-    IReadOnlyList<SealedGroupRecipientItem> Sealed,
+    [MaxInboundCount(1024)] IReadOnlyList<SealedGroupRecipientItem> Sealed,
     string? AccessKeyBase64 = null);
 
 public record SendSealedGroupMessageResponse(int DeliveredCount);

@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 namespace GdotChat.Application.DTOs;
 
 public record SignedPreKeyDto(int KeyId, string PublicKeyBase64, string SignatureBase64);
@@ -8,9 +9,9 @@ public record KyberPreKeyDto(int KeyId, string PublicKeyBase64, string Signature
 
 public record UploadPreKeysRequest(
     SignedPreKeyDto SignedPreKey,
-    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
+    [MaxInboundCount(100)] IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
     KyberPreKeyDto? LastResortKyberPreKey = null,
-    IReadOnlyList<KyberPreKeyDto>? OneTimeKyberPreKeys = null);
+    [MaxInboundCount(100)] IReadOnlyList<KyberPreKeyDto>? OneTimeKyberPreKeys = null);
 
 public record PreKeyBundleDto(
     Guid UserId,

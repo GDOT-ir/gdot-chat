@@ -1,7 +1,8 @@
+using GdotChat.Application.Validation;
 namespace GdotChat.Application.DTOs;
 
 public record CreateGroupRequest(
-    IReadOnlyList<Guid> MemberUserIds,
+    [MaxInboundCount(256)] IReadOnlyList<Guid> MemberUserIds,
     string? EncryptedMetadataBase64,
     string? SignedMembershipBase64 = null);
 
@@ -23,7 +24,7 @@ public record GroupMemberDto(
     DateTimeOffset? LeftAt,
     string? ServerDomain = null);
 
-public record AddGroupMembersRequest(IReadOnlyList<Guid> UserIds, IReadOnlyList<string>? SignedMembershipBase64 = null);
+public record AddGroupMembersRequest([MaxInboundCount(256)] IReadOnlyList<Guid> UserIds, [MaxInboundCount(256)] IReadOnlyList<string>? SignedMembershipBase64 = null);
 
 public record RemoveGroupMemberRequest(Guid UserId, string? SignedMembershipBase64 = null);
 

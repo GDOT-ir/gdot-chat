@@ -1,3 +1,4 @@
+using GdotChat.Application.Validation;
 namespace GdotChat.Application.DTOs;
 
 /// <summary>Signal bundle for a device the submitted list adds. Keys come from the list itself.</summary>
@@ -5,8 +6,8 @@ public record DeviceBundleDto(
     Guid DeviceId,
     int RegistrationId,
     SignedPreKeyDto SignedPreKey,
-    IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
-    IReadOnlyList<KyberPreKeyDto>? KyberPreKeys = null);
+    [MaxInboundCount(200)] IReadOnlyList<OneTimePreKeyDto> OneTimePreKeys,
+    [MaxInboundCount(200)] IReadOnlyList<KyberPreKeyDto>? KyberPreKeys = null);
 
 /// <summary>POST v1/accounts: username + MIK-signed device list v1 + the first device's bundle.</summary>
 public record CreateAccountRequest(string Username, string SignedDeviceListBase64, DeviceBundleDto Device);
@@ -14,7 +15,7 @@ public record CreateAccountRequest(string Username, string SignedDeviceListBase6
 public record CreateAccountResult(Guid UserId, Guid DeviceId, long DeviceListVersion, string ListHashBase64);
 
 /// <summary>POST v1/accounts/{userId}/device-lists: the next signed version + bundles of devices it adds.</summary>
-public record SubmitDeviceListRequest(string SignedDeviceListBase64, IReadOnlyList<DeviceBundleDto>? AddedDevices);
+public record SubmitDeviceListRequest(string SignedDeviceListBase64, [MaxInboundCount(64)] IReadOnlyList<DeviceBundleDto>? AddedDevices);
 
 public record SubmitDeviceListResult(Guid UserId, long Version, string ListHashBase64);
 
@@ -51,7 +52,7 @@ public record KtConsistencyDto(long From, long To, IReadOnlyList<string> ProofBa
 
 public record KtPublicKeyDto(string PublicKeyBase64);
 
-public record KtForkRequest(IReadOnlyList<Guid> ViewerUserIds);
+public record KtForkRequest([MaxInboundCount(64)] IReadOnlyList<Guid> ViewerUserIds);
 
 // ---------- QR device linking (Phase 1 step 8) ----------
 
