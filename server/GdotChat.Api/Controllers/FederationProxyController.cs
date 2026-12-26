@@ -928,7 +928,7 @@ public sealed class FederationProxyController : ControllerBase
             return BuildPeerRateLimitedResult(limitedPeer!, limitDecision);
 
         var now = DateTimeOffset.UtcNow;
-        var deliveries = new List<FederatedGroupServerDeliveryResult>(grouped.Count);
+        var prepared = new List<(string TargetDomain, FederatedOutboxItem OutboxItem, int EnvelopeCount)>(grouped.Count);
 
         foreach (var (targetDomain, batch) in grouped)
         {
@@ -962,9 +962,16 @@ public sealed class FederationProxyController : ControllerBase
                 ExpiresAt = now.AddHours(Math.Max(1, opts.OutboxTtlHours)),
             };
 
-            _db.FederatedOutbox.Add(outboxItem);
-            await _db.SaveChangesAsync(ct);
+            prepared.Add((targetDomain, outboxItem, items.Count));
+        }
 
+        // PERF-40: Persist all outbox rows once before dispatching, then persist all statuses once after.
+        _db.FederatedOutbox.AddRange(prepared.Select(p => p.OutboxItem));
+        await _db.SaveChangesAsync(ct);
+
+        var deliveries = new List<FederatedGroupServerDeliveryResult>(prepared.Count);
+        foreach (var (targetDomain, outboxItem, envelopeCount) in prepared)
+        {
             var res = await _httpClient.SendSignedAsync(
                 targetDomain,
                 HttpMethod.Post,
@@ -1014,15 +1021,15 @@ public sealed class FederationProxyController : ControllerBase
                     outboxItem.NextAttemptAt = now.AddSeconds(5);
             }
 
-            await _db.SaveChangesAsync(ct);
-
             deliveries.Add(new FederatedGroupServerDeliveryResult(
                 TargetServerDomain: targetDomain,
                 OutboxId: outboxItem.Id,
                 IdempotencyKey: outboxItem.IdempotencyKey,
                 Status: outboxItem.Status,
-                EnvelopeCount: items.Count));
+                EnvelopeCount: envelopeCount));
         }
+
+        await _db.SaveChangesAsync(ct);
 
         return Ok(new FederatedGroupSendResponse(groupId, deliveries));
     }
