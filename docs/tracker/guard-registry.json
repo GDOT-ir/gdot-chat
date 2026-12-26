@@ -669,13 +669,15 @@
     },
     {
       "id": "SEC-88",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/FederationOptionsValidatorSec88Tests.cs",
+      "commit": "05e7807"
     },
     {
       "id": "SEC-89",
-      "status": "Open",
-      "guard": "planned"
+      "status": "Done",
+      "guard": "guard: lib/session/group-delivery-key-rotation-sec89.test.ts, lib/session/group-delivery-key-queue-sec89.test.ts, __tests__/ui/waiting-for-group-key-sec89.test.tsx, server/GdotChat.Tests/Security/GroupDeliveryKeyRotationSec89Tests.cs, lib/test/server-e2e/group-delivery-key-sec89.server-e2e.test.ts",
+      "commit": "4feeda1"
     },
     {
       "id": "SEC-90",
@@ -692,6 +694,29 @@
       "id": "PERF-45",
       "status": "Open",
       "guard": "planned"
+    },
+    {
+      "id": "SEC-79",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/SsrfGuardSec79Tests.cs, server/GdotChat.Tests/Federation/SsrfConnectCallbackTests.cs",
+      "commit": "d634e10"
+    },
+    {
+      "id": "SEC-80",
+      "status": "Done",
+      "guard": "guard: lib/deploy/caddyfile-headers-sec80.test.ts, lib/deploy/caddyfile.test.ts",
+      "commit": "cc5e025"
+    },
+    {
+      "id": "FEAT-43",
+      "status": "Done",
+      "commit": "6472b4f",
+      "guard": "guard: server/GdotChat.Tests/Push/FcmPushDispatcherFeat43Tests.cs"
+    },
+    {
+      "id": "SEC-91",
+      "status": "Open",
+      "guard": "guard: planned (1:1 silent sealed->identified fallback on 401/error in lib/session/sync/outgoing-sender.ts:161-171 and lib/session/sealed-sender-service.ts:442-456)"
     }
   ]
 }
