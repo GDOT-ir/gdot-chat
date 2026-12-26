@@ -340,14 +340,14 @@ public sealed class GroupOpsPaginationPerf22Tests
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var now = DateTimeOffset.UtcNow;
 
-            // Replace genesis with 450 op rows.
-            db.GroupMembershipOps.RemoveRange(db.GroupMembershipOps.Where(o => o.GroupId == group.Id));
+            // Keep the signed genesis row (epoch 1; group_membership_ops is append-only per SEC-67)
+            // and append synthetic epochs 2..450.
             var dummyBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
                 group.Id, 1, new byte[32], GroupMembershipCodec.Op.Genesis,
                 admin.UserId, admin.DeviceId, 1,
                 [new GroupMembershipCodec.MemberPin(admin.UserId, GroupMembershipCodec.Role.Admin, RandomNumberGenerator.GetBytes(32), homeDomain)],
                 null, null, null));
-            for (var epoch = 1; epoch <= SeededChainLength; epoch++)
+            for (var epoch = 2; epoch <= SeededChainLength; epoch++)
             {
                 db.GroupMembershipOps.Add(new GroupMembershipOpRecord
                 {
