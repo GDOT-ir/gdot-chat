@@ -1,5 +1,6 @@
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
+using GdotChat.Api.Security;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
@@ -124,20 +125,26 @@ public sealed class SealedSenderController : ControllerBase
         CancellationToken ct)
     {
         EnsureEnabled();
-        var token = RequireUploadTokenHeader();
         var max = _attachmentOptions.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 65_536;
-        var feature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (feature is { IsReadOnly: false })
-            feature.MaxRequestBodySize = max;
+        if (ChunkBodySizeGuard.ApplyAndCheck(this, max) is { } rejected)
+            return rejected;
 
-        await _attachments.PutAnonymousChunkAsync(
-            token,
-            attachmentId,
-            index,
-            Request.Body,
-            Request.ContentLength,
-            ct);
-        return NoContent();
+        var token = RequireUploadTokenHeader();
+        try
+        {
+            await _attachments.PutAnonymousChunkAsync(
+                token,
+                attachmentId,
+                index,
+                Request.Body,
+                Request.ContentLength,
+                ct);
+            return NoContent();
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return ChunkBodySizeGuard.ChunkTooLargeResult(this);
+        }
     }
 
     [AllowAnonymous]

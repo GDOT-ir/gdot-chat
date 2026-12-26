@@ -1,5 +1,6 @@
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
+using GdotChat.Api.Security;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
@@ -43,11 +44,19 @@ public class HistoryBlobsController : ControllerBase
     [DisableRequestSizeLimit]
     public async Task<IActionResult> PutChunkAsync(Guid blobId, int index, CancellationToken ct)
     {
-        var feature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (feature is { IsReadOnly: false })
-            feature.MaxRequestBodySize = _options.ChunkSizeBytes + 65_536;
-        await _blobs.PutChunkAsync(User.GetDeviceId(), blobId, index, Request.Body, Request.ContentLength, ct);
-        return NoContent();
+        var max = _options.ChunkSizeBytes + 65_536;
+        if (ChunkBodySizeGuard.ApplyAndCheck(this, max) is { } rejected)
+            return rejected;
+
+        try
+        {
+            await _blobs.PutChunkAsync(User.GetDeviceId(), blobId, index, Request.Body, Request.ContentLength, ct);
+            return NoContent();
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return ChunkBodySizeGuard.ChunkTooLargeResult(this);
+        }
     }
 
     [EnableRateLimiting("history-blob-lifecycle")]

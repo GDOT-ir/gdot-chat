@@ -1,5 +1,6 @@
 using GdotChat.Api.Authorization;
 using GdotChat.Api.Extensions;
+using GdotChat.Api.Security;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
@@ -44,18 +45,24 @@ public class AttachmentsController : ControllerBase
     public async Task<IActionResult> PutChunkAsync(Guid attachmentId, int index, CancellationToken ct)
     {
         var max = _options.ChunkSizeBytes + AttachmentOptions.GcmTagBytes + 65_536;
-        var feature = HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if (feature is { IsReadOnly: false })
-            feature.MaxRequestBodySize = max;
+        if (ChunkBodySizeGuard.ApplyAndCheck(this, max) is { } rejected)
+            return rejected;
 
-        await _attachments.PutChunkAsync(
-            User.GetDeviceId(),
-            attachmentId,
-            index,
-            Request.Body,
-            Request.ContentLength,
-            ct);
-        return NoContent();
+        try
+        {
+            await _attachments.PutChunkAsync(
+                User.GetDeviceId(),
+                attachmentId,
+                index,
+                Request.Body,
+                Request.ContentLength,
+                ct);
+            return NoContent();
+        }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return ChunkBodySizeGuard.ChunkTooLargeResult(this);
+        }
     }
 
     [EnableRateLimiting("attachment-lifecycle")]
