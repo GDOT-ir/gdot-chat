@@ -1,0 +1,322 @@
+using GdotChat.Infrastructure.Federation;
+using GdotChat.Application.Interfaces;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using GdotChat.Application.DTOs;
+using GdotChat.Application.Federation;
+using GdotChat.Application.Identity;
+using GdotChat.Application.Options;
+using GdotChat.Domain.Entities;
+using GdotChat.Infrastructure.Persistence;
+using GdotChat.Tests.Helpers;
+using GdotChat.Tests.Integration;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace GdotChat.Tests.Security;
+
+/// <summary>
+/// SEC-82: Fast in-process rogue-peer federation attack harness covering SEC-72..SEC-78 across
+/// direct S2S, FederationProxy, GroupsController, and relayed DispatchRelayedInnerAsync paths.
+/// </summary>
+public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebApplicationFactory>
+{
+    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+    private readonly GdotChatWebApplicationFactory _baseFactory;
+
+    public RoguePeerFederationHarnessTests(GdotChatWebApplicationFactory baseFactory) => _baseFactory = baseFactory;
+
+    private sealed class RecordingStubHttp : IFederationHttpClient
+    {
+        public ConcurrentQueue<(string Peer, string Method, string Path)> Calls { get; } = new();
+        public Task<S2SHttpResult> SendSignedAsync(string peer, HttpMethod method, string path, string? json = null, string? key = null, CancellationToken ct = default)
+        {
+            Calls.Enqueue((peer, method.Method, path));
+            return Task.FromResult(new S2SHttpResult(true, 200, JsonSerializer.Serialize(new S2SGroupOpsResponse(Guid.Empty, peer, [], []), JsonOpts)));
+        }
+        public Task<S2SBinaryResult> SendSignedBinaryAsync(string peer, HttpMethod method, string path, IReadOnlyDictionary<string, string>? h = null, long maxBytes = 0, CancellationToken ct = default) =>
+            Task.FromResult(new S2SBinaryResult(false, 503, [], ErrorMessage: "stub"));
+        public Task<S2SStreamResult> SendSignedStreamAsync(string peer, HttpMethod method, string path, IReadOnlyDictionary<string, string>? h = null, long maxBytes = 0, CancellationToken ct = default) =>
+            Task.FromResult(S2SStreamResult.Failure(503, "stub"));
+    }
+
+    private sealed record PeerEnv(
+        WebApplicationFactory<Program> Factory,
+        Ed25519FederationSigner GoodPeer,
+        Ed25519FederationSigner EvilPeer,
+        X25519FederationRelayEncryptionKey ServerRelayKey,
+        string ServerRelayPubB64,
+        RecordingStubHttp Stub);
+
+    private PeerEnv CreateEnv()
+    {
+        var serverSeed = RandomNumberGenerator.GetBytes(32);
+        var serverRelay = X25519FederationRelayEncryptionKey.FromEd25519Seed(serverSeed);
+        var good = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        var evil = new Ed25519FederationSigner(RandomNumberGenerator.GetBytes(32));
+        var stub = new RecordingStubHttp();
+        var factory = _baseFactory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Federation:Enabled", "true");
+            b.UseSetting("Federation:ServerDomain", "local.test");
+            b.UseSetting("Federation:SigningPrivateKeyBase64", Convert.ToBase64String(serverSeed));
+            b.UseSetting("Federation:AllowPrivateAddresses", "true");
+            b.UseSetting("Federation:OutboxPollIntervalMs", "60000");
+            b.UseSetting("Federation:Relay:Enabled", "true");
+            b.UseSetting("Federation:Peers:0:Domain", "good.test");
+            b.UseSetting("Federation:Peers:0:BaseUrl", "http://127.0.0.1:5991");
+            b.UseSetting("Federation:Peers:0:PublicKeyBase64", Convert.ToBase64String(good.PublicKey));
+            b.UseSetting("Federation:Peers:0:Enabled", "true");
+            b.UseSetting("Federation:Peers:0:AllowRelayTransit", "true");
+            b.UseSetting("Federation:Peers:1:Domain", "evil.test");
+            b.UseSetting("Federation:Peers:1:BaseUrl", "http://127.0.0.1:5992");
+            b.UseSetting("Federation:Peers:1:PublicKeyBase64", Convert.ToBase64String(evil.PublicKey));
+            b.UseSetting("Federation:Peers:1:Enabled", "true");
+            b.UseSetting("Federation:Peers:1:AllowRelayTransit", "true");
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IFederationHttpClient>();
+                services.AddSingleton<IFederationHttpClient>(stub);
+            });
+        });
+        return new PeerEnv(factory, good, evil, serverRelay, Convert.ToBase64String(serverRelay.PublicKey), stub);
+    }
+
+    private static HttpRequestMessage SignedS2S(Ed25519FederationSigner signer, HttpMethod method, string path, string origin, string dest, string? body = null)
+    {
+        var bytes = string.IsNullOrEmpty(body) ? [] : Encoding.UTF8.GetBytes(body);
+        var signed = S2SRequestSigner.Sign(signer, method.Method, path, bytes, origin, dest);
+        var req = new HttpRequestMessage(method, path);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Origin, signed.OriginDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Destination, signed.DestinationDomain);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Timestamp, signed.TimestampMs.ToString(CultureInfo.InvariantCulture));
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Nonce, signed.Nonce);
+        req.Headers.TryAddWithoutValidation(S2SHeaders.Signature, signed.SignatureBase64);
+        if (bytes.Length > 0) req.Content = new StringContent(body!, Encoding.UTF8, "application/json");
+        return req;
+    }
+
+    private static HttpRequestMessage SignedRelay(PeerEnv env, Ed25519FederationSigner originSigner, string origin, string targetPath, string innerJson)
+    {
+        var outer = RelayEnvelopeCrypto.Seal(originSigner, origin, "local.test", env.ServerRelayPubB64, targetPath, innerJson, 3, TimeSpan.FromMinutes(2));
+        return SignedS2S(originSigner, HttpMethod.Post, "/v1/s2s/relay", origin, "local.test", JsonSerializer.Serialize(outer, JsonOpts));
+    }
+
+    private static byte[] MakeGenesisBody(Guid groupId, Guid adminId, Guid adminDeviceId, string homeDomain, Guid memberId, string memberDomain)
+        => GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
+            groupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis, adminId, adminDeviceId, 1,
+            [
+                new GroupMembershipCodec.MemberPin(adminId, GroupMembershipCodec.Role.Admin, SHA256.HashData(adminId.ToByteArray()), homeDomain),
+                new GroupMembershipCodec.MemberPin(memberId, GroupMembershipCodec.Role.Member, SHA256.HashData(memberId.ToByteArray()), memberDomain),
+            ],
+            null, null, null));
+
+    private static async Task<Guid> SeedLocalGroupAsync(WebApplicationFactory<Program> factory, AuthResultDto admin, AuthResultDto member, string homeDomain, byte[]? accessKeyHash = null)
+    {
+        var groupId = Guid.NewGuid();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var now = DateTimeOffset.UtcNow;
+        db.ChatGroups.Add(new ChatGroup { Id = groupId, CreatedByUserId = admin.UserId, CreatedAt = now, LastActivityAt = now, DeliveryAccessKeyHash = accessKeyHash });
+        db.GroupMembers.Add(new GroupMember { Id = Guid.NewGuid(), GroupId = groupId, UserId = admin.UserId, Role = GroupMemberRole.Admin, JoinedAt = now });
+        db.GroupMembers.Add(new GroupMember { Id = Guid.NewGuid(), GroupId = groupId, UserId = member.UserId, Role = GroupMemberRole.Member, JoinedAt = now });
+        db.FederatedGroupRoutes.Add(new FederatedGroupRoute { Id = Guid.NewGuid(), GroupId = groupId, HomeServerDomain = homeDomain, RemoteUserId = Guid.NewGuid(), RemoteServerDomain = "good.test", Role = "member", JoinedAt = now });
+        await db.SaveChangesAsync();
+        return groupId;
+    }
+
+    [Fact]
+    public async Task Sec82_SelfTest_GoodPeerControlAndTamperedSignatureRejected401()
+    {
+        var env = CreateEnv();
+        await using var _ = env.Factory;
+        using var c = env.Factory.CreateClient();
+        var aliceName = $"g_{Guid.NewGuid():N}"[..16]; var alice = await c.RegisterAsync(TestData.CreateRegisterRequest(aliceName));
+        using var goodReq = SignedS2S(env.GoodPeer, HttpMethod.Get, $"/v1/s2s/users/{aliceName}", "good.test", "local.test");
+        Assert.Equal(HttpStatusCode.OK, (await c.SendAsync(goodReq)).StatusCode);
+
+        using var badReq = SignedS2S(env.GoodPeer, HttpMethod.Get, $"/v1/s2s/users/{aliceName}", "good.test", "local.test");
+        badReq.Headers.Remove(S2SHeaders.Signature);
+        // negative-sig-test: tampered S2S header signature must be rejected 401
+        badReq.Headers.TryAddWithoutValidation(S2SHeaders.Signature, Convert.ToBase64String(new byte[64]));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await c.SendAsync(badReq)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_DirectS2S()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "good.test");
+        var intruder = await c.RegisterAsync(TestData.CreateRegisterRequest($"i_{Guid.NewGuid():N}"[..16]));
+        var body = MakeGenesisBody(groupId, intruder.UserId, intruder.DeviceId, "evil.test", member.UserId, "local.test");
+        var reqJson = JsonSerializer.Serialize(new S2SGroupSyncRequest(groupId, "evil.test", null,
+            [new FederatedGroupMemberRouteDto(intruder.UserId, "local.test", "admin", true)],
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(body), TestEd25519Signer.SignWithLabel("sec72", body) is var sig ? Convert.ToBase64String(sig) : "", intruder.UserId, intruder.DeviceId, DateTimeOffset.UtcNow)]), JsonOpts);
+        using var req = SignedS2S(env.EvilPeer, HttpMethod.Post, $"/v1/s2s/groups/{groupId}/sync", "evil.test", "local.test", reqJson);
+        var resp = await c.SendAsync(req);
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Sec72_RoguePeer_CannotReanchorExistingGroupOrInjectMembers_RelayedInner()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "good.test");
+        var intruder = await c.RegisterAsync(TestData.CreateRegisterRequest($"i_{Guid.NewGuid():N}"[..16]));
+        var body = MakeGenesisBody(groupId, intruder.UserId, intruder.DeviceId, "evil.test", member.UserId, "local.test");
+        var innerJson = JsonSerializer.Serialize(new S2SGroupSyncRequest(groupId, "evil.test", null,
+            [new FederatedGroupMemberRouteDto(intruder.UserId, "local.test", "admin", true)],
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(body), Convert.ToBase64String(TestEd25519Signer.SignWithLabel("sec72r", body)), intruder.UserId, intruder.DeviceId, DateTimeOffset.UtcNow)]), JsonOpts);
+        using var req = SignedRelay(env, env.EvilPeer, "evil.test", $"/v1/s2s/groups/{groupId}/sync", innerJson);
+        var resp = await c.SendAsync(req);
+        Assert.True(resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.BadRequest, $"SEC-72 relayed sync accepted: {resp.StatusCode}");
+    }
+
+    [Fact]
+    public async Task Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_DirectS2S()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = Guid.NewGuid(); var evilUser = Guid.NewGuid(); var evilDev = Guid.NewGuid();
+        var body = MakeGenesisBody(groupId, evilUser, evilDev, "evil.test", member.UserId, "local.test");
+        // negative-sig-test: forged membership op signature must be rejected by S2S sync
+        var forgedSig = Convert.ToBase64String(new byte[64]);
+        var reqJson = JsonSerializer.Serialize(new S2SGroupSyncRequest(groupId, "evil.test", null,
+            [new FederatedGroupMemberRouteDto(member.UserId, "local.test", "member", true)],
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(body), forgedSig, evilUser, evilDev, DateTimeOffset.UtcNow)]), JsonOpts);
+        using var req = SignedS2S(env.EvilPeer, HttpMethod.Post, $"/v1/s2s/groups/{groupId}/sync", "evil.test", "local.test", reqJson);
+        var resp = await c.SendAsync(req);
+        Assert.True(resp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden, $"SEC-73 S2S accepted forged sig: {resp.StatusCode}");
+    }
+
+    [Fact]
+    public async Task Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_FederationProxy()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var alice = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var groupId = Guid.NewGuid();
+        var body = MakeGenesisBody(groupId, alice.UserId, alice.DeviceId, "local.test", Guid.NewGuid(), "good.test");
+        // negative-sig-test: forged membership op signature must be rejected by FederationProxy sync
+        var forgedSig = Convert.ToBase64String(new byte[64]);
+        using var auth = env.Factory.CreateClient(); auth.SetBearer(alice.AccessToken);
+        var resp = await auth.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(groupId, null,
+            [new FederatedGroupMemberRouteDto(alice.UserId, "local.test", "admin", true)],
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(body), forgedSig, alice.UserId, alice.DeviceId, DateTimeOffset.UtcNow)]));
+        Assert.True(resp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden, $"SEC-73 proxy accepted forged sig: {resp.StatusCode}");
+    }
+
+    [Fact]
+    public async Task Sec73_RoguePeer_ForgedGroupMembershipSignatureRejected_RelayedInner()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = Guid.NewGuid(); var evilUser = Guid.NewGuid(); var evilDev = Guid.NewGuid();
+        var body = MakeGenesisBody(groupId, evilUser, evilDev, "evil.test", member.UserId, "local.test");
+        // negative-sig-test: forged membership op signature must be rejected via relayed inner sync
+        var forgedSig = Convert.ToBase64String(new byte[64]);
+        var innerJson = JsonSerializer.Serialize(new S2SGroupSyncRequest(groupId, "evil.test", null,
+            [new FederatedGroupMemberRouteDto(member.UserId, "local.test", "member", true)],
+            [new FederatedGroupOpDto(1, Convert.ToBase64String(body), forgedSig, evilUser, evilDev, DateTimeOffset.UtcNow)]), JsonOpts);
+        using var req = SignedRelay(env, env.EvilPeer, "evil.test", $"/v1/s2s/groups/{groupId}/sync", innerJson);
+        var resp = await c.SendAsync(req);
+        Assert.True(resp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden, $"SEC-73 relayed accepted forged sig: {resp.StatusCode}");
+    }
+
+    [Fact]
+    public async Task Sec74_FederationProxy_SendGroupMessagesRejectsUnroutedTargetDomain()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "local.test");
+        using var auth = env.Factory.CreateClient(); auth.SetBearer(member.AccessToken);
+        // evil.test has NO FederatedGroupRoute for groupId!
+        var resp = await auth.PostAsJsonAsync($"/v1/federation/groups/{groupId}/messages", new FederatedGroupSendRequest(
+            [new FederatedGroupMessageEnvelopeDto("evil.test", Guid.NewGuid(), Guid.NewGuid(), 2, Convert.ToBase64String(new byte[32]))]));
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Sec75_RoguePeer_GroupMessagesEnforcesAccessKeyAndRecipientMembership_DirectS2S()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var outsider = await c.RegisterAsync(TestData.CreateRegisterRequest($"o_{Guid.NewGuid():N}"[..16]));
+        var keyHash = SHA256.HashData(RandomNumberGenerator.GetBytes(32));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "local.test", keyHash);
+        var reqJson = JsonSerializer.Serialize(new S2SGroupMessagesRequest("good.test",
+            [new S2SGroupMessageItemDto(Guid.NewGuid().ToString("N"), outsider.UserId, outsider.DeviceId, 2, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), Sealed: true, DeliveryAccessKeyBase64: null)]), JsonOpts);
+        using var req = SignedS2S(env.GoodPeer, HttpMethod.Post, $"/v1/s2s/groups/{groupId}/messages", "good.test", "local.test", reqJson);
+        var resp = await c.SendAsync(req);
+        var body = await resp.Content.ReadAsStringAsync();
+        Assert.True(resp.StatusCode == HttpStatusCode.Forbidden || body.Contains("error\":\"", StringComparison.Ordinal) && !body.Contains("error\":null", StringComparison.Ordinal), $"SEC-75 accepted sealed non-member delivery without access key: {resp.StatusCode} {body}");
+    }
+
+    [Fact]
+    public async Task Sec75_RoguePeer_GroupMessagesEnforcesAccessKeyAndRecipientMembership_RelayedInner()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var outsider = await c.RegisterAsync(TestData.CreateRegisterRequest($"o_{Guid.NewGuid():N}"[..16]));
+        var keyHash = SHA256.HashData(RandomNumberGenerator.GetBytes(32));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "local.test", keyHash);
+        var innerJson = JsonSerializer.Serialize(new S2SGroupMessagesRequest("good.test",
+            [new S2SGroupMessageItemDto(Guid.NewGuid().ToString("N"), outsider.UserId, outsider.DeviceId, 2, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), Sealed: true, DeliveryAccessKeyBase64: null)]), JsonOpts);
+        using var req = SignedRelay(env, env.GoodPeer, "good.test", $"/v1/s2s/groups/{groupId}/messages", innerJson);
+        var resp = await c.SendAsync(req);
+        using var scope = env.Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var delivered = await db.MessageEnvelopes.CountAsync(e => e.RecipientDeviceId == outsider.DeviceId);
+        Assert.Equal(0, delivered);
+    }
+
+    [Fact]
+    public async Task Sec76_NonAdminMember_CannotUpdateGroupDeliveryAccess()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "local.test");
+        using var auth = env.Factory.CreateClient(); auth.SetBearer(member.AccessToken);
+        var resp = await auth.PutAsJsonAsync($"/v1/groups/{groupId}/delivery-access", new UpdateGroupDeliveryAccessRequest(Convert.ToBase64String(SHA256.HashData(RandomNumberGenerator.GetBytes(32)))));
+        Assert.Equal(HttpStatusCode.Forbidden, resp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Sec77_FederationProxy_GetGroupOpsIgnoresMismatchedHomeServerDomain()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "good.test");
+        using var auth = env.Factory.CreateClient(); auth.SetBearer(member.AccessToken);
+        var resp = await auth.GetAsync($"/v1/federation/groups/{groupId}/ops?homeServerDomain=evil.test");
+        Assert.DoesNotContain(env.Stub.Calls, call => call.Peer == "evil.test" && call.Path.Contains("/ops", StringComparison.Ordinal));
+        Assert.True(resp.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Sec78_RoguePeer_OversizedSyncBatchRejected400()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var groupId = Guid.NewGuid();
+        var hugeMembers = Enumerable.Range(0, 300).Select(_ => new FederatedGroupMemberRouteDto(Guid.NewGuid(), "evil.test", "member", true)).ToList();
+        var reqJson = JsonSerializer.Serialize(new S2SGroupSyncRequest(groupId, "evil.test", null, hugeMembers, []), JsonOpts);
+        using var req = SignedS2S(env.EvilPeer, HttpMethod.Post, $"/v1/s2s/groups/{groupId}/sync", "evil.test", "local.test", reqJson);
+        var resp = await c.SendAsync(req);
+        Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+    }
+}
