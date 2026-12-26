@@ -19,7 +19,6 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Automatically connects to already-paired (bonded) devices with zero OS popups.
  * - Exposes requestClassicPair(peerId) -> BluetoothDevice.createBond() so the UI
  *   can offer a 1-tap BLE -> Classic Bluetooth speed-up popup for media transfers.
+ * - Uses bounded listener/IO executors (SEC-63).
  */
 class ClassicBtTransport(
   private val context: Context,
@@ -47,7 +47,8 @@ class ClassicBtTransport(
   private var adapter: BluetoothAdapter? = null
   private var serverSocket: BluetoothServerSocket? = null
   private var bondReceiver: BroadcastReceiver? = null
-  private var ioExecutor = Executors.newCachedThreadPool()
+  private var listenerExecutor = MeshExecutors.newBoundedExecutor("gdot-bt-listen", coreThreads = 1, maxThreads = 1, queueCapacity = 2)
+  private var ioExecutor = MeshExecutors.newBoundedExecutor("gdot-bt-io", coreThreads = 2, maxThreads = 8, queueCapacity = 32)
 
   fun isRunning(): Boolean = running.get()
 
@@ -71,8 +72,11 @@ class ClassicBtTransport(
     if (!running.compareAndSet(false, true)) return true
 
     adapter = btAdapter
+    if (listenerExecutor.isShutdown) {
+      listenerExecutor = MeshExecutors.newBoundedExecutor("gdot-bt-listen", coreThreads = 1, maxThreads = 1, queueCapacity = 2)
+    }
     if (ioExecutor.isShutdown) {
-      ioExecutor = Executors.newCachedThreadPool()
+      ioExecutor = MeshExecutors.newBoundedExecutor("gdot-bt-io", coreThreads = 2, maxThreads = 8, queueCapacity = 32)
     }
 
     registerBondReceiver()
@@ -81,7 +85,7 @@ class ClassicBtTransport(
     try {
       val srv = btAdapter.listenUsingInsecureRfcommWithServiceRecord(SERVICE_NAME, SERVICE_UUID)
       serverSocket = srv
-      ioExecutor.execute { acceptLoop(srv) }
+      listenerExecutor.execute { acceptLoop(srv) }
       return true
     } catch (_: Throwable) {
       stop()
@@ -99,6 +103,12 @@ class ClassicBtTransport(
       serverSocket?.close()
     } catch (_: Throwable) {}
     serverSocket = null
+    try {
+      ioExecutor.shutdownNow()
+    } catch (_: Throwable) {}
+    try {
+      listenerExecutor.shutdownNow()
+    } catch (_: Throwable) {}
   }
 
   @SuppressLint("MissingPermission")
@@ -225,7 +235,7 @@ class ClassicBtTransport(
     while (running.get()) {
       try {
         val socket = srv.accept()
-        ioExecutor.execute { handleRfcommSocket(socket) }
+        MeshExecutors.executeOrClose(ioExecutor, socket) { handleRfcommSocket(socket) }
       } catch (_: Throwable) {
         if (!running.get()) break
       }
@@ -237,20 +247,18 @@ class ClassicBtTransport(
       socket.use { s ->
         val input = BufferedInputStream(s.inputStream)
         val peerIdBytes = MeshFraming.readLengthPrefixed(input) ?: return
+        if (peerIdBytes.size > MeshBeaconAuth.MAX_PEER_ID_BYTES) return
         val remotePeerId = String(peerIdBytes, StandardCharsets.UTF_8)
+        if (!MeshBeaconAuth.isValidTransportPeerId(remotePeerId) || remotePeerId == localPeerId) return
         val addr = s.remoteDevice?.address
-        if (remotePeerId.isNotBlank() && remotePeerId != localPeerId) {
-          val rec = registry.upsert(remotePeerId, TRANSPORT_KIND) { r ->
-            r.pairedClassicBt = true
-            if (addr != null) r.classicBtAddress = addr
-          }
-          listener.onPeerUpserted(rec)
+        val rec = registry.upsert(remotePeerId, TRANSPORT_KIND) { r ->
+          r.pairedClassicBt = true
+          if (addr != null) r.classicBtAddress = addr
         }
+        listener.onPeerUpserted(rec)
         while (running.get()) {
           val packet = MeshFraming.readLengthPrefixed(input) ?: break
-          if (remotePeerId.isNotBlank() && remotePeerId != localPeerId) {
-            listener.onPacketReceived(remotePeerId, TRANSPORT_KIND, packet)
-          }
+          listener.onPacketReceived(remotePeerId, TRANSPORT_KIND, packet)
         }
       }
     } catch (_: Throwable) {}

@@ -20,7 +20,6 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -45,7 +44,8 @@ class WifiDirectTransport(
   private var serverSocket: ServerSocket? = null
   private val peerAddresses = ConcurrentHashMap<String, String>()
   private var groupOwnerAddress: String? = null
-  private var ioExecutor = Executors.newCachedThreadPool()
+  private var listenerExecutor = MeshExecutors.newBoundedExecutor("gdot-wfd-listen", coreThreads = 1, maxThreads = 1, queueCapacity = 2)
+  private var ioExecutor = MeshExecutors.newBoundedExecutor("gdot-wfd-io", coreThreads = 2, maxThreads = 8, queueCapacity = 32)
 
   fun isRunning(): Boolean = running.get()
 
@@ -67,8 +67,11 @@ class WifiDirectTransport(
   fun start(): Boolean {
     if (!hasPermissions()) return false
     if (!running.compareAndSet(false, true)) return true
+    if (listenerExecutor.isShutdown) {
+      listenerExecutor = MeshExecutors.newBoundedExecutor("gdot-wfd-listen", coreThreads = 1, maxThreads = 1, queueCapacity = 2)
+    }
     if (ioExecutor.isShutdown) {
-      ioExecutor = Executors.newCachedThreadPool()
+      ioExecutor = MeshExecutors.newBoundedExecutor("gdot-wfd-io", coreThreads = 2, maxThreads = 8, queueCapacity = 32)
     }
     try {
       val mgr = context.applicationContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
@@ -137,6 +140,12 @@ class WifiDirectTransport(
       serverSocket?.close()
     } catch (_: Throwable) {}
     serverSocket = null
+    try {
+      ioExecutor.shutdownNow()
+    } catch (_: Throwable) {}
+    try {
+      listenerExecutor.shutdownNow()
+    } catch (_: Throwable) {}
     peerAddresses.clear()
     groupOwnerAddress = null
   }
@@ -163,11 +172,11 @@ class WifiDirectTransport(
       val srv = ServerSocket(P2P_TCP_PORT)
       srv.reuseAddress = true
       serverSocket = srv
-      ioExecutor.execute {
+      listenerExecutor.execute {
         while (running.get() && !srv.isClosed) {
           try {
             val client = srv.accept()
-            ioExecutor.execute { handleSocket(client) }
+            MeshExecutors.executeOrClose(ioExecutor, client) { handleSocket(client) }
           } catch (_: Throwable) {
             if (!running.get()) break
           }
@@ -182,7 +191,9 @@ class WifiDirectTransport(
         s.soTimeout = 15_000
         val input = BufferedInputStream(s.getInputStream())
         val peerIdBytes = MeshFraming.readLengthPrefixed(input) ?: return
+        if (peerIdBytes.size > MeshBeaconAuth.MAX_PEER_ID_BYTES) return
         val remotePeerId = String(peerIdBytes, StandardCharsets.UTF_8)
+        if (!MeshBeaconAuth.isValidTransportPeerId(remotePeerId) || remotePeerId == localPeerId) return
         val remoteIp = s.inetAddress?.hostAddress
         if (remoteIp != null && remotePeerId.isNotBlank()) {
           peerAddresses[remotePeerId] = remoteIp

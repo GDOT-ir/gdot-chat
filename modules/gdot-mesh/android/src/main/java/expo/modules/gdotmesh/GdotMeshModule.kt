@@ -6,14 +6,24 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import java.util.UUID
-import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.TimeUnit
 
 class GdotMeshModule : Module(), MeshTransportListener {
   private val peerRegistry = MeshPeerRegistry()
-  private val sendExecutor = Executors.newCachedThreadPool()
+  private val trustedDevices = TrustedDeviceDirectory()
+  private val sendExecutor = MeshExecutors.newBoundedExecutor(
+    namePrefix = "gdot-mesh-send",
+    coreThreads = 2,
+    maxThreads = 4,
+    queueCapacity = 32,
+  )
+  private val beaconSigner: BeaconSigner = EcP256BeaconSigner()
 
-  private var localPeerId: String = "gdot-" + UUID.randomUUID().toString().replace("-", "").take(12)
+  // Full 37-char gdot-<32 hex> peerId cryptographically bound to SHA-256(beaconSigner.publicKeyBytes).
+  private val localPeerId: String = beaconSigner.peerId
+  @Volatile private var localBeaconCertRaw: String? = null
+  @Volatile private var localBeaconCertExpiresAtSec: Long? = null
   private var lanTransport: LanHotspotTransport? = null
   private var wifiDirectTransport: WifiDirectTransport? = null
   private var classicBtTransport: ClassicBtTransport? = null
@@ -30,6 +40,13 @@ class GdotMeshModule : Module(), MeshTransportListener {
       "onPairStateChanged",
       "onTransportStatusChanged",
     )
+
+    OnDestroy {
+      stopInternal()
+      try {
+        sendExecutor.shutdownNow()
+      } catch (_: Throwable) {}
+    }
 
     AsyncFunction("getCapabilities") { promise: Promise ->
       promise.resolve(
@@ -49,15 +66,85 @@ class GdotMeshModule : Module(), MeshTransportListener {
       )
     }
 
+    AsyncFunction("setBeaconCert") { cert: String?, promise: Promise ->
+      if (cert == null) {
+        localBeaconCertRaw = null
+        localBeaconCertExpiresAtSec = null
+        lanTransport?.setBeaconCert(null)
+        emitStatus()
+        promise.resolve(true)
+        return@AsyncFunction
+      }
+      val nowSec = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis())
+      val verified = MeshBeaconAuth.parseAndVerifyBeaconCert(
+        raw = cert.toByteArray(Charsets.UTF_8),
+        nowSec = nowSec,
+        expectedPeerId = localPeerId,
+        expectedBeaconPubKey = beaconSigner.publicKeyBytes,
+      )
+      if (verified == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      localBeaconCertRaw = cert
+      localBeaconCertExpiresAtSec = verified.expiresAtSec
+      lanTransport?.setBeaconCert(cert, nowSec)
+      emitStatus()
+      promise.resolve(true)
+    }
+
+    AsyncFunction("setTrustedDeviceKeys") {
+      knownUserIds: List<String>,
+      devices: List<Map<String, Any?>>,
+      promise: Promise ->
+      val parsed = ArrayList<TrustedDeviceKey>(devices.size)
+      val activePairs = HashSet<String>()
+      for (entry in devices) {
+        val userId = entry["userId"] as? String ?: continue
+        val deviceId = entry["deviceId"] as? String ?: continue
+        val dskB64 = entry["dskPublicBase64Url"] as? String ?: continue
+        val dskBytes = MeshBeaconAuth.base64UrlDecode(dskB64) ?: continue
+        if (dskBytes.size != 65 || dskBytes[0] != 0x04.toByte()) continue
+        parsed.add(TrustedDeviceKey(userId, deviceId, dskBytes))
+        activePairs.add("$userId|$deviceId")
+      }
+      trustedDevices.replaceSnapshot(knownUserIds.toSet(), parsed)
+
+      // Immediately evict any already-connected verified peer whose device was revoked/removed.
+      val revokedPeerIds = peerRegistry.evictUnverifiedOrRevoked { rec ->
+        val uid = rec.verifiedUserId
+        val did = rec.verifiedDeviceId
+        uid != null && did != null && !activePairs.contains("$uid|$did")
+      }
+      for (peerId in revokedPeerIds) {
+        try {
+          sendEvent("onPeerLost", mapOf("peerId" to peerId))
+        } catch (_: Throwable) {}
+      }
+      emitStatus()
+      promise.resolve(true)
+    }
+
+    AsyncFunction("getUnverifiedPeers") { promise: Promise ->
+      promise.resolve(peerRegistry.listUnverified().map { it.toMap() })
+    }
+
+    AsyncFunction("verifyPeerHandshake") { peerId: String, promise: Promise ->
+      try {
+        sendExecutor.execute {
+          val ok = lanTransport?.verifyPeerHandshake(peerId) ?: false
+          promise.resolve(ok)
+        }
+      } catch (_: RejectedExecutionException) {
+        promise.resolve(false)
+      }
+    }
+
     AsyncFunction("start") { config: Map<String, Any?>, promise: Promise ->
       val ctx = appContext.reactContext
       if (ctx == null) {
         promise.resolve(false)
         return@AsyncFunction
-      }
-      val customId = config["localPeerId"] as? String
-      if (!customId.isNullOrBlank()) {
-        localPeerId = customId
       }
       val enableLan = (config["enableLanHotspot"] as? Boolean) ?: true
       val enableWifiDirect = (config["enableWifiDirect"] as? Boolean) ?: true
@@ -75,7 +162,15 @@ class GdotMeshModule : Module(), MeshTransportListener {
         }
 
         if (enableLan) {
-          lanTransport = LanHotspotTransport(ctx, localPeerId, peerRegistry, this@GdotMeshModule).also {
+          lanTransport = LanHotspotTransport(
+            context = ctx,
+            localPeerId = localPeerId,
+            registry = peerRegistry,
+            listener = this@GdotMeshModule,
+            beaconSigner = beaconSigner,
+            trustedDevices = trustedDevices,
+          ).also {
+            localBeaconCertRaw?.let { cert -> it.setBeaconCert(cert) }
             it.start()
           }
         }
@@ -122,20 +217,24 @@ class GdotMeshModule : Module(), MeshTransportListener {
       transport: String,
       base64Data: String,
       promise: Promise ->
-      sendExecutor.execute {
-        try {
-          val bytes = Base64.decode(base64Data, Base64.DEFAULT)
-          val ok = when (transport) {
-            "lan" -> lanTransport?.sendPacket(peerId, bytes) ?: false
-            "wifi_direct" -> wifiDirectTransport?.sendPacket(peerId, bytes) ?: false
-            "classic_bt" -> classicBtTransport?.sendPacket(peerId, bytes) ?: false
-            "ble" -> bleTransport?.sendPacket(peerId, bytes) ?: false
-            else -> false
+      try {
+        sendExecutor.execute {
+          try {
+            val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+            val ok = when (transport) {
+              "lan" -> lanTransport?.sendPacket(peerId, bytes) ?: false
+              "wifi_direct" -> wifiDirectTransport?.sendPacket(peerId, bytes) ?: false
+              "classic_bt" -> classicBtTransport?.sendPacket(peerId, bytes) ?: false
+              "ble" -> bleTransport?.sendPacket(peerId, bytes) ?: false
+              else -> false
+            }
+            promise.resolve(ok)
+          } catch (_: Throwable) {
+            promise.resolve(false)
           }
-          promise.resolve(ok)
-        } catch (_: Throwable) {
-          promise.resolve(false)
         }
+      } catch (_: RejectedExecutionException) {
+        promise.resolve(false)
       }
     }
 
@@ -177,11 +276,18 @@ class GdotMeshModule : Module(), MeshTransportListener {
     if (wifiDirectTransport?.isRunning() == true) active.add("wifi_direct")
     if (classicBtTransport?.isRunning() == true) active.add("classic_bt")
     if (bleTransport?.isRunning() == true) active.add("ble")
+    val nowSec = TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis())
+    val certExp = localBeaconCertExpiresAtSec?.takeIf { it > nowSec }
     return mapOf(
       "running" to isRunning,
       "activeTransports" to active,
       "peerCount" to peerRegistry.listAll().size,
+      "unverifiedPeerCount" to peerRegistry.unverifiedSize(),
       "isHotspotHost" to (lanTransport?.isHotspotHost ?: false),
+      "localPeerId" to localPeerId,
+      "beaconPublicKey" to MeshBeaconAuth.base64UrlEncode(beaconSigner.publicKeyBytes),
+      "hasValidBeaconCert" to (certExp != null),
+      "beaconCertExpiresAt" to certExp,
     )
   }
 

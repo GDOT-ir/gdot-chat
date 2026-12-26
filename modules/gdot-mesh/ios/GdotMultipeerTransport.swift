@@ -20,6 +20,7 @@ protocol GdotMultipeerTransportDelegate: AnyObject {
 final class GdotMultipeerTransport: NSObject, MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, MCNearbyServiceBrowserDelegate {
   static let transportKind = "multipeer"
   static let serviceType = "gdot-mesh"
+  static let maxPeers = 64
 
   weak var delegate: GdotMultipeerTransportDelegate?
 
@@ -126,6 +127,14 @@ final class GdotMultipeerTransport: NSObject, MCSessionDelegate, MCNearbyService
       } else {
         remoteId = peerID.displayName
       }
+      guard !remoteId.isEmpty, remoteId.count <= 64, remoteId != self.localPeerId else {
+        invitationHandler(false, nil)
+        return
+      }
+      if self.peerIdByMC[peerID] == nil && self.peerIdByMC.count >= Self.maxPeers {
+        invitationHandler(false, nil)
+        return
+      }
       self.peerIdByMC[peerID] = remoteId
       self.mcByPeerId[remoteId] = peerID
       invitationHandler(true, sess)
@@ -146,7 +155,8 @@ final class GdotMultipeerTransport: NSObject, MCSessionDelegate, MCNearbyService
     queue.async { [weak self] in
       guard let self = self, self.isRunning, let sess = self.session else { return }
       let remoteId = info?["pid"] ?? peerID.displayName
-      guard remoteId != self.localPeerId else { return }
+      guard remoteId != self.localPeerId, !remoteId.isEmpty, remoteId.count <= 64 else { return }
+      if self.peerIdByMC[peerID] == nil && self.peerIdByMC.count >= Self.maxPeers { return }
 
       self.peerIdByMC[peerID] = remoteId
       self.mcByPeerId[remoteId] = peerID

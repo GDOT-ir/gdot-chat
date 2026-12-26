@@ -161,6 +161,10 @@ const { federatedTrustStore, federationClient, meshRelayStore, meshRelayService 
     messageStore: stores.messageStore,
     disappearing,
     messageChangeBus: stores.messageChangeBus,
+    ownIdentityStore: core.ownIdentityStore,
+    contactTrustStore: identity.contactTrustStore,
+    deviceListStore: core.deviceListStore,
+    hardwareKeys: appHardwareKeys,
   });
 federationClientRef.current = federationClient;
 

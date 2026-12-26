@@ -21,11 +21,22 @@ export interface NativeMeshStartConfig {
   localPeerId?: string;
 }
 
+export interface NativeTrustedDeviceEntry {
+  userId: string;
+  deviceId: string;
+  dskPublicBase64Url: string;
+}
+
 export interface NativeMeshStatus {
   running: boolean;
   activeTransports: string[];
   peerCount: number;
+  unverifiedPeerCount?: number;
   isHotspotHost?: boolean;
+  localPeerId?: string;
+  beaconPublicKey?: string;
+  hasValidBeaconCert?: boolean;
+  beaconCertExpiresAt?: number;
 }
 
 export interface NativeMeshPeer {
@@ -38,6 +49,9 @@ export interface NativeMeshPeer {
   lanAddress?: string;
   lanPort?: number;
   isHotspotHost?: boolean;
+  certHashHex16?: string;
+  verifiedUserId?: string;
+  verifiedDeviceId?: string;
   lastSeenAt: number;
 }
 
@@ -60,6 +74,13 @@ export interface NativeMeshEventSubscription {
 
 export interface GdotMeshNativeModule {
   getCapabilities(): Promise<NativeMeshCapabilities>;
+  setBeaconCert(cert: string | null): Promise<boolean>;
+  setTrustedDeviceKeys(
+    knownUserIds: string[],
+    devices: NativeTrustedDeviceEntry[],
+  ): Promise<boolean>;
+  getUnverifiedPeers(): Promise<NativeMeshPeer[]>;
+  verifyPeerHandshake(peerId: string): Promise<boolean>;
   start(config: NativeMeshStartConfig): Promise<boolean>;
   stop(): Promise<boolean>;
   getStatus(): Promise<NativeMeshStatus>;
