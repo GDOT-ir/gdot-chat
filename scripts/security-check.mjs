@@ -108,6 +108,7 @@ export const DOTNET_SECURITY_FILTER = [
   "FullyQualifiedName~InboundCountCapGuardTests",
   "FullyQualifiedName~TrustBoundaryContractGuardTests",
   "FullyQualifiedName~RoguePeerFederationHarnessTests",
+  "FullyQualifiedName~GroupMembershipFuzzTests",
 ].join("|");
 
 const SENSITIVE_PATH_RE = /(^|\/)\.env($|\.(?!example$))|\.(jks|keystore|p12|pfx|pem|key)$/i;
