@@ -7,7 +7,9 @@
  */
 import React from "react";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { Alert } from "react-native";
+import { useRouter } from "expo-router";
 
 import ContactQrScreen from "@/app/contact-qr";
 import { FirstContactConsentBanner } from "@/components/chat/first-contact-consent-banner";
@@ -22,6 +24,7 @@ import {
   encodeContactInviteLink,
   type ContactInvitePayloadV1,
 } from "@/lib/identity/contact-qr";
+import { consumePendingContactInvite, setPendingContactInvite } from "@/lib/navigation/pending-contact-invite";
 import { FIRST_CONTACT_CONSENT_NOTICE } from "@/lib/session/sealed-sender/first-contact-consent";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
@@ -31,7 +34,7 @@ jest.mock("@/lib/identity/account-setup", () => ({
 
 jest.mock("@/lib/servers/active-profile", () => ({
   ...jest.requireActual("@/lib/servers/active-profile"),
-  activeProfile: () => ({ id: "p-test", serverId: "chat.example.com" }),
+  activeProfile: () => ({ id: "p-test", serverId: "550e8400-e29b-41d4-a716-446655440000" }),
 }));
 
 jest.mock("@/hooks/use-voice-recorder", () => ({
@@ -170,6 +173,7 @@ describe("FEAT-47 ContactQrScreen", () => {
     const rotateSpy = jest.fn(async () => bytesToBase64(generateDeliveryAccessKey()));
 
     const services = mockAppServices({
+      getLocalServerDomain: jest.fn(async () => "fed.example.org"),
       ownIdentityStore: { get: jest.fn(async () => ({ userId: alice.userId })) } as never,
       identityStore: {
         getLocalIdentity: jest.fn(async () => ({ userId: alice.userId, deviceId: alice.deviceId })),
@@ -211,7 +215,8 @@ describe("FEAT-47 ContactQrScreen", () => {
     });
     expect(screen.getByTestId("contact-qr-device-count").props.children.join("")).toBe("Included devices: 2");
     const linkText = screen.getByTestId("contact-qr-link-text").props.children as string;
-    const decoded = JSON.parse(Buffer.from(linkText.split("#")[1]!, "base64url").toString("utf8")) as { devices: { deviceId: string; dk: string }[] };
+    const decoded = JSON.parse(Buffer.from(linkText.split("#")[1]!, "base64url").toString("utf8")) as { serverDomain: string; devices: { deviceId: string; dk: string }[] };
+    expect(decoded.serverDomain).toBe("fed.example.org");
     expect(decoded.devices).toHaveLength(2);
     expect(decoded.devices.some((d) => d.deviceId === aliceLinkedDev && d.dk === aliceLinkedDk)).toBe(true);
     expect(linkText.startsWith(CONTACT_INVITE_SCHEME)).toBe(true);
@@ -280,5 +285,102 @@ describe("FEAT-47 ContactQrScreen", () => {
     });
     expect(upsertConv).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("contact-qr-status")).toBeTruthy();
+  });
+
+  it("FEAT-49 / FEAT-50 / FEAT-51: omits UUID serverId when unconfigured, navigates to existing.id, handles live deep links, and renders dark-on-light QR", async () => {
+    consumePendingContactInvite();
+    const alice = makeAccount(17, randomId("alice"), randomId("dev-a"));
+    const bob = makeAccount(31, randomId("bob"), randomId("dev-b"));
+    const aliceDk = bytesToBase64(generateDeliveryAccessKey());
+    const bobDk = bytesToBase64(generateDeliveryAccessKey());
+    (revealUskSeed as jest.Mock).mockResolvedValue(alice.uskSeed.slice());
+
+    const routerMock = useRouter() as unknown as { replace: jest.Mock };
+    routerMock.replace.mockClear();
+    const alertSpy = jest.spyOn(Alert, "alert");
+
+    const services = mockAppServices({
+      getLocalServerDomain: jest.fn(async () => null),
+      ownIdentityStore: { get: jest.fn(async () => ({ userId: alice.userId })) } as never,
+      identityStore: {
+        getLocalIdentity: jest.fn(async () => ({ userId: alice.userId, deviceId: alice.deviceId })),
+      } as never,
+      deviceListStore: {
+        latest: jest.fn(async (uid: string) =>
+          uid === alice.userId ? alice.stored : uid === bob.userId ? bob.stored : null,
+        ),
+      } as never,
+      peerDirectory: {
+        verifiedDevices: jest.fn(async (uid: string) =>
+          uid === bob.userId
+            ? { userId: bob.userId, devices: [{ deviceId: bob.deviceId }], blocked: null, version: 1 }
+            : { userId: uid, devices: [], blocked: "no_verified_list", version: 0 },
+        ),
+      } as never,
+      sealedSenderService: {
+        getOwnDeliveryKeyBase64: jest.fn(async () => aliceDk),
+        getOwnDevicesDeliveryKeys: jest.fn(async () => [{ deviceId: alice.deviceId, dk: aliceDk }]),
+        rememberPeerDeliveryKey: jest.fn(async () => true),
+        rotateDeliveryAccessKey: jest.fn(async () => aliceDk),
+      } as never,
+      conversationStore: {
+        getByPeer: jest.fn(async () => ({
+          id: "legacy-thread-99",
+          peerUserId: bob.userId,
+          peerUsername: "bob",
+          peerDeviceId: bob.deviceId,
+          lastMessagePreview: "",
+          lastMessageAt: 1,
+          unreadCount: 0,
+        })),
+        upsert: jest.fn(async () => undefined),
+      } as never,
+    });
+
+    await renderWithServices(<ContactQrScreen />, services);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-qr-code-container")).toBeTruthy();
+    });
+
+    const qrContainer = screen.getByTestId("contact-qr-code-container");
+    expect(qrContainer.props.style?.backgroundColor).toBe("#FFFFFF");
+
+    const linkText = screen.getByTestId("contact-qr-link-text").props.children as string;
+    const decoded = JSON.parse(Buffer.from(linkText.split("#")[1]!, "base64url").toString("utf8")) as { serverDomain: string };
+    expect(decoded.serverDomain).toBe("");
+
+    const livePayload = createSignedContactInvite({
+      userId: bob.userId,
+      serverDomain: "peer.example.org",
+      devices: [{ deviceId: bob.deviceId, dk: bobDk }],
+      mikPublic: bob.mikPublic,
+      uskSeed: bob.uskSeed,
+      issuedAt: Date.now(),
+      ttlMs: 60_000,
+    });
+    const liveLink = encodeContactInviteLink(livePayload);
+    await act(async () => {
+      expect(setPendingContactInvite(liveLink)).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-qr-paste-input").props.value).toBe(liveLink);
+    });
+
+    await fireEvent.press(screen.getByTestId("contact-qr-verify-button"));
+    await waitFor(() => {
+      expect(screen.getByTestId("contact-qr-status")).toBeTruthy();
+    });
+
+    const lastAlertCall = alertSpy.mock.calls[alertSpy.mock.calls.length - 1];
+    const buttons = lastAlertCall?.[2] as { text?: string; onPress?: () => void }[] | undefined;
+    buttons?.[0]?.onPress?.();
+
+    expect(routerMock.replace).toHaveBeenCalledWith({
+      pathname: "/ChatRoom",
+      params: { id: "legacy-thread-99", name: bob.userId.slice(0, 8) },
+    });
+    alertSpy.mockRestore();
   });
 });

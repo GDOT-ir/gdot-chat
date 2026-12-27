@@ -3,6 +3,7 @@ import type { ParsedHandle } from "./federation-types";
 const HOSTNAME_RE =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const USERNAME_RE = /^[a-z0-9_.-]{1,64}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Strictly normalize a federated server domain (lowercase, trim, optional :port).
@@ -43,7 +44,7 @@ export function normalizeServerDomain(raw: string | null | undefined): string | 
     return null;
   }
 
-  if (!HOSTNAME_RE.test(hostPart)) {
+  if (!HOSTNAME_RE.test(hostPart) || UUID_RE.test(hostPart)) {
     return null;
   }
 

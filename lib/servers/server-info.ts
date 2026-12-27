@@ -4,6 +4,7 @@
  * and the CA pins it advertises (informational: never trusted without the user's confirmation or a
  * signed rotation).
  */
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import { sanitizeOperatorContact, validateHttpsUrl } from "@/lib/legal";
 import { parsePin, type KtWitnessConfig } from "./profile-types";
 import type { SignedRotation } from "./pin-rotation";
@@ -16,6 +17,7 @@ export type ServerInfo = {
   sealedSender?: boolean;
   senderCertPublicKey?: string | null;
   libSignalTrustRootPublicKey?: string | null;
+  serverDomain?: string | null;
   ktWitnesses?: KtWitnessConfig[];
   ktWitnessQuorum?: number;
   loginOrigin: string;
@@ -73,6 +75,10 @@ export function parseServerInfo(raw: unknown): ServerInfo {
     sealedSender: Boolean(o.sealedSender),
     senderCertPublicKey: (o.senderCertPublicKey as string | null | undefined) ?? null,
     libSignalTrustRootPublicKey: (o.libSignalTrustRootPublicKey as string | null | undefined) ?? null,
+    serverDomain:
+      typeof o.serverDomain === "string"
+        ? normalizeServerDomain(o.serverDomain)
+        : null,
     ktWitnesses,
     ktWitnessQuorum,
     loginOrigin: o.loginOrigin,

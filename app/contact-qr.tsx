@@ -28,8 +28,11 @@ import {
   type ContactInvitePayloadV1,
   type ContactInviteRejectReason,
 } from "@/lib/identity/contact-qr";
-import { consumePendingContactInvite } from "@/lib/navigation/pending-contact-invite";
-import { activeProfile } from "@/lib/servers/active-profile";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
+import {
+  consumePendingContactInvite,
+  subscribePendingContactInvite,
+} from "@/lib/navigation/pending-contact-invite";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
@@ -117,8 +120,16 @@ export default function ContactQrScreen() {
         local.deviceId,
       );
       uskSeed = await revealUskSeed(services.hardwareKeys, own);
-      const prof = activeProfile();
-      const serverDomain = prof.serverId ?? "";
+      let rawDomain: string | null | undefined = null;
+      if (typeof services.getLocalServerDomain === "function") {
+        rawDomain = await services.getLocalServerDomain().catch(() => null);
+      } else if (services.apiClient?.get) {
+        const info = await services.apiClient
+          .get<{ serverDomain?: string | null }>("/v1/server/info")
+          .catch(() => null);
+        rawDomain = info?.serverDomain ?? null;
+      }
+      const serverDomain = normalizeServerDomain(rawDomain ?? null) ?? "";
       const next = createSignedContactInvite({
         userId: own.userId,
         serverDomain,
@@ -143,6 +154,18 @@ export default function ContactQrScreen() {
     return () => clearTimeout(t);
   }, [buildOwnInvite]);
 
+  useEffect(() => {
+    return subscribePendingContactInvite(() => {
+      const next = consumePendingContactInvite();
+      if (!next) return;
+      scanLockedRef.current = false;
+      setAcceptError(null);
+      setAcceptStatus(null);
+      setLinkInput(next);
+      setTab("scan");
+    });
+  }, []);
+
   const handleAccept = useCallback(
     async (raw: string) => {
       const trimmed = raw.trim();
@@ -155,6 +178,7 @@ export default function ContactQrScreen() {
       setAcceptStatus(null);
       try {
         const own = await services.ownIdentityStore.get();
+        let targetConversationId: string | null = null;
         const result = await acceptContactInvite(trimmed, {
           localUserId: own?.userId ?? null,
           peerDirectory: services.peerDirectory,
@@ -163,7 +187,10 @@ export default function ContactQrScreen() {
             services.sealedSenderService.rememberPeerDeliveryKey(deviceId, keyBase64, updatedAt),
           ensureConversation: async ({ userId, serverDomain, primaryDeviceId }) => {
             const existing = await services.conversationStore.getByPeer(userId);
-            if (existing) return existing;
+            if (existing) {
+              targetConversationId = existing.id;
+              return existing;
+            }
             const conv = {
               id: "conv:" + userId,
               peerUserId: userId,
@@ -175,6 +202,7 @@ export default function ContactQrScreen() {
               unreadCount: 0,
             };
             await services.conversationStore.upsert(conv);
+            targetConversationId = conv.id;
             return conv;
           },
         });
@@ -183,6 +211,7 @@ export default function ContactQrScreen() {
           scanLockedRef.current = false;
           return;
         }
+        const openId = targetConversationId ?? "conv:" + result.userId;
         setAcceptStatus("Contact verified. Sealed messaging is now enabled.");
         Alert.alert(
           "Contact added",
@@ -193,7 +222,7 @@ export default function ContactQrScreen() {
               onPress: () =>
                 router.replace({
                   pathname: "/ChatRoom",
-                  params: { id: "conv:" + result.userId, name: result.userId.slice(0, 8) },
+                  params: { id: openId, name: result.userId.slice(0, 8) },
                 }),
             },
           ],
@@ -300,12 +329,7 @@ export default function ContactQrScreen() {
                   accessibilityLabel="Your signed contact QR code"
                   style={styles.qrFrame}
                 >
-                  <QRCode
-                    value={inviteLink}
-                    size={220}
-                    color={colors.text}
-                    backgroundColor={colors.surfaceElevated}
-                  />
+                  <QRCode value={inviteLink} size={220} />
                 </View>
                 <ThemedText style={styles.metaLabel}>
                   MIK fingerprint: {mikPreview}
@@ -463,7 +487,7 @@ function createStyles(colors: AppColorScheme) {
       borderRadius: 14,
       borderWidth: 1,
       borderColor: colors.surfaceBorder,
-      backgroundColor: colors.surfaceElevated,
+      backgroundColor: colors.qrBackground,
     },
     metaLabel: { fontSize: 13, color: colors.textMuted, textAlign: "center" },
     note: { fontSize: 12, lineHeight: 17, color: colors.textMuted, textAlign: "center" },

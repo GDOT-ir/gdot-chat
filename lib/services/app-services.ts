@@ -5,9 +5,11 @@ import { DraftStore } from "@/lib/db/draft-store";
 import { kekManager } from "@/lib/db/kek-manager";
 import { ProfileStore } from "@/lib/db/profile-store";
 import type { FederationClient } from "@/lib/federation/federation-client";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { HistoryTransferService } from "@/lib/history/history-transfer-service";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import type { DeviceLinkService } from "@/lib/identity/device-link-service";
+import { activeProfileId } from "@/lib/servers/active-profile";
 import type { createAppProfiles } from "@/lib/servers/app-profiles";
 import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 import { appLockStore } from "@/lib/session/app-lock-store";
@@ -54,6 +56,28 @@ const profilesRef: { current: ReturnType<typeof createAppProfiles> | null } = { 
 const federationClientRef: { current: FederationClient | null } = { current: null };
 const sealedSenderRef: { current: SealedSenderService | null } = { current: null };
 
+const localServerDomainCache = new Map<string, string | null>();
+const getLocalServerDomain = async (): Promise<string | null> => {
+  const key = (() => {
+    try {
+      return activeProfileId();
+    } catch {
+      return "default";
+    }
+  })();
+  if (localServerDomainCache.has(key)) {
+    return localServerDomainCache.get(key) ?? null;
+  }
+  try {
+    const info = await core.apiClient.get<{ serverDomain?: string | null }>("/v1/server/info");
+    const domain = normalizeServerDomain(info?.serverDomain ?? null);
+    localServerDomainCache.set(key, domain);
+    return domain;
+  } catch {
+    return null;
+  }
+};
+
 const identity = wireIdentityAndGroups({
   core,
   signalService: postVault.signalService,
@@ -62,19 +86,7 @@ const identity = wireIdentityAndGroups({
   messageStore: stores.messageStore,
   getDeviceLinkService: () => deviceLinkRef.current!,
   getConversationStore: () => postVault.conversationStore,
-  getLocalServerDomain: (() => {
-    let cached: string | null | undefined;
-    return async () => {
-      if (cached !== undefined) return cached;
-      try {
-        const info = await core.apiClient.get<{ serverDomain?: string | null }>("/v1/server/info");
-        cached = info?.serverDomain ?? null;
-        return cached;
-      } catch {
-        return null;
-      }
-    };
-  })(),
+  getLocalServerDomain,
 });
 
 const { syncService, deviceLinkService } = wireSyncAndLinking({
@@ -217,6 +229,7 @@ export const appServices = {
   libSignalCutover,
   federatedTrustStore,
   federationClient,
+  getLocalServerDomain,
   meshRelayStore,
   meshRelayService,
   backupDestinationPolicy: makeDynamicDestinationPolicy(() => useSettingsStore.getState().getToggle(INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)),

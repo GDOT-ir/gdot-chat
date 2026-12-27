@@ -22,11 +22,13 @@ import {
   type ContactInvitePayloadV1,
 } from "@/lib/identity/contact-qr";
 import type { IDeviceListStore, StoredDeviceList } from "@/lib/identity/device-list-store";
+import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import {
   consumePendingContactInvite,
   hasPendingContactInvite,
   setPendingContactInvite,
 } from "@/lib/navigation/pending-contact-invite";
+import { parseServerInfo } from "@/lib/servers/server-info";
 
 function makeAccount(userId: string, deviceIds: string[]) {
   const mikSeed = new Uint8Array(32).fill(userId.charCodeAt(0));
@@ -287,5 +289,39 @@ describe("FEAT-47 Contact QR / fragment-only invite link", () => {
     expect(consumePendingContactInvite()).toBe(link);
     expect(hasPendingContactInvite()).toBe(false);
     expect(consumePendingContactInvite()).toBeNull();
+  });
+
+  it("FEAT-49: rejects UUID serverId values as serverDomain in normalizeServerDomain, QR builder, parser, and parseServerInfo", () => {
+    const serverUuid = "550e8400-e29b-41d4-a716-446655440000";
+    expect(normalizeServerDomain(serverUuid)).toBeNull();
+    expect(normalizeServerDomain("chat.example.org")).toBe("chat.example.org");
+    expect(normalizeServerDomain("localhost:5066")).toBe("localhost:5066");
+
+    const alice = makeAccount("alice-4444-4444-8444-000000000004", ["dev-1"]);
+    const built = createSignedContactInvite({
+      userId: alice.userId,
+      serverDomain: serverUuid,
+      devices: [{ deviceId: "dev-1", dk: bytesToBase64(generateDeliveryAccessKey()) }],
+      mikPublic: alice.mikPublic,
+      uskSeed: alice.uskSeed,
+      issuedAt: NOW,
+    });
+    expect(built.serverDomain).toBe("");
+
+    const forged = encodeContactInviteLink({ ...built, serverDomain: serverUuid });
+    expect(parseContactInviteLink(forged)).toEqual({ ok: false, reason: "invalid_format" });
+
+    const baseInfo = {
+      serverId: serverUuid,
+      name: "Test Server",
+      minClientVersion: null,
+      ktPublicKey: null,
+      loginOrigin: "gdot-chat",
+      pinRotations: [],
+      caPins: [],
+    };
+    expect(parseServerInfo({ ...baseInfo, serverDomain: "FED.Example.ORG" }).serverDomain).toBe("fed.example.org");
+    expect(parseServerInfo({ ...baseInfo, serverDomain: serverUuid }).serverDomain).toBeNull();
+    expect(parseServerInfo({ ...baseInfo, serverDomain: null }).serverDomain).toBeNull();
   });
 });
