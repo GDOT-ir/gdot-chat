@@ -92,6 +92,12 @@ type OutboxMetaRow = {
   status?: string | null;
 };
 
+function parseOutboxStatus(raw: string | null | undefined): OutboxStatus {
+  if (raw === "waiting_for_group_key") return "waiting_for_group_key";
+  if (raw === "waiting_for_peer_key") return "waiting_for_peer_key";
+  return "pending";
+}
+
 function mapMetaRow(row: OutboxMetaRow): OutboxMetadata {
   const kind = row.payload_kind === "media" ? "media" : "text";
   return {
@@ -104,7 +110,7 @@ function mapMetaRow(row: OutboxMetaRow): OutboxMetadata {
     mediaAttachmentId: row.media_attachment_id ?? undefined,
     mediaBlobCached: (row.media_blob_cached ?? 0) === 1,
     groupId: row.group_id ?? undefined,
-    status: row.status === "waiting_for_group_key" ? "waiting_for_group_key" : "pending",
+    status: parseOutboxStatus(row.status),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     resendCount: row.resend_count,
@@ -150,7 +156,7 @@ function mapRow(row: OutboxRow): OutboxEntry {
     mediaAttachmentId: row.media_attachment_id ?? undefined,
     mediaBlobCached: (row.media_blob_cached ?? 0) === 1,
     groupId: row.group_id ?? undefined,
-    status: row.status === "waiting_for_group_key" ? "waiting_for_group_key" : "pending",
+    status: parseOutboxStatus(row.status),
     createdAt: row.created_at,
     expiresAt: row.expires_at,
     resendCount: row.resend_count,

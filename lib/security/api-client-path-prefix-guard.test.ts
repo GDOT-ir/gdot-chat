@@ -2,7 +2,7 @@
  * Audit v9 Lightweight Guard (FEAT-52):
  * ApiClient already prepends `/v1` to every request path. Passing a path starting with
  * "/v1/" silently sends requests to "/v1/v1/..." (404). This guard scans production
- * files in lib/ and app/ to prevent that bug class permanently.
+ * files in lib/, app/, and components/ to prevent that bug class permanently.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -68,8 +68,12 @@ describe("FEAT-52 guard: no /v1/ prefix in ApiClient calls", () => {
     expect(findDoubleV1Calls(good, "good.ts")).toEqual([]);
   });
 
-  it("has zero /v1/ prefixes in lib/ and app/ production ApiClient calls", () => {
-    const files = [...collectProdTsFiles(path.join(REPO_ROOT, "lib")), ...collectProdTsFiles(path.join(REPO_ROOT, "app"))];
+  it("has zero /v1/ prefixes in lib/, app/, and components/ production ApiClient calls", () => {
+    const files = [
+      ...collectProdTsFiles(path.join(REPO_ROOT, "lib")),
+      ...collectProdTsFiles(path.join(REPO_ROOT, "app")),
+      ...collectProdTsFiles(path.join(REPO_ROOT, "components")),
+    ];
     const violations: string[] = [];
     for (const file of files) {
       const rel = path.relative(REPO_ROOT, file).replace(/\\/g, "/");

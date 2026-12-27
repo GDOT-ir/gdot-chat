@@ -132,4 +132,69 @@ describe.skipIf(!hasSqlite)("PERF-36 OutboxStore explicit columns & lightweight 
     expect(metas).toHaveLength(1);
     expect(getSpy).not.toHaveBeenCalled();
   });
+
+  it("FEAT-55: preserves waiting_for_peer_key and waiting_for_group_key statuses across real SQLite reads", async () => {
+    const raw = new SqliteCliDatabase();
+    await raw.open();
+    openDbs.push(raw);
+    await new MigrationRunner().runMigrations(raw);
+    const store = new OutboxStore(raw);
+    const now = 50_000;
+    const convPeer = randomUUID();
+    const convGroup = randomUUID();
+    const groupId = randomUUID();
+    const peerMsgId = randomUUID();
+    const groupMsgId = randomUUID();
+    const pendingMsgId = randomUUID();
+
+    await store.upsertPending({
+      clientMessageId: peerMsgId,
+      localMessageId: randomUUID(),
+      conversationId: convPeer,
+      peerUserId: randomUUID(),
+      peerDeviceId: randomUUID(),
+      plaintext: "held-for-peer-dk",
+      status: "waiting_for_peer_key",
+      createdAt: 100,
+      expiresAt: now + 60_000,
+    });
+    await store.upsertPending({
+      clientMessageId: groupMsgId,
+      localMessageId: randomUUID(),
+      conversationId: convGroup,
+      peerUserId: groupId,
+      peerDeviceId: "group",
+      groupId,
+      plaintext: "held-for-group-dk",
+      status: "waiting_for_group_key",
+      createdAt: 200,
+      expiresAt: now + 60_000,
+    });
+    await store.upsertPending({
+      clientMessageId: pendingMsgId,
+      localMessageId: randomUUID(),
+      conversationId: convPeer,
+      peerUserId: randomUUID(),
+      peerDeviceId: randomUUID(),
+      plaintext: "normal-pending",
+      status: "pending",
+      createdAt: 300,
+      expiresAt: now + 60_000,
+    });
+
+    expect((await store.get(peerMsgId))?.status).toBe("waiting_for_peer_key");
+    expect((await store.get(groupMsgId))?.status).toBe("waiting_for_group_key");
+    expect((await store.get(pendingMsgId))?.status).toBe("pending");
+
+    const waitingPeer = await store.listWaitingForPeerKey(convPeer, now);
+    expect(waitingPeer).toHaveLength(1);
+    expect(waitingPeer[0]!.status).toBe("waiting_for_peer_key");
+
+    const waitingGroup = await store.listWaitingForGroupKey(groupId, now);
+    expect(waitingGroup).toHaveLength(1);
+    expect(waitingGroup[0]!.status).toBe("waiting_for_group_key");
+
+    const pendingMetas = await store.listPendingMetadataForConversation(convPeer, now);
+    expect(pendingMetas.map((m) => [m.clientMessageId, m.status])).toEqual([[pendingMsgId, "pending"]]);
+  });
 });

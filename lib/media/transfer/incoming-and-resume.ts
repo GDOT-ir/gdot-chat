@@ -535,6 +535,7 @@ async function remintAnonymousUploadFromDurable(
   const createdToken = ctx.anonymousUploadTokens.get(created.attachmentId) ?? null;
   let newRowUpserted = false;
   let oldRowSwapped = false;
+  let savedLocalUri: string | undefined;
   try {
     const newChunks = reencryptChunksWithFreshKey({
       oldChunks,
@@ -573,10 +574,14 @@ async function remintAnonymousUploadFromDurable(
       transferState: "ready",
       uploadedChunks: uploaded,
       updatedAt: ctx.clock(),
+      // FEAT-54: Clear stale federation metadata before applying new upload's fields.
+      serverDomain: undefined,
+      downloadToken: undefined,
       ...fedFields,
       anonymousUploadToken: null,
     };
     const savedRow = await persistOutgoingAtRest(ctx, baseNewRow, newPacked);
+    savedLocalUri = savedRow.localUri;
     newRowUpserted = true;
     await ctx.messageStore.updateAttachmentId(row.messageId, created.attachmentId);
     oldRowSwapped = true;
@@ -595,6 +600,13 @@ async function remintAnonymousUploadFromDurable(
     if (!oldRowSwapped) {
       if (newRowUpserted) {
         await ctx.attachmentStore.delete(created.attachmentId).catch(() => undefined);
+      }
+      // FEAT-56: Remove the newly written .genc file if swapping the message pointer failed.
+      if (savedLocalUri || newRowUpserted) {
+        await ctx.mediaVault.deleteAttachmentFiles?.({
+          attachmentId: created.attachmentId,
+          localUri: savedLocalUri,
+        }).catch(() => undefined);
       }
       const sealedApi = ctx.getSealedSenderApi();
       if (sealedApi && createdToken && typeof sealedApi.deleteAnonymousAttachment === "function") {
