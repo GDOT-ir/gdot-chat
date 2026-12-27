@@ -188,11 +188,15 @@ public class AuthService : IAuthService
                 device.PushPlatform = null;
                 device.PushTokenUpdatedAt = null;
                 device.LastSeenAt = now;
+                // SEC-112: parity with revoke/veto (SEC-110). A logged-out device keeps no delivery credentials.
+                DeviceCredentialCleanup.ClearDeliveryCredentialColumns(device);
                 await _db.SaveChangesAsync(ct);
                 // Nobody can ever read these: the phone wiped the keys.
                 await _db.Set<MessageEnvelope>()
                     .Where(e => e.RecipientDeviceId == deviceId)
                     .ExecuteDeleteAsync(ct);
+                // SEC-112: and no prekeys remain for a device that can never log in again.
+                await DeviceCredentialCleanup.DeletePreKeysAsync(_db, [deviceId], ct);
             }
 
             await tx.CommitAsync(ct);
