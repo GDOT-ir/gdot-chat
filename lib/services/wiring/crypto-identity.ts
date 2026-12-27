@@ -224,6 +224,7 @@ export function wireIdentityAndGroups(deps: {
   const contactTrustStore = new ContactTrustStore(sqlCipherDatabase);
   const contactTrustRef: { current: ContactTrustService | null } = { current: null };
   const groupKeysRef: { current: GroupSenderKeyService | null } = { current: null };
+  const controlSenderRef: { current: SealedControlSender | null } = { current: null };
   const peerDirectory = new PeerDirectory({
     accountsApi,
     deviceListStore,
@@ -234,8 +235,12 @@ export function wireIdentityAndGroups(deps: {
     afterRefresh: async (userId) => {
       await contactTrustRef.current?.migrateLegacy(userId);
     },
-    // Round-6 decision 2: a removed / re-keyed device of a member → rotate our group sender keys.
-    onDevicesShrunk: async (userId) => {
+    // Round-6 decision 2 + PERF-46: a removed / re-keyed device → purge queued sealed control
+    // payloads for removed devices and rotate our group sender keys.
+    onDevicesShrunk: async (userId, change) => {
+      for (const deviceId of change.removed) {
+        await controlSenderRef.current?.purgeForDevice(deviceId).catch(() => undefined);
+      }
       await groupKeysRef.current?.rotateForAccountChange(userId);
     },
   });
@@ -268,6 +273,7 @@ export function wireIdentityAndGroups(deps: {
     messagesApi,
     store: new SqlSealedControlOutboxStore(sqlCipherDatabase),
   });
+  controlSenderRef.current = controlSender;
   const sendSignal = async (args: { recipientUserId: string; recipientDeviceId: string; plaintext: string }) => {
     const payload = await signalService.encryptOutgoing(args.recipientUserId, args.recipientDeviceId, args.plaintext);
     await controlSender.send({

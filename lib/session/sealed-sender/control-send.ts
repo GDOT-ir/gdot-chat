@@ -1,20 +1,16 @@
 /**
- * SEC-93: sealed-only delivery + durable retry queue for control payloads
- * (contact-trust sync, own-device control, removal co-sign, history transfer,
+ * SEC-93 / PERF-46: sealed-only delivery + durable, bounded retry queue for control
+ * payloads (contact-trust sync, own-device control, removal co-sign, history transfer,
  * and group sender-key distribution).
  *
  * When sealed sender is configured, control payloads NEVER fall back to
  * identified messagesApi.send. Missing delivery keys, 401 rejections, or
  * transient sealed failures enqueue the already-encrypted ciphertext into
  * sealed_control_outbox (SQLCipher, migration 043) with exponential backoff
- * (10s -> 20s -> ... -> 5m) and flush immediately when the peer device's
- * delivery key arrives via onPeerDeliveryKeyAvailable.
- *
- * NOTE (bootstrap deadlock): two cold contacts-only peers with zero prior
- * messages or out-of-band key exchange cannot obtain each other's delivery
- * keys without a new protocol mechanism (e.g. Contact QR / invite link or
- * server-side introduction token). This module does NOT add an identified
- * fallback to bypass that boundary.
+ * (10s -> 20s -> ... -> 5m), bounded by TTL (7 days), max attempts (20), and
+ * max rows (500), purged immediately on device revocation, and flushed
+ * immediately when the peer device's delivery key arrives via
+ * onPeerDeliveryKeyAvailable.
  */
 import type { MessagesApi } from "@/lib/api/messages-api";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -24,6 +20,9 @@ import type { SealedSenderService } from "@/lib/session/sealed-sender-service";
 
 export const CONTROL_OUTBOX_BACKOFF_BASE_MS = 10_000;
 export const CONTROL_OUTBOX_BACKOFF_MAX_MS = 5 * 60 * 1000;
+export const CONTROL_OUTBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const CONTROL_OUTBOX_MAX_ATTEMPTS = 20;
+export const CONTROL_OUTBOX_MAX_ROWS = 500;
 
 export type ControlOutboxKind = "contact_trust" | "group_skdm";
 
@@ -44,6 +43,8 @@ export interface ISealedControlOutboxStore {
   listDue(nowMs: number, targetDeviceId?: string): Promise<QueuedControlPayload[]>;
   reschedule(id: string, attempts: number, nextRetryAt: number): Promise<void>;
   remove(id: string): Promise<void>;
+  purgeForDevice(deviceId: string): Promise<number>;
+  prune(nowMs: number, maxRows?: number): Promise<number>;
 }
 
 type DbRow = {
@@ -81,16 +82,21 @@ export class SqlSealedControlOutboxStore implements ISealedControlOutboxStore {
   }
 
   async listDue(nowMs: number, targetDeviceId?: string): Promise<QueuedControlPayload[]> {
+    const minCreatedAt = nowMs - CONTROL_OUTBOX_TTL_MS;
     const rows = targetDeviceId
       ? await this.db.getAll<DbRow>(
           "SELECT id, kind, recipient_user_id, recipient_device_id, message_type, ciphertext_base64, attempts, next_retry_at, created_at " +
-            "FROM sealed_control_outbox WHERE recipient_device_id = ? ORDER BY created_at ASC",
-          [targetDeviceId],
+            "FROM sealed_control_outbox " +
+            "WHERE recipient_device_id = ? AND created_at > ? AND attempts < ? " +
+            "ORDER BY created_at ASC",
+          [targetDeviceId, minCreatedAt, CONTROL_OUTBOX_MAX_ATTEMPTS],
         )
       : await this.db.getAll<DbRow>(
           "SELECT id, kind, recipient_user_id, recipient_device_id, message_type, ciphertext_base64, attempts, next_retry_at, created_at " +
-            "FROM sealed_control_outbox WHERE next_retry_at <= ? ORDER BY created_at ASC",
-          [nowMs],
+            "FROM sealed_control_outbox " +
+            "WHERE next_retry_at <= ? AND created_at > ? AND attempts < ? " +
+            "ORDER BY created_at ASC",
+          [nowMs, minCreatedAt, CONTROL_OUTBOX_MAX_ATTEMPTS],
         );
     return rows.map((r) => ({
       id: r.id,
@@ -115,6 +121,41 @@ export class SqlSealedControlOutboxStore implements ISealedControlOutboxStore {
   async remove(id: string): Promise<void> {
     await this.db.run("DELETE FROM sealed_control_outbox WHERE id = ?", [id]);
   }
+
+  async purgeForDevice(deviceId: string): Promise<number> {
+    const res = await this.db.run(
+      "DELETE FROM sealed_control_outbox WHERE recipient_device_id = ?",
+      [deviceId],
+    );
+    return res.changes ?? 0;
+  }
+
+  async prune(nowMs: number, maxRows: number = CONTROL_OUTBOX_MAX_ROWS): Promise<number> {
+    const minCreatedAt = nowMs - CONTROL_OUTBOX_TTL_MS;
+    let removed = 0;
+    const expired = await this.db.run(
+      "DELETE FROM sealed_control_outbox WHERE created_at <= ? OR attempts >= ?",
+      [minCreatedAt, CONTROL_OUTBOX_MAX_ATTEMPTS],
+    );
+    removed += expired.changes ?? 0;
+
+    const cap = Math.max(0, Math.floor(maxRows));
+    const countRow = await this.db.getFirst<{ cnt: number }>(
+      "SELECT COUNT(*) AS cnt FROM sealed_control_outbox",
+    );
+    const total = countRow?.cnt ?? 0;
+    if (total > cap) {
+      const excess = total - cap;
+      const trimmed = await this.db.run(
+        "DELETE FROM sealed_control_outbox WHERE id IN (" +
+          "SELECT id FROM sealed_control_outbox ORDER BY created_at ASC, id ASC LIMIT ?" +
+          ")",
+        [excess],
+      );
+      removed += trimmed.changes ?? 0;
+    }
+    return removed;
+  }
 }
 
 export class MemorySealedControlOutboxStore implements ISealedControlOutboxStore {
@@ -125,12 +166,14 @@ export class MemorySealedControlOutboxStore implements ISealedControlOutboxStore
   }
 
   async listDue(nowMs: number, targetDeviceId?: string): Promise<QueuedControlPayload[]> {
+    const minCreatedAt = nowMs - CONTROL_OUTBOX_TTL_MS;
     return [...this.rows.values()]
-      .filter((r) =>
-        targetDeviceId
+      .filter((r) => {
+        if (r.createdAt <= minCreatedAt || r.attempts >= CONTROL_OUTBOX_MAX_ATTEMPTS) return false;
+        return targetDeviceId
           ? r.recipientDeviceId === targetDeviceId
-          : r.nextRetryAt <= nowMs,
-      )
+          : r.nextRetryAt <= nowMs;
+      })
       .sort((a, b) => a.createdAt - b.createdAt)
       .map((r) => ({ ...r }));
   }
@@ -143,6 +186,40 @@ export class MemorySealedControlOutboxStore implements ISealedControlOutboxStore
   async remove(id: string): Promise<void> {
     this.rows.delete(id);
   }
+
+  async purgeForDevice(deviceId: string): Promise<number> {
+    let removed = 0;
+    for (const [id, r] of this.rows) {
+      if (r.recipientDeviceId === deviceId) {
+        this.rows.delete(id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  async prune(nowMs: number, maxRows: number = CONTROL_OUTBOX_MAX_ROWS): Promise<number> {
+    const minCreatedAt = nowMs - CONTROL_OUTBOX_TTL_MS;
+    let removed = 0;
+    for (const [id, r] of this.rows) {
+      if (r.createdAt <= minCreatedAt || r.attempts >= CONTROL_OUTBOX_MAX_ATTEMPTS) {
+        this.rows.delete(id);
+        removed++;
+      }
+    }
+    const cap = Math.max(0, Math.floor(maxRows));
+    if (this.rows.size > cap) {
+      const oldest = [...this.rows.values()].sort(
+        (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id),
+      );
+      const excess = this.rows.size - cap;
+      for (let i = 0; i < excess; i++) {
+        this.rows.delete(oldest[i]!.id);
+        removed++;
+      }
+    }
+    return removed;
+  }
 }
 
 export function nextControlRetryDelayMs(attempts: number): number {
@@ -153,12 +230,15 @@ export function nextControlRetryDelayMs(attempts: number): number {
 export class SealedControlSender {
   private sealedSender: SealedSenderService | null = null;
   private flushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
+  private pendingFlushAll = false;
+  private readonly pendingFlushDevices = new Set<string>();
 
   constructor(
     private readonly deps: {
       messagesApi: Pick<MessagesApi, "send">;
       store: ISealedControlOutboxStore;
       clock?: Clock;
+      maxRows?: number;
     },
   ) {}
 
@@ -166,8 +246,16 @@ export class SealedControlSender {
     return this.deps.clock ?? (() => Date.now());
   }
 
+  private get maxRows(): number {
+    return this.deps.maxRows ?? CONTROL_OUTBOX_MAX_ROWS;
+  }
+
   setSealedSender(svc: SealedSenderService | null): void {
     this.sealedSender = svc;
+  }
+
+  purgeForDevice(deviceId: string): Promise<number> {
+    return this.deps.store.purgeForDevice(deviceId);
   }
 
   async send(args: {
@@ -204,6 +292,7 @@ export class SealedControlSender {
         nextRetryAt: now + nextControlRetryDelayMs(1),
         createdAt: now,
       });
+      await this.deps.store.prune(now, this.maxRows);
       return { queued: true, envelopeId: null };
     }
     // sealed-fallback-allow: user-chosen-identified
@@ -217,12 +306,21 @@ export class SealedControlSender {
   }
 
   async flush(targetDeviceId?: string): Promise<{ flushed: number; waiting: number }> {
-    if (this.flushInFlight) return this.flushInFlight;
-    const run = (async () => {
+    if (this.flushInFlight) {
+      if (targetDeviceId) {
+        this.pendingFlushDevices.add(targetDeviceId);
+      } else {
+        this.pendingFlushAll = true;
+      }
+      return this.flushInFlight;
+    }
+
+    const flushPass = async (deviceId?: string): Promise<{ flushed: number; waiting: number }> => {
       const sealed = this.sealedSender;
       if (!sealed?.isConfigured()) return { flushed: 0, waiting: 0 };
       const now = this.clock();
-      const due = await this.deps.store.listDue(now, targetDeviceId);
+      await this.deps.store.prune(now, this.maxRows);
+      const due = await this.deps.store.listDue(now, deviceId);
       let flushed = 0;
       let waiting = 0;
       for (const row of due) {
@@ -242,16 +340,53 @@ export class SealedControlSender {
           // Stay queued with exponential backoff; never fall back to identified send.
         }
         const attempts = row.attempts + 1;
-        await this.deps.store.reschedule(row.id, attempts, now + nextControlRetryDelayMs(attempts));
-        waiting++;
+        if (attempts >= CONTROL_OUTBOX_MAX_ATTEMPTS) {
+          await this.deps.store.remove(row.id);
+        } else {
+          await this.deps.store.reschedule(
+            row.id,
+            attempts,
+            now + nextControlRetryDelayMs(attempts),
+          );
+          waiting++;
+        }
       }
       return { flushed, waiting };
+    };
+
+    const run = (async () => {
+      let totalFlushed = 0;
+      let lastWaiting = 0;
+      let nextTargets: (string | undefined)[] = [targetDeviceId];
+
+      while (nextTargets.length > 0) {
+        for (const dev of nextTargets) {
+          const res = await flushPass(dev);
+          totalFlushed += res.flushed;
+          lastWaiting = res.waiting;
+        }
+        if (this.pendingFlushAll) {
+          this.pendingFlushAll = false;
+          this.pendingFlushDevices.clear();
+          nextTargets = [undefined];
+        } else if (this.pendingFlushDevices.size > 0) {
+          nextTargets = [...this.pendingFlushDevices];
+          this.pendingFlushDevices.clear();
+        } else {
+          nextTargets = [];
+        }
+      }
+
+      return { flushed: totalFlushed, waiting: lastWaiting };
     })();
+
     this.flushInFlight = run;
     try {
       return await run;
     } finally {
-      this.flushInFlight = null;
+      if (this.flushInFlight === run) {
+        this.flushInFlight = null;
+      }
     }
   }
 }
