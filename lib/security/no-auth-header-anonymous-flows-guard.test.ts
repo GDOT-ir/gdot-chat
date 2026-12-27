@@ -20,6 +20,74 @@ import type { AuthStore } from "@/lib/session/auth-store";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
+/**
+ * SEC-108: frozen allowlist of accepted `// sealed-fallback-allow: <reason>` tokens.
+ *  - the three user-decision reasons of the frozen allowlist in
+ *    no-sealed-identified-fallback-guard.test.ts (ALLOWED_IDENTIFIED_SITES);
+ *  - two recipient-download reasons: an authenticated metadata check made while RECEIVING media
+ *    (or fetching never-downloaded INCOMING media for a history export, SEC-109). These are not
+ *    audit-finding exceptions.
+ * Any other token (including an empty one) is rejected.
+ */
+export const APPROVED_AUTH_STATUS_REASONS: ReadonlySet<string> = new Set([
+  "user-chosen-identified",
+  "user-consented-first-contact",
+  "user-opted-in-identified-chat",
+  "recipient-download-metadata-check",
+  "recipient-download-remote-probe",
+]);
+
+const AUTH_STATUS_CALL_RE = /attachmentsApi\.getStatus\(/;
+const ALLOW_MARKER_RE = /\/\/\s*sealed-fallback-allow:\s*([a-z0-9-]*)/;
+
+export type AuthStatusViolation = { file: string; line: number; reason: string };
+
+/** Every authenticated attachmentsApi.getStatus call needs an approved marker on the line above. */
+export function scanAuthenticatedStatusCalls(file: string, source: string): AuthStatusViolation[] {
+  const lines = source.split(/\r?\n/);
+  const out: AuthStatusViolation[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!AUTH_STATUS_CALL_RE.test(lines[i]!)) continue;
+    const prev = i > 0 ? lines[i - 1]! : "";
+    const marker = prev.match(ALLOW_MARKER_RE);
+    if (!marker) {
+      out.push({ file, line: i + 1, reason: "authenticated attachmentsApi.getStatus without // sealed-fallback-allow: guard" });
+    } else if (!APPROVED_AUTH_STATUS_REASONS.has(marker[1]!)) {
+      out.push({ file, line: i + 1, reason: `unapproved sealed-fallback-allow reason '${marker[1]}'` });
+    }
+  }
+  return out;
+}
+
+function collectDir(relDir: string, out: string[] = []): string[] {
+  const fullDir = path.join(REPO_ROOT, relDir);
+  for (const entry of readdirSync(fullDir)) {
+    if (entry === "node_modules" || entry === "__tests__") continue;
+    const full = path.join(fullDir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) {
+      collectDir(path.relative(REPO_ROOT, full), out);
+      continue;
+    }
+    if (/\.(test|spec)\.(ts|tsx)$/.test(entry)) continue;
+    if (/\.(ts|tsx)$/.test(entry)) out.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
+  }
+  return out;
+}
+
+/** SEC-108: scan scope now also covers lib/history/ and the incoming media download path. */
+export function authStatusGuardTargets(): string[] {
+  return [
+    "lib/media/transfer/chunks-and-crypto.ts",
+    "lib/media/transfer/outgoing.ts",
+    "lib/media/transfer/federation.ts",
+    "lib/media/transfer/incoming-and-resume.ts",
+    ...collectDir("lib/history"),
+    ...collectDir("lib/services/wiring"),
+    ...collectDir("lib/session/sync"),
+  ];
+}
+
 function readRepo(rel: string): string {
   return readFileSync(path.join(REPO_ROOT, rel), "utf8");
 }
@@ -68,41 +136,44 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
     vi.restoreAllMocks();
   });
 
-  it("statically blocks authenticated attachmentsApi.getStatus in anonymous upload/resume/wiring/sync helpers", () => {
-    const collectDir = (relDir: string, out: string[] = []): string[] => {
-      const fullDir = path.join(REPO_ROOT, relDir);
-      for (const entry of readdirSync(fullDir)) {
-        if (entry === "node_modules" || entry === "__tests__") continue;
-        const full = path.join(fullDir, entry);
-        const st = statSync(full);
-        if (st.isDirectory()) {
-          collectDir(path.relative(REPO_ROOT, full), out);
-          continue;
-        }
-        if (/\.(test|spec)\.(ts|tsx)$/.test(entry)) continue;
-        if (/\.(ts|tsx)$/.test(entry)) out.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
-      }
-      return out;
-    };
-    const targets = [
-      "lib/media/transfer/chunks-and-crypto.ts",
-      "lib/media/transfer/outgoing.ts",
-      "lib/media/transfer/federation.ts",
-      ...collectDir("lib/services/wiring"),
-      ...collectDir("lib/session/sync"),
-    ];
-    for (const rel of targets) {
-      const lines = readRepo(rel).split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i]!.includes("attachmentsApi.getStatus(")) {
-          const prev = lines[i - 1] ?? "";
-          expect(
-            /\/\/\s*sealed-fallback-allow:/.test(prev),
-            `${rel}:${i + 1} calls authenticated attachmentsApi.getStatus without // sealed-fallback-allow: guard`,
-          ).toBe(true);
-        }
-      }
+  it("statically blocks authenticated attachmentsApi.getStatus in anonymous upload/resume/wiring/sync/history/incoming helpers", () => {
+    const targets = authStatusGuardTargets();
+    expect(targets).toContain("lib/media/transfer/incoming-and-resume.ts");
+    expect(targets.some((t) => t.startsWith("lib/history/"))).toBe(true);
+    const violations = targets.flatMap((rel) => scanAuthenticatedStatusCalls(rel, readRepo(rel)));
+    expect(violations).toEqual([]);
+  });
+
+  it("SEC-108: rejects missing, empty, and unapproved sealed-fallback-allow reason tokens", () => {
+    const call = "        getStatus: (id) => attachmentsApi.getStatus(id),\n";
+    expect(scanAuthenticatedStatusCalls("lib/history/x.ts", call)).toHaveLength(1);
+    expect(scanAuthenticatedStatusCalls("lib/history/x.ts", "        // sealed-fallback-allow:\n" + call)).toHaveLength(1);
+    expect(scanAuthenticatedStatusCalls("lib/history/x.ts", "        // sealed-fallback-allow: whatever-reason\n" + call)).toHaveLength(1);
+    expect(scanAuthenticatedStatusCalls("lib/history/x.ts", "        // sealed-fallback-allow: SEC-109\n" + call)).toHaveLength(1);
+    // A marker two lines above does not count.
+    expect(
+      scanAuthenticatedStatusCalls("lib/history/x.ts", "        // sealed-fallback-allow: user-chosen-identified\n        // note\n" + call),
+    ).toHaveLength(1);
+    for (const reason of APPROVED_AUTH_STATUS_REASONS) {
+      expect(scanAuthenticatedStatusCalls("lib/history/x.ts", `        // sealed-fallback-allow: ${reason}\n` + call)).toEqual([]);
     }
+  });
+
+  it("SEC-108: the approved reason set only extends the sealed-fallback allowlist with recipient-download reasons", () => {
+    const sealed = readRepo("lib/security/no-sealed-identified-fallback-guard.test.ts");
+    for (const reason of APPROVED_AUTH_STATUS_REASONS) {
+      if (reason.startsWith("recipient-download-")) continue;
+      expect(sealed).toContain(`::${reason}`);
+    }
+  });
+
+  it("SEC-108: flags an unannotated authenticated getStatus in lib/history/ and incoming-and-resume.ts", () => {
+    const bad = "async function f(id: string) {\n  return attachmentsApi.getStatus(id);\n}\n";
+    expect(scanAuthenticatedStatusCalls("lib/history/fetch-missing-media.ts", bad)).toHaveLength(1);
+    expect(scanAuthenticatedStatusCalls("lib/media/transfer/incoming-and-resume.ts", bad)).toHaveLength(1);
+    const targets = authStatusGuardTargets();
+    expect(targets).toContain("lib/history/fetch-missing-media.ts");
+    expect(targets).toContain("lib/history/history-exporter.ts");
   });
 
   it("statically enforces *Anonymous* ApiClient calls on all anonymous SealedSenderApi routes", () => {

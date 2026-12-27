@@ -75,6 +75,7 @@ export async function ingestIncomingMedia(
   // sizes are authenticated by the per-chunk AES-GCM at download time instead.
   if (!remote) {
     try {
+      // sealed-fallback-allow: recipient-download-metadata-check
       const status = await ctx.attachmentsApi.getStatus(params.payload.attachmentId);
       if (
         !verifyStatusMatchesDescriptor(status, {
@@ -182,6 +183,7 @@ export async function downloadAttachment(
     attachmentId,
   );
   if (!remote) {
+    // sealed-fallback-allow: recipient-download-metadata-check
     const status = await ctx.attachmentsApi.getStatus(attachmentId);
     if (
       !verifyStatusMatchesDescriptor(status, {
