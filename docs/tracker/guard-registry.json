@@ -864,6 +864,18 @@
       "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Integration/DeviceListTests.cs",
       "commit": "68069e3"
+    },
+    {
+      "id": "SEC-111",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Security/OutboundHttpGuardsTests.cs, server/GdotChat.Tests/Federation/FederationResponseCapSec111Tests.cs",
+      "commit": "79f7472"
+    },
+    {
+      "id": "SEC-112",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/LogoutCredentialCleanupSec112Tests.cs",
+      "commit": "f3ef6d2"
     }
   ]
 }
