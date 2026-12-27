@@ -16,6 +16,8 @@ const SPRING = { damping: 16, stiffness: 320 };
 type ScalePressableProps = Omit<PressableProps, "style"> & {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
+  /** Layout for the inner container that holds the children (e.g. row/column direction). */
+  contentStyle?: StyleProp<ViewStyle>;
 };
 
 /**
@@ -25,6 +27,7 @@ type ScalePressableProps = Omit<PressableProps, "style"> & {
 export function ScalePressable({
   children,
   style,
+  contentStyle,
   onPressIn,
   onPressOut,
   disabled,
@@ -54,7 +57,7 @@ export function ScalePressable({
         onPressOut?.(e);
       }}
     >
-      <Animated.View style={[{ width: "100%" }, animatedStyle]}>
+      <Animated.View style={[{ width: "100%" }, contentStyle, animatedStyle]}>
         {children}
       </Animated.View>
     </Pressable>

@@ -234,6 +234,7 @@ export default function ChatsScreen() {
                     borderColor: colors.surfaceBorder,
                   },
                 ]}
+                contentStyle={styles.chatRowContent}
                 onPress={() =>
                   item.kind === "group"
                     ? router.push({
@@ -267,6 +268,7 @@ export default function ChatsScreen() {
                 }
               >
                 <View
+                  testID={`chat-row-${index}-avatar`}
                   style={[
                     styles.avatar,
                     {
@@ -293,6 +295,7 @@ export default function ChatsScreen() {
                       <ThemedText
                         type="defaultSemiBold"
                         numberOfLines={1}
+                        testID={`chat-row-${index}-name`}
                         style={[styles.name, { color: colors.text }]}
                         lightColor={colors.text}
                         darkColor={colors.text}
@@ -331,6 +334,7 @@ export default function ChatsScreen() {
                   <View style={styles.bottomLine}>
                     <ThemedText
                       numberOfLines={1}
+                      testID={`chat-row-${index}-preview`}
                       style={[
                         styles.lastMessage,
                         { color: colors.textSecondary },
@@ -460,15 +464,18 @@ const styles = StyleSheet.create({
   },
   chatRow: {
     minHeight: ROW_HEIGHT,
-    flexDirection: "row",
-    alignItems: "center",
     paddingHorizontal: 14,
     paddingVertical: 10,
-    gap: 12,
     marginHorizontal: 10,
     marginVertical: 4,
     borderRadius: 18,
     borderWidth: 1,
+  },
+  chatRowContent: {
+    width: "100%",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 8,
   },
   avatar: {
     width: AVATAR,
@@ -479,21 +486,23 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     fontSize: 17,
+    lineHeight: 22,
     fontWeight: "800",
+    includeFontPadding: false,
   },
   chatBody: {
-    flex: 1,
-    justifyContent: "center",
+    width: "100%",
     gap: 4,
-    minHeight: AVATAR,
   },
   topLine: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
   },
   bottomLine: {
+    width: "100%",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -509,6 +518,7 @@ const styles = StyleSheet.create({
   name: {
     flexShrink: 1,
     fontSize: 16,
+    textAlign: "left",
   },
   requestBadge: {
     paddingHorizontal: 8,
@@ -526,6 +536,7 @@ const styles = StyleSheet.create({
   lastMessage: {
     flex: 1,
     fontSize: 13,
+    textAlign: "left",
   },
   unreadBadge: {
     borderRadius: 10,
