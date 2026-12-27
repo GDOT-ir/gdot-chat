@@ -19,6 +19,8 @@ import type { Conversation, LocalAttachment, LocalMessage } from "@/lib/db/types
 import { packCipherChunks, unpackCipherChunks } from "@/lib/media/media-pack";
 import type { MediaPlaybackVault } from "@/lib/media/media-playback-vault";
 import { MediaTransferService, type MediaFileAccess } from "@/lib/media/media-transfer";
+import { persistOutgoingAtRest } from "@/lib/media/transfer/outgoing";
+import type { MediaTransferCtx } from "@/lib/media/transfer/types";
 import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
 import type { MediaPayload } from "@/lib/protocol/payload";
 import { MemoryIdentityStore } from "@/lib/test/memory-stores";
@@ -608,4 +610,106 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
       await db.deleteDatabase();
     }
   });
+});
+
+describe("FEAT-57: persistOutgoingAtRest removes the newly written .genc when SQLite fails afterwards", () => {
+  async function fixture(tag: string) {
+    const db = new SqliteCliDatabase();
+    await db.open();
+    await new MigrationRunner().runMigrations(db);
+    const msgStore = new MessageStore(db);
+    const attStore = new AttachmentStore(db);
+    const convStore = new ConversationStore(db);
+    const idStore = new MemoryIdentityStore();
+    await convStore.upsert({ id: "conv-" + tag, peerUserId: "bob-" + tag, peerUsername: "bob", peerDeviceId: "bob-d" + tag, lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
+    const key = generateMediaKey();
+    const noncePrefix = generateNoncePrefix();
+    const plaintext = new Uint8Array(32).fill(7);
+    const blobs = new Map<string, Uint8Array>();
+    const row: LocalAttachment = { attachmentId: "att-" + tag, messageId: "msg-" + tag, kind: "file", mimeType: "application/octet-stream", plainSizeBytes: 32, chunkSize: 65536, chunkCount: 1, mediaKey: key, noncePrefix, sourceUri: "file:///src/" + tag, transferState: "uploading", uploadedChunks: [0], downloadedChunks: [], createdAt: 1000, updatedAt: 1000 };
+    await msgStore.insert({ id: row.messageId, clientId: "cid-" + tag, conversationId: "conv-" + tag, direction: "outgoing", kind: "file", plaintext: "[File]", senderDeviceId: "alice-d", attachmentId: row.attachmentId, status: "sending", createdAt: 1000 });
+    await attStore.upsert(row);
+    const packed = packCipherChunks([encryptChunk({ key, noncePrefix, attachmentId: row.attachmentId, chunkIndex: 0, chunkCount: 1, plaintextSize: 32, plaintext })]);
+    const svc = new MediaTransferService({} as AttachmentsApi, msgStore, attStore, convStore, idStore, vi.fn(async () => ({ envelopeId: "env-" + tag })), makeFiles(plaintext), { mediaVault: makeFakeVault(blobs) });
+    return { db, attStore, row, packed, blobs, svc };
+  }
+
+  for (const failing of ["get", "upsert"] as const) {
+    it(`deletes the new .genc and rethrows when attachmentStore.${failing} throws (direct helper call)`, async () => {
+      const x = await fixture("57-" + failing);
+      try {
+        const spy = vi.spyOn(x.attStore, failing).mockRejectedValueOnce(new Error("sqlite-boom-" + failing));
+        await expect(persistOutgoingAtRest((x.svc as unknown as { ctx: MediaTransferCtx }).ctx, x.row, x.packed)).rejects.toThrow("sqlite-boom-" + failing);
+        expect(spy).toHaveBeenCalled();
+        expect(x.blobs.has(`file:///vault/${x.row.attachmentId}.genc`)).toBe(false);
+        const stored = await x.attStore.get(x.row.attachmentId);
+        expect(stored?.atRestEncrypted ?? false).toBe(false);
+        expect(stored?.localUri).toBeUndefined();
+      } finally {
+        await x.db.deleteDatabase();
+      }
+    });
+  }
+
+  it("keeps the .genc and records it when SQLite succeeds", async () => {
+    const x = await fixture("57-ok");
+    try {
+      const saved = await persistOutgoingAtRest((x.svc as unknown as { ctx: MediaTransferCtx }).ctx, x.row, x.packed);
+      expect(saved.atRestEncrypted).toBe(true);
+      expect(x.blobs.has(`file:///vault/${x.row.attachmentId}.genc`)).toBe(true);
+      expect((await x.attStore.get(x.row.attachmentId))?.localUri).toBe(saved.localUri);
+    } finally {
+      await x.db.deleteDatabase();
+    }
+  });
+
+  for (const failing of ["get", "upsert"] as const) {
+    it(`remintAnonymousUploadFromDurable leaves no orphaned new .genc when attachmentStore.${failing} throws inside persistOutgoingAtRest`, async () => {
+      const db = new SqliteCliDatabase();
+      await db.open();
+      await new MigrationRunner().runMigrations(db);
+      try {
+        const msgStore = new MessageStore(db);
+        const attStore = new AttachmentStore(db);
+        const convStore = new ConversationStore(db);
+        const idStore = new MemoryIdentityStore();
+        await convStore.upsert({ id: "conv-57r", peerUserId: "bob-57r", peerUsername: "bob", peerDeviceId: "bob-d57r", lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 });
+        const oldId = "att-57r-old";
+        const newId = "att-57r-new-" + failing;
+        const key = generateMediaKey();
+        const noncePrefix = generateNoncePrefix();
+        const plaintext = new Uint8Array(32).fill(5);
+        const blobs = new Map<string, Uint8Array>();
+        blobs.set(`file:///vault/${oldId}.genc`, packCipherChunks([encryptChunk({ key, noncePrefix, attachmentId: oldId, chunkIndex: 0, chunkCount: 1, plaintextSize: 32, plaintext })]));
+        await msgStore.insert({ id: "msg-57r", clientId: "cid-57r", conversationId: "conv-57r", direction: "outgoing", kind: "file", plaintext: "[File]", senderDeviceId: "alice-d57r", attachmentId: oldId, status: "waiting_for_peer_key", createdAt: 1000 });
+        await attStore.upsert({ attachmentId: oldId, messageId: "msg-57r", kind: "file", mimeType: "application/octet-stream", plainSizeBytes: 32, chunkSize: 65536, chunkCount: 1, mediaKey: key, noncePrefix, localUri: `file:///vault/${oldId}.genc`, atRestEncrypted: true, transferState: "pending", uploadedChunks: [], downloadedChunks: [], createdAt: 1000, updatedAt: 1000, anonymousUploadToken: "expired-tok" });
+        const sealedApi = {
+          issueAttachmentUploadToken: vi.fn(async () => ({ uploadTokenBase64: "fresh-57r", expiresAt: new Date(Date.now() + 3600_000).toISOString() })),
+          createAnonymousAttachment: vi.fn(async () => ({ attachmentId: newId, chunkSizeBytes: 65536, chunkCount: 1, expiresAt: new Date(Date.now() + 3600_000).toISOString() })),
+          getAnonymousAttachmentStatus: vi.fn(async () => { throw new ApiError("INVALID_UPLOAD_TOKEN", 401); }),
+          putAnonymousAttachmentChunk: vi.fn(async () => undefined),
+          completeAnonymousAttachment: vi.fn(async () => undefined),
+          deleteAnonymousAttachment: vi.fn(async () => undefined),
+        } as unknown as SealedSenderApi;
+        const original = attStore[failing].bind(attStore);
+        const spy = vi.spyOn(attStore, failing).mockImplementation((async (arg: unknown, ...rest: unknown[]) => {
+          const id = typeof arg === "string" ? arg : (arg as LocalAttachment).attachmentId;
+          if (id === newId) throw new Error("sqlite-boom-remint-" + failing);
+          return (original as (...a: unknown[]) => unknown)(arg, ...rest);
+        }) as never);
+        const svc = new MediaTransferService({} as AttachmentsApi, msgStore, attStore, convStore, idStore, vi.fn(async () => ({ envelopeId: "env-57r" })), makeFiles(plaintext), { mediaVault: makeFakeVault(blobs) });
+        svc.setSealedSender(sealedApi, () => true);
+
+        await svc.resumeInterrupted();
+        expect(spy).toHaveBeenCalled();
+        expect(blobs.has(`file:///vault/${newId}.genc`)).toBe(false);
+        expect(blobs.has(`file:///vault/${oldId}.genc`)).toBe(true);
+        spy.mockRestore();
+        expect(await attStore.get(newId)).toBeNull();
+        expect(await attStore.get(oldId)).not.toBeNull();
+      } finally {
+        await db.deleteDatabase();
+      }
+    });
+  }
 });

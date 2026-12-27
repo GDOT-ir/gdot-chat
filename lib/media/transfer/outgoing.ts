@@ -59,17 +59,28 @@ export async function persistOutgoingAtRest(
     row.attachmentId,
     encryptedBlob,
   );
-  await ctx.mediaVault.scrubPlaintextSource(row.sourceUri, durableUri);
-  const fresh = await ctx.attachmentStore.get(row.attachmentId);
-  const next: LocalAttachment = {
-    ...row,
-    anonymousUploadToken: fresh ? (fresh.anonymousUploadToken ?? null) : (row.anonymousUploadToken ?? null),
-    localUri: durableUri,
-    sourceUri: undefined,
-    atRestEncrypted: true,
-    updatedAt: Date.now(),
-  };
-  await ctx.attachmentStore.upsert(next);
+  let next: LocalAttachment;
+  try {
+    await ctx.mediaVault.scrubPlaintextSource(row.sourceUri, durableUri);
+    const fresh = await ctx.attachmentStore.get(row.attachmentId);
+    next = {
+      ...row,
+      anonymousUploadToken: fresh ? (fresh.anonymousUploadToken ?? null) : (row.anonymousUploadToken ?? null),
+      localUri: durableUri,
+      sourceUri: undefined,
+      atRestEncrypted: true,
+      updatedAt: Date.now(),
+    };
+    await ctx.attachmentStore.upsert(next);
+  } catch (err) {
+    // FEAT-57: the .genc was written before SQLite recorded it. If SQLite fails here the caller
+    // never learns the path (normal send and remintAnonymousUploadFromDurable alike), so remove
+    // the newly written file before rethrowing instead of leaving an orphan on disk.
+    await ctx.mediaVault
+      .deleteAttachmentFiles?.({ attachmentId: row.attachmentId, localUri: durableUri })
+      .catch(() => undefined);
+    throw err;
+  }
   await ctx
     .getDisappearing()
     ?.registerExpiringFile?.(durableUri, { messageId: row.messageId, attachmentId: row.attachmentId })
