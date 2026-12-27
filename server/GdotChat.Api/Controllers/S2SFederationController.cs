@@ -262,7 +262,8 @@ public sealed class S2SFederationController : ControllerBase
         string origin,
         S2SDeliverMessageRequest request,
         string? headerIdempotencyKey,
-        CancellationToken ct)
+        CancellationToken ct,
+        List<EnvelopeNotifyItem>? deferredNotifications = null)
     {
 
         // Verify OriginServerDomain in payload matches authenticated S2S caller (anti-spoofing).
@@ -373,7 +374,12 @@ public sealed class S2SFederationController : ControllerBase
         _db.MessageEnvelopes.Add(envelope);
         await _db.SaveChangesAsync(ct);
 
-        if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(recipient.Id, envelope.Id)))
+        var notifyItem = new EnvelopeNotifyItem(recipient.Id, envelope.Id);
+        if (deferredNotifications is not null)
+        {
+            deferredNotifications.Add(notifyItem);
+        }
+        else if (!_notifyQueue.TryEnqueue(notifyItem))
         {
             await _notifier.NotifyEnvelopeAvailableAsync(recipient.Id, envelope.Id, ct);
         }
@@ -796,7 +802,8 @@ public sealed class S2SFederationController : ControllerBase
         string origin,
         Guid groupId,
         S2SGroupMessagesRequest request,
-        CancellationToken ct)
+        CancellationToken ct,
+        List<EnvelopeNotifyItem>? deferredNotifications = null)
     {
 
         if (!FederationDomain.TryNormalize(request.OriginServerDomain, out var reqOrigin) ||
@@ -1012,7 +1019,12 @@ public sealed class S2SFederationController : ControllerBase
             if (tx is not null) await tx.CommitAsync(ct);
             foreach (var (deviceId, envId) in toNotify)
             {
-                if (!_notifyQueue.TryEnqueue(new EnvelopeNotifyItem(deviceId, envId)))
+                var notifyItem = new EnvelopeNotifyItem(deviceId, envId);
+                if (deferredNotifications is not null)
+                {
+                    deferredNotifications.Add(notifyItem);
+                }
+                else if (!_notifyQueue.TryEnqueue(notifyItem))
                 {
                     await _notifier.NotifyEnvelopeAvailableAsync(deviceId, envId, ct);
                 }
@@ -1219,11 +1231,19 @@ public sealed class S2SFederationController : ControllerBase
                 if (transitTx is not null)
                     await transitTx.CommitAsync(ct);
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (PostgresUniqueViolation.IsUniqueViolation(ex))
             {
                 if (transitTx is not null)
                     await transitTx.RollbackAsync(CancellationToken.None);
+                _db.ChangeTracker.Clear();
                 return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
+            }
+            catch
+            {
+                if (transitTx is not null)
+                    await transitTx.RollbackAsync(CancellationToken.None);
+                _db.ChangeTracker.Clear();
+                throw;
             }
 
             return StatusCode(
@@ -1264,19 +1284,28 @@ public sealed class S2SFederationController : ControllerBase
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (PostgresUniqueViolation.IsUniqueViolation(ex))
         {
             if (destTx is not null)
                 await destTx.RollbackAsync(CancellationToken.None);
             _db.ChangeTracker.Clear();
             return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
         }
+        catch
+        {
+            if (destTx is not null)
+                await destTx.RollbackAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
+            throw;
+        }
 
+        // SEC-106: Collect notifications while destTx is open and flush ONLY after commit succeeds.
+        var deferredNotifications = new List<EnvelopeNotifyItem>();
         int dispatchStatus;
         string? dispatchError;
         try
         {
-            (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, ct);
+            (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, deferredNotifications, ct);
         }
         catch
         {
@@ -1296,6 +1325,14 @@ public sealed class S2SFederationController : ControllerBase
 
         if (destTx is not null)
             await destTx.CommitAsync(ct);
+
+        foreach (var item in deferredNotifications)
+        {
+            if (!_notifyQueue.TryEnqueue(item))
+            {
+                await _notifier.NotifyEnvelopeAvailableAsync(item.RecipientDeviceId, item.EnvelopeId, ct);
+            }
+        }
 
         RelayReceiptDto? receipt = null;
         if (_federationSigner.IsConfigured &&
@@ -1346,19 +1383,38 @@ public sealed class S2SFederationController : ControllerBase
         return (true, StatusCodes.Status200OK, null);
     }
 
-    private async Task<(int StatusCode, string? Error)> DispatchRelayedInnerAsync(RelayInnerEnvelope inner, CancellationToken ct)
+    private async Task<(int StatusCode, string? Error)> DispatchRelayedInnerAsync(
+        RelayInnerEnvelope inner,
+        List<EnvelopeNotifyItem> deferredNotifications,
+        CancellationToken ct)
     {
         if (string.Equals(inner.TargetPath, "/v1/s2s/messages", StringComparison.Ordinal))
         {
-            var req = JsonSerializer.Deserialize<S2SDeliverMessageRequest>(inner.PayloadJson, RelayJsonOptions);
+            S2SDeliverMessageRequest? req;
+            try
+            {
+                req = JsonSerializer.Deserialize<S2SDeliverMessageRequest>(inner.PayloadJson, RelayJsonOptions);
+            }
+            catch (JsonException)
+            {
+                return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+            }
             if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
-            var res = await DeliverMessageCoreAsync(inner.OriginDomain, req, req.IdempotencyKey, ct);
+            var res = await DeliverMessageCoreAsync(inner.OriginDomain, req, req.IdempotencyKey, ct, deferredNotifications);
             return ExtractActionStatus(res.Result);
         }
 
         if (string.Equals(inner.TargetPath, RelayEnvelopeCrypto.RelayReceiptTargetPath, StringComparison.Ordinal))
         {
-            var receipt = JsonSerializer.Deserialize<RelayReceiptDto>(inner.PayloadJson, RelayJsonOptions);
+            RelayReceiptDto? receipt;
+            try
+            {
+                receipt = JsonSerializer.Deserialize<RelayReceiptDto>(inner.PayloadJson, RelayJsonOptions);
+            }
+            catch (JsonException)
+            {
+                return (StatusCodes.Status400BadRequest, "INVALID_RECEIPT_PAYLOAD");
+            }
             if (receipt is null) return (StatusCodes.Status400BadRequest, "INVALID_RECEIPT_PAYLOAD");
             var (ok, statusCode, errorCode) = HandleRelayReceiptCore(receipt);
             return (statusCode, ok ? null : errorCode);
@@ -1375,15 +1431,31 @@ public sealed class S2SFederationController : ControllerBase
             if (inner.TargetPath.Length == groupPrefix.Length + guidLen + messagesSuffix.Length &&
                 inner.TargetPath.EndsWith(messagesSuffix, StringComparison.Ordinal))
             {
-                var req = JsonSerializer.Deserialize<S2SGroupMessagesRequest>(inner.PayloadJson, RelayJsonOptions);
+                S2SGroupMessagesRequest? req;
+                try
+                {
+                    req = JsonSerializer.Deserialize<S2SGroupMessagesRequest>(inner.PayloadJson, RelayJsonOptions);
+                }
+                catch (JsonException)
+                {
+                    return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+                }
                 if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
-                var res = await DeliverGroupMessagesCoreAsync(inner.OriginDomain, groupId, req, ct);
+                var res = await DeliverGroupMessagesCoreAsync(inner.OriginDomain, groupId, req, ct, deferredNotifications);
                 return ExtractActionStatus(res.Result);
             }
             if (inner.TargetPath.Length == groupPrefix.Length + guidLen + syncSuffix.Length &&
                 inner.TargetPath.EndsWith(syncSuffix, StringComparison.Ordinal))
             {
-                var req = JsonSerializer.Deserialize<S2SGroupSyncRequest>(inner.PayloadJson, RelayJsonOptions);
+                S2SGroupSyncRequest? req;
+                try
+                {
+                    req = JsonSerializer.Deserialize<S2SGroupSyncRequest>(inner.PayloadJson, RelayJsonOptions);
+                }
+                catch (JsonException)
+                {
+                    return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
+                }
                 if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
                 var res = await SyncGroupCoreAsync(inner.OriginDomain, groupId, req, ct);
                 return ExtractActionStatus(res.Result);

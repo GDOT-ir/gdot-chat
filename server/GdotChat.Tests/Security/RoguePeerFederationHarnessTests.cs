@@ -586,4 +586,149 @@ public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebA
         Assert.Equal(1, await db.RelaySeenEntries.AsNoTracking().CountAsync(r => r.RelayId == outer.RelayId));
         Assert.Equal(1, await db.MessageEnvelopes.AsNoTracking().CountAsync(e => e.RecipientDeviceId == victim.DeviceId && e.IdempotencyKey != null && e.IdempotencyKey.Contains(idempKey)));
     }
+
+    private sealed class ObservingNotifyQueue(IServiceProvider rootServices) : IEnvelopeNotifyQueue
+    {
+        public ConcurrentQueue<(EnvelopeNotifyItem Item, bool VisibleOutsideTx)> Events { get; } = new();
+        public int QueuedCount => Events.Count;
+        public int Capacity => 1024;
+        public bool TryEnqueue(EnvelopeNotifyItem item)
+        {
+            using var scope = rootServices.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var visible = db.MessageEnvelopes.AsNoTracking().Any(e => e.Id == item.EnvelopeId);
+            Events.Enqueue((item, visible));
+            return true;
+        }
+        public bool TryEnqueueMany(IReadOnlyList<EnvelopeNotifyItem> items)
+        {
+            foreach (var item in items) TryEnqueue(item);
+            return true;
+        }
+    }
+
+    private sealed class FailingRelaySeenInterceptor : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is not null &&
+                eventData.Context.ChangeTracker.Entries<RelaySeenEntry>().Any(e => e.State == EntityState.Added))
+            {
+                throw new DbUpdateException("simulated-non-unique-db-failure", new InvalidOperationException("connection reset"));
+            }
+            return base.SavingChangesAsync(eventData, result, cancellationToken);
+        }
+    }
+
+    // SEC-106: Relayed delivery must defer SignalR wake-ups until AFTER destTx commits
+    // and emit zero notifications when the relay transaction rolls back.
+    [Fact]
+    public async Task Sec106_RelayDefersNotificationsUntilAfterCommitAndSuppressesOnRollback()
+    {
+        ObservingNotifyQueue? observer = null;
+        var baseEnv = CreateEnv();
+        await using var factory = baseEnv.Factory.WithWebHostBuilder(b =>
+        {
+            b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IEnvelopeNotifyQueue>();
+                services.AddSingleton<IEnvelopeNotifyQueue>(sp =>
+                {
+                    observer = new ObservingNotifyQueue(sp);
+                    return observer;
+                });
+            });
+        });
+        using var c = factory.CreateClient();
+        var victim = await c.RegisterAsync(TestData.CreateRegisterRequest($"s106_{Guid.NewGuid():N}"[..16]));
+
+        var failInner = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            $"sec106-rb-{Guid.NewGuid():N}", "good.test", Guid.NewGuid(), Guid.NewGuid(), 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+        using var failReq = SignedRelay(baseEnv, baseEnv.GoodPeer, "good.test", "/v1/s2s/messages", failInner);
+        var failResp = await c.SendAsync(failReq);
+        Assert.True((int)failResp.StatusCode >= 400 && (int)failResp.StatusCode < 500);
+        Assert.NotNull(observer);
+        Assert.Empty(observer!.Events);
+
+        var okInner = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            $"sec106-ok-{Guid.NewGuid():N}", "good.test", victim.UserId, victim.DeviceId, 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+        using var okReq = SignedRelay(baseEnv, baseEnv.GoodPeer, "good.test", "/v1/s2s/messages", okInner);
+        var okResp = await c.SendAsync(okReq);
+        Assert.Equal(HttpStatusCode.OK, okResp.StatusCode);
+        var recorded = Assert.Single(observer.Events);
+        Assert.Equal(victim.DeviceId, recorded.Item.RecipientDeviceId);
+        Assert.True(recorded.VisibleOutsideTx, "Notification fired before destTx committed!");
+    }
+
+    // SEC-107a: Malformed inner JSON must return 400 INVALID_INNER_PAYLOAD without burning RelayId.
+    [Fact]
+    public async Task Sec107_MalformedInnerJsonReturns400WithoutBurningRelayId()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var groupId = Guid.NewGuid();
+        var paths = new[]
+        {
+            "/v1/s2s/messages",
+            $"/v1/s2s/groups/{groupId:D}/messages",
+            $"/v1/s2s/groups/{groupId:D}/sync",
+        };
+        foreach (var targetPath in paths)
+        {
+            var outer = RelayEnvelopeCrypto.Seal(
+                env.GoodPeer, "good.test", "local.test", env.ServerRelayPubB64,
+                targetPath, "{not-valid-json", 3, TimeSpan.FromMinutes(2));
+            using var req = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test",
+                JsonSerializer.Serialize(outer, JsonOpts));
+            var resp = await c.SendAsync(req);
+            Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            Assert.Contains("INVALID_INNER_PAYLOAD", await resp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+            await using var scope = env.Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.False(await db.RelaySeenEntries.AsNoTracking().AnyAsync(r => r.RelayId == outer.RelayId));
+        }
+    }
+
+    // SEC-107b: Non-unique DbUpdateException must NOT be misclassified as 409 RELAY_REPLAY_DETECTED.
+    [Fact]
+    public async Task Sec107_NonUniqueDbUpdateException_IsNotMisreportedAs409Replay()
+    {
+        Assert.False(PostgresUniqueViolation.IsUniqueViolation(
+            new DbUpdateException("generic", new InvalidOperationException("transient"))));
+
+        var baseEnv = CreateEnv();
+        await using var factory = baseEnv.Factory.WithWebHostBuilder(b =>
+        {
+            b.ConfigureServices(services =>
+            {
+                services.AddSingleton<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor, FailingRelaySeenInterceptor>();
+                var existing = services.Where(s =>
+                    s.ServiceType == typeof(DbContextOptions<AppDbContext>) ||
+                    s.ServiceType == typeof(DbContext) ||
+                    s.ServiceType == typeof(AppDbContext) ||
+                    (s.ServiceType.IsGenericType &&
+                     s.ServiceType.GetGenericTypeDefinition().Name.StartsWith("IDbContextOptionsConfiguration", StringComparison.Ordinal) &&
+                     s.ServiceType.GetGenericArguments()[0] == typeof(AppDbContext))).ToList();
+                foreach (var d in existing) services.Remove(d);
+                services.AddDbContext<AppDbContext>((sp, opts) =>
+                {
+                    var cs = sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()["ConnectionStrings:Default"];
+                    opts.UseNpgsql(cs);
+                    opts.AddInterceptors(sp.GetServices<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor>());
+                });
+                services.AddScoped<DbContext>(sp => sp.GetRequiredService<AppDbContext>());
+            });
+        });
+        using var c = factory.CreateClient();
+        var innerJson = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            $"sec107-db-{Guid.NewGuid():N}", "good.test", Guid.NewGuid(), Guid.NewGuid(), 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+        using var req = SignedRelay(baseEnv, baseEnv.GoodPeer, "good.test", "/v1/s2s/messages", innerJson);
+        var resp = await c.SendAsync(req);
+        Assert.NotEqual(HttpStatusCode.Conflict, resp.StatusCode);
+        Assert.DoesNotContain("RELAY_REPLAY_DETECTED", await resp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.InternalServerError, resp.StatusCode);
+    }
 }
