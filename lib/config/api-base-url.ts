@@ -5,11 +5,23 @@ export type ApiUrlEnv = {
 };
 
 /**
+ * Default env for resolveApiBaseUrl. Each EXPO_PUBLIC_* value must be read through a literal
+ * `process.env.EXPO_PUBLIC_...` member expression: Expo's bundler only inlines those into
+ * standalone/release bundles. Reading through an alias, a cast, destructuring, or a computed
+ * key leaves the value undefined in the built app.
+ */
+function readDefaultEnv(): ApiUrlEnv {
+  return {
+    EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
+  };
+}
+
+/**
  * Resolve REST API base including /v1. No hardcoded LAN IP fallback.
  * Pass `extraApiBaseUrl` explicitly (including null) to bypass expo-constants.
  */
 export function resolveApiBaseUrl(
-  env: ApiUrlEnv = process.env as ApiUrlEnv,
+  env: ApiUrlEnv = readDefaultEnv(),
   extraApiBaseUrl?: string | null,
 ): string {
   const fromExtraRaw =
