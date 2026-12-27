@@ -267,6 +267,9 @@ public class DeviceListService : IDeviceListService
                 var row = rows.FirstOrDefault(r => r.Id == removed.DeviceId);
                 if (row is null) continue;
                 row.State = removed.Reason == RemovalReason.VETO ? DeviceState.Vetoed : DeviceState.Revoked;
+                // SEC-110: a removed device keeps no sealed-sender delivery credentials.
+                row.DeliveryAccessKeyHash = null;
+                row.AllowUnidentifiedFromAnyone = false;
                 row.PushToken = null;
                 row.PushPlatform = null;
                 row.PushTokenUpdatedAt = null;
@@ -289,6 +292,8 @@ public class DeviceListService : IDeviceListService
                 await _db.Set<MessageEnvelope>().Where(e => removedIds.Contains(e.RecipientDeviceId)).ExecuteDeleteAsync(ct);
                 await _db.Set<OneTimePreKey>().Where(k => removedIds.Contains(k.DeviceId)).ExecuteDeleteAsync(ct);
                 await _db.Set<KyberPreKey>().Where(k => removedIds.Contains(k.DeviceId)).ExecuteDeleteAsync(ct);
+                // SEC-110: signed prekeys of revoked/vetoed devices are removed as well.
+                await _db.Set<SignedPreKey>().Where(k => removedIds.Contains(k.DeviceId)).ExecuteDeleteAsync(ct);
             }
 
             await _kt.AppendAsync(userId, next.List.Version, listHash, next.List.IssuedAt, ct);

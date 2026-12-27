@@ -299,4 +299,67 @@ public sealed class DeviceListTests
         var from2 = (await authed.GetFromJsonAsync<List<StoredDeviceListDto>>($"/v1/accounts/{acct.AccountId}/device-lists?fromVersion=2"))!;
         Assert.Single(from2);
     }
+
+    // ───────────────────────────── SEC-110 ─────────────────────────────
+
+    private async Task SeedDeliveryCredentialsAsync(Guid deviceId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = IdentityApi.Db(scope);
+        var d = await db.Devices.AsTracking().SingleAsync(x => x.Id == deviceId);
+        d.DeliveryAccessKeyHash = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        d.AllowUnidentifiedFromAnyone = true;
+        await db.SaveChangesAsync();
+        Assert.True(await db.SignedPreKeys.AnyAsync(k => k.DeviceId == deviceId));
+    }
+
+    private async Task AssertDeliveryCredentialsClearedAsync(Guid deviceId, DeviceState expected)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = IdentityApi.Db(scope);
+        var row = await db.Devices.AsNoTracking().SingleAsync(d => d.Id == deviceId);
+        Assert.Equal(expected, row.State);
+        Assert.Null(row.DeliveryAccessKeyHash);
+        Assert.False(row.AllowUnidentifiedFromAnyone);
+        Assert.Equal(0, await db.SignedPreKeys.CountAsync(k => k.DeviceId == deviceId));
+    }
+
+    [Fact]
+    public async Task SEC110_MikRevoke_ClearsDeliveryKey_UnidentifiedFlag_AndSignedPreKeys()
+    {
+        var (acct, a) = await IdentityApi.RegisterAsync(_factory);
+        using var _a = acct;
+        var b = acct.NewPhone();
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct,
+            acct.SignMik(acct.Body(2, [.. acct.Carried(), acct.Entry(b, acct.MikCert(b), 2)])), b.Bundle())).StatusCode);
+        await SeedDeliveryCredentialsAsync(b.Id);
+        var signerId = a.Id;
+
+        var byMik = acct.SignMik(acct.Body(3, acct.Carried(b.Id), [new RemovedDevice(b.Id, RemovalReason.REVOKE)]));
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, byMik)).StatusCode);
+        await AssertDeliveryCredentialsClearedAsync(b.Id, DeviceState.Revoked);
+
+        // The remaining device keeps its own credentials.
+        using var scope = _factory.Services.CreateScope();
+        Assert.True(await IdentityApi.Db(scope).SignedPreKeys.AnyAsync(k => k.DeviceId == signerId));
+    }
+
+    [Fact]
+    public async Task SEC110_DskVeto_ClearsDeliveryKey_UnidentifiedFlag_AndSignedPreKeys()
+    {
+        var (acct, a) = await IdentityApi.RegisterAsync(_factory);
+        using var _a = acct;
+        var b = acct.NewPhone();
+        var t = acct.NextIssuedAt();
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct,
+            acct.SignDsk(acct.Body(2, [.. acct.Carried(), acct.Entry(b, acct.Endorse(a, b), 2, pending: true, activatesAt: t + H48)], issuedAt: t), a),
+            b.Bundle())).StatusCode);
+        await SeedDeliveryCredentialsAsync(b.Id);
+
+        var veto = acct.SignDsk(acct.Body(3, acct.Carried(b.Id), [new RemovedDevice(b.Id, RemovalReason.VETO)]), a);
+        Assert.Equal(HttpStatusCode.OK, (await IdentityApi.SubmitAndAcceptAsync(_factory, acct, veto)).StatusCode);
+        await AssertDeliveryCredentialsClearedAsync(b.Id, DeviceState.Vetoed);
+        using var scope = _factory.Services.CreateScope();
+        Assert.True(await IdentityApi.Db(scope).SignedPreKeys.AnyAsync(k => k.DeviceId == a.Id));
+    }
 }

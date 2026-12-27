@@ -262,9 +262,20 @@ public class HistoryBlobService : IHistoryBlobService
         {
             await _storage.DeleteAttachmentAsync(blob.Id, blob.ChunkCount, ct);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or KeyNotFoundException)
+        {
+            // FEAT-58: the objects are already gone from storage; removing the row is safe.
+        }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Partial history segment delete for {BlobId}", blob.Id);
+            // FEAT-58: same rule as PurgeExpiredAsync — keep the DB row when storage deletion fails
+            // so the expiry purge retries later instead of orphaning encrypted chunks in storage.
+            _logger.LogWarning(ex, "Failed to delete history segment objects {BlobId}; keeping DB row for retry", blob.Id);
+            return;
         }
         _db.Set<HistoryBlob>().Remove(blob);
         await _db.SaveChangesAsync(ct);
