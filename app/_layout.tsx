@@ -1,8 +1,7 @@
 import "@/lib/polyfills";
-import { ThemeProvider } from "@react-navigation/native";
 import { AppErrorBoundary } from "@/components/telemetry/app-error-boundary";
 import { installGlobalCrashHandler } from "@/lib/telemetry/crash-reporter";
-import { Stack } from "expo-router";
+import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
@@ -64,6 +63,9 @@ function RootNavigation() {
           animation: Platform.OS === "web" ? "fade" : "slide_from_right",
           fullScreenGestureEnabled: true,
           contentStyle: { backgroundColor: colors.background },
+          // buildNavigationTheme maps card -> colors.surface; keep headers on the same token.
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.text,
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
