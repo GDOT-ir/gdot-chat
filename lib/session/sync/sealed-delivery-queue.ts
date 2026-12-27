@@ -164,6 +164,11 @@ export class PeerSealedQueueManager {
   private readonly groupBackoffById = new Map<string, BackoffState>();
   private readonly deviceToConv = new Map<string, string>();
   private flushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
+  private pendingFlush = false;
+  private pendingFlushAll = false;
+  private pendingFlushForce = false;
+  private readonly pendingFlushConvIds = new Set<string>();
+  private readonly pendingFlushDeviceIds = new Set<string>();
   private groupFlushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
 
   async flushWaitingForGroupKey(
@@ -354,16 +359,30 @@ export class PeerSealedQueueManager {
   ): Promise<{ flushed: number; waiting: number }> {
     if (opts?.deviceId) this.resetBackoffForDevice(opts.deviceId);
     if (opts?.force && targetConversationId) this.resetBackoffForConversation(targetConversationId);
-    if (this.flushInFlight) return this.flushInFlight;
+    if (this.flushInFlight) {
+      if (opts?.force || opts?.deviceId || targetConversationId) {
+        this.pendingFlush = true;
+        if (opts?.force) this.pendingFlushForce = true;
+        if (opts?.deviceId) this.pendingFlushDeviceIds.add(opts.deviceId);
+        if (targetConversationId) {
+          this.pendingFlushConvIds.add(targetConversationId);
+        } else {
+          this.pendingFlushAll = true;
+        }
+      }
+      return this.flushInFlight;
+    }
 
-    const run = (async () => {
+    const runPass = async (
+      passConvIds: string[] | null,
+      forcePass: boolean,
+    ): Promise<{ flushed: number; waiting: number }> => {
       if (!host.outboxStore.listWaitingForPeerKey) {
         return { flushed: 0, waiting: 0 };
       }
       const now = host.clock();
-      const convIds = targetConversationId
-        ? [targetConversationId]
-        : (await host.outboxStore.listWaitingPeerKeyConversationIds?.(now)) ?? [];
+      const convIds =
+        passConvIds ?? (await host.outboxStore.listWaitingPeerKeyConversationIds?.(now)) ?? [];
       let flushed = 0;
       let waiting = 0;
 
@@ -379,7 +398,7 @@ export class PeerSealedQueueManager {
           continue;
         }
         const backoff = this.backoffByConv.get(conversationId);
-        if (!opts?.force && !opts?.deviceId && backoff && now < backoff.nextRetryAt) {
+        if (!forcePass && backoff && now < backoff.nextRetryAt) {
           waiting += entries.length;
           continue;
         }
@@ -437,6 +456,34 @@ export class PeerSealedQueueManager {
         }
       }
       return { flushed, waiting };
+    };
+
+    const run = (async () => {
+      let totalFlushed = 0;
+      let lastWaiting = 0;
+      let nextConvIds: string[] | null = targetConversationId ? [targetConversationId] : null;
+      let nextForce = Boolean(opts?.force || opts?.deviceId);
+
+      for (;;) {
+        const res = await runPass(nextConvIds, nextForce);
+        totalFlushed += res.flushed;
+        lastWaiting = res.waiting;
+        if (!this.pendingFlush) break;
+
+        const runAll = this.pendingFlushAll;
+        const runForce = this.pendingFlushForce || this.pendingFlushDeviceIds.size > 0;
+        const convList = [...this.pendingFlushConvIds];
+        this.pendingFlush = false;
+        this.pendingFlushAll = false;
+        this.pendingFlushForce = false;
+        this.pendingFlushConvIds.clear();
+        this.pendingFlushDeviceIds.clear();
+
+        nextConvIds = runAll || convList.length === 0 ? null : convList;
+        nextForce = runForce;
+      }
+
+      return { flushed: totalFlushed, waiting: lastWaiting };
     })();
 
     this.flushInFlight = run;
