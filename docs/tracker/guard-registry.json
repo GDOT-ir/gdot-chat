@@ -768,6 +768,24 @@
       "status": "Done",
       "commit": "66b4324",
       "guard": "guard: lib/session/first-contact-consent-sec95.test.ts, lib/test/server-e2e/first-contact-options.server-e2e.test.ts"
+    },
+    {
+      "id": "PERF-46",
+      "status": "Done",
+      "commit": "e1bb469",
+      "guard": "guard: lib/session/sealed-sender/control-send.test.ts"
+    },
+    {
+      "id": "PERF-47",
+      "status": "Done",
+      "commit": "9188f3c",
+      "guard": "guard: lib/session/sync/sealed-delivery-queue.test.ts"
+    },
+    {
+      "id": "PERF-48",
+      "status": "Done",
+      "commit": "8f15596",
+      "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs, server/GdotChat.Tests/Performance/FederatedGroupSyncCapsTests.cs"
     }
   ]
 }
