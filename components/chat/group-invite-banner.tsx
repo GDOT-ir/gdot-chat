@@ -76,9 +76,9 @@ export function GroupInviteBanner({
           style={[styles.button, { backgroundColor: colors.primary }]}
         >
           <ThemedText
-            style={[styles.buttonText, { color: colors.onTint }]}
-            lightColor={colors.onTint}
-            darkColor={colors.onTint}
+            style={[styles.buttonText, { color: colors.onPrimary }]}
+            lightColor={colors.onPrimary}
+            darkColor={colors.onPrimary}
           >
             {busy ? "Working..." : "Accept"}
           </ThemedText>

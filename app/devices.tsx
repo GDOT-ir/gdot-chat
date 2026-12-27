@@ -335,7 +335,7 @@ export default function DevicesScreen() {
           ) : null}
           {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
             <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} disabled={busy} onPress={() => onVeto(d)}>
-              <ThemedText style={styles.buttonText}>Cancel</ThemedText>
+              <ThemedText style={styles.dangerButtonText}>Cancel</ThemedText>
             </ScalePressable>
           ) : null}
           {d.isThisDevice && thisActive ? (
@@ -419,7 +419,7 @@ export default function DevicesScreen() {
             <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
             {rotating ? (
               <ScalePressable testID="rotate-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRotate()}>
-                <ThemedText style={styles.buttonText}>Rotate key</ThemedText>
+                <ThemedText style={styles.dangerButtonText}>Rotate key</ThemedText>
               </ScalePressable>
             ) : rotatingUsk ? (
               <ScalePressable testID="rotate-usk-confirm" style={styles.button} disabled={busy} onPress={() => void onConfirmRotateUsk()}>
@@ -427,7 +427,7 @@ export default function DevicesScreen() {
               </ScalePressable>
             ) : (
               <ScalePressable testID="remove-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRemove()}>
-                <ThemedText style={styles.buttonText}>Remove device</ThemedText>
+                <ThemedText style={styles.dangerButtonText}>Remove device</ThemedText>
               </ScalePressable>
             )}
             <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeModal}>
@@ -480,6 +480,7 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   dangerButton: { backgroundColor: colors.error, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, alignItems: "center" },
   secondaryButton: { paddingVertical: 8, paddingHorizontal: 12, borderRadius: 8, borderWidth: 1, borderColor: colors.surfaceBorder, alignItems: "center" },
   buttonText: { color: colors.onTint, fontWeight: "600" },
+  dangerButtonText: { color: colors.onError, fontWeight: "600" },
   input: { borderWidth: 1, borderColor: colors.inputBorder, borderRadius: 10, padding: 12, fontSize: 16 },
   words: { minHeight: 90, textAlignVertical: "top" },
   modalBackdrop: { flex: 1, backgroundColor: colors.overlay, justifyContent: "center", padding: 20 },

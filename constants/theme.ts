@@ -8,6 +8,7 @@ import { DarkTheme, DefaultTheme, type Theme } from "expo-router";
 import { Platform } from "react-native";
 
 import { highestContrastCandidate, withAlpha } from "@/lib/ui/contrast";
+import { adjustTextContrast } from "@/lib/ui/theme-contrast";
 
 /** Keys consumed by `useThemeColor` and classic themed components */
 export type ThemeColorName =
@@ -107,6 +108,10 @@ export type AppColorScheme = BaseAppColorScheme & {
   mediaTextMuted: string;
   /** High-contrast white quiet zone required by QR scanners */
   qrBackground: string;
+  /** Off-state switch track (≥ 3:1 against the theme surfaces) */
+  switchTrackOff: string;
+  /** Off-state switch thumb (≥ 3:1 against switchTrackOff) */
+  switchThumbOff: string;
 };
 
 export type ThemeDefinition = {
@@ -1116,21 +1121,24 @@ function deriveSemanticColors(
 ): AppColorScheme {
   const isDark = mode === "dark";
   const warning = isDark ? "#FBBF24" : "#B45309";
+  // Nudge faint text-role colors (muted text, links, status text, tab icons) until readable.
+  const adjusted = adjustTextContrast(base, mode);
   return {
-    ...base,
+    ...adjusted,
     warning,
-    onError: highestContrastCandidate(base.error, ["#FFFFFF", "#000000"]),
-    onSuccess: highestContrastCandidate(base.success, ["#FFFFFF", "#000000"]),
+    onPrimary: highestContrastCandidate(base.primary, [base.onPrimary, "#FFFFFF", "#000000"]),
+    onError: highestContrastCandidate(adjusted.error, ["#FFFFFF", "#000000"]),
+    onSuccess: highestContrastCandidate(adjusted.success, ["#FFFFFF", "#000000"]),
     onWarning: highestContrastCandidate(warning, ["#FFFFFF", "#000000"]),
-    onTint: highestContrastCandidate(base.tint, ["#FFFFFF", "#000000"]),
-    errorSurface: withAlpha(base.error, isDark ? 0.16 : 0.1),
-    errorBorder: withAlpha(base.error, isDark ? 0.42 : 0.3),
+    onTint: highestContrastCandidate(adjusted.tint, ["#FFFFFF", "#000000"]),
+    errorSurface: withAlpha(adjusted.error, isDark ? 0.16 : 0.1),
+    errorBorder: withAlpha(adjusted.error, isDark ? 0.42 : 0.3),
     warningSurface: withAlpha(warning, isDark ? 0.16 : 0.12),
     warningBorder: withAlpha(warning, isDark ? 0.45 : 0.35),
-    successSurface: withAlpha(base.success, isDark ? 0.16 : 0.12),
-    successBorder: withAlpha(base.success, isDark ? 0.45 : 0.35),
-    infoSurface: withAlpha(base.tint, isDark ? 0.16 : 0.1),
-    infoBorder: withAlpha(base.tint, isDark ? 0.42 : 0.28),
+    successSurface: withAlpha(adjusted.success, isDark ? 0.16 : 0.12),
+    successBorder: withAlpha(adjusted.success, isDark ? 0.45 : 0.35),
+    infoSurface: withAlpha(adjusted.tint, isDark ? 0.16 : 0.1),
+    infoBorder: withAlpha(adjusted.tint, isDark ? 0.42 : 0.28),
     overlay: isDark ? "rgba(0,0,0,0.6)" : "rgba(0,0,0,0.45)",
     overlaySubtle: isDark ? "rgba(255,255,255,0.14)" : "rgba(15,23,42,0.1)",
     shadow: "#000000",

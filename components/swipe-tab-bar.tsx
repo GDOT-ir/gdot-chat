@@ -17,7 +17,8 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IconSymbol } from "@/components/ui/icon-symbol";
-import { useColors, useLegacyColors } from "@/stores/theme-store";
+import { TAB_ACTIVE_PILL_OPACITY } from "@/lib/ui/theme-contrast";
+import { useColors } from "@/stores/theme-store";
 
 const SPRING = { damping: 20, stiffness: 260, mass: 0.85 };
 
@@ -35,7 +36,6 @@ const PILL_GAP = 8;
 export function SwipeTabBar({ state, descriptors, emitter, navigateToTab }: MaterialTopTabBarProps) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
-  const legacyColors = useLegacyColors();
   const bottomPad = Math.max(insets.bottom, Platform.OS === "ios" ? 18 : 12);
 
   const trackWidth = useSharedValue(0);
@@ -105,8 +105,8 @@ export function SwipeTabBar({ state, descriptors, emitter, navigateToTab }: Mate
                 typeof opts.tabBarLabel === "string"
                   ? opts.tabBarLabel
                   : opts.title ?? route.name;
-              const activeColor = legacyColors.tabIconSelected;
-              const inactiveColor = legacyColors.tabIconDefault;
+              const activeColor = colors.tabIconSelected;
+              const inactiveColor = colors.tabIconDefault;
               const color = focused ? activeColor : inactiveColor;
 
               const iconName = ICONS[Math.min(index, ICONS.length - 1)]!;
@@ -216,7 +216,7 @@ const styles = StyleSheet.create({
     top: 10,
     bottom: 10,
     borderRadius: 20,
-    opacity: 0.2,
+    opacity: TAB_ACTIVE_PILL_OPACITY,
   },
   tabsRow: {
     flexDirection: "row",

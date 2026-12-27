@@ -55,8 +55,8 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
           testID={'settings-toggle-' + item.id}
           value={item.enabled}
           onValueChange={(enabled) => onToggle?.(item.id, enabled)}
-          trackColor={{ false: colors.surfaceBorder, true: colors.tintMuted }}
-          thumbColor={item.enabled ? colors.tint : colors.surfaceElevated}
+          trackColor={{ false: colors.switchTrackOff, true: colors.tintMuted }}
+          thumbColor={item.enabled ? colors.tint : colors.switchThumbOff}
         />
       ) : (
         <View style={styles.valueWrap}>

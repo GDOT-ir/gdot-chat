@@ -127,7 +127,7 @@ export default function GroupMembershipConfirmScreen() {
           })}
           {error ? <ThemedText style={{ color: colors.error }}>{error}</ThemedText> : null}
           <ScalePressable testID="confirm-membership" disabled={busy} onPress={() => void confirm()} style={[styles.go, { backgroundColor: colors.primary }]}>
-            <ThemedText style={{ color: colors.onTint, fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
+            <ThemedText style={{ color: colors.onPrimary, fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
           </ScalePressable>
         </ScrollView>
       </SafeAreaView>
