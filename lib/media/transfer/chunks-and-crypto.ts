@@ -3,7 +3,7 @@
  * (including anonymous sealed-sender attachment upload fallback).
  */
 import { base64UrlToBytes, bytesToBase64Url } from "@/lib/crypto/encoding";
-import { decryptChunk, encryptChunk, plainChunkLength } from "@/lib/crypto/media-aead";
+import { decryptChunk, encryptChunk, generateMediaKey, generateNoncePrefix, MediaAeadError, plainChunkLength } from "@/lib/crypto/media-aead";
 import type { Conversation, LocalAttachment } from "@/lib/db/types";
 import type { RandomAccessFile } from "@/lib/media/chunk-file";
 import { packCipherChunks, unpackCipherChunks } from "@/lib/media/media-pack";
@@ -284,9 +284,123 @@ export async function uploadRemainingChunks(
 }
 
 /**
+ * SEC-100 / FEAT-53: Decrypt packed source chunks, re-chunk cleanly when the target
+ * chunkCount/chunkSize differs, re-encrypt under a fresh (newKey, newNoncePrefix, newAttachmentId),
+ * and zero every decrypted plaintext buffer in finally blocks.
+ */
+export function reencryptChunksWithFreshKey(params: {
+  oldChunks: readonly Uint8Array[];
+  oldAttachmentId: string;
+  oldKey: Uint8Array;
+  oldNoncePrefix: Uint8Array;
+  oldChunkCount: number;
+  oldChunkSize: number;
+  plaintextSize: number;
+  newAttachmentId: string;
+  newKey: Uint8Array;
+  newNoncePrefix: Uint8Array;
+  newChunkCount: number;
+  newChunkSize: number;
+}): Uint8Array[] {
+  if (!Number.isInteger(params.newChunkCount) || params.newChunkCount < 1) {
+    throw new MediaAeadError("Invalid target chunkCount for re-encryption");
+  }
+  if (!Number.isInteger(params.newChunkSize) || params.newChunkSize < 1) {
+    throw new MediaAeadError("Invalid target chunkSize for re-encryption");
+  }
+  if (params.oldChunks.length !== params.oldChunkCount) {
+    throw new MediaAeadError("Source chunk count mismatch");
+  }
+
+  // Fast path: identical chunk geometry — stream one chunk at a time without buffering full file.
+  if (params.newChunkCount === params.oldChunkCount && params.newChunkSize === params.oldChunkSize) {
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < params.oldChunkCount; i++) {
+      const plain = decryptChunk({
+        key: params.oldKey,
+        noncePrefix: params.oldNoncePrefix,
+        attachmentId: params.oldAttachmentId,
+        chunkIndex: i,
+        chunkCount: params.oldChunkCount,
+        plaintextSize: params.plaintextSize,
+        ciphertext: params.oldChunks[i]!,
+      });
+      try {
+        out.push(
+          encryptChunk({
+            key: params.newKey,
+            noncePrefix: params.newNoncePrefix,
+            attachmentId: params.newAttachmentId,
+            chunkIndex: i,
+            chunkCount: params.newChunkCount,
+            plaintextSize: params.plaintextSize,
+            plaintext: plain,
+          }),
+        );
+      } finally {
+        plain.fill(0);
+      }
+    }
+    return out;
+  }
+
+  // Re-chunk path: server chunk size/count changed between old and new attachment.
+  const fullPlain = new Uint8Array(params.plaintextSize);
+  try {
+    let writeOffset = 0;
+    for (let i = 0; i < params.oldChunkCount; i++) {
+      const plain = decryptChunk({
+        key: params.oldKey,
+        noncePrefix: params.oldNoncePrefix,
+        attachmentId: params.oldAttachmentId,
+        chunkIndex: i,
+        chunkCount: params.oldChunkCount,
+        plaintextSize: params.plaintextSize,
+        ciphertext: params.oldChunks[i]!,
+      });
+      try {
+        if (writeOffset + plain.byteLength > fullPlain.byteLength) {
+          throw new MediaAeadError("Decrypted plaintext exceeds declared plaintextSize");
+        }
+        fullPlain.set(plain, writeOffset);
+        writeOffset += plain.byteLength;
+      } finally {
+        plain.fill(0);
+      }
+    }
+    if (writeOffset !== params.plaintextSize) {
+      throw new MediaAeadError("Decrypted plaintext size mismatch during re-chunk");
+    }
+    const expectedNewCount = Math.max(1, Math.ceil(params.plaintextSize / params.newChunkSize));
+    if (params.newChunkCount !== expectedNewCount) {
+      throw new MediaAeadError("Target chunkCount does not match plaintextSize and chunkSize");
+    }
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < params.newChunkCount; i++) {
+      const start = i * params.newChunkSize;
+      const len = plainChunkLength(params.plaintextSize, params.newChunkSize, i, params.newChunkCount);
+      out.push(
+        encryptChunk({
+          key: params.newKey,
+          noncePrefix: params.newNoncePrefix,
+          attachmentId: params.newAttachmentId,
+          chunkIndex: i,
+          chunkCount: params.newChunkCount,
+          plaintextSize: params.plaintextSize,
+          plaintext: fullPlain.subarray(start, start + len),
+        }),
+      );
+    }
+    return out;
+  } finally {
+    fullPlain.fill(0);
+  }
+}
+
+/**
  * Full media resend path: decrypt cached ciphertext under the old attachment id,
- * create a new server attachment, re-encrypt under the new id, upload, return
- * an updated descriptor (same media key / nonce).
+ * create a new server attachment, re-encrypt with a fresh media key & nonce prefix
+ * under the new attachment id, upload, and return an updated descriptor.
  */
 export async function reuploadFromCachedCiphertext(
   ctx: MediaTransferCtx,
@@ -298,9 +412,9 @@ export async function reuploadFromCachedCiphertext(
   },
 ): Promise<MediaPayload> {
   const { conversation, descriptor, ciphertext } = params;
-  const key = base64UrlToBytes(descriptor.key);
-  const noncePrefix = base64UrlToBytes(descriptor.noncePrefix);
-  const chunks = unpackCipherChunks(ciphertext, descriptor.chunkCount);
+  const oldKey = base64UrlToBytes(descriptor.key);
+  const oldNoncePrefix = base64UrlToBytes(descriptor.noncePrefix);
+  const oldChunks = unpackCipherChunks(ciphertext, descriptor.chunkCount);
 
   const created = await createAttachmentMaybeAnonymous(
     ctx,
@@ -309,44 +423,58 @@ export async function reuploadFromCachedCiphertext(
       : { recipientUserId: conversation.peerUserId, sizeBytes: descriptor.size },
   );
 
-  for (let i = 0; i < descriptor.chunkCount; i++) {
-    const oldCipher = chunks[i]!;
-    const plain = decryptChunk({
-      key,
-      noncePrefix,
-      attachmentId: descriptor.attachmentId,
-      chunkIndex: i,
-      chunkCount: descriptor.chunkCount,
+  const newKey = generateMediaKey();
+  const newNoncePrefix = generateNoncePrefix();
+  try {
+    const newChunks = reencryptChunksWithFreshKey({
+      oldChunks,
+      oldAttachmentId: descriptor.attachmentId,
+      oldKey,
+      oldNoncePrefix,
+      oldChunkCount: descriptor.chunkCount,
+      oldChunkSize: descriptor.chunkSize,
       plaintextSize: descriptor.size,
-      ciphertext: oldCipher,
+      newAttachmentId: created.attachmentId,
+      newKey,
+      newNoncePrefix,
+      newChunkCount: created.chunkCount,
+      newChunkSize: created.chunkSizeBytes,
     });
-    const newCipher = encryptChunk({
-      key,
-      noncePrefix,
-      attachmentId: created.attachmentId,
-      chunkIndex: i,
-      chunkCount: created.chunkCount,
-      plaintextSize: descriptor.size,
-      plaintext: plain,
-    });
-    await putChunkMaybeAnonymous(ctx, created.attachmentId, i, newCipher);
-  }
-  await completeMaybeAnonymous(ctx, created.attachmentId);
+    for (let i = 0; i < newChunks.length; i++) {
+      await putChunkMaybeAnonymous(ctx, created.attachmentId, i, newChunks[i]!);
+    }
+    await completeMaybeAnonymous(ctx, created.attachmentId);
 
-  const next: MediaPayload = {
-    ...descriptor,
-    attachmentId: created.attachmentId,
-    chunkSize: created.chunkSizeBytes,
-    chunkCount: created.chunkCount,
-    clientMessageId: params.clientMessageId,
-  };
-  // The blob moved to a new attachment id: the old capability token no longer matches it.
-  delete next.serverDomain;
-  delete next.downloadToken;
-  const fresh = federationFieldsFromCreate(ctx.federation !== null, created);
-  if (fresh.serverDomain && fresh.downloadToken) {
-    next.serverDomain = fresh.serverDomain;
-    next.downloadToken = fresh.downloadToken;
+    const next: MediaPayload = {
+      ...descriptor,
+      attachmentId: created.attachmentId,
+      chunkSize: created.chunkSizeBytes,
+      chunkCount: created.chunkCount,
+      key: encodeMediaKey(newKey),
+      noncePrefix: encodeNoncePrefix(newNoncePrefix),
+      clientMessageId: params.clientMessageId,
+    };
+    // The blob moved to a new attachment id: the old capability token no longer matches it.
+    delete next.serverDomain;
+    delete next.downloadToken;
+    const fresh = federationFieldsFromCreate(ctx.federation !== null, created);
+    if (fresh.serverDomain && fresh.downloadToken) {
+      next.serverDomain = fresh.serverDomain;
+      next.downloadToken = fresh.downloadToken;
+    }
+    return next;
+  } catch (e) {
+    const sealedApi = ctx.getSealedSenderApi();
+    const token = ctx.anonymousUploadTokens.get(created.attachmentId);
+    if (sealedApi && token && typeof sealedApi.deleteAnonymousAttachment === "function") {
+      await sealedApi.deleteAnonymousAttachment(token, created.attachmentId).catch(() => undefined);
+    }
+    ctx.anonymousUploadTokens.delete(created.attachmentId);
+    throw e;
+  } finally {
+    oldKey.fill(0);
+    oldNoncePrefix.fill(0);
+    newKey.fill(0);
+    newNoncePrefix.fill(0);
   }
-  return next;
 }

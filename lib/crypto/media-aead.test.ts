@@ -30,7 +30,7 @@ describe("A256GCM-CHUNKED-V1", () => {
   test("nonces are unique per chunk index", () => {
     const seen = new Set<string>();
     for (let i = 0; i < 64; i++) {
-      const n = chunkNonce(noncePrefix, i);
+      const n = chunkNonce(noncePrefix, i, attachmentId);
       expect(n.length).toBe(12);
       const hex = Buffer.from(n).toString("hex");
       expect(seen.has(hex)).toBe(false);
@@ -281,5 +281,13 @@ describe("A256GCM-CHUNKED-V1", () => {
     });
     expect(a).toEqual(b);
     expect(a[13]).toBe(0x1f);
+  });
+
+  test("chunkNonce binds attachmentId (SEC-100)", () => {
+    const nA = chunkNonce(noncePrefix, 0, "att-a");
+    const nB = chunkNonce(noncePrefix, 0, "att-b");
+    expect(nA).not.toEqual(nB);
+    expect(nA.length).toBe(12);
+    expect(() => chunkNonce(noncePrefix, 0, "")).toThrow(MediaAeadError);
   });
 });

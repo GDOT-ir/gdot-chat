@@ -1,4 +1,4 @@
-import { aes256GcmDecrypt, aes256GcmEncrypt } from "@/lib/crypto/fast-crypto";
+import { aes256GcmDecrypt, aes256GcmEncrypt, fastSha256 } from "@/lib/crypto/fast-crypto";
 
 import {
   MEDIA_ALGORITHM,
@@ -8,6 +8,7 @@ import {
 } from "@/lib/protocol/payload";
 
 const AAD_LABEL = new TextEncoder().encode("gdot-media-v1");
+const NONCE_V2_LABEL = new TextEncoder().encode("gdot-media-nonce-v2");
 const AAD_SEP = 0x1f;
 
 export const MEDIA_CRYPTO = {
@@ -33,18 +34,39 @@ export function generateNoncePrefix(): Uint8Array {
   return getSecureRandomBytes(MEDIA_NONCE_PREFIX_BYTES);
 }
 
-/** 12-byte GCM nonce: 8-byte prefix || uint32be(chunkIndex). */
-export function chunkNonce(noncePrefix: Uint8Array, chunkIndex: number): Uint8Array {
+/**
+ * SEC-100: 12-byte GCM nonce bound to attachmentId:
+ * SHA-256("gdot-media-nonce-v2" || 0x1F || noncePrefix(8B) || 0x1F || UTF-8(attachmentId) || 0x1F || uint32be(chunkIndex))[0..12].
+ * Guarantees distinct nonces across different attachmentIds even if the same noncePrefix is ever passed.
+ */
+export function chunkNonce(
+  noncePrefix: Uint8Array,
+  chunkIndex: number,
+  attachmentId: string,
+): Uint8Array {
   if (noncePrefix.length !== MEDIA_NONCE_PREFIX_BYTES) {
     throw new MediaAeadError("noncePrefix must be 8 bytes");
   }
   if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex > 0xffffffff) {
     throw new MediaAeadError("chunkIndex out of range");
   }
-  const nonce = new Uint8Array(12);
-  nonce.set(noncePrefix, 0);
-  writeUint32Be(nonce, 8, chunkIndex);
-  return nonce;
+  if (typeof attachmentId !== "string" || attachmentId.length === 0) {
+    throw new MediaAeadError("attachmentId is required for chunk nonce derivation");
+  }
+  const idBytes = new TextEncoder().encode(attachmentId);
+  const input = new Uint8Array(NONCE_V2_LABEL.length + 1 + noncePrefix.length + 1 + idBytes.length + 1 + 4);
+  let o = 0;
+  input.set(NONCE_V2_LABEL, o);
+  o += NONCE_V2_LABEL.length;
+  input[o++] = AAD_SEP;
+  input.set(noncePrefix, o);
+  o += noncePrefix.length;
+  input[o++] = AAD_SEP;
+  input.set(idBytes, o);
+  o += idBytes.length;
+  input[o++] = AAD_SEP;
+  writeUint32Be(input, o, chunkIndex);
+  return fastSha256(input).slice(0, 12);
 }
 
 /**
@@ -85,7 +107,7 @@ export function encryptChunk(params: {
   plaintext: Uint8Array;
 }): Uint8Array {
   assertKey(params.key);
-  const nonce = chunkNonce(params.noncePrefix, params.chunkIndex);
+  const nonce = chunkNonce(params.noncePrefix, params.chunkIndex, params.attachmentId);
   const aad = buildChunkAad(params);
   return aes256GcmEncrypt(params.key, nonce, params.plaintext, aad);
 }
@@ -103,7 +125,7 @@ export function decryptChunk(params: {
   if (params.ciphertext.length < MEDIA_GCM_TAG_BYTES) {
     throw new MediaAeadError("ciphertext too short");
   }
-  const nonce = chunkNonce(params.noncePrefix, params.chunkIndex);
+  const nonce = chunkNonce(params.noncePrefix, params.chunkIndex, params.attachmentId);
   const aad = buildChunkAad(params);
   try {
     return aes256GcmDecrypt(params.key, nonce, params.ciphertext, aad);

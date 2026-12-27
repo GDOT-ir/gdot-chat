@@ -4,7 +4,7 @@
  */
 import { base64UrlToBytes } from "@/lib/crypto/encoding";
 import { ApiError } from "@/lib/api/api-client";
-import { decryptChunk, encryptChunk } from "@/lib/crypto/media-aead";
+import { decryptChunk, generateMediaKey, generateNoncePrefix } from "@/lib/crypto/media-aead";
 import { packCipherChunks, unpackCipherChunks } from "@/lib/media/media-pack";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { Conversation, LocalAttachment, LocalMessage } from "@/lib/db/types";
@@ -25,6 +25,7 @@ import {
   completeMaybeAnonymous,
   createAttachmentMaybeAnonymous,
   putChunkMaybeAnonymous,
+  reencryptChunksWithFreshKey,
   sortChunkIndices,
   uploadRemainingChunks,
   uploadRemainingFromDurableCipher,
@@ -520,7 +521,6 @@ async function remintAnonymousUploadFromDurable(
   }
   const oldPacked = await ctx.mediaVault.readDurablePacked(row.localUri);
   const oldChunks = unpackCipherChunks(oldPacked, row.chunkCount);
-  await clearAnonymousUploadToken(ctx, row.attachmentId);
   const created = await createAttachmentMaybeAnonymous(
     ctx,
     groupId
@@ -529,51 +529,79 @@ async function remintAnonymousUploadFromDurable(
         ? { recipientUserId: conversation.peerUserId, sizeBytes: row.plainSizeBytes, federated: true }
         : { recipientUserId: conversation.peerUserId, sizeBytes: row.plainSizeBytes },
   );
-  const newChunks: Uint8Array[] = [];
-  for (let i = 0; i < row.chunkCount; i++) {
-    const plain = decryptChunk({
-      key: row.mediaKey,
-      noncePrefix: row.noncePrefix,
-      attachmentId: row.attachmentId,
-      chunkIndex: i,
-      chunkCount: row.chunkCount,
+
+  const newKey = generateMediaKey();
+  const newNoncePrefix = generateNoncePrefix();
+  const createdToken = ctx.anonymousUploadTokens.get(created.attachmentId) ?? null;
+  let newRowUpserted = false;
+  let oldRowSwapped = false;
+  try {
+    const newChunks = reencryptChunksWithFreshKey({
+      oldChunks,
+      oldAttachmentId: row.attachmentId,
+      oldKey: row.mediaKey,
+      oldNoncePrefix: row.noncePrefix,
+      oldChunkCount: row.chunkCount,
+      oldChunkSize: row.chunkSize,
       plaintextSize: row.plainSizeBytes,
-      ciphertext: oldChunks[i]!,
+      newAttachmentId: created.attachmentId,
+      newKey,
+      newNoncePrefix,
+      newChunkCount: created.chunkCount,
+      newChunkSize: created.chunkSizeBytes,
     });
-    const reenc = encryptChunk({
-      key: row.mediaKey,
-      noncePrefix: row.noncePrefix,
+    const uploaded: number[] = [];
+    for (let i = 0; i < newChunks.length; i++) {
+      await putChunkMaybeAnonymous(ctx, created.attachmentId, i, newChunks[i]!);
+      uploaded.push(i);
+    }
+    await completeMaybeAnonymous(ctx, created.attachmentId);
+
+    // FEAT-53: Keep old local_attachments row intact until the new upload fully completes.
+    const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+    const newPacked = packCipherChunks(newChunks);
+    const baseNewRow: LocalAttachment = {
+      ...row,
       attachmentId: created.attachmentId,
-      chunkIndex: i,
+      chunkSize: created.chunkSizeBytes,
       chunkCount: created.chunkCount,
-      plaintextSize: row.plainSizeBytes,
-      plaintext: plain,
-    });
-    newChunks.push(reenc);
+      mediaKey: newKey,
+      noncePrefix: newNoncePrefix,
+      localUri: undefined,
+      sourceUri: undefined,
+      atRestEncrypted: false,
+      transferState: "ready",
+      uploadedChunks: uploaded,
+      updatedAt: ctx.clock(),
+      ...fedFields,
+      anonymousUploadToken: null,
+    };
+    const savedRow = await persistOutgoingAtRest(ctx, baseNewRow, newPacked);
+    newRowUpserted = true;
+    await ctx.messageStore.updateAttachmentId(row.messageId, created.attachmentId);
+    oldRowSwapped = true;
+    await ctx.attachmentStore.delete(row.attachmentId).catch(() => undefined);
+    await clearAnonymousUploadToken(ctx, row.attachmentId).catch(() => undefined);
+    ctx.anonymousUploadTokens.delete(row.attachmentId);
+    if (row.localUri && row.localUri !== savedRow.localUri) {
+      await ctx.mediaVault.deleteAttachmentFiles?.({
+        attachmentId: row.attachmentId,
+        localUri: row.localUri,
+        sourceUri: row.sourceUri,
+      }).catch(() => undefined);
+    }
+    return { row: savedRow, encryptedBlob: newPacked };
+  } catch (err) {
+    if (!oldRowSwapped) {
+      if (newRowUpserted) {
+        await ctx.attachmentStore.delete(created.attachmentId).catch(() => undefined);
+      }
+      const sealedApi = ctx.getSealedSenderApi();
+      if (sealedApi && createdToken && typeof sealedApi.deleteAnonymousAttachment === "function") {
+        await sealedApi.deleteAnonymousAttachment(createdToken, created.attachmentId).catch(() => undefined);
+      }
+      ctx.anonymousUploadTokens.delete(created.attachmentId);
+    }
+    throw err;
   }
-  const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
-  const nextRow: LocalAttachment = {
-    ...row,
-    attachmentId: created.attachmentId,
-    chunkSize: created.chunkSizeBytes,
-    chunkCount: created.chunkCount,
-    transferState: "uploading",
-    uploadedChunks: [],
-    updatedAt: ctx.clock(),
-    ...fedFields,
-    anonymousUploadToken: ctx.anonymousUploadTokens.get(created.attachmentId) ?? null,
-  };
-  await ctx.attachmentStore.upsert(nextRow);
-  await ctx.messageStore.updateAttachmentId(row.messageId, created.attachmentId);
-  await ctx.attachmentStore.delete(row.attachmentId);
-  const uploaded: number[] = [];
-  for (let i = 0; i < newChunks.length; i++) {
-    await putChunkMaybeAnonymous(ctx, created.attachmentId, i, newChunks[i]!);
-    uploaded.push(i);
-    await ctx.attachmentStore.updateTransfer(created.attachmentId, { uploadedChunks: [...uploaded] });
-  }
-  await completeMaybeAnonymous(ctx, created.attachmentId);
-  const newPacked = packCipherChunks(newChunks);
-  const savedRow = await persistOutgoingAtRest(ctx, { ...nextRow, anonymousUploadToken: null }, newPacked);
-  return { row: savedRow, encryptedBlob: newPacked };
 }
