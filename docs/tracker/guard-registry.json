@@ -744,6 +744,30 @@
       "status": "Done",
       "commit": "ed68d0f",
       "guard": "guard: lib/db/own-sync-perf41.sqlite.test.ts"
+    },
+    {
+      "id": "SEC-96",
+      "status": "Done",
+      "commit": "560cb89",
+      "guard": "guard: lib/security/no-auth-header-anonymous-flows-guard.test.ts, server/GdotChat.Tests/Integration/SealedSenderTests.cs, lib/media/anonymous-upload-retry-sec92.test.ts, lib/test/server-e2e/anonymous-upload-sec96-feat48.server-e2e.test.ts"
+    },
+    {
+      "id": "SEC-97",
+      "status": "Done",
+      "commit": "105cfcc",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs, server/GdotChat.Tests/Federation/GroupSyncConflictGap2Tests.cs"
+    },
+    {
+      "id": "SEC-98",
+      "status": "Done",
+      "commit": "105cfcc",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs"
+    },
+    {
+      "id": "SEC-99",
+      "status": "Done",
+      "commit": "66b4324",
+      "guard": "guard: lib/session/first-contact-consent-sec95.test.ts, lib/test/server-e2e/first-contact-options.server-e2e.test.ts"
     }
   ]
 }
