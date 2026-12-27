@@ -175,6 +175,12 @@ export function AppLockCard() {
         </View>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
+        <ScalePressable testID="settings-change-pin-row" style={styles.row} onPress={() => router.push("/change-pin" as Href)}>
+          <ThemedText style={styles.label}>Change PIN or password</ThemedText>
+          <ThemedText style={styles.muted}>›</ThemedText>
+        </ScalePressable>
+      ) : null}
+      {mode === "pin" || mode === "pin_biometric" ? (
         <ScalePressable testID="settings-duress-row" style={styles.row} onPress={() => router.push("/duress-pin" as Href)}>
           <ThemedText style={styles.label}>Duress PIN</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>

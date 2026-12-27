@@ -2,6 +2,7 @@ import { getRandomBytes } from "expo-crypto";
 import type { NativeKeyVaultBridge } from "gdot-hardware-keys";
 
 import { AppAuthError } from "@/lib/auth/app-auth-error";
+import { detectSecretKindFromPin, saveSecretKind } from "@/lib/session/lock-prefs";
 import { getBiometricCapability } from "@/lib/auth/biometric-capability";
 import { validateAppPin, type PinInput } from "@/lib/crypto/pin-kek";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
@@ -295,6 +296,7 @@ export class KekManager implements IKekManager {
       await resetLockout();
       this.setVaultHandle(verified.handle);
       const mode = await readStoredLockMode();
+      await rememberSecretKind(newPin);
       if (mode !== STORED_PIN_BIOMETRIC) return { biometricEnabled: false };
       return { biometricEnabled: await this.bioStore.renewVaultBiometricCopy(verified.handle) };
     }
@@ -318,6 +320,7 @@ export class KekManager implements IKekManager {
       await resetLockout();
       this.setCacheBytes(k, sealed.pinKey).fill(0);
       const mode = await readStoredLockMode();
+      await rememberSecretKind(newPin);
       if (mode !== STORED_PIN_BIOMETRIC) return { biometricEnabled: false };
       return { biometricEnabled: await this.bioStore.renewBiometricCopy(sealed.pinKey) };
     } finally {
@@ -546,3 +549,16 @@ export class KekManager implements IKekManager {
 }
 
 export const kekManager = new KekManager();
+
+/**
+ * After a successful PIN change, remember whether the new secret is a numeric PIN or a password so
+ * the lock screen shows the matching input. Bytes are inspected directly (no intermediate string).
+ * A storage failure must not turn an already-completed PIN change into an error.
+ */
+async function rememberSecretKind(newPin: PinInput): Promise<void> {
+  try {
+    await saveSecretKind(detectSecretKindFromPin(newPin));
+  } catch {
+    // Keep the previous preference; the lock screen falls back to offering both inputs if unset.
+  }
+}

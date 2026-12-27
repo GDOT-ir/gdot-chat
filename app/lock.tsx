@@ -1,10 +1,11 @@
-import { type Href, useRouter } from "expo-router";
+import { type Href, useFocusEffect, useRouter } from "expo-router";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import React, { useCallback, useEffect, useRef, useState , useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   StyleSheet,
   View,
 } from "react-native";
@@ -25,6 +26,7 @@ import type { LockMode, PinAttemptStatus } from "@/lib/db/kek-manager";
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { getBiometricLabelCapitalized, getDefaultBiometricKind, useBiometricLabel } from "@/lib/session/biometric-label";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { defaultLockPrefs, loadLockPrefs, type SecretKind } from "@/lib/session/lock-prefs";
 
 /** Survives React Strict Mode remounts; keyed by lockEpoch. */
 const handledAutoUnlockEpochs = new Set<number>();
@@ -52,6 +54,25 @@ export default function LockScreen() {
   const [busy, setBusy] = useState(false);
   const [lockMode, setLockMode] = useState<LockMode | null>(null);
   const [inputMode, setInputMode] = useState<"keypad" | "passphrase">("keypad");
+  /** "pin" → keypad only, "passphrase" → full keyboard only, undefined → legacy toggle. null = still loading. */
+  const [secretKind, setSecretKind] = useState<SecretKind | undefined | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      void loadLockPrefs(defaultLockPrefs(Platform.OS)).then(
+        (prefs) => {
+          if (alive) setSecretKind(prefs.secretKind);
+        },
+        () => {
+          if (alive) setSecretKind(undefined);
+        },
+      );
+      return () => {
+        alive = false;
+      };
+    }, []),
+  );
   const [pin, setPin] = useState("");
   const unlockInFlightRef = useRef(false);
   /** Round 3: wrong-PIN count, attempts left before the wipe, and the current delay. */
@@ -185,7 +206,7 @@ export default function LockScreen() {
     setInputMode((prev) => (prev === "keypad" ? "passphrase" : "keypad"));
   };
 
-  if (lockMode === null) {
+  if (lockMode === null || secretKind === null) {
     return (
       <SafeAreaView style={styles.container}>
         <ActivityIndicator />
@@ -213,7 +234,7 @@ export default function LockScreen() {
             : `${attempts.attemptsLeft} attempts left before all Gdot Chat data on this phone is erased.`}
         </ThemedText>
       ) : null}
-      {inputMode === "keypad" ? (
+      {(secretKind === "pin" || (secretKind === undefined && inputMode === "keypad")) ? (
         <SecurePinKeypad
           minLength={APP_PIN_MIN_LENGTH}
           disabled={waitLeftMs > 0}
@@ -264,6 +285,7 @@ export default function LockScreen() {
           ) : null}
         </>
       )}
+      {secretKind === undefined ? (
       <ScalePressable
         style={styles.modeToggle}
         disabled={busy}
@@ -274,6 +296,7 @@ export default function LockScreen() {
           {inputMode === "keypad" ? "Use passphrase" : "Use numeric keypad"}
         </ThemedText>
       </ScalePressable>
+      ) : null}
     </SafeAreaView>
   );
 }

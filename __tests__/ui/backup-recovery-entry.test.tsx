@@ -44,8 +44,8 @@ afterEach(() => alertSpy.mockRestore());
 
 async function choosePin(pin: string, confirm = true) {
   const user = userEvent.setup();
-  await user.type(screen.getByPlaceholderText(/App PIN \(min/), pin);
-  if (confirm) await user.type(screen.getByPlaceholderText("Confirm app PIN"), pin);
+  await user.type(screen.getByPlaceholderText(/(App PIN|PIN or password) \(min/), pin);
+  if (confirm) await user.type(screen.getByPlaceholderText("Confirm PIN or password"), pin);
   await user.press(screen.getByText(confirm ? "Continue" : "Unlock"));
 }
 
@@ -53,19 +53,20 @@ describe("After recovery: offer to restore a backup", () => {
   it("recovering the account opens the restore screen in fresh mode", async () => {
     setPendingAppPinAuth({ kind: "recover", recoveryEntropy: crypto.getRandomValues(new Uint8Array(32)), passphrase: "", deviceName: "Phone " + randomId("d") });
     await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
-    await waitFor(() => expect(screen.getByPlaceholderText("Confirm app PIN")).toBeTruthy());
+    await waitFor(() => expect(screen.getByPlaceholderText("Confirm PIN or password")).toBeTruthy());
     await choosePin("73915284");
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/backup-restore?fresh=1"));
     expect(mockFlows.recover).toHaveBeenCalledTimes(1);
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/lock");
   });
 
-  it("registering a new account and signing in still go to /lock", async () => {
+  it("registering a new account goes straight to Chats; signing in on this phone still goes to /lock", async () => {
     setPendingAppPinAuth({ kind: "register", username: randomId("u"), deviceName: "Phone", recoveryEntropy: crypto.getRandomValues(new Uint8Array(32)) });
     const a = await renderWithServices(<SetAppPinScreen />, servicesWithKek(false));
-    await waitFor(() => expect(screen.getByPlaceholderText("Confirm app PIN")).toBeTruthy());
+    await waitFor(() => expect(screen.getByPlaceholderText("Confirm PIN or password")).toBeTruthy());
     await choosePin("48264826");
-    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats"));
+    expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/lock");
     await a.unmount();
     expoRouter.useRouter().replace.mockClear();
     setPendingAppPinAuth({ kind: "signin" });
@@ -74,5 +75,20 @@ describe("After recovery: offer to restore a backup", () => {
     await choosePin("48264826", false);
     await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
     expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/backup-restore?fresh=1");
+  });
+
+  it("recovery on a phone with strong biometrics offers the biometrics step before the fresh restore", async () => {
+    setPendingAppPinAuth({ kind: "recover", recoveryEntropy: crypto.getRandomValues(new Uint8Array(32)), passphrase: "", deviceName: "Phone " + randomId("d") });
+    const services = servicesWithKek(false);
+    (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
+    await renderWithServices(<SetAppPinScreen />, services);
+    await waitFor(() => expect(screen.getByPlaceholderText("Confirm PIN or password")).toBeTruthy());
+    await choosePin("73915284");
+    await waitFor(() =>
+      expect(expoRouter.useRouter().replace).toHaveBeenCalledWith(
+        `/enable-biometrics?next=${encodeURIComponent("/backup-restore?fresh=1")}`,
+      ),
+    );
+    expect(expoRouter.useRouter().replace).not.toHaveBeenCalledWith("/lock");
   });
 });

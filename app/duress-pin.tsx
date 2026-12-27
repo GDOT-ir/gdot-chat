@@ -6,7 +6,7 @@
  */
 import { type Href, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, View } from "react-native";
 
 import { TextInput } from "@/components/ui/activity-text-input";
 
@@ -16,6 +16,7 @@ import { AppAuthError, messageForAppAuthCode } from "@/lib/auth/app-auth-error";
 import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
+import { defaultLockPrefs, loadLockPrefs, type SecretKind } from "@/lib/session/lock-prefs";
 import { useColors } from "@/stores/theme-store";
 
 export default function DuressPinScreen() {
@@ -28,6 +29,19 @@ export default function DuressPinScreen() {
   const [busy, setBusy] = useState(false);
   const biometric = useBiometricLabel();
   const [fingerprintOn, setFingerprintOn] = useState(false);
+  const [secretKind, setSecretKind] = useState<SecretKind | undefined>(undefined);
+
+  useEffect(() => {
+    void loadLockPrefs(defaultLockPrefs(Platform.OS)).then(
+      (prefs) => setSecretKind(prefs.secretKind),
+      () => setSecretKind(undefined),
+    );
+  }, []);
+
+  // A digits-only app PIN shows only the numeric keypad on the lock screen, so a duress code with
+  // letters or symbols could never be typed there. A password shows the full keyboard.
+  const digitsOnly = secretKind === "pin";
+  const duressNoun = digitsOnly ? "Duress PIN" : secretKind === "passphrase" ? "Duress password" : "Duress PIN";
 
   useEffect(() => {
     void kekManager.getLockMode().then((m) => setFingerprintOn(m === "pin_biometric"), () => undefined);
@@ -68,7 +82,11 @@ export default function DuressPinScreen() {
     try {
       validateAppPin(duress);
     } catch (e) {
-      Alert.alert("Duress PIN", e instanceof Error ? e.message : "Invalid PIN");
+      Alert.alert(duressNoun, e instanceof Error ? e.message : "Invalid PIN");
+      return;
+    }
+    if (digitsOnly && !/^\d+$/.test(duress)) {
+      Alert.alert("Duress PIN", "Your app PIN uses digits only, so the lock screen shows a numeric keypad. Use digits only for the duress PIN.");
       return;
     }
     if (duress !== confirm) {
@@ -104,13 +122,13 @@ export default function DuressPinScreen() {
         ) : null}
       </View>
       <TextInput testID="duress-app-pin" style={input} placeholder="Your app PIN" placeholderTextColor={colors.icon} secureTextEntry value={appPin} onChangeText={setAppPin} autoCapitalize="none" />
-      <TextInput testID="duress-new-pin" style={input} placeholder={`Duress PIN (at least ${APP_PIN_MIN_LENGTH} characters)`} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
-      <TextInput testID="duress-confirm-pin" style={input} placeholder="Duress PIN again" placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
+      <TextInput testID="duress-new-pin" style={input} placeholder={`${duressNoun} (at least ${APP_PIN_MIN_LENGTH} characters${digitsOnly ? ", digits only" : ""})`} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
+      <TextInput testID="duress-confirm-pin" style={input} placeholder={`${duressNoun} again`} placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
       <ScalePressable testID="duress-save" disabled={busy || !appPin || !duress} style={[styles.button, { backgroundColor: colors.tint }]} onPress={onSave}>
-        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>Save duress PIN</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>{`Save ${duressNoun.toLowerCase()}`}</ThemedText>}
       </ScalePressable>
       <ScalePressable testID="duress-remove" disabled={busy || !appPin} style={[styles.button, styles.secondary, { borderColor: colors.surfaceBorder }]} onPress={onRemove}>
-        <ThemedText>Remove duress PIN</ThemedText>
+        <ThemedText>{`Remove ${duressNoun.toLowerCase()}`}</ThemedText>
       </ScalePressable>
     </ScrollView>
   );

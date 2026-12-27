@@ -18,7 +18,7 @@ export default function AuthLayout() {
     >
       <Stack.Screen name="login" options={{ title: "Sign in" }} />
       <Stack.Screen name="register" options={{ title: "Create account" }} />
-      <Stack.Screen name="set-app-pin" options={{ title: "App PIN" }} />
+      <Stack.Screen name="set-app-pin" options={{ title: "PIN or password" }} />
       <Stack.Screen name="link-device" options={{ title: "Link this phone" }} />
       {/* Registration (Phase 1 step 7): username → recovery code → finish (app lock + account). */}
       <Stack.Screen name="recovery-code" options={{ title: "Recovery code", headerBackVisible: false, gestureEnabled: false }} />

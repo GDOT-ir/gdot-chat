@@ -12,6 +12,7 @@
  * resets it with everything else.
  */
 import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 
 import {
   SECURE_STORE_LOCK_PREFS_ACCESSIBILITY_MIGRATED_KEY,
@@ -30,15 +31,38 @@ export const IDLE_LOCK_OPTIONS_MS = [0, 120_000, 300_000, 900_000] as const;
 export type LockTimeoutMs = (typeof LOCK_TIMEOUT_OPTIONS_MS)[number];
 export type IdleLockMs = (typeof IDLE_LOCK_OPTIONS_MS)[number];
 
+/** What the user chose as their app secret: digits only ("pin") or letters/symbols ("passphrase"). Not secret. */
+export type SecretKind = "pin" | "passphrase";
+
 export type LockPrefs = {
   timeoutMs: LockTimeoutMs;
   idleMs: IdleLockMs;
   hideInSwitcher: boolean;
   screenSecurity: boolean;
+  /** Unset for installs created before this preference existed (lock screen then offers both inputs). */
+  secretKind?: SecretKind;
 };
 
 export function defaultLockPrefs(os: string = "android"): LockPrefs {
   return { timeoutMs: 0, idleMs: 0, hideInSwitcher: true, screenSecurity: os === "android" };
+}
+
+const parseSecretKind = (v: unknown): SecretKind | undefined => (v === "pin" || v === "passphrase" ? v : undefined);
+
+/** Digits only → "pin" (numeric keypad); anything else (letters, symbols, empty) → "passphrase". */
+export function detectSecretKind(secret: string): SecretKind {
+  return /^\d+$/.test(secret) ? "pin" : "passphrase";
+}
+
+/** Same detection for a PIN given as bytes, without creating an intermediate string. */
+export function detectSecretKindFromPin(pin: string | Uint8Array): SecretKind {
+  if (typeof pin === "string") return detectSecretKind(pin);
+  if (pin.length === 0) return "passphrase";
+  for (let i = 0; i < pin.length; i++) {
+    const b = pin[i]!;
+    if (b < 0x30 || b > 0x39) return "passphrase";
+  }
+  return "pin";
 }
 
 const isOneOf = <T extends number>(list: readonly T[], v: unknown): v is T => typeof v === "number" && (list as readonly number[]).includes(v);
@@ -48,11 +72,14 @@ export function parseLockPrefs(raw: string | null, defaults: LockPrefs): LockPre
   if (!raw) return defaults;
   try {
     const p = JSON.parse(raw) as Record<string, unknown>;
+    const secretKind = parseSecretKind(p.secretKind);
     return {
       timeoutMs: isOneOf(LOCK_TIMEOUT_OPTIONS_MS, p.timeoutMs) ? p.timeoutMs : defaults.timeoutMs,
       idleMs: isOneOf(IDLE_LOCK_OPTIONS_MS, p.idleMs) ? p.idleMs : defaults.idleMs,
       hideInSwitcher: typeof p.hideInSwitcher === "boolean" ? p.hideInSwitcher : defaults.hideInSwitcher,
       screenSecurity: typeof p.screenSecurity === "boolean" ? p.screenSecurity : defaults.screenSecurity,
+      // Unknown or missing values stay unset (legacy behaviour: the lock screen offers both inputs).
+      ...(secretKind ? { secretKind } : {}),
     };
   } catch {
     return defaults;
@@ -67,10 +94,39 @@ export async function loadLockPrefs(defaults: LockPrefs): Promise<LockPrefs> {
   }
 }
 
+async function readStoredSecretKind(): Promise<SecretKind | undefined> {
+  try {
+    const raw = await SecureStore.getItemAsync(SECURE_STORE_LOCK_PREFS_KEY);
+    if (!raw) return undefined;
+    return parseSecretKind((JSON.parse(raw) as Record<string, unknown>).secretKind);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function saveLockPrefs(prefs: LockPrefs): Promise<void> {
+  // Settings screens save the lock/privacy fields only; keep the stored secret kind unless the
+  // caller passes one explicitly, so changing auto-lock never forgets PIN vs password.
+  const secretKind = parseSecretKind(prefs.secretKind) ?? (await readStoredSecretKind());
+  const rest = {
+    timeoutMs: prefs.timeoutMs,
+    idleMs: prefs.idleMs,
+    hideInSwitcher: prefs.hideInSwitcher,
+    screenSecurity: prefs.screenSecurity,
+  };
   await SecureStore.setItemAsync(
     SECURE_STORE_LOCK_PREFS_KEY,
-    JSON.stringify(prefs),
+    JSON.stringify(secretKind ? { ...rest, secretKind } : rest),
+    LOCK_PREFS_SECURE_STORE_OPTIONS,
+  );
+}
+
+/** Read-modify-write: records PIN vs password while keeping every other lock preference. */
+export async function saveSecretKind(kind: SecretKind): Promise<void> {
+  const current = await loadLockPrefs(defaultLockPrefs(Platform.OS));
+  await SecureStore.setItemAsync(
+    SECURE_STORE_LOCK_PREFS_KEY,
+    JSON.stringify({ ...current, secretKind: kind }),
     LOCK_PREFS_SECURE_STORE_OPTIONS,
   );
 }

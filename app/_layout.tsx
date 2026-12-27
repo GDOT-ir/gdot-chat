@@ -92,6 +92,8 @@ function RootNavigation() {
           options={{ title: "Device approval rules" }}
         />
         <Stack.Screen name="duress-pin" options={{ title: "Duress PIN" }} />
+        <Stack.Screen name="change-pin" options={{ title: "Change PIN or password" }} />
+        <Stack.Screen name="enable-biometrics" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen
           name="link-approve"
           options={{ title: "Link a new device" }}

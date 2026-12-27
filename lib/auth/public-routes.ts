@@ -3,6 +3,8 @@ export function isPublicRoute(path: string): boolean {
   if (
     path === "/" ||
     path === "/lock" ||
+    // Optional biometrics step right after a fresh setup (the database is already unlocked).
+    path === "/enable-biometrics" ||
     path === "/login" ||
     path.endsWith("/login") ||
     path.endsWith("/register") ||

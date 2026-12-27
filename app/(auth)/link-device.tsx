@@ -1,7 +1,7 @@
 /**
  * Link this (new) phone to an existing account (Phase 1 step 8). The NEW phone shows the QR;
  * the existing phone scans it (Settings → Link a new device). Steps:
- *   1. app lock — the required app PIN (+ optional fingerprint shortcut);
+ *   1. app lock — the required PIN or password (biometrics are offered afterwards as an optional step);
  *   2. QR + an 8-digit check code both phones show; we poll for the approval;
  *   3. done — ACTIVE now (instant approval) or PENDING until a time shown here (the account's waiting time, 48 h by default; any of your
  *      other devices can cancel it meanwhile).
@@ -10,7 +10,7 @@ import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { type Href, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState , useMemo } from "react";
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -25,6 +25,7 @@ import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
+import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
 
 const LINK_POLL_MS = 2000;
 
@@ -41,8 +42,8 @@ export default function LinkDeviceScreen() {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const biometric = useBiometricLabel();
-  const [canBiometric, setCanBiometric] = useState(false);
-  const [useBiometric, setUseBiometric] = useState(true);
+  /** True when this phone had no app lock before linking started (a new PIN / password was created). */
+  const createdNewKekRef = useRef<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [renderedAt] = useState(() => Date.now());
   const [started, setStarted] = useState<StartedLink | null>(null);
@@ -51,16 +52,20 @@ export default function LinkDeviceScreen() {
   const pollingRef = useRef(false);
   const deviceName = useRef(defaultDeviceName()).current;
 
-  useEffect(() => {
-    void services.kekManager.canUseBiometric().then(setCanBiometric, () => setCanBiometric(false));
-  }, [services.kekManager]);
 
   const begin = useCallback(
     async (appPin: string) => {
       setBusy(true);
       beginSuppressBackgroundLock();
       try {
-        const s = await startLinkWithServices(services, { appPin, enableBiometric: canBiometric && useBiometric, deviceName });
+        if (createdNewKekRef.current === null) {
+          createdNewKekRef.current = !(await services.kekManager.hasKek().catch(() => false));
+        }
+        // Biometrics are offered on the separate optional step after linking, never enabled here.
+        const s = await startLinkWithServices(services, { appPin, enableBiometric: false, deviceName });
+        if (createdNewKekRef.current) {
+          await saveSecretKind(detectSecretKind(appPin)).catch(() => undefined);
+        }
         setStarted(s);
         setStatus("waiting");
         setStep("qr");
@@ -71,18 +76,18 @@ export default function LinkDeviceScreen() {
         setBusy(false);
       }
     },
-    [services, canBiometric, useBiometric, deviceName, beginSuppressBackgroundLock, endSuppressBackgroundLock],
+    [services, deviceName, beginSuppressBackgroundLock, endSuppressBackgroundLock],
   );
 
   const onStart = () => {
     try {
       validateAppPin(pin);
     } catch (e) {
-      Alert.alert("Invalid PIN", e instanceof Error ? e.message : "Check your app PIN");
+      Alert.alert("Invalid PIN or password", e instanceof Error ? e.message : "Check your PIN or password");
       return;
     }
     if (pin !== confirm) {
-      Alert.alert("PIN mismatch", "App PIN and confirmation do not match");
+      Alert.alert("PIN or password mismatch", "The PIN or password and its confirmation do not match");
       return;
     }
     void begin(pin);
@@ -139,7 +144,11 @@ export default function LinkDeviceScreen() {
     try {
       await refresh();
       await unlock(); // DB open + KEK cached
-      router.replace("/lock" as Href);
+      setPin("");
+      setConfirm("");
+      // Straight into the app, after the optional biometrics step when the phone supports it.
+      const eligible = await services.kekManager.canUseBiometric().catch(() => false);
+      router.replace((eligible ? "/enable-biometrics?next=%2F(tabs)%2Fchats" : "/(tabs)/chats") as Href);
     } finally {
       setBusy(false);
     }
@@ -151,16 +160,10 @@ export default function LinkDeviceScreen() {
         <ScrollView contentContainerStyle={styles.scroll}>
           <ThemedText type="title">Link this phone</ThemedText>
           <ThemedText style={styles.sub}>
-            {`First choose an app PIN for this phone (at least ${APP_PIN_MIN_LENGTH} characters). It always unlocks the app; ${biometric.label} is only an optional shortcut. Then scan the code with your other phone.`}
+            {`First choose a PIN (digits) or a password (letters and symbols) for this phone (at least ${APP_PIN_MIN_LENGTH} characters). It always unlocks the app; ${biometric.label} is only an optional shortcut you can turn on afterwards. Then scan the code with your other phone.`}
           </ThemedText>
-          <TextInput style={styles.input} placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
-          <TextInput style={styles.input} placeholder="Confirm app PIN" secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
-          {canBiometric ? (
-            <View style={styles.switchRow}>
-              <ThemedText style={styles.switchLabel}>{`Also unlock with ${biometric.label}`}</ThemedText>
-              <Switch testID="link-enable-biometric-switch" value={useBiometric} onValueChange={setUseBiometric} disabled={busy} />
-            </View>
-          ) : null}
+          <TextInput style={styles.input} placeholder={`PIN or password (min ${APP_PIN_MIN_LENGTH})`} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
+          <TextInput style={styles.input} placeholder="Confirm PIN or password" secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
           <ScalePressable style={styles.button} disabled={busy} onPress={onStart}>
             {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Preparing…" /> : <ThemedText style={styles.buttonText}>Show link code</ThemedText>}
           </ScalePressable>
@@ -237,8 +240,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   button: { backgroundColor: colors.tint, padding: 14, borderRadius: 10, alignItems: "center", marginTop: 8 },
   buttonText: { color: colors.onTint, fontWeight: "600" },
   busyRow: { flexDirection: "row", alignItems: "center", gap: 10 },
-  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  switchLabel: { flex: 1 },
   qrBox: { alignSelf: "center", padding: 16, backgroundColor: colors.qrBackground, borderRadius: 12 },
   code: { textAlign: "center", letterSpacing: 4 },
 });

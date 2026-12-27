@@ -5,6 +5,7 @@ const {
   launchFreshApp,
   relaunchAppKeepingData,
   registerWithPin,
+  enterLockSecret,
   openTab,
   scrollSettingsTo,
   waitAndTap,
@@ -43,9 +44,7 @@ describe("05 — Privacy Cards (Sealed Sender / KT Witness) & Duress PIN Wipe", 
     // Relaunch and unlock with duress PIN -> local data wiped -> lands back on login/auth
     await device.terminateApp();
     await relaunchAppKeepingData();
-    await waitFor(element(by.id("lock-pin-input"))).toBeVisible().withTimeout(45000);
-    await waitAndType("lock-pin-input", DEFAULT_DURESS_PIN, 20000);
-    await waitAndTap("pin-unlock-button", 15000);
+    await enterLockSecret(DEFAULT_DURESS_PIN);
     await sleep(1500);
     try {
       await expect(element(by.id("pin-unlock-button"))).toBeVisible();

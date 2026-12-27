@@ -6,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
-  Switch,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -23,6 +22,7 @@ import {
 } from "@/lib/auth/pending-app-pin-auth";
 import { clearPendingRegistration } from "@/lib/auth/pending-registration";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
+import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
 import { zeroize } from "@/lib/identity/bytes";
 import {
   APP_PIN_MIN_LENGTH,
@@ -54,14 +54,16 @@ export default function SetAppPinScreen() {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
-  /** Strong biometric usable → offer the optional fingerprint shortcut (on by default). */
   const biometric = useBiometricLabel();
-  const [canBiometric, setCanBiometric] = useState(false);
-  const [useBiometric, setUseBiometric] = useState(true);
 
-  useEffect(() => {
-    void services.kekManager.canUseBiometric().then(setCanBiometric, () => setCanBiometric(false));
-  }, [services.kekManager]);
+  // SEC-09: never leave the typed PIN / password in React state after leaving this screen.
+  useEffect(
+    () => () => {
+      setPin("");
+      setConfirm("");
+    },
+    [],
+  );
 
   useEffect(() => {
     const current = peekPendingAppPinAuth();
@@ -93,15 +95,15 @@ export default function SetAppPinScreen() {
       }
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
-        "Invalid PIN",
-        e instanceof Error ? e.message : "Check your app PIN",
+        "Invalid PIN or password",
+        e instanceof Error ? e.message : "Check your PIN or password",
       );
       return;
     }
 
     if (isCreate && pin !== confirm) {
       setPendingAppPinAuth(pendingAuth);
-      Alert.alert("PIN mismatch", "App PIN and confirmation do not match");
+      Alert.alert("PIN or password mismatch", "The PIN or password and its confirmation do not match");
       return;
     }
 
@@ -115,7 +117,8 @@ export default function SetAppPinScreen() {
           deviceName: pendingAuth.deviceName,
           recoveryEntropy: pendingAuth.recoveryEntropy,
           appPin: pin,
-          enableBiometric: isCreate && canBiometric && useBiometric,
+          // Biometrics are offered on the separate optional step after setup, never enabled here.
+          enableBiometric: false,
         });
         clearPendingRegistration();
         zeroize(pendingAuth.recoveryEntropy);
@@ -125,17 +128,35 @@ export default function SetAppPinScreen() {
           passphrase: pendingAuth.passphrase,
           deviceName: pendingAuth.deviceName,
           appPin: pin,
-          enableBiometric: isCreate && canBiometric && useBiometric,
+          enableBiometric: false,
         });
         zeroize(pendingAuth.recoveryEntropy);
       } else {
         await signInWithServices(services, pin);
       }
+      if (isCreate) {
+        // Non-secret: remembers whether the user chose digits only or a password.
+        await saveSecretKind(detectSecretKind(pin)).catch(() => undefined);
+      }
+      // SEC-09: the secret leaves React state as soon as it has been used.
+      setPin("");
+      setConfirm("");
       await refresh();
-      // DB already open + KEK cached — mark unlocked so /lock skips a second PIN.
+      // DB already open + KEK cached — mark unlocked so the next screen does not ask again.
       await unlock();
       // Round 3: after account recovery, offer to restore chats from a backup file (can be skipped).
-      router.replace((pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/lock") as Href);
+      const afterSetup = pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/(tabs)/chats";
+      if (!isCreate) {
+        // Existing app lock on this phone: keep the previous behaviour (lock screen decides).
+        router.replace((pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/lock") as Href);
+        return;
+      }
+      // Fresh setup: straight into the app, after an optional biometrics step when the phone
+      // supports strong hardware-backed biometrics. Never bounce through /lock.
+      const eligible = await services.kekManager.canUseBiometric().catch(() => false);
+      router.replace(
+        (eligible ? `/enable-biometrics?next=${encodeURIComponent(afterSetup)}` : afterSetup) as Href,
+      );
     } catch (e) {
       const status = (e as { status?: unknown })?.status;
       if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
@@ -165,17 +186,17 @@ export default function SetAppPinScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        {isCreate ? "Set app PIN" : "Enter app PIN"}
+        {isCreate ? "Set PIN or password" : "Enter app PIN"}
       </ThemedText>
       <ThemedText style={styles.sub}>
         {isCreate
-          ? `Choose an app PIN (at least ${APP_PIN_MIN_LENGTH} characters; letters and symbols allowed). It protects your encrypted database and always unlocks the app — ${biometric.label} is only an optional shortcut on top.`
+          ? `Choose a PIN (digits) or a password (letters and symbols), at least ${APP_PIN_MIN_LENGTH} characters. It protects your encrypted database and always unlocks the app — ${biometric.label} is only an optional shortcut you can turn on next.`
           : "Enter the app PIN that protects your encrypted database on this device."}
       </ThemedText>
       <TextInput
         style={styles.input}
         testID="set-pin-input"
-        placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
+        placeholder={isCreate ? `PIN or password (min ${APP_PIN_MIN_LENGTH})` : `App PIN (min ${APP_PIN_MIN_LENGTH})`}
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}
@@ -187,7 +208,7 @@ export default function SetAppPinScreen() {
         <TextInput
           style={styles.input}
           testID="set-pin-confirm-input"
-          placeholder="Confirm app PIN"
+          placeholder="Confirm PIN or password"
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -195,18 +216,6 @@ export default function SetAppPinScreen() {
           value={confirm}
           onChangeText={setConfirm}
         />
-      ) : null}
-      {isCreate && canBiometric ? (
-        <View style={styles.switchRow}>
-          <ThemedText style={styles.switchLabel}>{`Also unlock with ${biometric.label}`}</ThemedText>
-          <Switch
-            testID="enable-biometric-switch"
-            accessibilityLabel={`Also unlock with ${biometric.label}`}
-            value={useBiometric}
-            onValueChange={setUseBiometric}
-            disabled={loading}
-          />
-        </View>
       ) : null}
       <ScalePressable
         style={styles.button}
@@ -247,8 +256,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     alignItems: "center",
     marginTop: 8,
   },
-  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 4 },
-  switchLabel: { flex: 1, marginRight: 12 },
   busyRow: {
     flexDirection: "row",
     alignItems: "center",

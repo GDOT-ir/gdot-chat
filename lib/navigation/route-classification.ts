@@ -136,6 +136,14 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Duress PIN configuration screen; strictly forbidden from external links.",
   },
+  "change-pin": {
+    access: "internal-only",
+    reason: "Changes the app PIN or password; strictly forbidden from external links.",
+  },
+  "enable-biometrics": {
+    access: "internal-only",
+    reason: "Optional biometrics step after setup; internal navigation only.",
+  },
   "edit-profile": {
     access: "internal-only",
     reason: "Profile editor; internal navigation only.",

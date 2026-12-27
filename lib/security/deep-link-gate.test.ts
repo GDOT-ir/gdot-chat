@@ -44,6 +44,8 @@ const MUST_NOT_BE_EXTERNAL = [
   "backup-create",
   "backup-restore",
   "duress-pin",
+  "change-pin",
+  "enable-biometrics",
   "server-add",
   "server-detail",
   "servers",

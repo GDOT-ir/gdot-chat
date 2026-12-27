@@ -50,6 +50,8 @@ describe("resolveExternalDeepLink (FEAT-28)", () => {
       "gdotchat://link-approve?payload=SUPER_SECRET_LINK",
       "gdotchat://backup-restore?fresh=1",
       "gdotchat://duress-pin",
+      "gdotchat://change-pin",
+      "gdotchat://enable-biometrics?next=%2Fdevices",
       "gdotchat://server-add?url=https://evil.example",
       "gdotchat://server-detail?id=SECRET_SERVER_ID",
       "gdotchat://servers",

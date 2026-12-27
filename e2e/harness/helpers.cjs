@@ -114,7 +114,7 @@ async function dismissDevMenuIfPresent(timeoutMs = 35000) {
   const until = Date.now() + timeoutMs;
   let pressedBack = 0;
   while (Date.now() < until) {
-    for (const id of ["login-register-link", "register-username-input", "lock-pin-input", "chats-screen"]) {
+    for (const id of ["login-register-link", "register-username-input", "lock-pin-input", "secure-pin-keypad", "enable-biometrics-skip", "chats-screen"]) {
       try {
         await expect(element(by.id(id))).toBeVisible();
         return;
@@ -202,19 +202,60 @@ async function registerWithPin({ username, pin = DEFAULT_PIN }) {
   await waitAndType("set-pin-confirm-input", pin, 15000);
   await waitAndTap("set-pin-submit-button", 15000);
 
+  await skipBiometricsStepIfShown();
   await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(90000);
 }
 
-async function unlockWithPin(pin = DEFAULT_PIN) {
-  await waitFor(element(by.id("lock-pin-input"))).toBeVisible().withTimeout(45000);
-  await element(by.id("lock-pin-input")).replaceText(pin);
-  await sleep(250);
+async function isVisible(id, timeout = 800) {
+  try {
+    await waitFor(element(by.id(id))).toBeVisible().withTimeout(timeout);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** After signup the optional biometrics step may appear; skip it so the flow reaches Chats. */
+async function skipBiometricsStepIfShown(timeoutMs = 8000) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (await isVisible("chats-screen", 500)) return;
+    if (await isVisible("enable-biometrics-skip", 500)) {
+      await element(by.id("enable-biometrics-skip")).tap();
+      return;
+    }
+  }
+}
+
+/**
+ * Types the lock secret. A digits-only PIN shows the numeric keypad (secure-pin-keypad);
+ * a password, or a legacy install without a stored kind switched to text, shows lock-pin-input.
+ */
+async function enterLockSecret(secret, timeoutMs = 45000) {
+  const until = Date.now() + timeoutMs;
+  let mode = null;
+  while (Date.now() < until && !mode) {
+    if (await isVisible("secure-pin-keypad", 700)) mode = "keypad";
+    else if (await isVisible("lock-pin-input", 700)) mode = "text";
+  }
+  if (!mode) throw new Error("Lock screen input did not appear");
+  if (mode === "keypad") {
+    if (!/^\d+$/.test(secret)) throw new Error("Numeric keypad cannot type a non-digit secret");
+    for (const ch of secret) await element(by.id(`pin-key-${ch}`)).tap();
+  } else {
+    await element(by.id("lock-pin-input")).replaceText(secret);
+    await sleep(250);
+  }
   await element(by.id("pin-unlock-button")).tap();
   await sleep(1500);
   try {
     await expect(element(by.id("pin-unlock-button"))).toBeVisible();
     await element(by.id("pin-unlock-button")).tap();
   } catch {}
+}
+
+async function unlockWithPin(pin = DEFAULT_PIN) {
+  await enterLockSecret(pin);
   await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(60000);
 }
 
@@ -278,6 +319,7 @@ module.exports = {
   completeRecoveryCodeSetup,
   registerWithPin,
   unlockWithPin,
+  enterLockSecret,
   openTab,
   scrollSettingsTo,
 };

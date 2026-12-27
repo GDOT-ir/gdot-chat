@@ -118,8 +118,8 @@ describe("Link this phone (new phone)", () => {
     const user = userEvent.setup();
     await renderWithServices(<LinkDeviceScreen />, services);
     const pin = `pin-${randomId().slice(0, 6)}`;
-    await user.type(screen.getByPlaceholderText(/App PIN \(min/), pin);
-    await user.type(screen.getByPlaceholderText("Confirm app PIN"), pin);
+    await user.type(screen.getByPlaceholderText(/PIN or password \(min/), pin);
+    await user.type(screen.getByPlaceholderText("Confirm PIN or password"), pin);
     await user.press(screen.getByText("Show link code"));
     return { s, pin, user, services };
   }
@@ -127,14 +127,14 @@ describe("Link this phone (new phone)", () => {
   it("requires a matching PIN before anything is created", async () => {
     const user = userEvent.setup();
     await renderWithServices(<LinkDeviceScreen />);
-    await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
-    await user.type(screen.getByPlaceholderText("Confirm app PIN"), "abcd9999");
+    await user.type(screen.getByPlaceholderText(/PIN or password \(min/), "abcd1234");
+    await user.type(screen.getByPlaceholderText("Confirm PIN or password"), "abcd9999");
     await user.press(screen.getByText("Show link code"));
-    expect(alertSpy).toHaveBeenCalledWith("PIN mismatch", expect.any(String));
+    expect(alertSpy).toHaveBeenCalledWith("PIN or password mismatch", expect.any(String));
     expect(mockFlows.startLinkWithServices).not.toHaveBeenCalled();
   });
 
-  it("shows the QR + check code with the phone model as name, then a pending approval leads to the 48 h notice and /lock", async () => {
+  it("shows the QR + check code with the phone model as name, then a pending approval leads to the 48 h notice and Chats", async () => {
     mockFlows.pollLinkWithServices.mockResolvedValueOnce({ status: "waiting" }).mockResolvedValue({ status: "approved", userId: "u", sealed: new Uint8Array(1) });
     const activatesAt = Date.now() + H48;
     mockFlows.completeLinkWithServices.mockResolvedValue({ state: "PENDING", activatesAt, pendingWindowHours: 48, contacts: [] });
@@ -148,7 +148,7 @@ describe("Link this phone (new phone)", () => {
     expect(await screen.findByTestId("link-pending-notice")).toBeTruthy();
     expect(mockFlows.completeLinkWithServices).toHaveBeenCalledTimes(1);
     await user.press(screen.getByText("Continue"));
-    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/lock"));
+    await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats"));
     expect(mockRefreshAuth).toHaveBeenCalled();
   });
 
@@ -208,7 +208,7 @@ describe("Link this phone (new phone)", () => {
     expect(await screen.findByTestId("link-qr")).toBeTruthy();
   });
 
-  it("offers the fingerprint shortcut only when available (PIN still required)", async () => {
+  it("never shows the inline fingerprint switch, even when strong biometrics are available", async () => {
     const services = mockAppServices();
     (services.kekManager.canUseBiometric as jest.Mock).mockResolvedValue(true);
     const s = started();
@@ -216,12 +216,12 @@ describe("Link this phone (new phone)", () => {
     mockFlows.pollLinkWithServices.mockResolvedValue({ status: "waiting" });
     const user = userEvent.setup();
     await renderWithServices(<LinkDeviceScreen />, services);
-    const sw = await screen.findByTestId("link-enable-biometric-switch");
-    expect(sw.props.value).toBe(true);
-    await user.type(screen.getByPlaceholderText(/App PIN \(min/), "abcd1234");
-    await user.type(screen.getByPlaceholderText("Confirm app PIN"), "abcd1234");
+    await screen.findByText("Show link code");
+    expect(screen.queryByTestId("link-enable-biometric-switch")).toBeNull();
+    await user.type(screen.getByPlaceholderText(/PIN or password \(min/), "abcd1234");
+    await user.type(screen.getByPlaceholderText("Confirm PIN or password"), "abcd1234");
     await user.press(screen.getByText("Show link code"));
-    await waitFor(() => expect(mockFlows.startLinkWithServices).toHaveBeenCalledWith(services, expect.objectContaining({ appPin: "abcd1234", enableBiometric: true })));
+    await waitFor(() => expect(mockFlows.startLinkWithServices).toHaveBeenCalledWith(services, expect.objectContaining({ appPin: "abcd1234", enableBiometric: false })));
   });
 });
 
