@@ -302,13 +302,22 @@ public sealed class UnboundedListGuardsTests
             found);
     }
 
-    // --- Guard #3 (PERF-48): no unbounded .ToListAsync() on append-only server tables ---
+    // --- Guard #3 (PERF-48 / PERF-49): no unbounded materializers on append-only server tables ---
+    private static readonly string[] AppendOnlyMaterializers =
+    [
+        ".ToListAsync(",
+        ".ToArrayAsync(",
+        ".ToDictionaryAsync(",
+        ".ToHashSetAsync(",
+        ".AsAsyncEnumerable(",
+    ];
+
     private static readonly Regex AppendOnlySourcePattern = new(
-        @"\b(StoredDeviceLists|GroupMembershipOps|MessageEnvelopes)\b|\bSet<\s*(StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope)\s*>\s*\(\s*\)",
+        @"\b(StoredDeviceLists|GroupMembershipOps|MessageEnvelopes|FederatedOutbox|RelaySeenEntries|KtTreeNodes|KtWitnessCosignatures|RefreshTokens)\b|\bSet<\s*(StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope|FederatedOutboxItem|RelaySeenEntry|KtTreeNode|KtWitnessCosignature|RefreshToken)\s*>\s*\(\s*\)",
         RegexOptions.Compiled);
 
     private static readonly Regex LocalDbSetAliasPattern = new(
-        @"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_.]*\.(?:StoredDeviceLists|GroupMembershipOps|MessageEnvelopes|Set<\s*(?:StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope)\s*>\s*\(\s*\))\s*;",
+        @"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_.]*\.(?:StoredDeviceLists|GroupMembershipOps|MessageEnvelopes|FederatedOutbox|RelaySeenEntries|KtTreeNodes|KtWitnessCosignatures|RefreshTokens|Set<\s*(?:StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope|FederatedOutboxItem|RelaySeenEntry|KtTreeNode|KtWitnessCosignature|RefreshToken)\s*>\s*\(\s*\))\s*;",
         RegexOptions.Compiled);
 
     private static readonly Regex BlockOrLineCommentPattern = new(
@@ -338,7 +347,7 @@ public sealed class UnboundedListGuardsTests
         {
             var name = m.Groups[1].Value;
             var stmt = m.Value;
-            if (!stmt.Contains("ToListAsync", StringComparison.Ordinal) &&
+            if (!AppendOnlyMaterializers.Any(mat => stmt.Contains(mat[..^1], StringComparison.Ordinal)) &&
                 !stmt.Contains("FirstOrDefaultAsync", StringComparison.Ordinal) &&
                 !stmt.Contains("AnyAsync", StringComparison.Ordinal))
             {
@@ -347,38 +356,56 @@ public sealed class UnboundedListGuardsTests
         }
 
         var violations = new List<string>();
-        var idx = 0;
-        while ((idx = cleaned.IndexOf(".ToListAsync(", idx, StringComparison.Ordinal)) >= 0)
+        foreach (var mat in AppendOnlyMaterializers)
         {
-            var start = idx;
-            while (start > 0 && cleaned[start - 1] != ';' && cleaned[start - 1] != '{' && cleaned[start - 1] != '}')
+            var idx = 0;
+            while ((idx = cleaned.IndexOf(mat, idx, StringComparison.Ordinal)) >= 0)
             {
-                start--;
-            }
-            var chain = cleaned[start..(idx + ".ToListAsync(".Length)];
-
-            var touchesAppendOnly = AppendOnlySourcePattern.IsMatch(chain);
-            if (!touchesAppendOnly && aliases.Count > 0)
-            {
-                foreach (var alias in aliases)
+                var start = idx;
+                while (start > 0 && cleaned[start - 1] != ';' && cleaned[start - 1] != '{' && cleaned[start - 1] != '}')
                 {
-                    if (Regex.IsMatch(chain, @"\b" + Regex.Escape(alias) + @"\b"))
+                    start--;
+                }
+                var chain = cleaned[start..(idx + mat.Length)];
+
+                var touchesAppendOnly = AppendOnlySourcePattern.IsMatch(chain);
+                if (!touchesAppendOnly && aliases.Count > 0)
+                {
+                    foreach (var alias in aliases)
                     {
-                        touchesAppendOnly = true;
-                        break;
+                        if (Regex.IsMatch(chain, @"\b" + Regex.Escape(alias) + @"\b"))
+                        {
+                            touchesAppendOnly = true;
+                            break;
+                        }
                     }
                 }
-            }
 
-            if (touchesAppendOnly && !chain.Contains(".Take(", StringComparison.Ordinal))
-            {
                 var line = cleaned[..idx].Count(c => c == '\n') + 1;
-                violations.Add($"{fileLabel}:{line}");
-            }
+                var hasRawSqlLimitMarker = false;
+                if (chain.Contains("FromSqlRaw(", StringComparison.Ordinal))
+                {
+                    var rawLines = source.Split('\n');
+                    var lo = Math.Max(0, line - 3);
+                    var hi = Math.Min(rawLines.Length, line);
+                    for (var li = lo; li < hi; li++)
+                    {
+                        if (rawLines[li].Contains("perf-guard-allow: sql-limit", StringComparison.Ordinal))
+                        {
+                            hasRawSqlLimitMarker = true;
+                            break;
+                        }
+                    }
+                }
+                if (touchesAppendOnly && !chain.Contains(".Take(", StringComparison.Ordinal) && !hasRawSqlLimitMarker)
+                {
+                    violations.Add($"{fileLabel}:{line}");
+                }
 
-            idx += ".ToListAsync(".Length;
+                idx += mat.Length;
+            }
         }
-        return violations;
+        return violations.Distinct(StringComparer.Ordinal).OrderBy(v => v, StringComparer.Ordinal).ToList();
     }
 
     public static IReadOnlyList<string> FindUnboundedAppendOnlyToListAsync(string serverRoot)
@@ -405,7 +432,7 @@ public sealed class UnboundedListGuardsTests
         var violations = FindUnboundedAppendOnlyToListAsync(FindRepoServerRoot());
         Assert.True(
             violations.Count == 0,
-            "Unbounded .ToListAsync() on append-only server table(s) (PERF-48 Guard #3 — add .Take(...)):\n  "
+            "Unbounded materializer on append-only server table(s) (PERF-48/49 Guard #3 — add .Take(...)):\n  "
             + string.Join("\n  ", violations));
     }
 
@@ -434,6 +461,32 @@ public sealed class UnboundedListGuardsTests
             // _db.MessageEnvelopes.Where(x => true).ToListAsync(ct);
         ";
         Assert.Empty(FindUnboundedAppendOnlyToListAsyncInSource(goodSample, "Good.cs"));
+    }
+
+    [Fact]
+    public void AppendOnlyGuard_CatchesNewMaterializersAndTables_Perf49()
+    {
+        const string badSample = @"
+            var a = await _db.FederatedOutbox.Where(x => x.Status == s).ToArrayAsync(ct);
+            var b = await _db.RelaySeenEntries.ToDictionaryAsync(x => x.RelayId, ct);
+            var c = await _db.KtTreeNodes.Select(x => x.NodeHash).ToHashSetAsync(ct);
+            var d = _db.KtWitnessCosignatures.Where(x => x.Epoch > 0).AsAsyncEnumerable();
+            var e = await _db.Set<RefreshToken>().Where(x => x.UserId == uid).ToListAsync(ct);
+            var tokens = _db.RefreshTokens;
+            var f = await tokens.Where(x => x.UserId == uid).ToArrayAsync(ct);
+        ";
+        var bad = FindUnboundedAppendOnlyToListAsyncInSource(badSample, "BadPerf49.cs");
+        Assert.Equal(6, bad.Count);
+
+        const string goodSample = @"
+            var a = await _db.FederatedOutbox.Where(x => x.Status == s).Take(50).ToArrayAsync(ct);
+            var b = await _db.RelaySeenEntries.Take(100).ToDictionaryAsync(x => x.RelayId, ct);
+            var c = await _db.KtTreeNodes.Take(200).Select(x => x.NodeHash).ToHashSetAsync(ct);
+            var d = _db.KtWitnessCosignatures.Where(x => x.Epoch > 0).Take(10).AsAsyncEnumerable();
+            var e = await _db.Set<RefreshToken>().Where(x => x.UserId == uid).Take(100).ToListAsync(ct);
+            var f = await _db.Users.ToArrayAsync(ct);
+        ";
+        Assert.Empty(FindUnboundedAppendOnlyToListAsyncInSource(goodSample, "GoodPerf49.cs"));
     }
 }
 

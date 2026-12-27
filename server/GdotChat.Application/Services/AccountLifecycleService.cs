@@ -659,12 +659,15 @@ public class AccountLifecycleService : IAccountLifecycleService
                             .ToList();
 
                         var candidateKeys = outboxItems.Select(x => x.IdemKey).ToArray();
-                        var existingKeys = (await _db.Set<FederatedOutboxItem>()
-                            .AsNoTracking()
-                            .Where(o => candidateKeys.Contains(o.IdempotencyKey))
-                            .Select(o => o.IdempotencyKey)
-                            .ToListAsync(ct))
-                            .ToHashSet(StringComparer.Ordinal);
+                        var existingKeys = candidateKeys.Length == 0
+                            ? new HashSet<string>(StringComparer.Ordinal)
+                            : (await _db.Set<FederatedOutboxItem>()
+                                .AsNoTracking()
+                                .Where(o => candidateKeys.Contains(o.IdempotencyKey))
+                                .Take(candidateKeys.Length)
+                                .Select(o => o.IdempotencyKey)
+                                .ToListAsync(ct))
+                                .ToHashSet(StringComparer.Ordinal);
 
                         foreach (var item in outboxItems)
                         {

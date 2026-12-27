@@ -176,6 +176,7 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 new NpgsqlParameter("batchSize", opts.EffectiveOutboxBatchSize),
                 new NpgsqlParameter("leaseUntil", leaseUntil))
             .AsNoTracking()
+            // perf-guard-allow: sql-limit (ClaimSql enforces LIMIT @batchSize inside UPDATE ... RETURNING)
             .ToListAsync(ct);
     }
 

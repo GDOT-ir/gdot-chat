@@ -438,8 +438,9 @@ public class KtService : IKtService
 
         var headRoot = Convert.FromBase64String(head.RootHashBase64);
         var rows = await _db.Set<KtWitnessCosignature>().AsNoTracking()
-            .Where(c => c.TreeSize == head.TreeSize && c.SthIssuedAtMs == head.IssuedAt)
+            .Where(c => c.TreeSize == head.TreeSize && c.SthIssuedAtMs == head.IssuedAt && configuredIds.Contains(c.WitnessId))
             .OrderBy(c => c.WitnessId)
+            .Take(configuredIds.Count)
             .ToListAsync(ct);
 
         var result = new List<KtWitnessCosignatureDto>();
