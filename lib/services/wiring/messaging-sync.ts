@@ -216,7 +216,14 @@ export function wireSyncAndLinking(deps: {
         sendableDevices: (userId) => peerDirectory.sendableDevices(userId),
       },
       attachmentExists: async (attachmentId) => {
+        // SEC-104: Route existence checks through MediaTransferService so anonymous/sealed-sender
+        // uploads never send an authenticated Bearer JWT probe.
+        if (mediaTransferRef.current) {
+          return mediaTransferRef.current.attachmentExists(attachmentId);
+        }
+        if (getSealedSenderService?.()?.isConfigured()) return false;
         try {
+          // sealed-fallback-allow: user-chosen-identified
           await attachmentsApi.getStatus(attachmentId);
           return true;
         } catch {

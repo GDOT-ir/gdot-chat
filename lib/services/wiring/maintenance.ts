@@ -228,6 +228,7 @@ export function wireHistoryAndBackup(deps: {
       fetchMissingMedia: createMissingMediaFetcher({
         downloadAttachment: (id) => mediaTransfer.downloadAttachment(id),
         attachmentStore,
+        // sealed-fallback-allow: recipient-download-metadata-check
         getStatus: (id) => attachmentsApi.getStatus(id),
       }),
     },
@@ -264,6 +265,7 @@ export function wireHistoryAndBackup(deps: {
       fetchMissingMedia: createMissingMediaFetcher({
         downloadAttachment: (id) => mediaTransfer.downloadAttachment(id),
         attachmentStore,
+        // sealed-fallback-allow: recipient-download-metadata-check
         getStatus: (id) => attachmentsApi.getStatus(id),
       }),
       trustStore: contactTrustStore,

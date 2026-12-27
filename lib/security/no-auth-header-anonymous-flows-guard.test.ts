@@ -8,7 +8,7 @@
  *     chunk PUT, complete, delete, and sealed message sends through a real ApiClient
  *     holding a live Bearer token emits ZERO requests carrying an Authorization header.
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -68,11 +68,30 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
     vi.restoreAllMocks();
   });
 
-  it("statically blocks authenticated attachmentsApi.getStatus in anonymous upload/resume helpers", () => {
-    for (const rel of [
+  it("statically blocks authenticated attachmentsApi.getStatus in anonymous upload/resume/wiring/sync helpers", () => {
+    const collectDir = (relDir: string, out: string[] = []): string[] => {
+      const fullDir = path.join(REPO_ROOT, relDir);
+      for (const entry of readdirSync(fullDir)) {
+        if (entry === "node_modules" || entry === "__tests__") continue;
+        const full = path.join(fullDir, entry);
+        const st = statSync(full);
+        if (st.isDirectory()) {
+          collectDir(path.relative(REPO_ROOT, full), out);
+          continue;
+        }
+        if (/\.(test|spec)\.(ts|tsx)$/.test(entry)) continue;
+        if (/\.(ts|tsx)$/.test(entry)) out.push(path.relative(REPO_ROOT, full).replace(/\\/g, "/"));
+      }
+      return out;
+    };
+    const targets = [
       "lib/media/transfer/chunks-and-crypto.ts",
       "lib/media/transfer/outgoing.ts",
-    ]) {
+      "lib/media/transfer/federation.ts",
+      ...collectDir("lib/services/wiring"),
+      ...collectDir("lib/session/sync"),
+    ];
+    for (const rel of targets) {
       const lines = readRepo(rel).split(/\r?\n/);
       for (let i = 0; i < lines.length; i++) {
         if (lines[i]!.includes("attachmentsApi.getStatus(")) {
@@ -207,5 +226,135 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
 
     const _unused: AttachmentsApi | null = null;
     expect(_unused).toBeNull();
+  });
+
+  it("SEC-104: emits ZERO Authorization headers on attachmentExists and 1:1/group outbox resends under sealed sender", async () => {
+    const { attachmentExists } = await import("@/lib/media/transfer/federation");
+    const { flushGroupOutboxImpl, handleSessionResetRequestedImpl } = await import("@/lib/session/sync/outbox-resender");
+    const { MemoryOutboxStore } = await import("@/lib/db/outbox-store");
+    const { serializeMediaPayload } = await import("@/lib/protocol/payload");
+    const { bytesToBase64Url } = await import("@/lib/crypto/encoding");
+
+    const captured: { url: string; headers: Record<string, string> }[] = [];
+    vi.spyOn(httpFetchMod, "httpFetch").mockImplementation(async (url, init) => {
+      const headers: Record<string, string> = {};
+      for (const [k, v] of Object.entries(init.headers)) {
+        headers[k.toLowerCase()] = v;
+      }
+      captured.push({ url, headers });
+      const text = JSON.stringify({ status: "uploading", uploadedChunks: [] });
+      return { status: 200, statusText: "OK", text: async () => text, bytes: async () => new TextEncoder().encode(text) };
+    });
+
+    const authStore = {
+      getAccessToken: vi.fn(async () => "secret-live-bearer-jwt"),
+      getAccessTokenExpiresAt: vi.fn(async () => new Date(Date.now() + 3_600_000).toISOString()),
+    } as unknown as AuthStore;
+    const apiClient = new ApiClient(authStore, "https://example.test/v1");
+    const { AttachmentsApi: RealAttachmentsApi } = await import("@/lib/api/attachments-api");
+    const realAttachmentsApi = new RealAttachmentsApi(apiClient);
+    const sealedApi = new SealedSenderApi(apiClient);
+
+    const existsNoTok = await attachmentExists(
+      {
+        attachmentsApi: realAttachmentsApi,
+        getSealedSenderApi: () => sealedApi,
+        isSealedSenderEnabled: () => true,
+        anonymousUploadTokens: new Map(),
+      },
+      "att-completed-anon",
+    );
+    expect(existsNoTok).toBe(false);
+    expect(captured).toHaveLength(0);
+
+    const existsWithTok = await attachmentExists(
+      {
+        attachmentsApi: realAttachmentsApi,
+        getSealedSenderApi: () => sealedApi,
+        isSealedSenderEnabled: () => true,
+        anonymousUploadTokens: new Map([["att-uploading-anon", "anon-tok-1"]]),
+      },
+      "att-uploading-anon",
+    );
+    expect(existsWithTok).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]!.headers.authorization).toBeUndefined();
+    expect(captured[0]!.headers[UPLOAD_TOKEN_HEADER.toLowerCase()]).toBe("anon-tok-1");
+
+    const attachmentExistsSpy = vi.fn(async () => {
+      await realAttachmentsApi.getStatus("should-never-run");
+      return true;
+    });
+    const outbox = new MemoryOutboxStore();
+    const mediaPt = serializeMediaPayload({
+      v: 1,
+      t: "media",
+      kind: "file",
+      attachmentId: "att-anon-1",
+      algorithm: "A256GCM-CHUNKED-V1",
+      size: 16,
+      chunkSize: 65536,
+      chunkCount: 1,
+      mimeType: "application/octet-stream",
+      key: bytesToBase64Url(new Uint8Array(32).fill(1)),
+      noncePrefix: bytesToBase64Url(new Uint8Array(8).fill(2)),
+      clientMessageId: "cid-1to1",
+    });
+    await outbox.upsertPending({
+      clientMessageId: "cid-1to1",
+      localMessageId: "local-1to1",
+      conversationId: "conv-1",
+      peerUserId: "peer-1",
+      peerDeviceId: "dev-1",
+      plaintext: mediaPt,
+      payloadKind: "media",
+      mediaAttachmentId: "att-anon-1",
+      createdAt: 100,
+      expiresAt: 99_999,
+    });
+    await outbox.upsertPending({
+      clientMessageId: "cid-grp-sent",
+      localMessageId: "local-grp-sent",
+      conversationId: "group:grp-1",
+      peerUserId: "grp-1",
+      peerDeviceId: "group",
+      groupId: "grp-1",
+      plaintext: mediaPt,
+      payloadKind: "media",
+      mediaAttachmentId: "att-anon-grp",
+      createdAt: 100,
+      expiresAt: 99_999,
+    });
+    const sentGroupPts: string[] = [];
+    const sent1to1Pts: string[] = [];
+    const host = {
+      clock: () => 200,
+      conversationStore: {
+        listAll: async () => [{ id: "conv-1", peerUserId: "peer-1", peerUsername: "p1", peerDeviceId: "dev-1", lastMessagePreview: "", lastMessageAt: 0, unreadCount: 0 }],
+      } as never,
+      sessionStore: { delete: async () => undefined } as never,
+      outboxStore: outbox,
+      messageStore: {
+        getByClientId: async (cid: string) => ({ id: "m-" + cid, status: cid === "cid-grp-sent" ? "sent" : "failed" }),
+        updateStatus: async () => undefined,
+      } as never,
+      mediaBlobCache: null,
+      reuploadMediaBlob: null,
+      attachmentExists: attachmentExistsSpy,
+      getSealedSender: () => ({ isConfigured: () => true }),
+      getGroupSenderKeyService: () => ({ encryptAndSendGroupPlaintext: async (_g: string, pt: string) => { sentGroupPts.push(pt); } }) as never,
+      textPlaintext: (t: string) => t,
+      groupTextPlaintext: (t: string) => t,
+      stampForMessage: async (_id: string, pt: string) => pt,
+      encryptAndPost: async (_c: unknown, pt: string) => { sent1to1Pts.push(pt); return { envelopeId: "e1" }; },
+    };
+
+    await handleSessionResetRequestedImpl(host, "dev-1");
+    await flushGroupOutboxImpl(host);
+
+    expect(attachmentExistsSpy).not.toHaveBeenCalled();
+    expect(sent1to1Pts).toHaveLength(1);
+    expect(sentGroupPts).toHaveLength(0);
+    expect(authStore.getAccessToken).not.toHaveBeenCalled();
   });
 });

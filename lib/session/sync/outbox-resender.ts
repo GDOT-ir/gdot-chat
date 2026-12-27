@@ -28,6 +28,7 @@ export type OutboxResenderHost = {
   mediaBlobCache: IMediaBlobCache | null;
   reuploadMediaBlob: SyncServiceInboundDeps["reuploadMediaBlob"] | null;
   attachmentExists: SyncServiceInboundDeps["attachmentExists"] | null;
+  getSealedSender?: () => { isConfigured(): boolean } | null;
   getGroupSenderKeyService: () => GroupSenderKeyService | null;
   textPlaintext: (text: string, clientMessageId?: string) => string;
   groupTextPlaintext: (text: string, clientMessageId?: string) => string;
@@ -101,7 +102,8 @@ async function buildResendPlaintextImpl(
   if (parsed.kind !== "media") return null;
   const descriptor: MediaPayload = { ...parsed.payload, clientMessageId: entry.clientMessageId };
   let serverHas = false;
-  if (host.attachmentExists) {
+  // SEC-104: Never probe anonymous/sealed-sender attachments with an authenticated status check.
+  if (host.attachmentExists && !host.getSealedSender?.()?.isConfigured()) {
     try {
       serverHas = await host.attachmentExists(descriptor.attachmentId);
     } catch {
@@ -156,13 +158,18 @@ export async function flushGroupOutboxImpl(host: OutboxResenderHost): Promise<vo
       const local = await host.messageStore.getByClientId(meta.clientMessageId);
       if (meta.payloadKind !== "media") {
         if (!local || local.status !== "failed") continue;
-      } else if (local && local.status !== "failed" && host.attachmentExists) {
-        const attId = meta.mediaAttachmentId;
-        if (attId) {
-          try {
-            if (await host.attachmentExists(attId)) continue;
-          } catch {
-            /* treat as missing -> resend */
+      } else if (local && local.status !== "failed") {
+        // SEC-104: Under sealed sender, skip authenticated probing of already-sent group media
+        // so we neither leak sender identity nor trigger duplicate resend loops.
+        if (host.getSealedSender?.()?.isConfigured()) continue;
+        if (host.attachmentExists) {
+          const attId = meta.mediaAttachmentId;
+          if (attId) {
+            try {
+              if (await host.attachmentExists(attId)) continue;
+            } catch {
+              /* treat as missing -> resend */
+            }
           }
         }
       }

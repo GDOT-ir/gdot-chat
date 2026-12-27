@@ -72,6 +72,7 @@ export async function remoteFederationSource(
   if (local) return local === pair.serverDomain ? null : pair;
   if (attachmentId) {
     try {
+      // sealed-fallback-allow: recipient-download-remote-probe
       await ctx.attachmentsApi.getStatus(attachmentId);
       return null;
     } catch (e) {
@@ -82,10 +83,33 @@ export async function remoteFederationSource(
 }
 
 export async function attachmentExists(
-  ctx: Pick<MediaTransferCtx, "attachmentsApi">,
+  ctx: Pick<MediaTransferCtx, "attachmentsApi"> &
+    Partial<
+      Pick<
+        MediaTransferCtx,
+        "getSealedSenderApi" | "isSealedSenderEnabled" | "anonymousUploadTokens"
+      >
+    >,
   attachmentId: string,
 ): Promise<boolean> {
+  // SEC-104: Under sealed sender, never probe an anonymous attachment with a Bearer JWT.
+  // Use the anonymous upload-token route while the upload token is still live; once complete,
+  // UploadTokenHash is cleared server-side so return false without sending Authorization.
+  if (ctx.getSealedSenderApi?.() && ctx.isSealedSenderEnabled?.()) {
+    const token = ctx.anonymousUploadTokens?.get(attachmentId);
+    if (!token) return false;
+    try {
+      await ctx.getSealedSenderApi()!.getAnonymousAttachmentStatus(token, attachmentId);
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 404 || e.status === 410)) {
+        return false;
+      }
+      throw e;
+    }
+  }
   try {
+    // sealed-fallback-allow: user-chosen-identified
     await ctx.attachmentsApi.getStatus(attachmentId);
     return true;
   } catch (e) {

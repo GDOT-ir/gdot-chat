@@ -319,4 +319,88 @@ describe("SEC-99 (Option A) strict one-shot consent & secondary-device revoke", 
     expect(consentStore.tryClaim("conv-rel")).toBe(true);
     expect(await consentStore.isConsented("conv-rel")).toBe(true);
   });
+
+  it("SEC-105: early release when isConsented is false does NOT double-release a concurrent send's lease", async () => {
+    const { SyncOutgoingSender } = await import("@/lib/session/sync/outgoing-sender");
+    const consentStore = new MemoryFirstContactConsentStore();
+    const conv = {
+      id: "conv-sec105",
+      peerUserId: "peer-105",
+      peerUsername: "peer105",
+      peerDeviceId: "peer-dev-105",
+      lastMessagePreview: "",
+      lastMessageAt: 0,
+      unreadCount: 0,
+    };
+
+    let releaseA!: () => void;
+    let releaseB!: () => void;
+    let markAEntered!: () => void;
+    let markBEntered!: () => void;
+    const gateA = new Promise<void>((r) => { releaseA = r; });
+    const gateB = new Promise<void>((r) => { releaseB = r; });
+    const aEntered = new Promise<void>((r) => { markAEntered = r; });
+    const bEntered = new Promise<void>((r) => { markBEntered = r; });
+    const sendOrder: string[] = [];
+
+    const sender = new SyncOutgoingSender({
+      signalService: {
+        encryptOutgoing: async (u: string, d: string, pt: string) => ({
+          recipientUserId: u,
+          recipientDeviceId: d,
+          messageType: 3,
+          ciphertextBase64: pt,
+        }),
+      } as never,
+      messagesApi: {
+        send: async (body: { ciphertextBase64: string }) => {
+          sendOrder.push(body.ciphertextBase64);
+          if (body.ciphertextBase64 === "send-B") {
+            markBEntered();
+            await gateB;
+          }
+          return { envelopeId: "env-" + body.ciphertextBase64 };
+        },
+      } as never,
+      deviceDirectory: undefined,
+      conversationStore: { getById: async () => null } as never,
+      identityStore: { getLocalIdentity: async () => ({ userId: "me", deviceId: "me-d" }) } as never,
+      getSealedSender: () => ({
+        isConfigured: () => true,
+        sendSealedMessageOrThrow: async (p: { recipientUserId: string; recipientDeviceId: string; ciphertextBase64: string }) => {
+          if (p.ciphertextBase64 === "send-A") {
+            markAEntered();
+            await gateA;
+          }
+          throw new PeerSealedDeliveryPendingError("missing_key_closed", p.recipientUserId, p.recipientDeviceId, "no dk");
+        },
+      }) as never,
+      getFirstContactConsentStore: () => consentStore,
+      incOutboundInFlight: () => undefined,
+      decOutboundInFlight: () => undefined,
+      clock: () => 100,
+      backgroundSends: new Set(),
+      isOwnDevice: () => false,
+    } as never);
+
+    const pA = sender.encryptAndPost(conv, "send-A");
+    await aEntered;
+
+    await consentStore.grant(conv.id, conv.peerUserId, 100);
+    const pB = sender.encryptAndPost(conv, "send-B");
+    await bEntered;
+    expect(sendOrder).toEqual(["send-B"]);
+
+    releaseA();
+    await expect(pA).rejects.toBeInstanceOf(PeerSealedDeliveryPendingError);
+
+    const pC = sender.encryptAndPost(conv, "send-C");
+    await expect(pC).rejects.toBeInstanceOf(PeerSealedDeliveryPendingError);
+    expect(sendOrder).toEqual(["send-B"]);
+
+    releaseB();
+    await expect(pB).resolves.toEqual({ envelopeId: "env-send-B" });
+    expect(sendOrder).toEqual(["send-B"]);
+    expect(await consentStore.isConsented(conv.id)).toBe(false);
+  });
 });

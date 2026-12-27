@@ -178,7 +178,7 @@ export class SyncOutgoingSender {
       const consentStore = this.host.getFirstContactConsentStore?.() ?? null;
       // SEC-102: Acquire synchronous in-flight lease BEFORE awaiting isConsented so two
       // concurrent sends for the same conversation can never both read one-shot consent as true.
-      const consentClaimed = consentStore ? consentStore.tryClaim(conversation.id) : false;
+      let consentClaimed = consentStore ? consentStore.tryClaim(conversation.id) : false;
       let consentedFirstContact = false;
       let usedFirstContactConsent = false;
       try {
@@ -186,6 +186,7 @@ export class SyncOutgoingSender {
           consentedFirstContact = await consentStore.isConsented(conversation.id);
           if (!consentedFirstContact) {
             consentStore.releaseClaim(conversation.id);
+            consentClaimed = false;
           }
         }
         for (const target of targets) {
@@ -339,6 +340,7 @@ export class SyncOutgoingSender {
       mediaBlobCache: this.host.mediaBlobCache,
       reuploadMediaBlob: this.host.reuploadMediaBlob,
       attachmentExists: this.host.attachmentExists,
+      getSealedSender: () => this.host.getSealedSender(),
       getGroupSenderKeyService: () => this.host.getGroupSenderKeyService(),
       textPlaintext: (text, cid) => this.textPlaintext(text, cid),
       groupTextPlaintext: (text, cid) => this.groupTextPlaintext(text, cid),
