@@ -6,7 +6,7 @@
  * available"). Previews-only never downloads. Fresh accounts, chats and groups per test.
  * Run with: npm run test:server-e2e
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import type { LocalMessage } from "@/lib/db/types";
@@ -149,6 +149,49 @@ describe("server-e2e: undownloaded media in a chat-history transfer (round 1b fo
       for (const m of [x.dmMsg, x.gMsg]) expect((await x.phone.stores.attachmentStore.get(m.attachmentId!))?.transferState).not.toBe("available");
       const t = await tabletMedia(x);
       for (const m of [t.dm, t.g]) expect((await x.tablet.stores.attachmentStore.get(m.attachmentId!))?.transferState).not.toBe("available");
+    },
+    T,
+  );
+});
+
+describe("server-e2e: SEC-109 history export never fetches this phone's OUTGOING media with its JWT", () => {
+  it(
+    "outgoing media whose local copy is missing is not downloaded or probed; incoming undownloaded media still is",
+    async () => {
+      const phone = await createClientStack(unique("u-phone"), { media: true });
+      const bob = await createClientStack(unique("u-bob"), { media: true });
+      const dmPhone = await chatWith(phone, bob);
+      const dmBob = await chatWith(bob, phone);
+
+      // Outgoing: the phone sends a voice note to Bob, then its local copy goes missing.
+      await voice(phone, dmPhone.id);
+      await pumpAll([phone, bob]);
+      const outMsg = content(phone, dmPhone.id).find((m) => m.kind === "voice" && m.direction === "outgoing")!;
+      expect(outMsg?.attachmentId).toBeTruthy();
+      const outRow = (await phone.stores.attachmentStore.get(outMsg.attachmentId!))!;
+      await phone.stores.attachmentStore.upsert({ ...outRow, transferState: "ready", localUri: undefined, atRestEncrypted: false });
+
+      // Incoming: Bob sends a voice note that the phone never downloads.
+      useMediaStore.getState().setAutoDownloadPolicy("never");
+      await voice(bob, dmBob.id);
+      await pumpAll([phone, bob]);
+      const inMsg = content(phone, dmPhone.id).find((m) => m.kind === "voice" && m.direction === "incoming")!;
+      expect(inMsg?.attachmentId).toBeTruthy();
+      expect((await phone.stores.attachmentStore.get(inMsg.attachmentId!))?.transferState).not.toBe("available");
+
+      const statusSpy = vi.spyOn(phone.attachmentsApi, "getStatus");
+      const chunkSpy = vi.spyOn(phone.attachmentsApi, "getChunk");
+      const tablet = await createClientStack(unique("u-tab"), { linkFrom: phone, media: true });
+      await transfer(phone, tablet, "all");
+      expect(tablet.historyTransfer.ui.getState().phase).toBe("done");
+
+      const touched = [...statusSpy.mock.calls, ...chunkSpy.mock.calls].map((c) => c[0]);
+      expect(touched).not.toContain(outMsg.attachmentId);
+      expect(touched).toContain(inMsg.attachmentId);
+      expect((await phone.stores.attachmentStore.get(outMsg.attachmentId!))?.transferState).not.toBe("available");
+      expect((await phone.stores.attachmentStore.get(inMsg.attachmentId!))?.transferState).toBe("available");
+      statusSpy.mockRestore();
+      chunkSpy.mockRestore();
     },
     T,
   );

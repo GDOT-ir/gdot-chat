@@ -253,7 +253,11 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
         const haveLocally = (a: LocalAttachment) => a.transferState === "available" && !!a.localUri && !!a.atRestEncrypted;
         // Media this phone never downloaded: fetch it from the relay first (never in previews-only,
         // never for media the mode leaves out, never for the size estimate).
-        if (wanted && !haveLocally(att) && d.fetchMissingMedia && !o.dryRun && att.transferState !== "uploading") {
+        // SEC-109: only INCOMING media may be fetched from the relay here. The fetch uses this
+        // phone's authenticated (Bearer JWT) download path; doing that for an OUTGOING attachment
+        // that was uploaded anonymously (sealed sender) would link this account to that upload.
+        const mayFetch = m.direction === "incoming";
+        if (mayFetch && wanted && !haveLocally(att) && d.fetchMissingMedia && !o.dryRun && att.transferState !== "uploading") {
           let res: MissingMediaResult = "failed";
           try {
             res = await d.fetchMissingMedia(att);
@@ -264,7 +268,7 @@ export async function* exportHistory(d: HistoryExportDeps, o: ExportOptions): As
           att = (await d.attachmentStore.get(att.attachmentId)) ?? att;
         }
         const usable = wanted && haveLocally(att) && !!d.openFile;
-        if (o.dryRun && wanted && !haveLocally(att) && !!d.fetchMissingMedia && att.transferState !== "uploading") {
+        if (mayFetch && o.dryRun && wanted && !haveLocally(att) && !!d.fetchMissingMedia && att.transferState !== "uploading") {
           // It may be downloaded during the transfer: count it for the size estimate.
           yield { record: { k: "att", v: attRecord(att, false) } };
           yield { estimate: cipherFileSize(att.plainSizeBytes, att.chunkSize, att.chunkCount) };

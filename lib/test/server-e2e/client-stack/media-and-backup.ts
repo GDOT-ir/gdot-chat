@@ -115,7 +115,7 @@ export function createMediaHistoryBackupStack(params: {
       openFile: memFile,
       // Like the app: fetch media this phone never downloaded (only phones with media wired).
       fetchMissingMedia: mediaTransfer
-        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, getStatus: (id) => attachmentsApi.getStatus(id) })
+        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, messageStore: stores.messageStore, getStatus: (id) => attachmentsApi.getStatus(id) })
         : null,
     },
     importDeps: {
@@ -162,7 +162,7 @@ export function createMediaHistoryBackupStack(params: {
       disappearingStore,
       openFile: memFile,
       fetchMissingMedia: mediaTransfer
-        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, getStatus: (id) => attachmentsApi.getStatus(id) })
+        ? createMissingMediaFetcher({ downloadAttachment: (id) => mediaTransfer!.downloadAttachment(id), attachmentStore: stores.attachmentStore, messageStore: stores.messageStore, getStatus: (id) => attachmentsApi.getStatus(id) })
         : null,
       trustStore: stores.contactTrustStore,
       deviceListStore: stores.deviceListStore,

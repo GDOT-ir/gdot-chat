@@ -11,6 +11,7 @@
  *     descriptor (and preview) is copied, as before.
  */
 import type { IAttachmentStore } from "@/lib/db/attachment-store";
+import type { IMessageStore } from "@/lib/db/message-store";
 import type { LocalAttachment } from "@/lib/db/types";
 
 import type { MissingMediaResult } from "./history-exporter";
@@ -22,6 +23,11 @@ export type FetchMissingMediaDeps = {
   attachmentStore: Pick<IAttachmentStore, "get">;
   getStatus?: (attachmentId: string) => Promise<unknown>;
   timeoutMs?: number;
+  /**
+   * SEC-109 defense-in-depth: looks up the attachment's message so an OUTGOING attachment is never
+   * fetched with this phone's authenticated download path (see fetchMissingMedia below).
+   */
+  messageStore?: Pick<IMessageStore, "getById"> | null;
 };
 
 function isGone(e: unknown): boolean {
@@ -36,6 +42,14 @@ function isNotFound(e: unknown): boolean {
 export function createMissingMediaFetcher(d: FetchMissingMediaDeps): (att: LocalAttachment) => Promise<MissingMediaResult> {
   const timeoutMs = d.timeoutMs ?? MISSING_MEDIA_TIMEOUT_MS;
   return async (att) => {
+    // SEC-109: downloadAttachment / getStatus are authenticated with the Bearer JWT. For media this
+    // phone SENT anonymously (sealed sender), that would link the account to the anonymous upload.
+    // Only attachments of incoming messages are fetched; anything else is reported as "failed"
+    // (descriptor only), exactly like a download that did not succeed.
+    if (d.messageStore) {
+      const msg = await d.messageStore.getById(att.messageId).catch(() => null);
+      if (!msg || msg.direction !== "incoming") return "failed";
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
