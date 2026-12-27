@@ -204,6 +204,7 @@ public sealed class GroupMembershipAuthority
         var latestRows = await lists.AsNoTracking()
             .Where(x => userIds.Contains(x.UserId)
                 && x.Version == lists.Where(y => y.UserId == x.UserId).Max(y => y.Version))
+            .Take(userIds.Count)
             .ToListAsync(ct);
         var latestByUser = new Dictionary<Guid, StoredDeviceList>(latestRows.Count);
         foreach (var row in latestRows)

@@ -857,6 +857,7 @@ public sealed class S2SFederationController : ControllerBase
                 .AsNoTracking()
                 .Where(e => e.IdempotencyKey != null && scopedKeys.Contains(e.IdempotencyKey))
                 .Select(e => new { e.Id, e.IdempotencyKey })
+                .Take(scopedKeys.Count)
                 .ToListAsync(ct);
             foreach (var row in existingRows)
                 existingByKey.TryAdd(row.IdempotencyKey!, row.Id);

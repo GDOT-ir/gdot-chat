@@ -567,7 +567,13 @@ public sealed class FederatedOutboxWorker : BackgroundService
                 .AsNoTracking()
                 .Where(o => o.GroupId == groupId)
                 .OrderBy(o => o.Epoch)
+                .Take(FederatedGroupSyncVerifier.MaxGroupOpsPerGroup + 1)
                 .ToListAsync(ct);
+            if (ops.Count > FederatedGroupSyncVerifier.MaxGroupOpsPerGroup)
+            {
+                _logger.LogWarning("Skipping GROUP_NOT_SYNCED re-sync for {GroupId} -> {Peer}: group ops exceed cap {Cap}.", groupId, normPeer, FederatedGroupSyncVerifier.MaxGroupOpsPerGroup);
+                return;
+            }
 
             var memberDtos = routes
                 .Select(r => new FederatedGroupMemberRouteDto(r.RemoteUserId, r.RemoteServerDomain, r.Role, r.LeftAt == null))

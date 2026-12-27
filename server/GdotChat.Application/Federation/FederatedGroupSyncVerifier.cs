@@ -34,6 +34,11 @@ public sealed record FederatedGroupSyncVerifyResult(
 /// </summary>
 public static class FederatedGroupSyncVerifier
 {
+    /// <summary>Matches RemoteDeviceListResolver.PageSize * MaxPages (64 * 16).</summary>
+    public const int MaxDeviceListVersions = 1024;
+    /// <summary>Hard cap on membership ops loaded per group to prevent unbounded memory use.</summary>
+    public const int MaxGroupOpsPerGroup = 4096;
+
     public static async Task<FederatedGroupSyncVerifyResult> VerifyOpsAsync(
         DbContext db,
         Guid groupId,
@@ -50,7 +55,10 @@ public static class FederatedGroupSyncVerifier
             .AsNoTracking()
             .Where(o => o.GroupId == groupId)
             .OrderBy(o => o.Epoch)
+            .Take(MaxGroupOpsPerGroup + 1)
             .ToListAsync(ct);
+        if (existingOps.Count > MaxGroupOpsPerGroup)
+            return FederatedGroupSyncVerifyResult.Fail(409, "GROUP_OP_LIMIT_EXCEEDED", $"Group membership history exceeds maximum of {MaxGroupOpsPerGroup} ops.");
 
         var state = GroupMembershipChain.Empty();
         var existingByEpoch = new Dictionary<int, GroupMembershipOpRecord>(existingOps.Count);
@@ -97,7 +105,10 @@ public static class FederatedGroupSyncVerifier
                         .AsNoTracking()
                         .Where(x => x.UserId == userId)
                         .OrderBy(x => x.Version)
+                        .Take(MaxDeviceListVersions + 1)
                         .ToListAsync(ct);
+                    if (rows.Count > MaxDeviceListVersions)
+                        return DeviceListResolutionResult.Fail(409, "DEVICE_LIST_LIMIT_EXCEEDED", $"Device list history for {userId} exceeds maximum of {MaxDeviceListVersions} versions.");
 
                     localLists = new List<ResolvedDeviceList>(rows.Count);
                     foreach (var row in rows)

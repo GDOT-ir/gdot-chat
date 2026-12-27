@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Services;
@@ -300,4 +301,139 @@ public sealed class UnboundedListGuardsTests
             ["SyntheticListController.DirectList", "SyntheticListController.DtoWithList"],
             found);
     }
+
+    // --- Guard #3 (PERF-48): no unbounded .ToListAsync() on append-only server tables ---
+    private static readonly Regex AppendOnlySourcePattern = new(
+        @"\b(StoredDeviceLists|GroupMembershipOps|MessageEnvelopes)\b|\bSet<\s*(StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope)\s*>\s*\(\s*\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex LocalDbSetAliasPattern = new(
+        @"\bvar\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[A-Za-z_][A-Za-z0-9_.]*\.(?:StoredDeviceLists|GroupMembershipOps|MessageEnvelopes|Set<\s*(?:StoredDeviceList|GroupMembershipOpRecord|MessageEnvelope)\s*>\s*\(\s*\))\s*;",
+        RegexOptions.Compiled);
+
+    private static readonly Regex BlockOrLineCommentPattern = new(
+        @"/\*[\s\S]*?\*/|//[^\r\n]*",
+        RegexOptions.Compiled);
+
+    private static string FindRepoServerRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var candidate = Path.Combine(dir.FullName, "server");
+            if (Directory.Exists(candidate) && Directory.Exists(Path.Combine(candidate, "GdotChat.Api")))
+                return candidate;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("Could not locate server/ directory from " + AppContext.BaseDirectory);
+    }
+
+    public static IReadOnlyList<string> FindUnboundedAppendOnlyToListAsyncInSource(string source, string fileLabel)
+    {
+        var cleaned = BlockOrLineCommentPattern.Replace(source, match =>
+            new string('\n', match.Value.Count(c => c == '\n')));
+
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match m in LocalDbSetAliasPattern.Matches(cleaned))
+        {
+            var name = m.Groups[1].Value;
+            var stmt = m.Value;
+            if (!stmt.Contains("ToListAsync", StringComparison.Ordinal) &&
+                !stmt.Contains("FirstOrDefaultAsync", StringComparison.Ordinal) &&
+                !stmt.Contains("AnyAsync", StringComparison.Ordinal))
+            {
+                aliases.Add(name);
+            }
+        }
+
+        var violations = new List<string>();
+        var idx = 0;
+        while ((idx = cleaned.IndexOf(".ToListAsync(", idx, StringComparison.Ordinal)) >= 0)
+        {
+            var start = idx;
+            while (start > 0 && cleaned[start - 1] != ';' && cleaned[start - 1] != '{' && cleaned[start - 1] != '}')
+            {
+                start--;
+            }
+            var chain = cleaned[start..(idx + ".ToListAsync(".Length)];
+
+            var touchesAppendOnly = AppendOnlySourcePattern.IsMatch(chain);
+            if (!touchesAppendOnly && aliases.Count > 0)
+            {
+                foreach (var alias in aliases)
+                {
+                    if (Regex.IsMatch(chain, @"\b" + Regex.Escape(alias) + @"\b"))
+                    {
+                        touchesAppendOnly = true;
+                        break;
+                    }
+                }
+            }
+
+            if (touchesAppendOnly && !chain.Contains(".Take(", StringComparison.Ordinal))
+            {
+                var line = cleaned[..idx].Count(c => c == '\n') + 1;
+                violations.Add($"{fileLabel}:{line}");
+            }
+
+            idx += ".ToListAsync(".Length;
+        }
+        return violations;
+    }
+
+    public static IReadOnlyList<string> FindUnboundedAppendOnlyToListAsync(string serverRoot)
+    {
+        var skippedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "bin", "obj", "Migrations", "GdotChat.Tests", "node_modules",
+        };
+        var violations = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(serverRoot, "*.cs", SearchOption.AllDirectories))
+        {
+            var rel = Path.GetRelativePath(serverRoot, file).Replace('\\', '/');
+            var parts = rel.Split('/');
+            if (parts.Any(p => skippedDirs.Contains(p))) continue;
+            var src = File.ReadAllText(file);
+            violations.AddRange(FindUnboundedAppendOnlyToListAsyncInSource(src, rel));
+        }
+        return violations.OrderBy(v => v, StringComparer.Ordinal).ToList();
+    }
+
+    [Fact]
+    public void AppendOnlyTables_HaveNoUnboundedToListAsyncQueries()
+    {
+        var violations = FindUnboundedAppendOnlyToListAsync(FindRepoServerRoot());
+        Assert.True(
+            violations.Count == 0,
+            "Unbounded .ToListAsync() on append-only server table(s) (PERF-48 Guard #3 — add .Take(...)):\n  "
+            + string.Join("\n  ", violations));
+    }
+
+    [Fact]
+    public void AppendOnlyGuard_CatchesUnboundedAndAllowsBoundedQueries()
+    {
+        const string badSample = @"
+            var a = await _db.StoredDeviceLists.Where(x => x.UserId == id).ToListAsync(ct);
+            var b = await db.Set<GroupMembershipOpRecord>().OrderBy(o => o.Epoch).ToListAsync(ct);
+            var lists = _db.Set<StoredDeviceList>();
+            var c = await lists.AsNoTracking().Where(x => x.UserId == id).ToListAsync(ct);
+            var d = await _db.MessageEnvelopes.Where(e => e.IdempotencyKey != null).ToListAsync(ct);
+        ";
+        var bad = FindUnboundedAppendOnlyToListAsyncInSource(badSample, "Bad.cs");
+        Assert.Equal(4, bad.Count);
+
+        const string goodSample = @"
+            var a = await _db.StoredDeviceLists.Where(x => x.UserId == id).Take(1025).ToListAsync(ct);
+            var b = await db.Set<GroupMembershipOpRecord>().OrderBy(o => o.Epoch).Take(4097).ToListAsync(ct);
+            var lists = _db.Set<StoredDeviceList>();
+            var c = await lists.AsNoTracking().Where(x => x.UserId == id).Take(10).ToListAsync(ct);
+            var d = await _db.MessageEnvelopes.Where(e => e.IdempotencyKey != null).Take(100).ToListAsync(ct);
+            var e = await _db.Set<GroupMember>().Where(m => m.GroupId == gid).ToListAsync(ct);
+            var rows = await _db.Set<StoredDeviceList>().Take(5).ToListAsync(ct);
+            var otherRows = await _db.Set<Device>().Where(d => d.UserId == id).ToListAsync(ct);
+            // _db.MessageEnvelopes.Where(x => true).ToListAsync(ct);
+        ";
+        Assert.Empty(FindUnboundedAppendOnlyToListAsyncInSource(goodSample, "Good.cs"));
+    }
 }
+
