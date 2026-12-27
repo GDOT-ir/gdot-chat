@@ -816,6 +816,36 @@
       "status": "Done",
       "commit": "ec46fea",
       "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs"
+    },
+    {
+      "id": "SEC-104",
+      "status": "Done",
+      "commit": "9878c70",
+      "guard": "guard: lib/security/no-auth-header-anonymous-flows-guard.test.ts"
+    },
+    {
+      "id": "SEC-105",
+      "status": "Done",
+      "commit": "9878c70",
+      "guard": "guard: lib/session/first-contact-consent-sec95.test.ts"
+    },
+    {
+      "id": "SEC-106",
+      "status": "Done",
+      "commit": "3310d71",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs"
+    },
+    {
+      "id": "SEC-107",
+      "status": "Done",
+      "commit": "3310d71",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs"
+    },
+    {
+      "id": "PERF-50",
+      "status": "Done",
+      "commit": "b721a47",
+      "guard": "guard: lib/media/media-rechunk-perf50.test.ts"
     }
   ]
 }
