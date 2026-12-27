@@ -846,6 +846,24 @@
       "status": "Done",
       "commit": "b721a47",
       "guard": "guard: lib/media/media-rechunk-perf50.test.ts"
+    },
+    {
+      "id": "SEC-108",
+      "status": "Done",
+      "guard": "guard: lib/security/no-auth-header-anonymous-flows-guard.test.ts",
+      "commit": "6bcc036"
+    },
+    {
+      "id": "SEC-109",
+      "status": "Done",
+      "guard": "guard: lib/history/history-export-outgoing-sec109.test.ts, lib/security/no-auth-header-anonymous-flows-guard.test.ts",
+      "commit": "225c8fe"
+    },
+    {
+      "id": "SEC-110",
+      "status": "Done",
+      "guard": "guard: server/GdotChat.Tests/Integration/DeviceListTests.cs",
+      "commit": "68069e3"
     }
   ]
 }
