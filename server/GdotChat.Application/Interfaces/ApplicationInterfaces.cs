@@ -149,6 +149,11 @@ public interface IAttachmentService
         CreateAttachmentRequest request,
         CancellationToken ct = default);
 
+    Task<AttachmentStatusDto> GetAnonymousStatusAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default);
+
     Task PutAnonymousChunkAsync(
         string uploadTokenBase64,
         Guid attachmentId,

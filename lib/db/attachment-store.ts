@@ -17,6 +17,7 @@ export interface IAttachmentStore {
         | "localUri"
         | "chunkSize"
         | "chunkCount"
+        | "anonymousUploadToken"
       >
     >,
   ): Promise<void>;
@@ -24,7 +25,7 @@ export interface IAttachmentStore {
 }
 
 const ATTACHMENT_COLUMNS =
-  "attachment_id, message_id, kind, mime_type, plain_size_bytes, duration_ms, width, height, chunk_size, chunk_count, media_key, nonce_prefix, local_uri, source_uri, transfer_state, uploaded_chunks, downloaded_chunks, created_at, updated_at, group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked, server_domain, download_token";
+  "attachment_id, message_id, kind, mime_type, plain_size_bytes, duration_ms, width, height, chunk_size, chunk_count, media_key, nonce_prefix, local_uri, source_uri, transfer_state, uploaded_chunks, downloaded_chunks, created_at, updated_at, group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked, server_domain, download_token, anonymous_upload_token";
 
 type AttachmentRow = {
   attachment_id: string;
@@ -53,6 +54,7 @@ type AttachmentRow = {
   metadata_unchecked?: number | null;
   server_domain?: string | null;
   download_token?: string | null;
+  anonymous_upload_token?: string | null;
 };
 
 function parseIndexes(raw: string): number[] {
@@ -88,6 +90,7 @@ function mapRow(row: AttachmentRow): LocalAttachment {
     metadataUnchecked: (row.metadata_unchecked ?? 0) === 1,
     serverDomain: row.server_domain ?? undefined,
     downloadToken: row.download_token ?? undefined,
+    anonymousUploadToken: row.anonymous_upload_token ?? undefined,
     transferState: row.transfer_state as AttachmentTransferState,
     uploadedChunks: parseIndexes(row.uploaded_chunks),
     downloadedChunks: parseIndexes(row.downloaded_chunks),
@@ -106,8 +109,8 @@ export class AttachmentStore implements IAttachmentStore {
         width, height, chunk_size, chunk_count, media_key, nonce_prefix, local_uri,
         source_uri, transfer_state, uploaded_chunks, downloaded_chunks, created_at, updated_at,
         group_id, at_rest_encrypted, file_name, thumbnail, metadata_unchecked,
-        server_domain, download_token
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        server_domain, download_token, anonymous_upload_token
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         row.attachmentId,
         row.messageId,
@@ -135,6 +138,7 @@ export class AttachmentStore implements IAttachmentStore {
         row.metadataUnchecked ? 1 : 0,
         row.serverDomain ?? null,
         row.downloadToken ?? null,
+        row.anonymousUploadToken ?? null,
       ],
     );
   }
@@ -167,7 +171,7 @@ export class AttachmentStore implements IAttachmentStore {
     patch: Partial<
       Pick<
         LocalAttachment,
-        "transferState" | "uploadedChunks" | "downloadedChunks" | "localUri"
+        "transferState" | "uploadedChunks" | "downloadedChunks" | "localUri" | "chunkSize" | "chunkCount" | "anonymousUploadToken"
       >
     >,
   ): Promise<void> {

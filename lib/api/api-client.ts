@@ -221,6 +221,36 @@ export class ApiClient {
     return this.request<T>("DELETE", path, body, false, "priority");
   }
 
+  /** Audit v8 (SEC-96): anonymous JSON GET — NEVER attaches an Authorization header. */
+  async getAnonymous<T>(
+    path: string,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> {
+    const url = this.baseUrl + path;
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      Connection: "close",
+      ...extraHeaders,
+    };
+    const res = await httpFetch(url, {
+      method: "GET",
+      headers,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      responseType: "text",
+    });
+    const text = await res.text();
+    if (res.status < 200 || res.status >= 300) {
+      let message = "Request failed (" + res.status + ")";
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed.error === "string") message = parsed.error;
+      } catch {}
+      throw new ApiError(message, res.status);
+    }
+    if (res.status === 204 || !text) return undefined as T;
+    return JSON.parse(text) as T;
+  }
+
   /** Round 6: anonymous JSON POST — NEVER attaches an Authorization header. */
   async postAnonymous<T>(
     path: string,

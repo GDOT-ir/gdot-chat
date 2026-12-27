@@ -16,6 +16,7 @@ import {
   type MediaKind,
   type MediaPayload,
 } from "@/lib/protocol/payload";
+import type { AttachmentStatusDto } from "@/lib/api/attachments-api";
 import { federationFieldsFromCreate } from "./federation";
 import type { MediaTransferCtx } from "./types";
 
@@ -131,6 +132,55 @@ export async function createAttachmentMaybeAnonymous(
   return ctx.attachmentsApi.create(req);
 }
 
+/** FEAT-48: resolve anonymous upload token from memory cache or durable SQLCipher row. */
+export async function resolveAnonymousUploadToken(
+  ctx: MediaTransferCtx,
+  attachmentId: string,
+  row?: LocalAttachment | null,
+): Promise<string | undefined> {
+  const cached = ctx.anonymousUploadTokens.get(attachmentId);
+  if (cached) return cached;
+  const fromRow = row?.anonymousUploadToken ?? undefined;
+  if (fromRow) {
+    ctx.anonymousUploadTokens.set(attachmentId, fromRow);
+    return fromRow;
+  }
+  const stored = await ctx.attachmentStore.get(attachmentId);
+  const fromDb = stored?.anonymousUploadToken ?? undefined;
+  if (fromDb) {
+    ctx.anonymousUploadTokens.set(attachmentId, fromDb);
+    return fromDb;
+  }
+  return undefined;
+}
+
+/** FEAT-48: wipe anonymous upload token from both memory cache and SQLCipher once finished. */
+export async function clearAnonymousUploadToken(
+  ctx: MediaTransferCtx,
+  attachmentId: string,
+): Promise<void> {
+  ctx.anonymousUploadTokens.delete(attachmentId);
+  await ctx.attachmentStore.updateTransfer(attachmentId, { anonymousUploadToken: null });
+}
+
+/** SEC-96: fetch chunk upload status anonymously when sealed sender is enabled. */
+export async function getStatusMaybeAnonymous(
+  ctx: MediaTransferCtx,
+  attachmentId: string,
+  row?: LocalAttachment | null,
+): Promise<AttachmentStatusDto> {
+  const sealedApi = ctx.getSealedSenderApi();
+  if (sealedApi && ctx.isSealedSenderEnabled()) {
+    const token = await resolveAnonymousUploadToken(ctx, attachmentId, row);
+    if (!token) {
+      throw new AnonymousAttachmentUploadPendingError("Missing anonymous upload token for attachment status.");
+    }
+    return sealedApi.getAnonymousAttachmentStatus(token, attachmentId);
+  }
+  // sealed-fallback-allow: user-chosen-identified
+  return ctx.attachmentsApi.getStatus(attachmentId);
+}
+
 export async function putChunkMaybeAnonymous(
   ctx: MediaTransferCtx,
   attachmentId: string,
@@ -138,9 +188,9 @@ export async function putChunkMaybeAnonymous(
   bytes: Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> {
-  const token = ctx.anonymousUploadTokens.get(attachmentId);
   const sealedApi = ctx.getSealedSenderApi();
   if (sealedApi && ctx.isSealedSenderEnabled()) {
+    const token = await resolveAnonymousUploadToken(ctx, attachmentId);
     if (!token) {
       throw new AnonymousAttachmentUploadPendingError("Missing anonymous upload token for attachment chunk.");
     }
@@ -155,14 +205,14 @@ export async function completeMaybeAnonymous(
   ctx: MediaTransferCtx,
   attachmentId: string,
 ): Promise<void> {
-  const token = ctx.anonymousUploadTokens.get(attachmentId);
   const sealedApi = ctx.getSealedSenderApi();
   if (sealedApi && ctx.isSealedSenderEnabled()) {
+    const token = await resolveAnonymousUploadToken(ctx, attachmentId);
     if (!token) {
       throw new AnonymousAttachmentUploadPendingError("Missing anonymous upload token for attachment complete.");
     }
     await sealedApi.completeAnonymousAttachment(token, attachmentId);
-    ctx.anonymousUploadTokens.delete(attachmentId);
+    await clearAnonymousUploadToken(ctx, attachmentId);
     return;
   }
   // sealed-fallback-allow: user-chosen-identified
@@ -179,7 +229,7 @@ export async function uploadRemainingFromDurableCipher(
   }
   const packed = await ctx.mediaVault.readDurablePacked(row.localUri);
   const chunks = unpackCipherChunks(packed, row.chunkCount);
-  const status = await ctx.attachmentsApi.getStatus(row.attachmentId);
+  const status = await getStatusMaybeAnonymous(ctx, row.attachmentId, row);
   const uploaded = new Set(status.uploadedChunks);
   for (let i = 0; i < row.chunkCount; i++) {
     const ciphertext = chunks[i]!;
@@ -200,7 +250,7 @@ export async function uploadRemainingChunks(
   row: LocalAttachment,
   source: RandomAccessFile,
 ): Promise<Uint8Array> {
-  const status = await ctx.attachmentsApi.getStatus(row.attachmentId);
+  const status = await getStatusMaybeAnonymous(ctx, row.attachmentId, row);
   const uploaded = new Set(status.uploadedChunks);
   const cipherChunks: Uint8Array[] = [];
   for (let i = 0; i < row.chunkCount; i++) {
@@ -252,10 +302,12 @@ export async function reuploadFromCachedCiphertext(
   const noncePrefix = base64UrlToBytes(descriptor.noncePrefix);
   const chunks = unpackCipherChunks(ciphertext, descriptor.chunkCount);
 
-  const created = await createAttachmentMaybeAnonymous(ctx, {
-    recipientUserId: conversation.peerUserId,
-    sizeBytes: descriptor.size,
-  });
+  const created = await createAttachmentMaybeAnonymous(
+    ctx,
+    conversation.peerServerDomain || descriptor.serverDomain
+      ? { recipientUserId: conversation.peerUserId, sizeBytes: descriptor.size, federated: true }
+      : { recipientUserId: conversation.peerUserId, sizeBytes: descriptor.size },
+  );
 
   for (let i = 0; i < descriptor.chunkCount; i++) {
     const oldCipher = chunks[i]!;

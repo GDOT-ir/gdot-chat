@@ -81,9 +81,20 @@ async function makeFixture() {
   const putChunkAnonymous = vi.fn(async () => undefined);
   const completeAnonymous = vi.fn(async () => undefined);
 
+  const getAnonymousStatus = vi.fn(async (token: string, attachmentId: string) => ({
+    attachmentId,
+    sizeBytes: 128,
+    chunkSizeBytes: 64 * 1024,
+    chunkCount: 1,
+    uploadedChunks: [],
+    status: "uploading",
+    expiresAt: new Date(now + 86_400_000).toISOString(),
+  }));
+
   const sealedApi = {
     issueAttachmentUploadToken: issueToken,
     createAnonymousAttachment: createAnonymous,
+    getAnonymousAttachmentStatus: getAnonymousStatus,
     putAnonymousAttachmentChunk: putChunkAnonymous,
     completeAnonymousAttachment: completeAnonymous,
   } as unknown as SealedSenderApi;
@@ -113,6 +124,7 @@ async function makeFixture() {
     conv,
     messageStore,
     attachmentStore,
+    attachmentsApi,
     identifiedCreate,
     identifiedPutChunk,
     identifiedComplete,
@@ -173,6 +185,7 @@ describe("SEC-92 anonymous attachment retry queue", () => {
     expect(f.identifiedComplete).not.toHaveBeenCalled();
     expect(f.putChunkAnonymous).toHaveBeenCalledTimes(1);
     expect(f.completeAnonymous).toHaveBeenCalledTimes(1);
+    expect(f.attachmentsApi.getStatus).not.toHaveBeenCalled();
     expect(f.sendSignal).toHaveBeenCalledTimes(1);
 
     const afterMsg = await f.messageStore.getById(msgs[0]!.id);

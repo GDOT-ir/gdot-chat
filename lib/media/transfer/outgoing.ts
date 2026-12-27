@@ -40,7 +40,13 @@ export async function persistOutgoingAtRest(
   if (row.atRestEncrypted && row.localUri && isAtRestUri(row.localUri)) {
     await ctx.mediaVault.scrubPlaintextSource(row.sourceUri, row.localUri);
     if (row.sourceUri) {
-      const cleared = { ...row, sourceUri: undefined, updatedAt: Date.now() };
+      const fresh = await ctx.attachmentStore.get(row.attachmentId);
+      const cleared = {
+        ...row,
+        anonymousUploadToken: fresh ? (fresh.anonymousUploadToken ?? null) : (row.anonymousUploadToken ?? null),
+        sourceUri: undefined,
+        updatedAt: Date.now(),
+      };
       await ctx.attachmentStore.upsert(cleared);
       return cleared;
     }
@@ -52,8 +58,10 @@ export async function persistOutgoingAtRest(
     encryptedBlob,
   );
   await ctx.mediaVault.scrubPlaintextSource(row.sourceUri, durableUri);
+  const fresh = await ctx.attachmentStore.get(row.attachmentId);
   const next: LocalAttachment = {
     ...row,
+    anonymousUploadToken: fresh ? (fresh.anonymousUploadToken ?? null) : (row.anonymousUploadToken ?? null),
     localUri: durableUri,
     sourceUri: undefined,
     atRestEncrypted: true,
@@ -108,6 +116,7 @@ export async function finishOutgoingSignal(
     await ctx.attachmentStore.upsert({
       ...current,
       ...atRestRow,
+      anonymousUploadToken: current.anonymousUploadToken ?? null,
       transferState: "available",
       localUri: durableUri,
       groupId: groupId ?? current.groupId ?? atRestRow.groupId,
@@ -276,6 +285,7 @@ export async function sendOutgoingMedia(
       createdAt,
       updatedAt: Date.now(),
       ...federationFields,
+      anonymousUploadToken: ctx.anonymousUploadTokens.get(created.attachmentId) ?? null,
     };
     await ctx.attachmentStore.upsert(row);
     await ctx.messageStore.updateAttachmentId(messageId, created.attachmentId);

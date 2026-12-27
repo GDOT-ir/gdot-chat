@@ -20,8 +20,13 @@ function makeCtx(sealedEnabled: boolean, sealedApiOverrides: Record<string, unkn
     completeAnonymousAttachment: vi.fn(async () => undefined),
     ...sealedApiOverrides,
   };
+  const attachmentStore = {
+    get: vi.fn(async () => null),
+    updateTransfer: vi.fn(async () => undefined),
+  };
   const ctx = {
     attachmentsApi,
+    attachmentStore,
     anonymousUploadTokens: new Map<string, string>(),
     getSealedSenderApi: () => sealedApi,
     isSealedSenderEnabled: () => sealedEnabled,

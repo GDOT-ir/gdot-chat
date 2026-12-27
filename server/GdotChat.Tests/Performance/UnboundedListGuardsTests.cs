@@ -62,6 +62,7 @@ public sealed class UnboundedListGuardsTests
             ["S2SFederationController.GetPreKeysAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Prekey bundles for one user's active devices."),
             ["FederationProxyController.GetPreKeysAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Proxies prekey bundles for one remote user's active devices."),
             ["AttachmentsController.GetStatusAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "UploadedChunks bounded by MaxSizeBytes / ChunkSizeBytes."),
+            ["SealedSenderController.GetAnonymousAttachmentStatusAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "UploadedChunks bounded by MaxSizeBytes / ChunkSizeBytes."),
             ["FederationProxyController.GetStatus"] = new(ListStatus.BoundedByDomain, "OK", null, "Static configured federation peer list."),
             ["KtController.CheckpointAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "Witness cosignatures bounded by configured witness set."),
             ["KtController.ConsistencyAsync"] = new(ListStatus.BoundedByDomain, "OK", null, "O(log N) Merkle consistency proof."),

@@ -1,5 +1,9 @@
 import type { ApiClient } from "./api-client";
-import type { CreateAttachmentRequest, CreateAttachmentResponse } from "./attachments-api";
+import type {
+  AttachmentStatusDto,
+  CreateAttachmentRequest,
+  CreateAttachmentResponse,
+} from "./attachments-api";
 import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
 
 export const UPLOAD_TOKEN_HEADER = "X-Gdot-Upload-Token";
@@ -116,6 +120,16 @@ export class SealedSenderApi {
     return this.client.postAnonymous<CreateAttachmentResponse>("/sealed/attachments", body, {
       [UPLOAD_TOKEN_HEADER]: uploadTokenBase64,
     });
+  }
+
+  getAnonymousAttachmentStatus(
+    uploadTokenBase64: string,
+    attachmentId: string,
+  ): Promise<AttachmentStatusDto> {
+    return this.client.getAnonymous<AttachmentStatusDto>(
+      "/sealed/attachments/" + attachmentId,
+      { [UPLOAD_TOKEN_HEADER]: uploadTokenBase64 },
+    );
   }
 
   putAnonymousAttachmentChunk(

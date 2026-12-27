@@ -612,6 +612,25 @@ public class AttachmentService : IAttachmentService
             attachment.ExpiresAt);
     }
 
+    public async Task<AttachmentStatusDto> GetAnonymousStatusAsync(
+        string uploadTokenBase64,
+        Guid attachmentId,
+        CancellationToken ct = default)
+    {
+        var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        var attachment = await LoadFreshAsync(attachmentId, ct);
+        AssertAnonymousUploadToken(attachment, tokenHash);
+        var chunks = await _storage.ListChunksAsync(attachmentId, attachment.ChunkCount, ct);
+        return new AttachmentStatusDto(
+            attachment.Id,
+            attachment.PlainSizeBytes,
+            attachment.ChunkSizeBytes,
+            attachment.ChunkCount,
+            chunks.Select(c => c.Index).OrderBy(i => i).ToList(),
+            attachment.Status.ToString().ToLowerInvariant(),
+            attachment.ExpiresAt);
+    }
+
     public async Task PutAnonymousChunkAsync(
         string uploadTokenBase64,
         Guid attachmentId,

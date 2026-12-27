@@ -66,6 +66,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/no-trigger-disable-guard.test.ts",
   "lib/security/no-sealed-identified-fallback-guard.test.ts",
   "lib/security/profile-prefs-isolation-guard.test.ts",
+  "lib/security/no-auth-header-anonymous-flows-guard.test.ts",
 ]);
 
 export const DOTNET_SECURITY_FILTER = [

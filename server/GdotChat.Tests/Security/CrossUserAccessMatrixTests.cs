@@ -196,6 +196,7 @@ public sealed class CrossUserAccessMatrixTests
             ["SealedSenderController.SendSealedGroupMessageAsync"] = new(AccessClass.PublicByDesign, "Anonymous sealed group dropbox gated by group delivery access key."),
             ["SealedSenderController.IssueUploadTokenAsync"] = new(AccessClass.OwnerOnly, "Authenticated active device requests upload token; must enforce group membership when GroupId is set."),
             ["SealedSenderController.CreateAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous attachment creation gated by short-lived upload capability token."),
+            ["SealedSenderController.GetAnonymousAttachmentStatusAsync"] = new(AccessClass.PublicByDesign, "Anonymous upload status gated by short-lived upload capability token."),
             ["SealedSenderController.PutAnonymousChunkAsync"] = new(AccessClass.PublicByDesign, "Anonymous upload gated by short-lived upload capability token."),
             ["SealedSenderController.CompleteAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous finalize gated by short-lived upload capability token."),
             ["SealedSenderController.DeleteAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous delete gated by short-lived upload capability token."),

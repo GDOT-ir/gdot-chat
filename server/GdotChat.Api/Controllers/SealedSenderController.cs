@@ -122,6 +122,20 @@ public sealed class SealedSenderController : ControllerBase
 
     [AllowAnonymous]
     [EnableRateLimiting("sealed-attachments-ip")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous upload status gated by upload token.")]
+    [HttpGet("attachments/{attachmentId:guid}")]
+    public async Task<ActionResult<AttachmentStatusDto>> GetAnonymousAttachmentStatusAsync(
+        Guid attachmentId,
+        CancellationToken ct)
+    {
+        EnsureEnabled();
+        var token = RequireUploadTokenHeader();
+        Response.Headers.CacheControl = "no-store";
+        return Ok(await _attachments.GetAnonymousStatusAsync(token, attachmentId, ct));
+    }
+
+    [AllowAnonymous]
+    [EnableRateLimiting("sealed-attachments-ip")]
     [TrustBoundaryContract(CallerAuthn = BoundaryCheck.PublicMetadata, AccessKey = BoundaryCheck.Enforced, GuardTest = "Sec81_AllCrossTrustEndpointsAndRelayedRoutes_HaveValidContracts", Reason = "Anonymous chunk upload gated by upload token and chunk byte cap.")]
     [HttpPut("attachments/{attachmentId:guid}/chunks/{index:int}")]
     [DisableRequestSizeLimit]

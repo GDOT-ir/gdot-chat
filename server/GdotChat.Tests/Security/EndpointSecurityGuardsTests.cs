@@ -109,6 +109,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
             ["SealedSenderController.SendSealedMessageAsync"] = new("PUBLIC-BY-DESIGN", "Sealed-sender message delivery authenticated by delivery access key / policy (rate-limited by sealed-send-ip)."),
             ["SealedSenderController.SendSealedGroupMessageAsync"] = new("PUBLIC-BY-DESIGN", "Sealed-sender group message delivery (rate-limited by sealed-group-send-ip)."),
             ["SealedSenderController.CreateAnonymousAttachmentAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment creation gated by single-use upload token header (rate-limited by sealed-attachments-ip)."),
+            ["SealedSenderController.GetAnonymousAttachmentStatusAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment upload status gated by upload token header (rate-limited by sealed-attachments-ip)."),
             ["SealedSenderController.PutAnonymousChunkAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment chunk upload gated by upload token header (rate-limited by sealed-attachments-ip)."),
             ["SealedSenderController.CompleteAnonymousAttachmentAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment completion gated by upload token header (rate-limited by sealed-attachments-ip)."),
             ["SealedSenderController.DeleteAnonymousAttachmentAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment deletion gated by upload token header (rate-limited by sealed-attachments-ip)."),
@@ -146,7 +147,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
     public static readonly IReadOnlyDictionary<string, int> PublicEndpointAllowlistCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["PUBLIC-BY-DESIGN"] = 25,
+            ["PUBLIC-BY-DESIGN"] = 26, // SEC-96: GET /v1/sealed/attachments/{id} (token-gated)
             ["S2S-FILTER-COVERED"] = 12,
             ["TEST-ONLY"] = 5,
         };

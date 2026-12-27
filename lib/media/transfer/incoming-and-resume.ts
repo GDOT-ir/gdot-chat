@@ -3,7 +3,9 @@
  * and startup resume of interrupted outgoing/incoming transfers.
  */
 import { base64UrlToBytes } from "@/lib/crypto/encoding";
-import { decryptChunk } from "@/lib/crypto/media-aead";
+import { ApiError } from "@/lib/api/api-client";
+import { decryptChunk, encryptChunk } from "@/lib/crypto/media-aead";
+import { packCipherChunks, unpackCipherChunks } from "@/lib/media/media-pack";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { Conversation, LocalAttachment, LocalMessage } from "@/lib/db/types";
 import type { RandomAccessFile } from "@/lib/media/chunk-file";
@@ -19,7 +21,10 @@ import { mediaPreviewLabel, type MediaPayload } from "@/lib/protocol/payload";
 import { useMediaStore } from "@/stores/media-store";
 import {
   AnonymousAttachmentUploadPendingError,
+  clearAnonymousUploadToken,
+  completeMaybeAnonymous,
   createAttachmentMaybeAnonymous,
+  putChunkMaybeAnonymous,
   sortChunkIndices,
   uploadRemainingChunks,
   uploadRemainingFromDurableCipher,
@@ -292,6 +297,13 @@ export async function resumeInterrupted(ctx: MediaTransferCtx): Promise<void> {
         await resumeOutgoing(ctx, row);
         continue;
       }
+      if (row.transferState === "pending") {
+        const pendingMsg = await ctx.messageStore.getById(row.messageId);
+        if (pendingMsg?.direction === "outgoing") {
+          await resumeOutgoing(ctx, row);
+          continue;
+        }
+      }
       if (useMediaStore.getState().autoDownloadPolicy === "never") {
         // Phase 3 round 1: media we sent (synced from another own device) is always fetched.
         const m = await ctx.messageStore.getById(row.messageId);
@@ -335,14 +347,38 @@ export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment
     try {
       encryptedBlob = await uploadRemainingFromDurableCipher(ctx, row);
     } catch (e) {
-      if (e instanceof AnonymousAttachmentUploadPendingError) {
+      const sealedOn = Boolean(ctx.getSealedSenderApi() && ctx.isSealedSenderEnabled());
+      const expiredToken =
+        sealedOn && e instanceof ApiError && (e.status === 401 || e.status === 403 || e.status === 404);
+      if (expiredToken || (sealedOn && e instanceof AnonymousAttachmentUploadPendingError)) {
+        try {
+          const reminted = await remintAnonymousUploadFromDurable(ctx, working, conversation, groupId);
+          working = reminted.row;
+          encryptedBlob = reminted.encryptedBlob;
+        } catch (remintErr) {
+          const waitStatus = groupId ? "waiting_for_group_key" : "waiting_for_peer_key";
+          await ctx.messageStore.updateStatus(working.messageId, waitStatus);
+          await ctx.attachmentStore.updateTransfer(working.attachmentId, {
+            transferState: "pending",
+            anonymousUploadToken: null,
+          });
+          ctx.anonymousUploadTokens.delete(working.attachmentId);
+          ctx.onAnonymousUploadPending?.(working.messageId, groupId);
+          throw remintErr instanceof AnonymousAttachmentUploadPendingError
+            ? remintErr
+            : new AnonymousAttachmentUploadPendingError(
+                remintErr instanceof Error ? remintErr.message : "Failed to re-mint anonymous upload token.",
+              );
+        }
+      } else if (e instanceof AnonymousAttachmentUploadPendingError) {
         const waitStatus = groupId ? "waiting_for_group_key" : "waiting_for_peer_key";
         await ctx.messageStore.updateStatus(row.messageId, waitStatus);
         await ctx.attachmentStore.updateTransfer(row.attachmentId, { transferState: "pending" });
         ctx.onAnonymousUploadPending?.(row.messageId, groupId);
         throw e;
+      } else {
+        throw e;
       }
-      throw e;
     }
   } else if (row.sourceUri) {
     const sourceUri = row.sourceUri;
@@ -385,13 +421,49 @@ export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment
           uploadedChunks: [],
           updatedAt: ctx.clock(),
           ...fedFields,
+          anonymousUploadToken: ctx.anonymousUploadTokens.get(created.attachmentId) ?? null,
         };
         await ctx.attachmentStore.upsert(nextRow);
         await ctx.messageStore.updateAttachmentId(working.messageId, created.attachmentId);
         await ctx.attachmentStore.delete(working.attachmentId);
         working = nextRow;
       }
-      encryptedBlob = await uploadRemainingChunks(ctx, working, source);
+      try {
+        encryptedBlob = await uploadRemainingChunks(ctx, working, source);
+      } catch (uploadErr) {
+        const sealedOn = Boolean(ctx.getSealedSenderApi() && ctx.isSealedSenderEnabled());
+        const expiredToken =
+          sealedOn &&
+          uploadErr instanceof ApiError &&
+          (uploadErr.status === 401 || uploadErr.status === 403 || uploadErr.status === 404);
+        if (!expiredToken) throw uploadErr;
+        await clearAnonymousUploadToken(ctx, working.attachmentId);
+        const created = await createAttachmentMaybeAnonymous(
+          ctx,
+          groupId
+            ? { groupId, sizeBytes: source.size }
+            : conversation.peerServerDomain || working.serverDomain
+              ? { recipientUserId: conversation.peerUserId, sizeBytes: source.size, federated: true }
+              : { recipientUserId: conversation.peerUserId, sizeBytes: source.size },
+        );
+        const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+        const nextRow: LocalAttachment = {
+          ...working,
+          attachmentId: created.attachmentId,
+          chunkSize: created.chunkSizeBytes,
+          chunkCount: created.chunkCount,
+          transferState: "uploading",
+          uploadedChunks: [],
+          updatedAt: ctx.clock(),
+          ...fedFields,
+          anonymousUploadToken: ctx.anonymousUploadTokens.get(created.attachmentId) ?? null,
+        };
+        await ctx.attachmentStore.upsert(nextRow);
+        await ctx.messageStore.updateAttachmentId(working.messageId, created.attachmentId);
+        await ctx.attachmentStore.delete(working.attachmentId);
+        working = nextRow;
+        encryptedBlob = await uploadRemainingChunks(ctx, working, source);
+      }
       working = await persistOutgoingAtRest(ctx, working, encryptedBlob);
     } catch (e) {
       if (e instanceof AnonymousAttachmentUploadPendingError) {
@@ -429,4 +501,79 @@ export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment
       ctx.clock(),
     );
   }
+}
+
+/**
+ * FEAT-48: When a persisted anonymous upload token or server attachment has expired
+ * across an app restart, re-mint a fresh anonymous attachment strictly from durable
+ * ciphertext (re-encrypting chunks under the new attachmentId). Never falls back to
+ * identified upload endpoints.
+ */
+async function remintAnonymousUploadFromDurable(
+  ctx: MediaTransferCtx,
+  row: LocalAttachment,
+  conversation: Conversation,
+  groupId: string | undefined,
+): Promise<{ row: LocalAttachment; encryptedBlob: Uint8Array }> {
+  if (!ctx.mediaVault || !row.localUri) {
+    throw new AnonymousAttachmentUploadPendingError("Durable ciphertext unavailable for anonymous re-mint.");
+  }
+  const oldPacked = await ctx.mediaVault.readDurablePacked(row.localUri);
+  const oldChunks = unpackCipherChunks(oldPacked, row.chunkCount);
+  await clearAnonymousUploadToken(ctx, row.attachmentId);
+  const created = await createAttachmentMaybeAnonymous(
+    ctx,
+    groupId
+      ? { groupId, sizeBytes: row.plainSizeBytes }
+      : conversation.peerServerDomain || row.serverDomain
+        ? { recipientUserId: conversation.peerUserId, sizeBytes: row.plainSizeBytes, federated: true }
+        : { recipientUserId: conversation.peerUserId, sizeBytes: row.plainSizeBytes },
+  );
+  const newChunks: Uint8Array[] = [];
+  for (let i = 0; i < row.chunkCount; i++) {
+    const plain = decryptChunk({
+      key: row.mediaKey,
+      noncePrefix: row.noncePrefix,
+      attachmentId: row.attachmentId,
+      chunkIndex: i,
+      chunkCount: row.chunkCount,
+      plaintextSize: row.plainSizeBytes,
+      ciphertext: oldChunks[i]!,
+    });
+    const reenc = encryptChunk({
+      key: row.mediaKey,
+      noncePrefix: row.noncePrefix,
+      attachmentId: created.attachmentId,
+      chunkIndex: i,
+      chunkCount: created.chunkCount,
+      plaintextSize: row.plainSizeBytes,
+      plaintext: plain,
+    });
+    newChunks.push(reenc);
+  }
+  const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+  const nextRow: LocalAttachment = {
+    ...row,
+    attachmentId: created.attachmentId,
+    chunkSize: created.chunkSizeBytes,
+    chunkCount: created.chunkCount,
+    transferState: "uploading",
+    uploadedChunks: [],
+    updatedAt: ctx.clock(),
+    ...fedFields,
+    anonymousUploadToken: ctx.anonymousUploadTokens.get(created.attachmentId) ?? null,
+  };
+  await ctx.attachmentStore.upsert(nextRow);
+  await ctx.messageStore.updateAttachmentId(row.messageId, created.attachmentId);
+  await ctx.attachmentStore.delete(row.attachmentId);
+  const uploaded: number[] = [];
+  for (let i = 0; i < newChunks.length; i++) {
+    await putChunkMaybeAnonymous(ctx, created.attachmentId, i, newChunks[i]!);
+    uploaded.push(i);
+    await ctx.attachmentStore.updateTransfer(created.attachmentId, { uploadedChunks: [...uploaded] });
+  }
+  await completeMaybeAnonymous(ctx, created.attachmentId);
+  const newPacked = packCipherChunks(newChunks);
+  const savedRow = await persistOutgoingAtRest(ctx, { ...nextRow, anonymousUploadToken: null }, newPacked);
+  return { row: savedRow, encryptedBlob: newPacked };
 }

@@ -286,6 +286,75 @@ public sealed class SealedSenderTests
     }
 
     [Fact]
+    public async Task AnonymousAttachment_GetStatus_TokenGated_NoBearerRequired()
+    {
+        var (alice, aliceClient) = await RegisterClientAsync();
+        var (bob, _) = await RegisterClientAsync();
+        const int plainSize = 1024;
+
+        // Mint attachment A
+        var tokARes = await aliceClient.PostAsJsonAsync("/v1/sealed/attachments/upload-token",
+            new IssueUploadTokenRequest(bob.UserId, null, plainSize));
+        Assert.Equal(HttpStatusCode.OK, tokARes.StatusCode);
+        var tokA = (await tokARes.Content.ReadFromJsonAsync<IssueUploadTokenResponse>())!.UploadTokenBase64;
+        var anonA = _factory.CreateClient();
+        anonA.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, tokA);
+        var createdA = (await (await anonA.PostAsJsonAsync("/v1/sealed/attachments",
+            new CreateAttachmentRequest(bob.UserId, plainSize, null))).Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
+
+        // Mint attachment B (for cross-attachment token mismatch check)
+        var tokBRes = await aliceClient.PostAsJsonAsync("/v1/sealed/attachments/upload-token",
+            new IssueUploadTokenRequest(bob.UserId, null, plainSize));
+        var tokB = (await tokBRes.Content.ReadFromJsonAsync<IssueUploadTokenResponse>())!.UploadTokenBase64;
+        var anonB = _factory.CreateClient();
+        anonB.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, tokB);
+        var createdB = (await (await anonB.PostAsJsonAsync("/v1/sealed/attachments",
+            new CreateAttachmentRequest(bob.UserId, plainSize, null))).Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
+
+        // Missing token -> 401
+        var noTokClient = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await noTokClient.GetAsync($"/v1/sealed/attachments/{createdA.AttachmentId}")).StatusCode);
+
+        // Invalid token -> 401
+        var badTokClient = _factory.CreateClient();
+        badTokClient.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await badTokClient.GetAsync($"/v1/sealed/attachments/{createdA.AttachmentId}")).StatusCode);
+
+        // Wrong attachment ID (token A against attachment B) -> 401
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonA.GetAsync($"/v1/sealed/attachments/{createdB.AttachmentId}")).StatusCode);
+
+        // Valid token with NO Authorization header -> 200 with uploadedChunks=[]
+        var statusBefore = await anonA.GetAsync($"/v1/sealed/attachments/{createdA.AttachmentId}");
+        Assert.Equal(HttpStatusCode.OK, statusBefore.StatusCode);
+        Assert.Null(anonA.DefaultRequestHeaders.Authorization);
+        var dtoBefore = await statusBefore.Content.ReadFromJsonAsync<AttachmentStatusDto>();
+        Assert.NotNull(dtoBefore);
+        Assert.Equal(createdA.AttachmentId, dtoBefore!.AttachmentId);
+        Assert.Equal("uploading", dtoBefore.Status);
+        Assert.Empty(dtoBefore.UploadedChunks);
+
+        // Upload chunk 0 -> status reflects [0]
+        var chunkBytes = RandomNumberGenerator.GetBytes(plainSize + 16);
+        using var chunkContent = new ByteArrayContent(chunkBytes);
+        chunkContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        Assert.Equal(HttpStatusCode.NoContent, (await anonA.PutAsync($"/v1/sealed/attachments/{createdA.AttachmentId}/chunks/0", chunkContent)).StatusCode);
+
+        var statusAfter = await anonA.GetAsync($"/v1/sealed/attachments/{createdA.AttachmentId}");
+        Assert.Equal(HttpStatusCode.OK, statusAfter.StatusCode);
+        var dtoAfter = await statusAfter.Content.ReadFromJsonAsync<AttachmentStatusDto>();
+        Assert.Equal([0], dtoAfter!.UploadedChunks);
+
+        // Complete clears UploadTokenHash -> old token rejected 401
+        Assert.Equal(HttpStatusCode.NoContent, (await anonA.PostAsync($"/v1/sealed/attachments/{createdA.AttachmentId}/complete", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonA.GetAsync($"/v1/sealed/attachments/{createdA.AttachmentId}")).StatusCode);
+
+        // Authenticated GET /v1/attachments/{id} still rejects unrelated user (sanity)
+        var (eve, eveClient) = await RegisterClientAsync();
+        _ = alice; _ = eve;
+        Assert.Equal(HttpStatusCode.Forbidden, (await eveClient.GetAsync($"/v1/attachments/{createdA.AttachmentId}")).StatusCode);
+    }
+
+    [Fact]
     public async Task SealedSend_LogsContainZeroSenderIds()
     {
         var captured = new ConcurrentQueue<string>();

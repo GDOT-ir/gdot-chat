@@ -72,7 +72,7 @@ public sealed class AllowlistReasonVerificationTests : IClassFixture<EndpointSec
         var entries = EndpointSecurityGuardsTests.PublicEndpointAllowlist
             .Where(kv => kv.Value.TrackerId == "PUBLIC-BY-DESIGN")
             .ToList();
-        Assert.Equal(25, entries.Count);
+        Assert.Equal(26, entries.Count); // SEC-96: GET /v1/sealed/attachments/{id}
 
         var rateLimitOpts = _factory.Services.GetRequiredService<IOptions<RateLimiterOptions>>().Value;
         Assert.NotNull(rateLimitOpts.GlobalLimiter);
