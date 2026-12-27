@@ -344,10 +344,43 @@ export function reencryptChunksWithFreshKey(params: {
     return out;
   }
 
-  // Re-chunk path: server chunk size/count changed between old and new attachment.
-  const fullPlain = new Uint8Array(params.plaintextSize);
+  // PERF-50: Streaming rolling-buffer re-chunk path — keeps peak plaintext RAM at
+  // O(sourceChunkSize + targetChunkSize) instead of allocating plaintextSize (up to 1 GiB).
+  const expectedNewCount = Math.max(1, Math.ceil(params.plaintextSize / params.newChunkSize));
+  if (params.newChunkCount !== expectedNewCount) {
+    throw new MediaAeadError("Target chunkCount does not match plaintextSize and chunkSize");
+  }
+  const rolling = new Uint8Array(params.newChunkSize);
+  const out: Uint8Array[] = [];
+  let rollingLen = 0;
+  let totalPlain = 0;
+  const emitTargetChunk = (slice: Uint8Array): void => {
+    const chunkIndex = out.length;
+    if (chunkIndex >= params.newChunkCount) {
+      throw new MediaAeadError("Re-chunk produced more chunks than target chunkCount");
+    }
+    const expectedLen = plainChunkLength(
+      params.plaintextSize,
+      params.newChunkSize,
+      chunkIndex,
+      params.newChunkCount,
+    );
+    if (slice.byteLength !== expectedLen) {
+      throw new MediaAeadError("Re-chunk slice length mismatch");
+    }
+    out.push(
+      encryptChunk({
+        key: params.newKey,
+        noncePrefix: params.newNoncePrefix,
+        attachmentId: params.newAttachmentId,
+        chunkIndex,
+        chunkCount: params.newChunkCount,
+        plaintextSize: params.plaintextSize,
+        plaintext: slice,
+      }),
+    );
+  };
   try {
-    let writeOffset = 0;
     for (let i = 0; i < params.oldChunkCount; i++) {
       const plain = decryptChunk({
         key: params.oldKey,
@@ -359,41 +392,45 @@ export function reencryptChunksWithFreshKey(params: {
         ciphertext: params.oldChunks[i]!,
       });
       try {
-        if (writeOffset + plain.byteLength > fullPlain.byteLength) {
+        if (totalPlain + plain.byteLength > params.plaintextSize) {
           throw new MediaAeadError("Decrypted plaintext exceeds declared plaintextSize");
         }
-        fullPlain.set(plain, writeOffset);
-        writeOffset += plain.byteLength;
+        totalPlain += plain.byteLength;
+        let offset = 0;
+        while (offset < plain.byteLength) {
+          const remaining = plain.byteLength - offset;
+          if (rollingLen === 0 && remaining >= params.newChunkSize) {
+            emitTargetChunk(plain.subarray(offset, offset + params.newChunkSize));
+            offset += params.newChunkSize;
+            continue;
+          }
+          const copyLen = Math.min(params.newChunkSize - rollingLen, remaining);
+          rolling.set(plain.subarray(offset, offset + copyLen), rollingLen);
+          rollingLen += copyLen;
+          offset += copyLen;
+          if (rollingLen === params.newChunkSize) {
+            emitTargetChunk(rolling);
+            rolling.fill(0);
+            rollingLen = 0;
+          }
+        }
       } finally {
         plain.fill(0);
       }
     }
-    if (writeOffset !== params.plaintextSize) {
+    if (totalPlain !== params.plaintextSize) {
       throw new MediaAeadError("Decrypted plaintext size mismatch during re-chunk");
     }
-    const expectedNewCount = Math.max(1, Math.ceil(params.plaintextSize / params.newChunkSize));
-    if (params.newChunkCount !== expectedNewCount) {
-      throw new MediaAeadError("Target chunkCount does not match plaintextSize and chunkSize");
+    if (rollingLen > 0 || (params.plaintextSize === 0 && out.length === 0)) {
+      emitTargetChunk(rolling.subarray(0, rollingLen));
+      rollingLen = 0;
     }
-    const out: Uint8Array[] = [];
-    for (let i = 0; i < params.newChunkCount; i++) {
-      const start = i * params.newChunkSize;
-      const len = plainChunkLength(params.plaintextSize, params.newChunkSize, i, params.newChunkCount);
-      out.push(
-        encryptChunk({
-          key: params.newKey,
-          noncePrefix: params.newNoncePrefix,
-          attachmentId: params.newAttachmentId,
-          chunkIndex: i,
-          chunkCount: params.newChunkCount,
-          plaintextSize: params.plaintextSize,
-          plaintext: fullPlain.subarray(start, start + len),
-        }),
-      );
+    if (out.length !== params.newChunkCount) {
+      throw new MediaAeadError("Re-chunk produced fewer chunks than target chunkCount");
     }
     return out;
   } finally {
-    fullPlain.fill(0);
+    rolling.fill(0);
   }
 }
 
