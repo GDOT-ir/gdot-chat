@@ -79,6 +79,19 @@ public sealed class FederationOptions
     /// <summary>Effective S2S body cap (never below 1 KB so a misconfigured value cannot disable or break S2S).</summary>
     public int EffectiveMaxS2SRequestBodyBytes => Math.Max(1024, MaxS2SRequestBodyBytes);
 
+    /// <summary>
+    /// SEC-111: default cap on an outbound S2S JSON/text response body (16 MiB). Sized above the largest
+    /// legitimate peer response: a device-list page of 64 signed lists of up to 64 KiB each, base64-encoded
+    /// (about 5.6 MiB), plus key-transparency proofs. The inbound 2 MiB request cap is too small for that page.
+    /// </summary>
+    public const int DefaultMaxS2SResponseBodyBytes = 16 * 1024 * 1024;
+
+    /// <summary>Maximum accepted outbound S2S JSON/text response body size (bytes). Values below 1024 are clamped to 1024 when used.</summary>
+    public int MaxS2SResponseBodyBytes { get; set; } = DefaultMaxS2SResponseBodyBytes;
+
+    /// <summary>Effective outbound S2S response cap (never below 1 KB).</summary>
+    public int EffectiveMaxS2SResponseBodyBytes => Math.Max(1024, MaxS2SResponseBodyBytes);
+
     /// <summary>Default maximum federated attachment proxy size (1 GiB, matching Attachments:MaxSizeBytes and client MAX_ATTACHMENT_BYTES).</summary>
     public const long DefaultMaxAttachmentProxyBytes = 1024L * 1024L * 1024L;
 

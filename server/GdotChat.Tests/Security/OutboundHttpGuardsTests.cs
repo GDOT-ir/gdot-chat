@@ -40,9 +40,6 @@ public sealed class OutboundHttpGuardsTests : IClassFixture<EndpointSecurityGuar
             ["server/GdotChat.Infrastructure/Federation/FederationHttpClient.cs::new HttpClient"] = new(
                 "EXISTING-SSRF-GUARD",
                 "Already enforces SsrfGuard.CreateConnectCallback, AllowAutoRedirect=false, SPKI pinning, and 15s Timeout (not SEC-60)."),
-            ["server/GdotChat.Infrastructure/Federation/FederationHttpClient.cs::ReadAsStringAsync"] = new(
-                "EXISTING-SSRF-GUARD",
-                "Reads S2S response from pinned/SsrfGuard-protected peer (not SEC-60); bounded stream reader recommended on next touch."),
             ["server/GdotChat.Infrastructure/Push/ApnsPushDispatcher.cs::new HttpClient"] = new(
                 "FIXED-PUSH-VENDOR",
                 "Talks only to hardcoded Apple APNs hosts, not user/config-supplied URLs (not SEC-60)."),
@@ -57,7 +54,7 @@ public sealed class OutboundHttpGuardsTests : IClassFixture<EndpointSecurityGuar
     public static readonly IReadOnlyDictionary<string, int> AllowlistCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["EXISTING-SSRF-GUARD"] = 2,
+            ["EXISTING-SSRF-GUARD"] = 1,
             ["FIXED-PUSH-VENDOR"] = 3,
         };
 
@@ -199,6 +196,45 @@ public sealed class OutboundHttpGuardsTests : IClassFixture<EndpointSecurityGuar
         Assert.Contains(found, v => v.Kind == "new HttpClient" && v.Line == 3);
         Assert.Contains(found, v => v.Kind == "GetStringAsync" && v.Line == 4);
         Assert.Contains(found, v => v.Kind == "ReadAsByteArrayAsync" && v.Line == 5);
+    }
+
+    // ───────────────────────────── SEC-111 ─────────────────────────────
+
+    private static readonly Regex RawFederationBodyRead =
+        new(@"\b(?:ReadAsStringAsync|ReadAsByteArrayAsync)\s*\(", RegexOptions.Compiled | RegexOptions.NonBacktracking);
+
+    /// <summary>SEC-111: production federation code must read peer bodies through BoundedReadStream, never raw.</summary>
+    public static IReadOnlyList<string> FindRawFederationBodyReads(string relativePath, string source)
+    {
+        var hits = new List<string>();
+        var lines = source.Split('\n');
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var trimmed = lines[i].TrimStart();
+            if (trimmed.StartsWith("//", StringComparison.Ordinal) || trimmed.StartsWith("*", StringComparison.Ordinal))
+                continue;
+            if (RawFederationBodyRead.IsMatch(trimmed))
+                hits.Add($"{relativePath}:{i + 1}: {trimmed}");
+        }
+        return hits;
+    }
+
+    [Fact]
+    public void SEC111_FederationProductionSources_NeverReadPeerBodiesUnbounded()
+    {
+        Assert.Single(FindRawFederationBodyReads("x.cs", "var s = await resp.Content.ReadAsStringAsync(ct);"));
+        Assert.Single(FindRawFederationBodyReads("x.cs", "var b = await resp.Content.ReadAsByteArrayAsync(ct);"));
+        Assert.Empty(FindRawFederationBodyReads("x.cs", "// ReadAsStringAsync in a comment"));
+
+        var root = FindRepoRoot();
+        var dir = Path.Combine(root, "server", "GdotChat.Infrastructure", "Federation");
+        var files = Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories).ToList();
+        Assert.NotEmpty(files);
+        var hits = files
+            .SelectMany(f => FindRawFederationBodyReads(Path.GetRelativePath(root, f).Replace('\\', '/'), File.ReadAllText(f)))
+            .ToList();
+        Assert.True(hits.Count == 0,
+            "SEC-111: raw unbounded response reads in federation code (use BoundedReadStream with a byte cap):\n" + string.Join("\n", hits));
     }
 
     [Fact]

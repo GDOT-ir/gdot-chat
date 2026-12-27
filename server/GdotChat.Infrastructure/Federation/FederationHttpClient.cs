@@ -156,8 +156,21 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
         try
         {
             using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
-            var respBody = await resp.Content.ReadAsStringAsync(ct);
             var code = (int)resp.StatusCode;
+            // SEC-111: never buffer an unbounded peer response into RAM.
+            var maxResponseBytes = opts.EffectiveMaxS2SResponseBodyBytes;
+            string respBody;
+            try
+            {
+                respBody = await ReadBoundedUtf8Async(resp.Content, maxResponseBytes, ct);
+            }
+            catch (S2SPayloadTooLargeException)
+            {
+                var tooLarge = $"Peer '{normalizedTarget}' returned a response larger than the S2S response limit ({maxResponseBytes} bytes).";
+                _circuitBreaker.RecordFailure(normalizedTarget, tooLarge);
+                _logger.LogWarning("Outbound S2S response from {Peer} {Path} exceeded {MaxBytes} bytes; rejected", normalizedTarget, normalizedPath, maxResponseBytes);
+                return new S2SHttpResult(false, 413, string.Empty, tooLarge);
+            }
 
             // Reject redirects explicitly (AllowAutoRedirect = false)
             if (code is >= 300 and < 400)
@@ -372,6 +385,36 @@ public sealed class FederationHttpClient : IFederationHttpClient, IDisposable
             if (!ownershipTransferred)
                 resp?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// SEC-111: reads a text/JSON S2S response body through <see cref="BoundedReadStream"/>, stopping as soon
+    /// as the body exceeds <paramref name="maxBytes"/> (declared Content-Length or streamed/chunked bytes).
+    /// </summary>
+    private static async Task<string> ReadBoundedUtf8Async(HttpContent content, long maxBytes, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } declared && declared > maxBytes)
+            throw new S2SPayloadTooLargeException(maxBytes);
+
+        await using var raw = await content.ReadAsStreamAsync(ct);
+        await using var bounded = new BoundedReadStream(raw, maxBytes);
+        using var ms = new MemoryStream();
+        var buffer = ArrayPool<byte>.Shared.Rent(16 * 1024);
+        try
+        {
+            int read;
+            while ((read = await bounded.ReadAsync(buffer.AsMemory(0, 16 * 1024), ct)) > 0)
+                ms.Write(buffer, 0, read);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        var bytes = ms.GetBuffer();
+        var length = (int)ms.Length;
+        var offset = length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+        return Encoding.UTF8.GetString(bytes, offset, length - offset);
     }
 
     private HttpClient GetOrCreateClient(string normalizedDomain, FederationPeerConfig peer)
