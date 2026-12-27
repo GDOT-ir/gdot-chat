@@ -1,4 +1,4 @@
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useLayoutEffect, useState } from "react";
 import { onGroupStateChanged } from "@/lib/chat/group-state-bus";
 

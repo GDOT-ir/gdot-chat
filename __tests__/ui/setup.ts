@@ -162,6 +162,18 @@ jest.mock("expo-router", () => {
     Link: ({ children }: { children: import("react").ReactNode }) => children,
     Stack: { Screen: () => null },
     router,
+    // expo-router navigation hooks used by screens/hooks (no NavigationContainer in tests).
+    useFocusEffect: (cb: () => void | (() => void)) => {
+      const React = require("react");
+      React.useEffect(() => {
+        const cleanup = cb();
+        return typeof cleanup === "function" ? cleanup : undefined;
+      }, [cb]);
+    },
+    useNavigation: () => ({ dispatch: jest.fn(), addListener: jest.fn(() => jest.fn()), isFocused: () => true }),
+    usePreventRemove: () => undefined,
+    DarkTheme: { dark: true, colors: {} },
+    DefaultTheme: { dark: false, colors: {} },
   };
 });
 

@@ -11,10 +11,9 @@
  */
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { CameraView, useCameraPermissions } from "expo-camera";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter, useFocusEffect, useNavigation, usePreventRemove } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Modal, ScrollView, StyleSheet, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";

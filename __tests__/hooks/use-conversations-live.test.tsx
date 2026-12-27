@@ -13,7 +13,7 @@ import { MemoryConversationStore } from "@/lib/test/memory-stores";
 jest.mock("@/lib/services/app-services-context", () => ({
   useAppServices: jest.fn(),
 }));
-jest.mock("@react-navigation/native", () => {
+jest.mock("expo-router", () => {
   const React = jest.requireActual("react");
   return { useFocusEffect: (cb: () => void) => React.useEffect(cb, [cb]) };
 });

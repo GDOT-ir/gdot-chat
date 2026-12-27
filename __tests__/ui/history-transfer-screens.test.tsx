@@ -26,10 +26,16 @@ const mockNav = {
   cb: null as null | ((o: { data: { action: unknown } }) => void),
   dispatch: jest.fn(),
 };
-jest.mock("@react-navigation/native", () => {
-  const actual = jest.requireActual("@react-navigation/native");
+jest.mock("expo-router", () => {
+  // Same stand-ins as __tests__/ui/setup.ts, plus this file's navigation overrides below.
+  const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
   return {
-    ...actual,
+    useRouter: () => router,
+    useLocalSearchParams: jest.fn(() => ({})),
+    usePathname: jest.fn(() => "/"),
+    useSegments: jest.fn(() => []),
+    Stack: { Screen: () => null },
+    router,
     useNavigation: () => ({ dispatch: mockNav.dispatch, addListener: jest.fn(() => jest.fn()), isFocused: () => true }),
     useFocusEffect: (cb: () => void | (() => void)) => {
       const React = require("react");

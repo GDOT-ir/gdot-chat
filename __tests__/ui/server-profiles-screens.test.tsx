@@ -16,8 +16,6 @@ let mockPathname = "/(tabs)";
 jest.mock("expo-router", () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
   usePathname: () => mockPathname,
-}));
-jest.mock("@react-navigation/native", () => ({
   useFocusEffect: (cb: () => void) => {
     const ReactMod = require("react");
     ReactMod.useEffect(() => {

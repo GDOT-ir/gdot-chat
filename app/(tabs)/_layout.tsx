@@ -1,27 +1,11 @@
-import { createMaterialTopTabNavigator } from "@react-navigation/material-top-tabs";
-import type {
-  MaterialTopTabNavigationEventMap,
-  MaterialTopTabNavigationOptions,
-} from "@react-navigation/material-top-tabs";
-import type { ParamListBase, TabNavigationState } from "@react-navigation/native";
-import { Redirect, withLayoutContext } from "expo-router";
+import { Redirect } from "expo-router";
+import { TopTabs } from "expo-router/js-top-tabs";
 import React from "react";
 import { ActivityIndicator, View } from "react-native";
 
 import { SwipeTabBar } from "@/components/swipe-tab-bar";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useColors, useLegacyColors } from "@/stores/theme-store";
-
-const { Navigator } = createMaterialTopTabNavigator();
-
-// expo-router@58 vendors its own react-navigation NavigationState (with routeKeySeq);
-// cast the state generic so @react-navigation/material-top-tabs stays type-compatible.
-const MaterialTopTabs = withLayoutContext<
-  MaterialTopTabNavigationOptions,
-  typeof Navigator,
-  any,
-  MaterialTopTabNavigationEventMap
->(Navigator);
 
 export default function TabLayout() {
   const legacyColors = useLegacyColors();
@@ -48,7 +32,7 @@ export default function TabLayout() {
   }
 
   return (
-    <MaterialTopTabs
+    <TopTabs
       tabBarPosition="bottom"
       tabBar={(props) => <SwipeTabBar {...props} />}
       screenOptions={{
@@ -60,22 +44,22 @@ export default function TabLayout() {
         sceneStyle: { backgroundColor: colors.background },
       }}
     >
-      <MaterialTopTabs.Screen
+      <TopTabs.Screen
         name="contacts"
         options={{ title: "Contacts", tabBarLabel: "Contacts" }}
       />
-      <MaterialTopTabs.Screen
+      <TopTabs.Screen
         name="chats"
         options={{ title: "Chats", tabBarLabel: "Chats" }}
       />
-      <MaterialTopTabs.Screen
+      <TopTabs.Screen
         name="profile"
         options={{ title: "Profile", tabBarLabel: "Profile" }}
       />
-      <MaterialTopTabs.Screen
+      <TopTabs.Screen
         name="settings"
         options={{ title: "Settings", tabBarLabel: "Settings" }}
       />
-    </MaterialTopTabs>
+    </TopTabs>
   );
 }

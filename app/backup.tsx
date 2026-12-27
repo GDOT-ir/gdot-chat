@@ -7,8 +7,7 @@
  */
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import { useFocusEffect } from "@react-navigation/native";
-import { type Href, useRouter } from "expo-router";
+import { type Href, useRouter, useFocusEffect } from "expo-router";
 import React, { useCallback, useState , useMemo } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 

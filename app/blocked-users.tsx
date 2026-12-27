@@ -1,5 +1,4 @@
-import { Stack } from "expo-router";
-import { useFocusEffect } from "@react-navigation/native";
+import { Stack, useFocusEffect } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FlashList } from "@shopify/flash-list";
 import { ActivityIndicator, StyleSheet, View } from "react-native";

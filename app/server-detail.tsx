@@ -4,8 +4,7 @@
  * switch to it; remove it (erases everything this phone stored for it).
  */
 import { useColors } from "@/stores/theme-store";
-import { type Href, useLocalSearchParams, useRouter } from "expo-router";
-import { useFocusEffect } from "@react-navigation/native";
+import { type Href, useLocalSearchParams, useRouter, useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { Alert, ScrollView, Switch, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";

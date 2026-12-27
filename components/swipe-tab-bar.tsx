@@ -1,4 +1,4 @@
-import type { MaterialTopTabBarProps } from "@react-navigation/material-top-tabs";
+import type { MaterialTopTabBarProps } from "expo-router/js-top-tabs";
 import * as Haptics from "expo-haptics";
 import React, { useEffect } from "react";
 import {
@@ -32,7 +32,7 @@ const FLOAT_H_PAD = 18;
 const FLOAT_INNER_PAD = 6;
 const PILL_GAP = 8;
 
-export function SwipeTabBar({ state, descriptors, navigation }: MaterialTopTabBarProps) {
+export function SwipeTabBar({ state, descriptors, emitter, navigateToTab }: MaterialTopTabBarProps) {
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const legacyColors = useLegacyColors();
@@ -124,13 +124,13 @@ export function SwipeTabBar({ state, descriptors, navigation }: MaterialTopTabBa
                     }
                   }}
                   onPress={() => {
-                    const event = navigation.emit({
+                    const event = emitter.emit({
                       type: "tabPress",
                       target: route.key,
                       canPreventDefault: true,
                     });
                     if (!focused && !event.defaultPrevented) {
-                      navigation.navigate(route.name, route.params);
+                      navigateToTab(route.key);
                     }
                   }}
                 >

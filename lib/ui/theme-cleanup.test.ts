@@ -9,7 +9,7 @@ import { contrastRatio } from "@/lib/ui/contrast";
 import { parseStoredThemeId, useThemeStore } from "@/stores/theme-store";
 
 const setBackgroundColorAsync = vi.fn<(color: string) => Promise<void>>();
-vi.mock("@react-navigation/native", () => ({
+vi.mock("expo-router", () => ({
   DarkTheme: { dark: true, colors: {} },
   DefaultTheme: { dark: false, colors: {} },
 }));

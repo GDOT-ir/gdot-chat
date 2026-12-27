@@ -4,14 +4,12 @@
  */
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { type Href, useRouter } from "expo-router";
+import { type Href, useRouter, useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { useFocusEffect } from "@react-navigation/native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { formatBackupDate } from "@/lib/backup/backup-ui-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 
@@ -19,7 +17,6 @@ export function BackupCard() {
   const colors = useColors();
   const router = useRouter();
   const services = useAppServices();
-  const isDark = (useColorScheme() ?? "light") === "dark";
   const [last, setLast] = useState<number | null>(null);
 
   useFocusEffect(

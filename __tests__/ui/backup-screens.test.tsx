@@ -23,10 +23,16 @@ import type { IdentityAlert } from "@/lib/identity/identity-alerts";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
 const mockNav = { prevented: false, cb: null as null | (() => void) };
-jest.mock("@react-navigation/native", () => {
-  const actual = jest.requireActual("@react-navigation/native");
+jest.mock("expo-router", () => {
+  // Same stand-ins as __tests__/ui/setup.ts, plus this file's navigation overrides below.
+  const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
   return {
-    ...actual,
+    useRouter: () => router,
+    useLocalSearchParams: jest.fn(() => ({})),
+    usePathname: jest.fn(() => "/"),
+    useSegments: jest.fn(() => []),
+    Stack: { Screen: () => null },
+    router,
     useNavigation: () => ({ dispatch: jest.fn(), addListener: jest.fn(() => jest.fn()), isFocused: () => true }),
     useFocusEffect: (cb: () => void | (() => void)) => {
       const React = require("react");

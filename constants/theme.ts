@@ -4,7 +4,7 @@
  * (contrast-first body text, visible borders, distinct accent families).
  */
 
-import { DarkTheme, DefaultTheme, type Theme } from "@react-navigation/native";
+import { DarkTheme, DefaultTheme, type Theme } from "expo-router";
 import { Platform } from "react-native";
 
 import { highestContrastCandidate, withAlpha } from "@/lib/ui/contrast";

@@ -1,6 +1,5 @@
-import { useFocusEffect } from "@react-navigation/native";
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
   useEffect,

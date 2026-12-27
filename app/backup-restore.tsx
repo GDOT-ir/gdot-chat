@@ -9,9 +9,8 @@
  */
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import { useFocusEffect, usePreventRemove } from "@react-navigation/native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
-import { type Href, useLocalSearchParams, useRouter } from "expo-router";
+import { type Href, useLocalSearchParams, useRouter, useFocusEffect, usePreventRemove } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { useStore } from "zustand";

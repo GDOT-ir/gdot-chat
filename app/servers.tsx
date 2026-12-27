@@ -6,8 +6,7 @@
  */
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { type Href, useRouter } from "expo-router";
-import { useFocusEffect } from "@react-navigation/native";
+import { type Href, useRouter, useFocusEffect } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { Alert, ScrollView, View } from "react-native";
 

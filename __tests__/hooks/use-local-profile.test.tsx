@@ -18,7 +18,7 @@ const mockFocus = { tick: 0 };
 jest.mock("@/lib/providers/app-lock-provider", () => ({
   useAppLock: () => ({ isUnlocked: mockLock.isUnlocked, dbReady: mockLock.dbReady }),
 }));
-jest.mock("@react-navigation/native", () => ({
+jest.mock("expo-router", () => ({
   ...jest.requireActual("@react-navigation/native"),
   // A focus effect that re-runs on every "refocus" (tick bump) like the real tab navigator does.
   useFocusEffect: (cb: () => void | (() => void)) => {

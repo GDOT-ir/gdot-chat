@@ -11,10 +11,16 @@ import {
 import { useSettingsStore } from "@/stores/settings-store";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
-jest.mock("@react-navigation/native", () => {
-  const actual = jest.requireActual("@react-navigation/native");
+jest.mock("expo-router", () => {
+  // Same stand-ins as __tests__/ui/setup.ts, plus this file's navigation overrides below.
+  const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), canGoBack: jest.fn(() => true) };
   return {
-    ...actual,
+    useRouter: () => router,
+    useLocalSearchParams: jest.fn(() => ({})),
+    usePathname: jest.fn(() => "/"),
+    useSegments: jest.fn(() => []),
+    Stack: { Screen: () => null },
+    router,
     useFocusEffect: (cb: () => void | (() => void)) => {
       const React = require("react");
       React.useEffect(() => {

@@ -1,4 +1,4 @@
-import { useFocusEffect } from "@react-navigation/native";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useLayoutEffect, useState } from "react";
 import { AppState, Dimensions, PixelRatio } from "react-native";
 
