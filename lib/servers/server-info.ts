@@ -92,8 +92,17 @@ export function parseServerInfo(raw: unknown): ServerInfo {
 
 export type InfoFetch = (url: string) => Promise<{ status: number; text(): Promise<string> }>;
 
+/**
+ * GET /v1/server/info URL for a server origin (`https://host`) or an API base that already ends in
+ * `/v1` (`https://host/v1`): never produces `/v1/v1`.
+ */
+export function serverInfoUrl(baseUrl: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, "").replace(/\/v1$/i, "");
+  return base + "/v1/server/info";
+}
+
 export async function fetchServerInfo(baseUrl: string, fetchFn: InfoFetch): Promise<ServerInfo> {
-  const res = await fetchFn(baseUrl + "/v1/server/info");
+  const res = await fetchFn(serverInfoUrl(baseUrl));
   if (res.status === 426) throw Object.assign(new Error("This server needs a newer version of the app."), { code: "UPGRADE_REQUIRED" });
   if (res.status !== 200) throw new Error("The server did not answer as a Gdot server (HTTP " + res.status + ").");
   let json: unknown;

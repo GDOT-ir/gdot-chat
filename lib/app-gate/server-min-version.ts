@@ -5,6 +5,7 @@
  * an up-to-date app) does nothing, so an offline user is never locked out.
  */
 import { markUpgradeRequired } from "@/lib/app-gate/app-gate";
+import { serverInfoUrl } from "@/lib/servers/server-info";
 import { isOlderVersion } from "@/lib/version/semver";
 
 export type MinVersionFetch = (url: string) => Promise<{ status: number; text(): Promise<string> }>;
@@ -19,7 +20,7 @@ export type CheckServerMinVersionDeps = {
 export async function checkServerMinVersion(deps: CheckServerMinVersionDeps): Promise<string | null> {
   try {
     if (!deps.baseUrl) return null;
-    const res = await deps.fetchFn(deps.baseUrl.replace(/\/+$/, "") + "/v1/server/info");
+    const res = await deps.fetchFn(serverInfoUrl(deps.baseUrl));
     if (res.status !== 200) return null;
     const body = JSON.parse(await res.text()) as { minClientVersion?: unknown } | null;
     const min = body && typeof body === "object" ? body.minClientVersion : undefined;

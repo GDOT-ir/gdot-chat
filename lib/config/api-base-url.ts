@@ -17,6 +17,24 @@ function readDefaultEnv(): ApiUrlEnv {
 }
 
 /**
+ * Canonical REST base: no trailing slash, and always ending in exactly one `/v1`.
+ * A bare origin (`https://example.com`, `https://example.com/`, `http://127.0.0.1:5066`) gets `/v1`
+ * appended, because every API path (`/accounts/...`) is relative to `/v1`. A URL that already ends
+ * in `/v1` (or `/v1/`, or repeated `/v1/v1`) keeps a single `/v1`. A custom path prefix
+ * (`https://example.com/chat`) is kept and gets `/v1` appended (`https://example.com/chat/v1`).
+ */
+export function ensureApiVersionPath(url: string): string {
+  let base = url.trim().replace(/\/+$/, "");
+  while (/\/v1\/v1$/i.test(base)) {
+    base = base.slice(0, -3);
+  }
+  if (/\/v1$/i.test(base)) {
+    return base.slice(0, -3) + "/v1";
+  }
+  return base + "/v1";
+}
+
+/**
  * Resolve REST API base including /v1. No hardcoded LAN IP fallback.
  * Pass `extraApiBaseUrl` explicitly (including null) to bypass expo-constants.
  */
@@ -33,7 +51,7 @@ export function resolveApiBaseUrl(
   const raw = fromEnv ?? fromExtra;
 
   if (raw) {
-    return raw.replace(/\/$/, "");
+    return ensureApiVersionPath(raw);
   }
 
   const message =
