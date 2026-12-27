@@ -786,6 +786,36 @@
       "status": "Done",
       "commit": "8f15596",
       "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs, server/GdotChat.Tests/Performance/FederatedGroupSyncCapsTests.cs"
+    },
+    {
+      "id": "SEC-100",
+      "status": "Done",
+      "commit": "132bb41",
+      "guard": "guard: lib/security/media-nonce-uniqueness-guard.test.ts, lib/crypto/media-aead.test.ts, lib/media/anonymous-upload-resume-feat48.sqlite.test.ts"
+    },
+    {
+      "id": "SEC-101",
+      "status": "Done",
+      "commit": "ea48c78",
+      "guard": "guard: server/GdotChat.Tests/Security/RoguePeerFederationHarnessTests.cs"
+    },
+    {
+      "id": "SEC-102",
+      "status": "Done",
+      "commit": "ea48c78",
+      "guard": "guard: lib/session/first-contact-consent-sec95.test.ts"
+    },
+    {
+      "id": "SEC-103",
+      "status": "Done",
+      "commit": "ea48c78",
+      "guard": "guard: lib/media/anonymous-upload-resume-feat48.sqlite.test.ts, __tests__/ui/sign-out-wipe.test.tsx"
+    },
+    {
+      "id": "PERF-49",
+      "status": "Done",
+      "commit": "ec46fea",
+      "guard": "guard: server/GdotChat.Tests/Performance/UnboundedListGuardsTests.cs"
     }
   ]
 }
