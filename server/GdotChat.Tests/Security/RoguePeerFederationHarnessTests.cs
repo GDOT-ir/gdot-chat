@@ -366,4 +366,128 @@ public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebA
         Assert.Throws<ArgumentException>(() =>
             SignedRelay(env, env.EvilPeer, "evil.test", $"/v1/s2s/users/by-id/{victim.UserId}/device-lists", "{}"));
     }
+
+    // Guard #2a (SEC-97): ops:[] MUST NOT add, reactivate, deactivate, or promote remote FederatedGroupRoutes on existing groups.
+    [Fact]
+    public async Task Sec97_Guard_EmptyOpsCannotMutateRemoteGroupRoutes_FederationProxy()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var admin = await c.RegisterAsync(TestData.CreateRegisterRequest($"a_{Guid.NewGuid():N}"[..16]));
+        var member = await c.RegisterAsync(TestData.CreateRegisterRequest($"m_{Guid.NewGuid():N}"[..16]));
+        var groupId = await SeedLocalGroupAsync(env.Factory, admin, member, "local.test");
+        var leftRemoteId = Guid.NewGuid();
+        var activeRemoteId = Guid.Empty;
+        await using (var scope = env.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            activeRemoteId = (await db.FederatedGroupRoutes.AsNoTracking().FirstAsync(r => r.GroupId == groupId)).RemoteUserId;
+            db.FederatedGroupRoutes.Add(new FederatedGroupRoute
+            {
+                Id = Guid.NewGuid(),
+                GroupId = groupId,
+                HomeServerDomain = "local.test",
+                RemoteUserId = leftRemoteId,
+                RemoteServerDomain = "good.test",
+                Role = "member",
+                JoinedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                LeftAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var auth = TestFlows.ClientFor(env.Factory, admin);
+
+        // 1. Add new remote member with ops:[] -> 403 MEMBERSHIP_OP_REQUIRED
+        var intruderId = Guid.NewGuid();
+        var addRes = await auth.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(groupId, null,
+            [
+                new FederatedGroupMemberRouteDto(admin.UserId, "local.test", "admin", true),
+                new FederatedGroupMemberRouteDto(member.UserId, "local.test", "member", true),
+                new FederatedGroupMemberRouteDto(activeRemoteId, "good.test", "member", true),
+                new FederatedGroupMemberRouteDto(intruderId, "evil.test", "member", true),
+            ], []));
+        Assert.Equal(HttpStatusCode.Forbidden, addRes.StatusCode);
+        Assert.Contains("MEMBERSHIP_OP_REQUIRED", await addRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // 2. Reactivate left remote member with ops:[] -> 403 MEMBERSHIP_OP_REQUIRED
+        var reactRes = await auth.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(groupId, null,
+            [
+                new FederatedGroupMemberRouteDto(admin.UserId, "local.test", "admin", true),
+                new FederatedGroupMemberRouteDto(member.UserId, "local.test", "member", true),
+                new FederatedGroupMemberRouteDto(activeRemoteId, "good.test", "member", true),
+                new FederatedGroupMemberRouteDto(leftRemoteId, "good.test", "member", true),
+            ], []));
+        Assert.Equal(HttpStatusCode.Forbidden, reactRes.StatusCode);
+        Assert.Contains("MEMBERSHIP_OP_REQUIRED", await reactRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // 3. Promote existing remote member to admin with ops:[] -> 403 MEMBERSHIP_OP_REQUIRED
+        var promoRes = await auth.PostAsJsonAsync("/v1/federation/groups", new FederatedGroupSyncRequest(groupId, null,
+            [
+                new FederatedGroupMemberRouteDto(admin.UserId, "local.test", "admin", true),
+                new FederatedGroupMemberRouteDto(member.UserId, "local.test", "member", true),
+                new FederatedGroupMemberRouteDto(activeRemoteId, "good.test", "admin", true),
+            ], []));
+        Assert.Equal(HttpStatusCode.Forbidden, promoRes.StatusCode);
+        Assert.Contains("MEMBERSHIP_OP_REQUIRED", await promoRes.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // Verify zero FederatedGroupRoutes rows were mutated
+        await using (var scope = env.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var routes = await db.FederatedGroupRoutes.AsNoTracking().Where(r => r.GroupId == groupId).ToListAsync();
+            Assert.Equal(2, routes.Count);
+            Assert.DoesNotContain(routes, r => r.RemoteUserId == intruderId);
+            var activeRow = Assert.Single(routes, r => r.RemoteUserId == activeRemoteId);
+            Assert.Equal("member", activeRow.Role);
+            Assert.Null(activeRow.LeftAt);
+            var leftRow = Assert.Single(routes, r => r.RemoteUserId == leftRemoteId);
+            Assert.NotNull(leftRow.LeftAt);
+        }
+    }
+
+    // Guard #2b (SEC-98): tampered relay packet carrying a fresh RelayId must NOT burn that RelayId;
+    // the authentic packet with the same RelayId must still succeed, and replaying the authentic one must 409.
+    [Fact]
+    public async Task Sec98_Guard_TamperedRelayEnvelopeDoesNotBurnRelayId()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var victim = await c.RegisterAsync(TestData.CreateRegisterRequest($"v_{Guid.NewGuid():N}"[..16]));
+        var idempKey = $"sec98-{Guid.NewGuid():N}";
+        var innerJson = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            idempKey, "good.test", victim.UserId, victim.DeviceId, 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+
+        var validOuter = RelayEnvelopeCrypto.Seal(
+            env.GoodPeer, "good.test", "local.test", env.ServerRelayPubB64,
+            "/v1/s2s/messages", innerJson, 3, TimeSpan.FromMinutes(2));
+
+        // 1. Tamper the ciphertext while keeping the EXACT same RelayId
+        var rawCt = Convert.FromBase64String(validOuter.CiphertextBase64);
+        rawCt[0] ^= 0xFF;
+        var tamperedOuter = validOuter with { CiphertextBase64 = Convert.ToBase64String(rawCt) };
+        using var tamperedReq = SignedS2S(env.EvilPeer, HttpMethod.Post, "/v1/s2s/relay", "evil.test", "local.test",
+            JsonSerializer.Serialize(tamperedOuter, JsonOpts));
+        var tamperedResp = await c.SendAsync(tamperedReq);
+        Assert.True((int)tamperedResp.StatusCode >= 400 && (int)tamperedResp.StatusCode < 500,
+            $"Tampered relay envelope unexpectedly accepted: {tamperedResp.StatusCode}");
+
+        // Confirm RelayId was NOT burned in relay_seen_entries
+        await using (var scope = env.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            Assert.False(await db.RelaySeenEntries.AsNoTracking().AnyAsync(r => r.RelayId == validOuter.RelayId));
+        }
+
+        // 2. Authentic signed relay packet with the EXACT same RelayId MUST still succeed
+        using var validReq = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test",
+            JsonSerializer.Serialize(validOuter, JsonOpts));
+        var validResp = await c.SendAsync(validReq);
+        Assert.Equal(HttpStatusCode.OK, validResp.StatusCode);
+
+        // 3. Replay of the accepted authentic packet MUST still return 409 RELAY_REPLAY_DETECTED
+        using var replayReq = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test",
+            JsonSerializer.Serialize(validOuter, JsonOpts));
+        var replayResp = await c.SendAsync(replayReq);
+        Assert.Equal(HttpStatusCode.Conflict, replayResp.StatusCode);
+        Assert.Contains("RELAY_REPLAY_DETECTED", await replayResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
 }

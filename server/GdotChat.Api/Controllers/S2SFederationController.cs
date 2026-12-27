@@ -1170,22 +1170,6 @@ public sealed class S2SFederationController : ControllerBase
         var seenExpiry = envelope.ExpiresAtUtc > maxSeenExpiry ? maxSeenExpiry : envelope.ExpiresAtUtc;
         if (seenExpiry <= now) seenExpiry = now.AddMinutes(5);
 
-        _db.RelaySeenEntries.Add(new RelaySeenEntry
-        {
-            RelayId = envelope.RelayId,
-            SeenAtUtc = now,
-            ExpiresAtUtc = seenExpiry,
-        });
-
-        try
-        {
-            await _db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException)
-        {
-            return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
-        }
-
         if (!isDestination)
         {
             normalizedVisited.Add(localDomain);
@@ -1200,6 +1184,16 @@ public sealed class S2SFederationController : ControllerBase
             if (outboxKey.Length > 128)
                 outboxKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(outboxKey))).ToLowerInvariant();
 
+            await using var transitTx = _db.Database.IsRelational()
+                ? await _db.Database.BeginTransactionAsync(ct)
+                : null;
+
+            _db.RelaySeenEntries.Add(new RelaySeenEntry
+            {
+                RelayId = envelope.RelayId,
+                SeenAtUtc = now,
+                ExpiresAtUtc = seenExpiry,
+            });
             _db.FederatedOutbox.Add(new FederatedOutboxItem
             {
                 Id = Guid.NewGuid(),
@@ -1218,14 +1212,27 @@ public sealed class S2SFederationController : ControllerBase
                 ExpiresAt = envelope.ExpiresAtUtc,
             });
 
-            await _db.SaveChangesAsync(ct);
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                if (transitTx is not null)
+                    await transitTx.CommitAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                if (transitTx is not null)
+                    await transitTx.RollbackAsync(CancellationToken.None);
+                return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
+            }
 
             return StatusCode(
                 StatusCodes.Status202Accepted,
                 new S2SRelayResponse(envelope.RelayId, "queued", NextHopDomain: selectedNextHop));
         }
 
-        // Destination hop: decrypt inner payload, verify OriginDomain allow-list & Ed25519 signature.
+        // SEC-98: Destination hop MUST authenticate & validate the inner payload BEFORE burning
+        // RelayId in relay_seen_entries so a tampered packet from a rogue transit relay cannot
+        // poison the ReplayId and permanently block delivery of the authentic message.
         var opened = RelayEnvelopeCrypto.OpenAndVerify(
             envelope,
             localDomain,
@@ -1241,6 +1248,22 @@ public sealed class S2SFederationController : ControllerBase
         var (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, ct);
         if (dispatchStatus < 200 || dispatchStatus >= 300)
             return StatusCode(dispatchStatus, new { error = dispatchError ?? "RELAY_INNER_DELIVERY_FAILED" });
+
+        _db.RelaySeenEntries.Add(new RelaySeenEntry
+        {
+            RelayId = envelope.RelayId,
+            SeenAtUtc = now,
+            ExpiresAtUtc = seenExpiry,
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
+        }
 
         RelayReceiptDto? receipt = null;
         if (_federationSigner.IsConfigured &&

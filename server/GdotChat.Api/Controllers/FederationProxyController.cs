@@ -654,7 +654,20 @@ public sealed class FederationProxyController : ControllerBase
                 normalizedMembers.Add(new FederatedGroupMemberRouteDto(member.UserId, memberDomain, role, member.Active));
 
                 routesByMember.TryGetValue((member.UserId, memberDomain), out var existing);
-                if (existing is null)
+                if (isExistingGroup)
+                {
+                    // SEC-97: Without signed membership ops, existing groups must never mutate remote routes
+                    // (no adds, no reactivations, no deactivations, no role promotions/demotions).
+                    if (existing is null ||
+                        !string.Equals(existing.Role, role, StringComparison.OrdinalIgnoreCase) ||
+                        (existing.LeftAt == null) != member.Active)
+                    {
+                        if (tx is not null)
+                            await tx.RollbackAsync(CancellationToken.None);
+                        return StatusCode(StatusCodes.Status403Forbidden, new { error = "MEMBERSHIP_OP_REQUIRED" });
+                    }
+                }
+                else if (existing is null)
                 {
                     var created = new FederatedGroupRoute
                     {

@@ -2,7 +2,10 @@ using System.Security.Claims;
 using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
+using GdotChat.Application.Interfaces;
 using GdotChat.Application.Options;
+using GdotChat.Application.Identity;
+using GdotChat.Tests.Identity;
 using GdotChat.Domain.Entities;
 using GdotChat.Domain.Exceptions;
 using GdotChat.Infrastructure.Federation;
@@ -37,17 +40,41 @@ public sealed class GroupSyncConflictGap2Tests
         var suffix = Guid.NewGuid().ToString("N")[..10];
         var ownDomain = $"home-{suffix}.gap2.example";
         var peerDomain = $"peer-{suffix}.gap2.example";
-        var adminUserId = Guid.NewGuid();
-        var adminDeviceId = Guid.NewGuid();
-        var conflictingRemoteUserId = Guid.NewGuid();
+        using var adminAcct = new KitAccount();
+        var adminPhone = adminAcct.NewPhone();
+        var adminList = adminAcct.SignMik(adminAcct.Body(1, [adminAcct.Entry(adminPhone, adminAcct.MikCert(adminPhone), 1)]));
+        using var extraAcct = new KitAccount();
+        var extraPhone = extraAcct.NewPhone();
+        var extraList = extraAcct.SignMik(extraAcct.Body(1, [extraAcct.Entry(extraPhone, extraAcct.MikCert(extraPhone), 1)]));
+        using var conflictingAcct = new KitAccount();
+        var conflictPhone = conflictingAcct.NewPhone();
+        var conflictList = conflictingAcct.SignMik(conflictingAcct.Body(1, [conflictingAcct.Entry(conflictPhone, conflictingAcct.MikCert(conflictPhone), 1)]));
+
+        var adminUserId = adminAcct.AccountId;
+        var adminDeviceId = adminPhone.Id;
+        var conflictingRemoteUserId = conflictingAcct.AccountId;
+        var extraRemoteUserId = extraAcct.AccountId;
         var groupId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
 
-        // Seed existing group + admin member (no conflicting route yet when controller reads existingRoutes).
+        // Seed existing group + admin member + admin device list (no conflicting route yet when controller reads existingRoutes).
         await using (var seedScope = _factory.Services.CreateAsyncScope())
         {
             var db = seedScope.ServiceProvider.GetRequiredService<AppDbContext>();
             db.Users.Add(new User { Id = adminUserId, Username = $"g2_{suffix}", CreatedAt = now });
+            db.DeviceLists.Add(new StoredDeviceList
+            {
+                Id = Guid.NewGuid(),
+                UserId = adminUserId,
+                Version = 1,
+                PrevHash = new byte[32],
+                Body = adminList.Body,
+                ListHash = DeviceListHashing.ListHash(adminList.Body),
+                SignerKind = 1,
+                SignedEnvelope = adminList.Body,
+                IssuedAtMs = adminList.List.IssuedAt,
+                CreatedAt = now,
+            });
             db.ChatGroups.Add(new ChatGroup { Id = groupId, CreatedByUserId = adminUserId, CreatedAt = now, LastActivityAt = now });
             db.GroupMembers.Add(new GroupMember { Id = Guid.NewGuid(), GroupId = groupId, UserId = adminUserId, Role = GroupMemberRole.Admin, JoinedAt = now });
             await db.SaveChangesAsync();
@@ -87,13 +114,22 @@ public sealed class GroupSyncConflictGap2Tests
             Peers = [new FederationPeerConfig { Domain = peerDomain, BaseUrl = "https://peer.invalid", PublicKeyBase64 = Convert.ToBase64String(new byte[32]), Enabled = true }],
         };
         var monitor = new StaticOptionsMonitor(fedOpts);
+        var resolver = new StubGap2RemoteResolver((uid, dom) =>
+        {
+            if (dom == peerDomain && uid == extraRemoteUserId)
+                return DeviceListResolutionResult.Success([new ResolvedDeviceList(1, extraList.List.IssuedAt, DeviceListHashing.ListHash(extraList.Body), extraList.Body, extraList.List)]);
+            if (dom == peerDomain && uid == conflictingRemoteUserId)
+                return DeviceListResolutionResult.Success([new ResolvedDeviceList(1, conflictList.List.IssuedAt, DeviceListHashing.ListHash(conflictList.Body), conflictList.Body, conflictList.List)]);
+            return DeviceListResolutionResult.Fail(404, "NOT_FOUND");
+        });
         var controller = new FederationProxyController(
             reqDb,
             monitor,
             new FederationPeerRegistry(monitor),
             new NoopHttpClient(),
             new FederationDevicePeerRateLimiter(monitor),
-            NullLogger<FederationProxyController>.Instance)
+            NullLogger<FederationProxyController>.Instance,
+            remoteDeviceListResolver: resolver)
         {
             ControllerContext = new ControllerContext
             {
@@ -109,7 +145,23 @@ public sealed class GroupSyncConflictGap2Tests
             },
         };
 
-        var extraRemoteUserId = Guid.NewGuid();
+        // SEC-97: Supply a valid signed Genesis + Add op chain so the race reaches DB commit.
+        var genBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
+            groupId, 1, new byte[32], GroupMembershipCodec.Op.Genesis, adminUserId, adminDeviceId, 1,
+            [
+                new GroupMembershipCodec.MemberPin(adminUserId, GroupMembershipCodec.Role.Admin, adminAcct.MikPublic, ownDomain),
+                new GroupMembershipCodec.MemberPin(extraRemoteUserId, GroupMembershipCodec.Role.Member, extraAcct.MikPublic, peerDomain),
+            ], null, null, null));
+        var addBody = GroupMembershipCodec.Encode(new GroupMembershipCodec.Body(
+            groupId, 2, GroupMembershipCodec.Hash(genBody), GroupMembershipCodec.Op.Add, adminUserId, adminDeviceId, 1,
+            null, conflictingRemoteUserId, conflictingAcct.MikPublic, null, peerDomain));
+        var genOp = new FederatedGroupOpDto(1, Convert.ToBase64String(genBody),
+            Convert.ToBase64String(adminPhone.SignP256(GroupMembershipCodec.SigMessage(genBody))),
+            adminUserId, adminDeviceId, now);
+        var addOp = new FederatedGroupOpDto(2, Convert.ToBase64String(addBody),
+            Convert.ToBase64String(adminPhone.SignP256(GroupMembershipCodec.SigMessage(addBody))),
+            adminUserId, adminDeviceId, now);
+
         var request = new FederatedGroupSyncRequest(
             GroupId: groupId,
             EncryptedMetadataBase64: null,
@@ -118,7 +170,7 @@ public sealed class GroupSyncConflictGap2Tests
                 new FederatedGroupMemberRouteDto(extraRemoteUserId, peerDomain, "member", true),
                 new FederatedGroupMemberRouteDto(conflictingRemoteUserId, peerDomain, "member", true),
             ],
-            Ops: Array.Empty<FederatedGroupOpDto>());
+            Ops: [genOp, addOp]);
 
         var action = await controller.SyncGroupAsync(request, CancellationToken.None);
         var conflict = Assert.IsType<ConflictObjectResult>(action.Result);
@@ -259,5 +311,10 @@ public sealed class GroupSyncConflictGap2Tests
         public Task<S2SStreamResult> SendSignedStreamAsync(string targetPeerDomain, HttpMethod method, string pathAndQuery,
             IReadOnlyDictionary<string, string>? extraHeaders = null, long maxBytes = FederationOptions.DefaultMaxAttachmentProxyBytes,
             CancellationToken ct = default) => throw new NotSupportedException();
+    }
+    private sealed class StubGap2RemoteResolver(Func<Guid, string, DeviceListResolutionResult> fn) : IRemoteDeviceListResolver
+    {
+        public Task<DeviceListResolutionResult> ResolveAsync(Guid userId, string serverDomain, CancellationToken ct = default)
+            => Task.FromResult(fn(userId, serverDomain));
     }
 }
