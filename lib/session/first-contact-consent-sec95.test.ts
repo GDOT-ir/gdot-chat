@@ -247,4 +247,76 @@ describe("SEC-99 (Option A) strict one-shot consent & secondary-device revoke", 
     await method.call(fakeSvc, "peer-secondary-dev");
     expect(await consentStore.isConsented("conv-1")).toBe(false);
   });
+
+  it("SEC-102: concurrent sends for the same conversation only allow ONE identified first-contact send", async () => {
+    const { SyncOutgoingSender } = await import("@/lib/session/sync/outgoing-sender");
+    const consentStore = new MemoryFirstContactConsentStore();
+    await consentStore.grant("conv-race", "peer-r", 100);
+    let releaseSend!: () => void;
+    const sendGate = new Promise<void>((r) => { releaseSend = r; });
+    const sentCalls: string[] = [];
+    const sender = new SyncOutgoingSender({
+      signalService: {
+        encryptOutgoing: async (u: string, d: string, pt: string) => ({
+          recipientUserId: u,
+          recipientDeviceId: d,
+          messageType: 3,
+          ciphertextBase64: Buffer.from(pt).toString("base64"),
+        }),
+      } as never,
+      messagesApi: {
+        send: async (body: { ciphertextBase64: string }) => {
+          sentCalls.push(body.ciphertextBase64);
+          await sendGate;
+          return { envelopeId: "env-race-1" };
+        },
+      } as never,
+      deviceDirectory: undefined,
+      conversationStore: { getById: async () => null } as never,
+      identityStore: { getLocalIdentity: async () => ({ userId: "me", deviceId: "me-d" }) } as never,
+      getSealedSender: () => ({
+        isConfigured: () => true,
+        sendSealedMessageOrThrow: async (p: { recipientUserId: string; recipientDeviceId: string }) => {
+          throw new PeerSealedDeliveryPendingError("missing_key_closed", p.recipientUserId, p.recipientDeviceId, "no dk");
+        },
+      }) as never,
+      getFirstContactConsentStore: () => consentStore,
+      incOutboundInFlight: () => undefined,
+      decOutboundInFlight: () => undefined,
+      clock: () => 100,
+      backgroundSends: new Set(),
+      isOwnDevice: () => false,
+    } as never);
+    const conv = {
+      id: "conv-race",
+      peerUserId: "peer-r",
+      peerUsername: "peerR",
+      peerDeviceId: "peer-dev-r",
+      lastMessagePreview: "",
+      lastMessageAt: 0,
+      unreadCount: 0,
+    };
+    const p1 = sender.encryptAndPost(conv, "first");
+    const p2 = sender.encryptAndPost(conv, "second");
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseSend();
+    const [r1, r2] = await Promise.allSettled([p1, p2]);
+    const okCount = [r1, r2].filter((r) => r.status === "fulfilled").length;
+    const pendingCount = [r1, r2].filter((r) => r.status === "rejected" && r.reason instanceof PeerSealedDeliveryPendingError).length;
+    expect(okCount).toBe(1);
+    expect(pendingCount).toBe(1);
+    expect(sentCalls).toHaveLength(1);
+    expect(await consentStore.isConsented("conv-race")).toBe(false);
+  });
+
+  it("SEC-102: releases in-flight claim when send fails before server acceptance", async () => {
+    const consentStore = new MemoryFirstContactConsentStore();
+    await consentStore.grant("conv-rel", "peer-r", 100);
+    expect(consentStore.tryClaim("conv-rel")).toBe(true);
+    expect(consentStore.tryClaim("conv-rel")).toBe(false);
+    consentStore.releaseClaim("conv-rel");
+    expect(consentStore.tryClaim("conv-rel")).toBe(true);
+    expect(await consentStore.isConsented("conv-rel")).toBe(true);
+  });
 });

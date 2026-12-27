@@ -490,4 +490,100 @@ public sealed class RoguePeerFederationHarnessTests : IClassFixture<GdotChatWebA
         Assert.Equal(HttpStatusCode.Conflict, replayResp.StatusCode);
         Assert.Contains("RELAY_REPLAY_DETECTED", await replayResp.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
+
+    // SEC-101a: malformed group relay TargetPath with extra path segment must be rejected by both
+    // RelayEnvelopeCrypto.IsAllowedTargetPath and the server relay endpoint without burning RelayId.
+    [Fact]
+    public async Task Sec101_ExtraSegmentGroupRelayPathRejected_WithoutBurningRelayId()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var groupId = Guid.NewGuid();
+        var badPath = $"/v1/s2s/groups/{groupId:D}/extra/messages";
+        Assert.False(RelayEnvelopeCrypto.IsAllowedTargetPath(badPath));
+
+        // Bypass client-side Seal check (simulating a rogue peer) to verify server defense-in-depth.
+        var id = Guid.NewGuid();
+        var issued = DateTimeOffset.UtcNow;
+        var expires = issued.AddMinutes(2);
+        var sig = env.GoodPeer.Sign(RelayEnvelopeCrypto.BuildOriginCanonicalBytes(
+            id, "good.test", "local.test", badPath, "{}", issued, expires));
+        var inner = new RelayInnerEnvelope("good.test", badPath, "{}", issued, Convert.ToBase64String(sig));
+        var padded = RelayEnvelopeCrypto.PadFrame(JsonSerializer.SerializeToUtf8Bytes(inner, JsonOpts));
+        using var eph = NSec.Cryptography.Key.Create(NSec.Cryptography.KeyAgreementAlgorithm.X25519);
+        var ephPub = eph.PublicKey.Export(NSec.Cryptography.KeyBlobFormat.RawPublicKey);
+        var destPub = NSec.Cryptography.PublicKey.Import(NSec.Cryptography.KeyAgreementAlgorithm.X25519,
+            Convert.FromBase64String(env.ServerRelayPubB64), NSec.Cryptography.KeyBlobFormat.RawPublicKey);
+        using var shared = NSec.Cryptography.KeyAgreementAlgorithm.X25519.Agree(eph, destPub)!;
+        var aesKey = NSec.Cryptography.KeyDerivationAlgorithm.HkdfSha256.DeriveBytes(
+            shared, ephPub, System.Text.Encoding.UTF8.GetBytes("gdot-s2s-relay-aead-v1"), 32);
+        var nonce = new byte[12];
+        var ct = new byte[padded.Length + 16];
+        using (var gcm = new System.Security.Cryptography.AesGcm(aesKey, 16))
+            gcm.Encrypt(nonce, padded, ct.AsSpan(0, padded.Length), ct.AsSpan(padded.Length, 16),
+                RelayEnvelopeCrypto.BuildAad(id, "local.test", expires));
+        var outer = new RelayOuterEnvelope(id, "local.test", 0, 3, [], expires,
+            Convert.ToBase64String(ephPub), Convert.ToBase64String(nonce), Convert.ToBase64String(ct));
+
+        using var req = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test",
+            JsonSerializer.Serialize(outer, JsonOpts));
+        var resp = await c.SendAsync(req);
+        Assert.True(resp.StatusCode == HttpStatusCode.Forbidden || resp.StatusCode == HttpStatusCode.BadRequest,
+            $"Expected 403/400 for extra-segment group relay path, got {resp.StatusCode}");
+
+        await using var scope = env.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await db.RelaySeenEntries.AsNoTracking().AnyAsync(r => r.RelayId == id));
+    }
+
+    // SEC-101b: failed inner dispatch rolls back RelaySeenEntry so RelayId is NOT burned.
+    [Fact]
+    public async Task Sec101_FailedInnerDispatchRollsBackRelaySeenEntry()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c = env.Factory.CreateClient();
+        var unknownRecipientId = Guid.NewGuid();
+        var unknownDeviceId = Guid.NewGuid();
+        var innerJson = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            $"sec101-fail-{Guid.NewGuid():N}", "good.test", unknownRecipientId, unknownDeviceId, 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+        var outer = RelayEnvelopeCrypto.Seal(
+            env.GoodPeer, "good.test", "local.test", env.ServerRelayPubB64,
+            "/v1/s2s/messages", innerJson, 3, TimeSpan.FromMinutes(2));
+
+        using var req = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test",
+            JsonSerializer.Serialize(outer, JsonOpts));
+        var resp = await c.SendAsync(req);
+        Assert.True((int)resp.StatusCode >= 400 && (int)resp.StatusCode < 500,
+            $"Expected 4xx for unknown recipient, got {resp.StatusCode}");
+
+        await using var scope = env.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.False(await db.RelaySeenEntries.AsNoTracking().AnyAsync(r => r.RelayId == outer.RelayId));
+    }
+
+    // SEC-101c: concurrent authentic duplicate relay packets must result in exactly one 200 OK and one 409 RELAY_REPLAY_DETECTED.
+    [Fact]
+    public async Task Sec101_ConcurrentAuthenticRelayDuplicates_DeliverExactlyOnce()
+    {
+        var env = CreateEnv(); await using var _ = env.Factory; using var c1 = env.Factory.CreateClient(); using var c2 = env.Factory.CreateClient();
+        var victim = await c1.RegisterAsync(TestData.CreateRegisterRequest($"s101_{Guid.NewGuid():N}"[..16]));
+        var idempKey = $"sec101-dup-{Guid.NewGuid():N}";
+        var innerJson = JsonSerializer.Serialize(new S2SDeliverMessageRequest(
+            idempKey, "good.test", victim.UserId, victim.DeviceId, 3, Convert.ToBase64String(new byte[32])), JsonOpts);
+        var outer = RelayEnvelopeCrypto.Seal(
+            env.GoodPeer, "good.test", "local.test", env.ServerRelayPubB64,
+            "/v1/s2s/messages", innerJson, 3, TimeSpan.FromMinutes(2));
+        var body = JsonSerializer.Serialize(outer, JsonOpts);
+
+        using var req1 = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test", body);
+        using var req2 = SignedS2S(env.GoodPeer, HttpMethod.Post, "/v1/s2s/relay", "good.test", "local.test", body);
+        var results = await Task.WhenAll(c1.SendAsync(req1), c2.SendAsync(req2));
+        var codes = results.Select(r => r.StatusCode).OrderBy(x => x).ToList();
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], codes);
+        var conflict = results.Single(r => r.StatusCode == HttpStatusCode.Conflict);
+        Assert.Contains("RELAY_REPLAY_DETECTED", await conflict.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        await using var scope = env.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await db.RelaySeenEntries.AsNoTracking().CountAsync(r => r.RelayId == outer.RelayId));
+        Assert.Equal(1, await db.MessageEnvelopes.AsNoTracking().CountAsync(e => e.RecipientDeviceId == victim.DeviceId && e.IdempotencyKey != null && e.IdempotencyKey.Contains(idempKey)));
+    }
 }

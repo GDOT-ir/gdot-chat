@@ -583,7 +583,7 @@ public sealed class S2SFederationController : ControllerBase
         var syncedOps = 0;
         if (verify.State.Epoch > 0)
         {
-            await using var tx = _db.Database.IsRelational()
+            await using var tx = _db.Database.IsRelational() && _db.Database.CurrentTransaction is null
                 ? await _db.Database.BeginTransactionAsync(ct)
                 : null;
 
@@ -1245,10 +1245,13 @@ public sealed class S2SFederationController : ControllerBase
         if (!opened.IsValid || opened.Inner is null)
             return StatusCode(opened.HttpStatusCode, new { error = opened.ErrorCode, message = opened.ErrorMessage });
 
+        // SEC-101: Atomically claim RelayId in relay_seen_entries inside a transaction BEFORE
+        // dispatching so concurrent authentic duplicates hit the unique constraint (409), and roll
+        // back if inner dispatch fails so RelayId is never burned on transient/invalid inner errors.
         var inner = opened.Inner;
-        var (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, ct);
-        if (dispatchStatus < 200 || dispatchStatus >= 300)
-            return StatusCode(dispatchStatus, new { error = dispatchError ?? "RELAY_INNER_DELIVERY_FAILED" });
+        await using var destTx = _db.Database.IsRelational()
+            ? await _db.Database.BeginTransactionAsync(ct)
+            : null;
 
         _db.RelaySeenEntries.Add(new RelaySeenEntry
         {
@@ -1263,8 +1266,36 @@ public sealed class S2SFederationController : ControllerBase
         }
         catch (DbUpdateException)
         {
+            if (destTx is not null)
+                await destTx.RollbackAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
             return Conflict(new { error = "RELAY_REPLAY_DETECTED" });
         }
+
+        int dispatchStatus;
+        string? dispatchError;
+        try
+        {
+            (dispatchStatus, dispatchError) = await DispatchRelayedInnerAsync(inner, ct);
+        }
+        catch
+        {
+            if (destTx is not null)
+                await destTx.RollbackAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
+            throw;
+        }
+
+        if (dispatchStatus < 200 || dispatchStatus >= 300)
+        {
+            if (destTx is not null)
+                await destTx.RollbackAsync(CancellationToken.None);
+            _db.ChangeTracker.Clear();
+            return StatusCode(dispatchStatus, new { error = dispatchError ?? "RELAY_INNER_DELIVERY_FAILED" });
+        }
+
+        if (destTx is not null)
+            await destTx.CommitAsync(ct);
 
         RelayReceiptDto? receipt = null;
         if (_federationSigner.IsConfigured &&
@@ -1333,18 +1364,24 @@ public sealed class S2SFederationController : ControllerBase
             return (statusCode, ok ? null : errorCode);
         }
 
-        if (inner.TargetPath.StartsWith("/v1/s2s/groups/", StringComparison.Ordinal) &&
-            inner.TargetPath.Length > "/v1/s2s/groups/".Length + 36 &&
-            Guid.TryParseExact(inner.TargetPath.AsSpan("/v1/s2s/groups/".Length, 36), "D", out var groupId))
+        const string groupPrefix = "/v1/s2s/groups/";
+        const int guidLen = 36;
+        const string messagesSuffix = "/messages";
+        const string syncSuffix = "/sync";
+        if (inner.TargetPath.StartsWith(groupPrefix, StringComparison.Ordinal) &&
+            inner.TargetPath.Length >= groupPrefix.Length + guidLen &&
+            Guid.TryParseExact(inner.TargetPath.AsSpan(groupPrefix.Length, guidLen), "D", out var groupId))
         {
-            if (inner.TargetPath.EndsWith("/messages", StringComparison.Ordinal))
+            if (inner.TargetPath.Length == groupPrefix.Length + guidLen + messagesSuffix.Length &&
+                inner.TargetPath.EndsWith(messagesSuffix, StringComparison.Ordinal))
             {
                 var req = JsonSerializer.Deserialize<S2SGroupMessagesRequest>(inner.PayloadJson, RelayJsonOptions);
                 if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");
                 var res = await DeliverGroupMessagesCoreAsync(inner.OriginDomain, groupId, req, ct);
                 return ExtractActionStatus(res.Result);
             }
-            if (inner.TargetPath.EndsWith("/sync", StringComparison.Ordinal))
+            if (inner.TargetPath.Length == groupPrefix.Length + guidLen + syncSuffix.Length &&
+                inner.TargetPath.EndsWith(syncSuffix, StringComparison.Ordinal))
             {
                 var req = JsonSerializer.Deserialize<S2SGroupSyncRequest>(inner.PayloadJson, RelayJsonOptions);
                 if (req is null) return (StatusCodes.Status400BadRequest, "INVALID_INNER_PAYLOAD");

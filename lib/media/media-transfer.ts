@@ -230,6 +230,11 @@ export class MediaTransferService {
     return reuploadFromCachedCiphertextImpl(this.ctx, params);
   }
 
+  /** SEC-103: wipe all cached anonymous upload tokens from memory (called on sign-out). */
+  clearAnonymousUploadTokens(): void {
+    this.anonymousUploadTokens.clear();
+  }
+
   async attachmentExists(attachmentId: string): Promise<boolean> {
     return attachmentExistsImpl(this.ctx, attachmentId);
   }

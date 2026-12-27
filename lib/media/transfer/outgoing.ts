@@ -19,7 +19,9 @@ import {
   buildMediaDescriptor,
   buildOutgoingAttachmentExtras,
   AnonymousAttachmentUploadPendingError,
+  clearAnonymousUploadToken,
   createAttachmentMaybeAnonymous,
+  resolveAnonymousUploadToken,
   uploadRemainingChunks,
 } from "./chunks-and-crypto";
 import { federationFieldsFromCreate } from "./federation";
@@ -249,6 +251,7 @@ export async function sendOutgoingMedia(
     updatedAt: createdAt,
   });
 
+  let createdAttachmentId: string | null = null;
   try {
     const created = await createAttachmentMaybeAnonymous(
       ctx,
@@ -259,6 +262,7 @@ export async function sendOutgoingMedia(
             { recipientUserId: conversation.peerUserId, sizeBytes: size, federated: true }
           : { recipientUserId: conversation.peerUserId, sizeBytes: size },
     );
+    createdAttachmentId = created.attachmentId;
     const federationFields = federationFieldsFromCreate(ctx.federation !== null, created);
 
     const row: LocalAttachment = {
@@ -319,10 +323,22 @@ export async function sendOutgoingMedia(
     }
     await ctx.messageStore.updateStatus(messageId, "failed");
     const stored = await ctx.attachmentStore.getByMessageId(messageId);
-    if (stored) {
-      await ctx.attachmentStore.updateTransfer(stored.attachmentId, {
-        transferState: "failed",
-      });
+    const cleanupId = stored?.attachmentId ?? createdAttachmentId;
+    if (cleanupId) {
+      const sealedApi = ctx.getSealedSenderApi();
+      const token = await resolveAnonymousUploadToken(ctx, cleanupId, stored).catch(() => undefined);
+      if (sealedApi && token && typeof sealedApi.deleteAnonymousAttachment === "function") {
+        await sealedApi.deleteAnonymousAttachment(token, cleanupId).catch(() => undefined);
+      }
+      if (stored) {
+        await clearAnonymousUploadToken(ctx, stored.attachmentId).catch(() => undefined);
+        await ctx.attachmentStore.updateTransfer(stored.attachmentId, {
+          transferState: "failed",
+          anonymousUploadToken: null,
+        });
+      } else {
+        ctx.anonymousUploadTokens.delete(cleanupId);
+      }
     }
     throw e instanceof Error ? e : new Error("Failed to send media");
   } finally {

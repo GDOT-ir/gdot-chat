@@ -175,65 +175,80 @@ export class SyncOutgoingSender {
       let peerSkipped: unknown = null;
       let peerPending: PeerSealedDeliveryPendingError | null = null;
       const sealed = this.host.getSealedSender();
-      const consentedFirstContact =
-        (await this.host.getFirstContactConsentStore?.()?.isConsented(conversation.id)) ?? false;
+      const consentStore = this.host.getFirstContactConsentStore?.() ?? null;
+      // SEC-102: Acquire synchronous in-flight lease BEFORE awaiting isConsented so two
+      // concurrent sends for the same conversation can never both read one-shot consent as true.
+      const consentClaimed = consentStore ? consentStore.tryClaim(conversation.id) : false;
+      let consentedFirstContact = false;
       let usedFirstContactConsent = false;
-      for (const target of targets) {
-        const isPeer = target.userId === conversation.peerUserId;
-        if (!isPeer && peerDelivered === 0) break;
-        if (!isPeer && ownPlaintext === null) continue;
-        let result: { envelopeId: string };
-        try {
-          const wirePlaintext = await this.withDeliveryKey(isPeer ? plaintext : ownPlaintext!, target);
-          const payload = await this.host.signalService.encryptOutgoing(
-            target.userId,
-            target.deviceId,
-            wirePlaintext,
-          );
-          result = await sendOneToOneMessage({
-            sealed,
-            messagesApi: this.host.messagesApi,
-            recipientUserId: payload.recipientUserId,
-            recipientDeviceId: payload.recipientDeviceId,
-            messageType: payload.messageType,
-            ciphertextBase64: payload.ciphertextBase64,
-            allowConsentedFirstContact: isPeer && consentedFirstContact,
-            allowIdentifiedDelivery: isPeer && conversation.allowIdentifiedDelivery === true,
-            onFirstContactConsentUsed: () => {
-              usedFirstContactConsent = true;
-            },
-          });
-        } catch (e) {
-          if (e instanceof PeerSealedDeliveryPendingError) {
-            if (isPeer) peerPending = e;
-            continue;
+      try {
+        if (consentClaimed && consentStore) {
+          consentedFirstContact = await consentStore.isConsented(conversation.id);
+          if (!consentedFirstContact) {
+            consentStore.releaseClaim(conversation.id);
           }
-          if (isSkippableDeviceError(e)) {
-            if (isPeer) peerSkipped = e;
-            continue;
+        }
+        for (const target of targets) {
+          const isPeer = target.userId === conversation.peerUserId;
+          if (!isPeer && peerDelivered === 0) break;
+          if (!isPeer && ownPlaintext === null) continue;
+          let result: { envelopeId: string };
+          try {
+            const wirePlaintext = await this.withDeliveryKey(isPeer ? plaintext : ownPlaintext!, target);
+            const payload = await this.host.signalService.encryptOutgoing(
+              target.userId,
+              target.deviceId,
+              wirePlaintext,
+            );
+            result = await sendOneToOneMessage({
+              sealed,
+              messagesApi: this.host.messagesApi,
+              recipientUserId: payload.recipientUserId,
+              recipientDeviceId: payload.recipientDeviceId,
+              messageType: payload.messageType,
+              ciphertextBase64: payload.ciphertextBase64,
+              allowConsentedFirstContact: isPeer && consentedFirstContact,
+              allowIdentifiedDelivery: isPeer && conversation.allowIdentifiedDelivery === true,
+              onFirstContactConsentUsed: () => {
+                usedFirstContactConsent = true;
+              },
+            });
+          } catch (e) {
+            if (e instanceof PeerSealedDeliveryPendingError) {
+              if (isPeer) peerPending = e;
+              continue;
+            }
+            if (isSkippableDeviceError(e)) {
+              if (isPeer) peerSkipped = e;
+              continue;
+            }
+            if (!isPeer && peerDelivered > 0) continue;
+            throw e;
           }
-          if (!isPeer && peerDelivered > 0) continue;
-          throw e;
+          if (isPeer) peerDelivered++;
+          if (isPeer && target.deviceId === conversation.peerDeviceId) {
+            primaryEnvelopeId = result.envelopeId;
+          } else if (!primaryEnvelopeId) {
+            primaryEnvelopeId = result.envelopeId;
+          }
         }
-        if (isPeer) peerDelivered++;
-        if (isPeer && target.deviceId === conversation.peerDeviceId) {
-          primaryEnvelopeId = result.envelopeId;
-        } else if (!primaryEnvelopeId) {
-          primaryEnvelopeId = result.envelopeId;
+        if (peerDelivered === 0) {
+          if (peerPending) throw peerPending;
+          throw peerSkipped instanceof Error
+            ? peerSkipped
+            : new Error("None of this contact's devices can receive messages right now.");
+        }
+        // SEC-99 (Option A): strict one-shot consent — consume immediately once the first
+        // identified message is accepted by the server so follow-up messages wait for dk.
+        if (usedFirstContactConsent && consentStore) {
+          await consentStore.revokeByConversation(conversation.id);
+        }
+        return { envelopeId: primaryEnvelopeId };
+      } finally {
+        if (consentClaimed && consentStore) {
+          consentStore.releaseClaim(conversation.id);
         }
       }
-      if (peerDelivered === 0) {
-        if (peerPending) throw peerPending;
-        throw peerSkipped instanceof Error
-          ? peerSkipped
-          : new Error("None of this contact's devices can receive messages right now.");
-      }
-      // SEC-99 (Option A): strict one-shot consent — consume immediately once the first
-      // identified message is accepted by the server so follow-up messages wait for dk.
-      if (usedFirstContactConsent) {
-        await this.host.getFirstContactConsentStore?.()?.revokeByConversation(conversation.id);
-      }
-      return { envelopeId: primaryEnvelopeId };
     } finally {
       if (userSend) this.host.decOutboundInFlight();
     }

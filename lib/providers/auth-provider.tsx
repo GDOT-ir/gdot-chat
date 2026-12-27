@@ -118,6 +118,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
       services.removalCosignService?.reset();
       services.messageNotificationCoordinator?.reset();
       services.sealedSenderService?.resetMemory();
+      services.mediaTransfer?.clearAnonymousUploadTokens?.();
       safeRouteGate.clearPending();
       clearPendingAppPinAuth();
     },

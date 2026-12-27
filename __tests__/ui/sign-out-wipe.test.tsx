@@ -72,6 +72,7 @@ describe("SEC-04: signOutApp wires every wipe step to the real services", () => 
       cryptoKeyStore: { forgetCachedIdentityKey: jest.fn(() => void order.push("forget-identity-key")) },
       mediaVault: { wipeAll: mark("wipe-media") },
       groupSenderKeyService: { resetLocalState: jest.fn(() => void order.push("reset-memory")) },
+      mediaTransfer: { clearAnonymousUploadTokens: jest.fn() },
       appLockStore: { lock: jest.fn(() => void order.push("lock")) },
     } as never);
 
@@ -92,5 +93,6 @@ describe("SEC-04: signOutApp wires every wipe step to the real services", () => 
       "lock",
     ]);
     expect(services.kekManager.clearCachedPassphrase).toHaveBeenCalled();
+    expect(services.mediaTransfer.clearAnonymousUploadTokens).toHaveBeenCalled();
   });
 });

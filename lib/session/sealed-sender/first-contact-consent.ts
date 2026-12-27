@@ -16,13 +16,27 @@ export const FIRST_CONTACT_CONSENT_NOTICE =
 
 export interface IFirstContactConsentStore {
   isConsented(conversationId: string): Promise<boolean>;
+  /** SEC-102: Synchronous in-flight lease so concurrent sends cannot both use one-shot consent. */
+  tryClaim(conversationId: string): boolean;
+  releaseClaim(conversationId: string): void;
   grant(conversationId: string, peerUserId: string, nowMs?: number): Promise<void>;
   revokeByConversation(conversationId: string): Promise<void>;
   revokeByPeer(peerUserId: string): Promise<void>;
 }
 
 export class SqlFirstContactConsentStore implements IFirstContactConsentStore {
+  private readonly claimed = new Set<string>();
   constructor(private readonly db: IDatabase) {}
+
+  tryClaim(conversationId: string): boolean {
+    if (this.claimed.has(conversationId)) return false;
+    this.claimed.add(conversationId);
+    return true;
+  }
+
+  releaseClaim(conversationId: string): void {
+    this.claimed.delete(conversationId);
+  }
 
   async isConsented(conversationId: string): Promise<boolean> {
     const row = await this.db.getFirst<{ conversation_id: string }>(
@@ -56,6 +70,17 @@ export class SqlFirstContactConsentStore implements IFirstContactConsentStore {
 
 export class MemoryFirstContactConsentStore implements IFirstContactConsentStore {
   readonly byConversation = new Map<string, { peerUserId: string; consentedAt: number }>();
+  private readonly claimed = new Set<string>();
+
+  tryClaim(conversationId: string): boolean {
+    if (this.claimed.has(conversationId)) return false;
+    this.claimed.add(conversationId);
+    return true;
+  }
+
+  releaseClaim(conversationId: string): void {
+    this.claimed.delete(conversationId);
+  }
 
   async isConsented(conversationId: string): Promise<boolean> {
     return this.byConversation.has(conversationId);
