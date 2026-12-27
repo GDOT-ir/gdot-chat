@@ -69,7 +69,7 @@ const getLocalServerDomain = async (): Promise<string | null> => {
     return localServerDomainCache.get(key) ?? null;
   }
   try {
-    const info = await core.apiClient.get<{ serverDomain?: string | null }>("/v1/server/info");
+    const info = await core.apiClient.get<{ serverDomain?: string | null }>("/server/info");
     const domain = normalizeServerDomain(info?.serverDomain ?? null);
     localServerDomainCache.set(key, domain);
     return domain;

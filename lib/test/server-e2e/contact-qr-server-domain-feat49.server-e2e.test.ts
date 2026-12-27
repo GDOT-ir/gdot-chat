@@ -19,14 +19,19 @@ import {
   parseContactInviteLink,
 } from "@/lib/identity/contact-qr";
 import type { IDeviceListStore, StoredDeviceList } from "@/lib/identity/device-list-store";
-import { fetchServerInfo } from "@/lib/servers/server-info";
+import { ApiClient } from "@/lib/api/api-client";
+import { parseServerInfo } from "@/lib/servers/server-info";
+import type { AuthStore } from "@/lib/session/auth-store";
 import { newMikUser } from "./mik-phone";
 
-const API_BASE = (process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:5066/v1").replace(/\/v1\/?$/, "");
+const API_V1_BASE = (process.env.EXPO_PUBLIC_API_URL || "http://127.0.0.1:5066/v1").replace(/\/+$/, "");
 
 describe("FEAT-49 Contact QR real ServerDomain (live server)", () => {
-  it("fetches GET /v1/server/info and round-trips Contact QR without ever embedding UUID serverId", async () => {
-    const info = await fetchServerInfo(API_BASE, (url) => fetch(url));
+  it("fetches GET /server/info via real ApiClient and round-trips Contact QR without ever embedding UUID serverId", async () => {
+    const noopAuth = { getAccessToken: async () => null, getAccessTokenExpiresAt: async () => null, getRefreshToken: async () => null, refresh: async () => null, clear: async () => undefined } as unknown as AuthStore;
+    const apiClient = new ApiClient(noopAuth, API_V1_BASE);
+    const rawInfo = await apiClient.get<unknown>("/server/info");
+    const info = parseServerInfo(rawInfo);
     expect(info.serverId).toMatch(/^[0-9a-f-]{16,64}$/i);
     expect(normalizeServerDomain(info.serverId)).toBeNull();
     if (info.serverDomain !== null && info.serverDomain !== undefined) {

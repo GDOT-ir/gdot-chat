@@ -125,7 +125,7 @@ export default function ContactQrScreen() {
         rawDomain = await services.getLocalServerDomain().catch(() => null);
       } else if (services.apiClient?.get) {
         const info = await services.apiClient
-          .get<{ serverDomain?: string | null }>("/v1/server/info")
+          .get<{ serverDomain?: string | null }>("/server/info")
           .catch(() => null);
         rawDomain = info?.serverDomain ?? null;
       }
