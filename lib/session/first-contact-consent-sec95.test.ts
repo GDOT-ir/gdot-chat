@@ -170,3 +170,81 @@ describe("SEC-93 control messages never use identified fallback", () => {
     expect(store.rows.size).toBe(2);
   });
 });
+
+
+describe("SEC-99 (Option A) strict one-shot consent & secondary-device revoke", () => {
+  it("invokes onFirstContactConsentUsed ONLY after messagesApi.send succeeds", async () => {
+    const sealed = {
+      isConfigured: () => true,
+      sendSealedMessageOrThrow: vi.fn(async () => {
+        throw new PeerSealedDeliveryPendingError("missing_key_closed", "peer-1", "dev-1", "no dk");
+      }),
+    } as unknown as SealedSenderService;
+
+    const okMessagesApi = { send: vi.fn(async () => ({ envelopeId: "env-ok" })) };
+    const onUsedOk = vi.fn();
+    await sendOneToOneMessage({
+      sealed,
+      messagesApi: okMessagesApi as unknown as MessagesApi,
+      recipientUserId: "peer-1",
+      recipientDeviceId: "dev-1",
+      messageType: 3,
+      ciphertextBase64: "AAAA",
+      allowConsentedFirstContact: true,
+      onFirstContactConsentUsed: onUsedOk,
+    });
+    expect(onUsedOk).toHaveBeenCalledTimes(1);
+
+    const failMessagesApi = { send: vi.fn(async () => { throw new Error("network down"); }) };
+    const onUsedFail = vi.fn();
+    await expect(
+      sendOneToOneMessage({
+        sealed,
+        messagesApi: failMessagesApi as unknown as MessagesApi,
+        recipientUserId: "peer-1",
+        recipientDeviceId: "dev-1",
+        messageType: 3,
+        ciphertextBase64: "AAAA",
+        allowConsentedFirstContact: true,
+        onFirstContactConsentUsed: onUsedFail,
+      }),
+    ).rejects.toThrow("network down");
+    expect(onUsedFail).not.toHaveBeenCalled();
+  });
+
+  it("revokes first-contact consent when a peer's SECONDARY device is reported via deviceDirectory", async () => {
+    const { SyncService } = await import("@/lib/session/sync-service");
+    const consentStore = new MemoryFirstContactConsentStore();
+    await consentStore.grant("conv-1", "peer-a", 100);
+    expect(await consentStore.isConsented("conv-1")).toBe(true);
+
+    const fakeSvc = {
+      conversationStore: {
+        listAll: async () => [
+          {
+            id: "conv-1",
+            peerUserId: "peer-a",
+            peerUsername: "peerA",
+            peerDeviceId: "peer-primary-dev",
+            lastMessagePreview: "",
+            lastMessageAt: 0,
+            unreadCount: 0,
+          },
+        ],
+      },
+      deviceDirectory: {
+        sendableDevices: async (userId: string) =>
+          userId === "peer-a"
+            ? [{ deviceId: "peer-primary-dev" }, { deviceId: "peer-secondary-dev" }]
+            : [],
+      },
+      firstContactConsentStore: consentStore,
+    };
+
+    const method = (SyncService.prototype as unknown as {
+      revokeFirstContactConsentForDevice: (deviceId: string) => Promise<void>;
+    }).revokeFirstContactConsentForDevice;
+    await method.call(fakeSvc, "peer-secondary-dev");
+    expect(await consentStore.isConsented("conv-1")).toBe(false);
+  });
+});

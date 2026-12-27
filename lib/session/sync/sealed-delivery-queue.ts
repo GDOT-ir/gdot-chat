@@ -50,6 +50,11 @@ export type SendOneToOneArgs = {
    * Never set for control messages (SEC-93), group sends, or media uploads.
    */
   allowIdentifiedDelivery?: boolean;
+  /**
+   * SEC-99 (Option A): invoked immediately after an identified first-contact send is
+   * accepted by the server so the caller can enforce strict one-shot consent.
+   */
+  onFirstContactConsentUsed?: () => void;
 };
 
 /**
@@ -89,12 +94,14 @@ export async function sendOneToOneMessage(args: SendOneToOneArgs): Promise<{ env
         e.reason === "missing_key_closed"
       ) {
         // sealed-fallback-allow: user-consented-first-contact
-        return messagesApi.send({
+        const sent = await messagesApi.send({
           recipientUserId,
           recipientDeviceId,
           messageType,
           ciphertextBase64,
         });
+        args.onFirstContactConsentUsed?.();
+        return sent;
       }
       if (
         allowIdentifiedDelivery === true &&

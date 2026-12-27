@@ -312,6 +312,11 @@ export class SyncService {
     for (const c of convs) {
       if (c.peerDeviceId === deviceId) {
         await this.firstContactConsentStore.revokeByPeer(c.peerUserId);
+        continue;
+      }
+      const devs = await this.deviceDirectory?.sendableDevices(c.peerUserId).catch(() => null);
+      if (devs?.some((d) => d.deviceId === deviceId)) {
+        await this.firstContactConsentStore.revokeByPeer(c.peerUserId);
       }
     }
   }

@@ -177,6 +177,7 @@ export class SyncOutgoingSender {
       const sealed = this.host.getSealedSender();
       const consentedFirstContact =
         (await this.host.getFirstContactConsentStore?.()?.isConsented(conversation.id)) ?? false;
+      let usedFirstContactConsent = false;
       for (const target of targets) {
         const isPeer = target.userId === conversation.peerUserId;
         if (!isPeer && peerDelivered === 0) break;
@@ -198,6 +199,9 @@ export class SyncOutgoingSender {
             ciphertextBase64: payload.ciphertextBase64,
             allowConsentedFirstContact: isPeer && consentedFirstContact,
             allowIdentifiedDelivery: isPeer && conversation.allowIdentifiedDelivery === true,
+            onFirstContactConsentUsed: () => {
+              usedFirstContactConsent = true;
+            },
           });
         } catch (e) {
           if (e instanceof PeerSealedDeliveryPendingError) {
@@ -223,6 +227,11 @@ export class SyncOutgoingSender {
         throw peerSkipped instanceof Error
           ? peerSkipped
           : new Error("None of this contact's devices can receive messages right now.");
+      }
+      // SEC-99 (Option A): strict one-shot consent — consume immediately once the first
+      // identified message is accepted by the server so follow-up messages wait for dk.
+      if (usedFirstContactConsent) {
+        await this.host.getFirstContactConsentStore?.()?.revokeByConversation(conversation.id);
       }
       return { envelopeId: primaryEnvelopeId };
     } finally {

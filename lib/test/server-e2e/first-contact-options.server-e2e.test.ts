@@ -212,10 +212,17 @@ describe("First-contact options 5 + 1 + 3 (live server E2E)", () => {
       expect(sendSpyA).toHaveBeenCalledTimes(0);
       expect(await bob.stack.messagesApi.getPending(20)).toHaveLength(0);
 
-      // 2. Regression: stranger CAN reach contacts-only Bob once Alice explicitly confirms.
+      // 2. Regression + SEC-99 Option A: stranger CAN reach contacts-only Bob ONCE Alice explicitly confirms,
+      //    and consent is IMMEDIATELY consumed after that single identified message is accepted.
       const flushed = await aliceOutgoing.confirmFirstContactIdentified(convA);
       expect(flushed.flushed).toBe(1);
-      expect(await aliceOutgoing.needsFirstContactConsent(convA)).toBe(false);
+      expect(await aliceConsentStore.isConsented(convA)).toBe(false);
+      expect(await aliceOutgoing.needsFirstContactConsent(convA)).toBe(true);
+      expect(sendSpyA).toHaveBeenCalledTimes(1);
+
+      // 2b. SEC-99 strict one-shot: a 2nd message before Bob replies MUST wait (0 extra identified sends).
+      const pSecond = await aliceOutgoing.prepareOutgoingText(convA, "second-before-reply");
+      await aliceOutgoing.deliverOutgoingText(pSecond);
       expect(sendSpyA).toHaveBeenCalledTimes(1);
 
       const bobInbox1 = await bob.stack.messagesApi.getPending(20);
@@ -274,16 +281,24 @@ describe("First-contact options 5 + 1 + 3 (live server E2E)", () => {
       );
       expect(await aliceConsentStore.isConsented(convA)).toBe(false);
 
-      // 4. Subsequent traffic from Alice -> strictly sealed (no additional identified sends).
+      // 4. Mirror SyncService's onPeerDeliveryKeyAvailable callback: once Bob's dk arrives,
+      //    "second-before-reply" drains strictly sealed, and follow-up traffic flows strictly sealed too.
+      aliceOutgoing.resetPeerSealedBackoff(bob.phone.deviceId);
+      const drained = await aliceOutgoing.flushWaitingForPeerKey(convA, bob.phone.deviceId, true);
+      expect(drained.flushed).toBe(1);
+      expect(drained.waiting).toBe(0);
+
       const pNext = await aliceOutgoing.prepareOutgoingText(convA, "alice-now-sealed");
       await aliceOutgoing.deliverOutgoingText(pNext);
       expect(sendSpyA).toHaveBeenCalledTimes(1); // STILL 1 total ever!
 
       const bobInbox2 = await bob.stack.messagesApi.getPending(20);
-      expect(bobInbox2).toHaveLength(1);
-      expect(bobInbox2[0].sealed).toBe(true);
-      expect(bobInbox2[0].senderUserId).toBeNull();
-      await bob.stack.messagesApi.ack(bobInbox2[0].id);
+      expect(bobInbox2).toHaveLength(2);
+      for (const env of bobInbox2) {
+        expect(env.sealed).toBe(true);
+        expect(env.senderUserId).toBeNull();
+        await bob.stack.messagesApi.ack(env.id);
+      }
 
       // 5. SEC-93 control message after bootstrap flows strictly sealed.
       const ctrlSender = new SealedControlSender({
