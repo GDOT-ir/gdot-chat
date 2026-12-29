@@ -187,12 +187,15 @@ export default function MessageRequestsScreen() {
                 <View style={styles.actions}>
                   <ScalePressable
                     testID={`request-accept-${item.senderKey}`}
+                    contentStyle={styles.btnContent}
                     accessibilityRole="button"
                     style={[styles.btn, styles.acceptBtn]}
                     disabled={busy}
                     onPress={() => void onAccept(item)}
                   >
                     <ThemedText
+                      testID={`request-accept-label-${item.senderKey}`}
+                      numberOfLines={1}
                       style={styles.acceptText}
                       lightColor={colors.onPrimary}
                       darkColor={colors.onPrimary}
@@ -202,12 +205,15 @@ export default function MessageRequestsScreen() {
                   </ScalePressable>
                   <ScalePressable
                     testID={`request-reject-${item.senderKey}`}
+                    contentStyle={styles.btnContent}
                     accessibilityRole="button"
                     style={[styles.btn, styles.rejectBtn]}
                     disabled={busy}
                     onPress={() => void onReject(item)}
                   >
                     <ThemedText
+                      testID={`request-reject-label-${item.senderKey}`}
+                      numberOfLines={1}
                       style={styles.rejectText}
                       lightColor={colors.text}
                       darkColor={colors.text}
@@ -217,12 +223,15 @@ export default function MessageRequestsScreen() {
                   </ScalePressable>
                   <ScalePressable
                     testID={`request-block-${item.senderKey}`}
+                    contentStyle={styles.btnContent}
                     accessibilityRole="button"
                     style={[styles.btn, styles.blockBtn]}
                     disabled={busy}
                     onPress={() => void onBlock(item)}
                   >
                     <ThemedText
+                      testID={`request-block-label-${item.senderKey}`}
+                      numberOfLines={1}
                       style={styles.blockText}
                       lightColor={colors.error}
                       darkColor={colors.error}
@@ -299,34 +308,49 @@ const createStyles = (colors: AppColorScheme) =>
     },
     btn: {
       flex: 1,
+      minHeight: 44,
       alignItems: "center",
       justifyContent: "center",
-      paddingVertical: 10,
+      paddingVertical: 11,
+      paddingHorizontal: 10,
       borderRadius: 12,
       borderWidth: 1,
+    },
+    btnContent: {
+      alignItems: "center",
+      justifyContent: "center",
     },
     acceptBtn: {
       backgroundColor: colors.primary,
       borderColor: colors.primary,
     },
     acceptText: {
-      fontWeight: "700",
       fontSize: 14,
+      lineHeight: 18,
+      fontWeight: "700",
+      textAlign: "center",
+      includeFontPadding: false,
     },
     rejectBtn: {
       backgroundColor: colors.surface,
       borderColor: colors.surfaceBorder,
     },
     rejectText: {
-      fontWeight: "600",
       fontSize: 14,
+      lineHeight: 18,
+      fontWeight: "700",
+      textAlign: "center",
+      includeFontPadding: false,
     },
     blockBtn: {
       backgroundColor: colors.errorSurface,
       borderColor: colors.errorBorder,
     },
     blockText: {
-      fontWeight: "600",
       fontSize: 14,
+      lineHeight: 18,
+      fontWeight: "700",
+      textAlign: "center",
+      includeFontPadding: false,
     },
   });

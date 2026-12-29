@@ -66,16 +66,20 @@ export function GroupInviteBanner({
           {error}
         </ThemedText>
       ) : null}
-      <View style={styles.actions}>
+      <View testID="group-invite-actions" style={styles.actions}>
         <ScalePressable
           testID="group-invite-accept"
+          contentStyle={styles.buttonContent}
           accessibilityRole="button"
           accessibilityLabel="Accept group invite"
           disabled={busy}
           onPress={onAccept}
-          style={[styles.button, { backgroundColor: colors.primary }]}
+          style={[styles.button, { backgroundColor: colors.primary, borderColor: colors.primary }]}
         >
           <ThemedText
+            testID="group-invite-accept-label"
+            numberOfLines={1}
+            adjustsFontSizeToFit
             style={[styles.buttonText, { color: colors.onPrimary }]}
             lightColor={colors.onPrimary}
             darkColor={colors.onPrimary}
@@ -85,17 +89,20 @@ export function GroupInviteBanner({
         </ScalePressable>
         <ScalePressable
           testID="group-invite-leave"
+          contentStyle={styles.buttonContent}
           accessibilityRole="button"
           accessibilityLabel="Leave group"
           disabled={busy}
           onPress={onLeave}
           style={[
             styles.button,
-            styles.outlineButton,
             { borderColor: colors.surfaceBorder, backgroundColor: colors.surfaceElevated },
           ]}
         >
           <ThemedText
+            testID="group-invite-leave-label"
+            numberOfLines={1}
+            adjustsFontSizeToFit
             style={[styles.buttonText, { color: colors.text }]}
             lightColor={colors.text}
             darkColor={colors.text}
@@ -105,17 +112,20 @@ export function GroupInviteBanner({
         </ScalePressable>
         <ScalePressable
           testID="group-invite-leave-block"
+          contentStyle={styles.buttonContent}
           accessibilityRole="button"
           accessibilityLabel="Leave and block adder"
           disabled={busy || !invitedByUserId}
           onPress={onLeaveAndBlock}
           style={[
             styles.button,
-            styles.outlineButton,
             { borderColor: colors.error, backgroundColor: colors.errorSurface },
           ]}
         >
           <ThemedText
+            testID="group-invite-leave-block-label"
+            numberOfLines={1}
+            adjustsFontSizeToFit
             style={[styles.buttonText, { color: colors.error }]}
             lightColor={colors.error}
             darkColor={colors.error}
@@ -139,14 +149,26 @@ const styles = StyleSheet.create({
   title: { fontSize: 15 },
   body: { fontSize: 13, lineHeight: 18 },
   error: { fontSize: 13 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 },
+  actions: { flexDirection: "row", flexWrap: "nowrap", gap: 8, marginTop: 4 },
   button: {
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 10,
+    flex: 1,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 11,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  buttonContent: {
     alignItems: "center",
     justifyContent: "center",
   },
-  outlineButton: { borderWidth: 1 },
-  buttonText: { fontSize: 13, fontWeight: "700" },
+  buttonText: {
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: "700",
+    textAlign: "center",
+    includeFontPadding: false,
+  },
 });

@@ -101,6 +101,7 @@ export const MessageRequestView = memo(function MessageRequestView({
       >
         <ScalePressable
           testID="chat-request-accept-button"
+          contentStyle={styles.actionBtnContent}
           accessibilityRole="button"
           disabled={busy !== null || !canAccept}
           onPress={onAccept}
@@ -113,6 +114,8 @@ export const MessageRequestView = memo(function MessageRequestView({
           ]}
         >
           <ThemedText
+            testID="chat-request-accept-button-label"
+            numberOfLines={1}
             style={[styles.requestActionBtnText, { color: colors.onPrimary }]}
             lightColor={colors.onPrimary}
             darkColor={colors.onPrimary}
@@ -122,6 +125,7 @@ export const MessageRequestView = memo(function MessageRequestView({
         </ScalePressable>
         <ScalePressable
           testID="chat-request-reject-button"
+          contentStyle={styles.actionBtnContent}
           accessibilityRole="button"
           disabled={busy !== null}
           onPress={onReject}
@@ -134,6 +138,8 @@ export const MessageRequestView = memo(function MessageRequestView({
           ]}
         >
           <ThemedText
+            testID="chat-request-reject-button-label"
+            numberOfLines={1}
             style={[styles.requestActionBtnText, { color: colors.text }]}
             lightColor={colors.text}
             darkColor={colors.text}
@@ -143,6 +149,7 @@ export const MessageRequestView = memo(function MessageRequestView({
         </ScalePressable>
         <ScalePressable
           testID="chat-request-block-button"
+          contentStyle={styles.actionBtnContent}
           accessibilityRole="button"
           disabled={busy !== null}
           onPress={onBlock}
@@ -155,6 +162,8 @@ export const MessageRequestView = memo(function MessageRequestView({
           ]}
         >
           <ThemedText
+            testID="chat-request-block-button-label"
+            numberOfLines={1}
             style={[styles.requestActionBtnText, { color: colors.error }]}
             lightColor={colors.error}
             darkColor={colors.error}
@@ -211,14 +220,23 @@ const styles = StyleSheet.create({
   },
   requestActionBtn: {
     flex: 1,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
-    paddingVertical: 12,
-    borderRadius: 14,
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+    borderRadius: 12,
     borderWidth: 1,
+  },
+  actionBtnContent: {
+    alignItems: "center",
+    justifyContent: "center",
   },
   requestActionBtnText: {
     fontSize: 14,
+    lineHeight: 18,
     fontWeight: "700",
+    textAlign: "center",
+    includeFontPadding: false,
   },
 });
