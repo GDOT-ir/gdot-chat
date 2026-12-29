@@ -77,6 +77,7 @@ export function GroupAddPolicyCard() {
                   backgroundColor: selected ? colors.backgroundSecondary : colors.background,
                 },
               ]}
+              contentStyle={styles.optionContent}
             >
               <View style={styles.optionCopy}>
                 <ThemedText
@@ -147,6 +148,7 @@ const styles = StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   subtitle: {
@@ -164,8 +166,15 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
   },
+  optionContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minWidth: 0,
+  },
   optionCopy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   optionHint: {

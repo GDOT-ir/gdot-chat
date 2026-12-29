@@ -5,16 +5,14 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export function StorageSummaryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const colorScheme = useColorScheme() ?? "light";
-  const isDark = colorScheme === "dark";
 
   return (
     <View
+      testID="settings-storage-summary-card"
       style={[
         styles.card,
         {
@@ -81,7 +79,7 @@ export function StorageSummaryCard() {
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: 26,
+    borderRadius: 18,
     padding: 18,
     gap: 16,
   },
@@ -100,6 +98,7 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 3,
   },
   title: {

@@ -213,9 +213,9 @@ export function KtWitnessCard({
 }
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
-  card: { borderRadius: 16, borderWidth: 1, padding: 14, gap: 10 },
+  card: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 10 },
   header: { flexDirection: "row", alignItems: "center", gap: 10 },
-  copy: { flex: 1, gap: 2 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
   subtitle: { fontSize: 12, lineHeight: 16 },
   warningText: { fontSize: 12, lineHeight: 17 },
   changeBox: { borderRadius: 12, borderWidth: 1, padding: 10, gap: 6 },

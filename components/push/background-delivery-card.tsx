@@ -11,7 +11,6 @@ import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { PushMode, PushTransportState } from "@/lib/push/push-transport";
 import { useAppServices } from "@/lib/services/app-services-context";
 
@@ -25,7 +24,6 @@ export function BackgroundDeliveryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { pushController } = useAppServices();
-  const isDark = (useColorScheme() ?? "light") === "dark";
   const fallbackState: PushTransportState = {
     mode: "auto",
     activeTransport: "off",
@@ -155,9 +153,9 @@ export function BackgroundDeliveryCard() {
 }
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 26, padding: 18, gap: 12 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 18, gap: 12 },
   header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
-  copy: { flex: 1, gap: 4 },
+  copy: { flex: 1, minWidth: 0, gap: 4 },
   subtitle: { fontSize: 13, lineHeight: 18 },
   modeRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
   modePill: { borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 },

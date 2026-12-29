@@ -106,8 +106,8 @@ export function AppLockCard() {
       ) : null}
       {limit !== null ? (
         <View style={styles.limitBlock}>
-          <View style={styles.row}>
-            <ThemedText style={styles.label}>Erase data after wrong PINs</ThemedText>
+          <View style={[styles.row, styles.limitRow]} testID="app-lock-limit-row">
+            <ThemedText style={[styles.label, styles.limitLabel]}>Erase data after wrong PINs</ThemedText>
             <View style={styles.chips}>
               {PIN_ATTEMPT_LIMITS.map((n) => (
                 <ScalePressable
@@ -175,22 +175,22 @@ export function AppLockCard() {
         </View>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
-        <ScalePressable testID="settings-change-pin-row" style={styles.row} onPress={() => router.push("/change-pin" as Href)}>
+        <ScalePressable testID="settings-change-pin-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/change-pin" as Href)}>
           <ThemedText style={styles.label}>Change PIN or password</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>
         </ScalePressable>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
-        <ScalePressable testID="settings-duress-row" style={styles.row} onPress={() => router.push("/duress-pin" as Href)}>
+        <ScalePressable testID="settings-duress-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/duress-pin" as Href)}>
           <ThemedText style={styles.label}>Duress PIN</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>
         </ScalePressable>
       ) : null}
-      <ScalePressable testID="settings-devices-row" style={styles.row} onPress={() => router.push("/devices" as Href)}>
+      <ScalePressable testID="settings-devices-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/devices" as Href)}>
         <ThemedText style={styles.label}>Your devices</ThemedText>
         <ThemedText style={styles.muted}>›</ThemedText>
       </ScalePressable>
-      <ScalePressable testID="settings-link-device-row" style={styles.row} onPress={() => router.push("/link-approve" as Href)}>
+      <ScalePressable testID="settings-link-device-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/link-approve" as Href)}>
         <ThemedText style={styles.label}>Link a new device</ThemedText>
         <ThemedText style={styles.muted}>›</ThemedText>
       </ScalePressable>
@@ -202,11 +202,14 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: { borderWidth: 1, borderRadius: 18, padding: 16, gap: 10 },
   title: { fontSize: 18 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 36 },
-  label: { flex: 1 },
+  rowContent: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 36, gap: 8, minWidth: 0 },
+  label: { flex: 1, minWidth: 0 },
+  limitRow: { flexWrap: "wrap", gap: 8 },
+  limitLabel: { flexGrow: 1, flexShrink: 1, flexBasis: 140, minWidth: 0 },
   muted: { opacity: 0.65 },
   limitBlock: { gap: 4 },
-  chips: { flexDirection: "row", gap: 6 },
-  chip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
+  chips: { flexDirection: "row", flexWrap: "wrap", flexShrink: 1, minWidth: 0, maxWidth: "100%", gap: 6 },
+  chip: { maxWidth: "100%", borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4 },
   chipOn: { backgroundColor: colors.tint, borderColor: colors.tint },
   chipOnText: { color: colors.onTint, fontWeight: "600" },
 });

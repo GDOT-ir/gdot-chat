@@ -74,7 +74,7 @@ export function FederationStatusCard({
       ]}
     >
       <View style={styles.header}>
-        <ThemedText type="defaultSemiBold" style={{ color: colors.text }}>
+        <ThemedText type="defaultSemiBold" testID="federation-status-title" style={[styles.title, { color: colors.text }]}>
           Server Federation
         </ThemedText>
         <View
@@ -149,23 +149,34 @@ export function FederationStatusCard({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 14,
     gap: 8,
   },
   header: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8,
+    maxWidth: "100%",
+    minWidth: 0,
+  },
+  title: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   badge: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 2,
   },
   badgeText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: "600",
   },

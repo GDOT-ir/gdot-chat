@@ -1,60 +1,80 @@
 import { useColors } from "@/stores/theme-store";
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { SettingsRow } from '@/components/settings-row';
 import { ThemedText } from '@/components/themed-text';
-import type { SettingsSection as SettingsSectionType } from '@/constants/profile-data';
-import { useColorScheme } from '@/hooks/use-color-scheme';
+import type { SettingsItem, SettingsSection as SettingsSectionType } from '@/constants/profile-data';
+
+type ToggleHandler = (id: string, enabled: boolean) => void;
 
 type SettingsSectionProps = {
   section: SettingsSectionType;
-  onToggle?: (id: string, enabled: boolean) => void;
+  onToggle?: ToggleHandler;
+  children?: ReactNode;
 };
 
-export function SettingsSection({ section, onToggle }: SettingsSectionProps) {
+type SettingsRowsProps = {
+  items: SettingsItem[];
+  onToggle?: ToggleHandler;
+};
+
+export function SettingsRows({ items, onToggle }: SettingsRowsProps) {
   const colors = useColors();
-  const colorScheme = useColorScheme() ?? 'light';
-  const isDark = colorScheme === 'dark';
 
   return (
-    <View style={styles.wrapper}>
-      <ThemedText type="defaultSemiBold" style={[styles.heading, { color: colors.textSecondary }]}>
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.surfaceElevated,
+          borderColor: colors.surfaceBorder,
+        },
+      ]}>
+      {items.map((item, index) => (
+        <SettingsRow
+          key={item.id}
+          item={item}
+          isLast={index === items.length - 1}
+          onToggle={onToggle}
+        />
+      ))}
+    </View>
+  );
+}
+
+export function SettingsSection({ section, onToggle, children }: SettingsSectionProps) {
+  const colors = useColors();
+
+  return (
+    <View testID={'settings-category-' + section.id} style={styles.wrapper}>
+      <ThemedText
+        type="defaultSemiBold"
+        accessibilityRole="header"
+        testID={'settings-category-heading-' + section.id}
+        style={[styles.heading, { color: colors.textSecondary }]}>
         {section.title}
       </ThemedText>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: colors.surfaceElevated,
-            borderColor: colors.surfaceBorder,
-          },
-        ]}>
-        {section.items.map((item, index) => (
-          <SettingsRow
-            key={item.id}
-            item={item}
-            isLast={index === section.items.length - 1}
-            onToggle={onToggle}
-          />
-        ))}
-      </View>
+      {children ?? <SettingsRows items={section.items} onToggle={onToggle} />}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   wrapper: {
-    gap: 10,
+    gap: 12,
+    minWidth: 0,
   },
   heading: {
     paddingHorizontal: 4,
-    fontSize: 14,
+    fontSize: 13,
+    lineHeight: 18,
     textTransform: 'uppercase',
     letterSpacing: 0.8,
   },
   card: {
     overflow: 'hidden',
     borderWidth: 1,
-    borderRadius: 24,
+    borderRadius: 18,
   },
 });

@@ -55,8 +55,8 @@ export function BackupCard() {
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 26, padding: 18 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 18 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
-  copy: { flex: 1, gap: 2 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
   subtitle: { fontSize: 14 },
 });

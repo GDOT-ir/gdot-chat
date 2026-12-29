@@ -9,14 +9,12 @@ import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { activeProfile } from "@/lib/servers/active-profile";
 import { trustLabel } from "@/lib/servers/server-ui-text";
 
 export function ServersCard() {
   const colors = useColors();
   const router = useRouter();
-  const isDark = (useColorScheme() ?? "light") === "dark";
   const p = activeProfile();
   return (
     <ScalePressable
@@ -40,8 +38,8 @@ export function ServersCard() {
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 26, padding: 18 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 18 },
   header: { flexDirection: "row", alignItems: "center", gap: 12 },
-  copy: { flex: 1, gap: 2 },
+  copy: { flex: 1, minWidth: 0, gap: 2 },
   subtitle: { fontSize: 14 },
 });

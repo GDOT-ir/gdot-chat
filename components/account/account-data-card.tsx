@@ -159,6 +159,7 @@ export function AccountDataCard({
         accessibilityLabel="Export my data"
         disabled={exporting}
         onPress={handleExportPress}
+        contentStyle={styles.actionContent}
         style={[
           styles.actionRow,
           {
@@ -183,6 +184,7 @@ export function AccountDataCard({
         accessibilityLabel="Delete account"
         disabled={deleting}
         onPress={handleOpenDelete}
+        contentStyle={styles.actionContent}
         style={[
           styles.actionRow,
           {
@@ -213,7 +215,7 @@ export function AccountDataCard({
 const styles = StyleSheet.create({
   card: {
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 18,
     padding: 16,
     gap: 12,
   },
@@ -223,6 +225,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 17,
     lineHeight: 22,
   },
@@ -239,11 +243,24 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingVertical: 13,
   },
+  actionContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+    minWidth: 0,
+  },
   actionText: {
+    flexShrink: 1,
+    minWidth: 0,
+    textAlign: "center",
     fontSize: 15,
     fontWeight: "600",
   },
   dangerText: {
+    flexShrink: 1,
+    minWidth: 0,
+    textAlign: "center",
     fontSize: 15,
     fontWeight: "700",
   },

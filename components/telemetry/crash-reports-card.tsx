@@ -189,6 +189,7 @@ export function CrashReportsCard({
       )}
 
       <View
+        testID="settings-crash-footer"
         style={[
           styles.footer,
           { borderTopColor: colors.surfaceBorder },
@@ -261,6 +262,7 @@ const styles = StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   subtitle: {
@@ -283,6 +285,8 @@ const styles = StyleSheet.create({
     lineHeight: 16,
   },
   footer: {
+    flexWrap: "wrap",
+    maxWidth: "100%",
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 12,
     flexDirection: "row",
@@ -291,13 +295,22 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   countText: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 13,
   },
   actions: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
     gap: 8,
   },
   actionBtn: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,

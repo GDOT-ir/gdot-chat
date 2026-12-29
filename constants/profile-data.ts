@@ -18,6 +18,7 @@ export type SettingsItem = {
   value?: string;
   hasToggle?: boolean;
   enabled?: boolean;
+  href?: "/edit-profile" | "/devices" | "/profile-themes";
 };
 
 export type SettingsSection = {
@@ -70,6 +71,7 @@ export const settingsSections: SettingsSection[] = [
     items: [
       {
         id: "edit-profile",
+        href: "/edit-profile",
         title: "Edit profile",
         subtitle: "Name, username, avatar, and bio",
         icon: "person",
@@ -91,6 +93,7 @@ export const settingsSections: SettingsSection[] = [
       },
       {
         id: "devices",
+        href: "/devices",
         title: "Linked devices",
         subtitle: "Manage active sessions",
         icon: "devices",
@@ -120,6 +123,7 @@ export const settingsSections: SettingsSection[] = [
       },
       {
         id: "appearance",
+        href: "/profile-themes",
         title: "Appearance",
         subtitle: "Theme, wallpaper, and chat bubble style",
         icon: "palette",
@@ -162,3 +166,15 @@ export const settingsSections: SettingsSection[] = [
     ],
   },
 ];
+
+/** Presentation categories for the Settings screen. Preference definitions stay in settingsSections. */
+export const settingsCategories = {
+  account: { id: "account", title: "Account" },
+  privacy: { id: "privacy", title: "Privacy" },
+  security: { id: "security", title: "Security" },
+  appearance: { id: "appearance", title: "Appearance & notifications" },
+  network: { id: "network", title: "Network & connections" },
+  data: { id: "data", title: "Chats, data & backup" },
+  about: { id: "about", title: "About & diagnostics" },
+  "account-management": { id: "account-management", title: "Account management & danger zone" },
+} as const;

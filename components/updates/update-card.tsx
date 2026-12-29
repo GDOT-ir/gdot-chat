@@ -11,7 +11,6 @@ import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { CLIENT_VERSION } from "@/lib/config";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
@@ -20,7 +19,6 @@ export function UpdateCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { updateService } = useAppServices();
-  const isDark = (useColorScheme() ?? "light") === "dark";
   const fallbackState: UpdateState = {
     status: "idle",
     currentVersionName: CLIENT_VERSION,
@@ -120,6 +118,7 @@ export function UpdateCard() {
 
       <ScalePressable
         testID="settings-update-action"
+        contentStyle={styles.buttonContent}
         accessibilityRole="button"
         disabled={busy}
         onPress={handlePrimaryAction}
@@ -136,9 +135,9 @@ export function UpdateCard() {
 }
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
-  card: { borderWidth: 1, borderRadius: 26, padding: 18, gap: 12 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 18, gap: 12 },
   header: { flexDirection: "row", alignItems: "flex-start", gap: 12 },
-  copy: { flex: 1, gap: 4 },
+  copy: { flex: 1, minWidth: 0, gap: 4 },
   subtitle: { fontSize: 13, lineHeight: 18 },
   button: {
     flexDirection: "row",
@@ -149,5 +148,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     paddingVertical: 11,
     paddingHorizontal: 16,
   },
-  buttonText: { color: colors.onTint, fontWeight: "600", fontSize: 14 },
+  buttonContent: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, minWidth: 0 },
+  buttonText: { flexShrink: 1, minWidth: 0,  color: colors.onTint, fontWeight: "600", fontSize: 14 },
 });

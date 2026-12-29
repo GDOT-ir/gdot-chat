@@ -1,10 +1,10 @@
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import { type Href, useRouter } from 'expo-router';
 import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import type { SettingsItem } from '@/constants/profile-data';
-import { useColorScheme } from '@/hooks/use-color-scheme';
 
 type SettingsRowProps = {
   item: SettingsItem;
@@ -14,11 +14,15 @@ type SettingsRowProps = {
 
 export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
   const colors = useColors();
-  const colorScheme = useColorScheme() ?? 'light';
-  const isDark = colorScheme === 'dark';
+  const router = useRouter();
   const handlePress = () => {
     if (item.hasToggle) {
       onToggle?.(item.id, !item.enabled);
+      return;
+    }
+
+    if (item.href) {
+      router.push(item.href as Href);
       return;
     }
 
@@ -75,6 +79,7 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
 const styles = StyleSheet.create({
   row: {
     minHeight: 76,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 16,
@@ -90,6 +95,7 @@ const styles = StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   title: {
@@ -102,10 +108,15 @@ const styles = StyleSheet.create({
   },
   valueWrap: {
     flexDirection: 'row',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '35%',
     alignItems: 'center',
     gap: 2,
   },
   value: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 13,
   },
 });

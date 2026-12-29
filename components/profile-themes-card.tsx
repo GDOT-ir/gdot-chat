@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { ThemedText } from "@/components/themed-text";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
@@ -10,12 +9,11 @@ import { Pressable, StyleSheet, View } from "react-native";
 export function ThemesCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const colorScheme = useColorScheme() ?? "light";
-  const isDark = colorScheme === "dark";
   const router = useRouter();
 
   return (
     <Pressable
+      testID="settings-themes-card"
       onPress={() => router.push("/profile-themes")}
       style={({ pressed }) => [
         styles.card,
@@ -48,7 +46,7 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderWidth: 1,
-    borderRadius: 26,
+    borderRadius: 18,
     padding: 18,
     gap: 12,
   },
@@ -62,6 +60,7 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 4,
   },
   title: {

@@ -20,51 +20,46 @@ import { UpdateCard } from "@/components/updates/update-card";
 import { AppLockCard } from "@/components/identity/app-lock-card";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { SecuritySummaryCard } from "@/components/security-summary-card";
-import { SettingsSection } from "@/components/settings-section";
+import { SettingsRows, SettingsSection } from "@/components/settings-section";
 import { SignOutConfirmModal } from "@/components/sign-out-confirm-modal";
 import { StorageSummaryCard } from "@/components/storage-summary-card";
 import { ThemedText } from "@/components/themed-text";
 import { ThemesCard } from "@/components/profile-themes-card";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import {
+  settingsCategories,
   settingsSections,
+  type SettingsItem,
   type SettingsSection as SettingsSectionType,
 } from "@/constants/profile-data";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
-/**
- * Account preferences, theme, storage, and toggles (moved from Profile).
- * Visual polish can follow in a later pass.
- */
+/** Account preferences, privacy, appearance, and storage, grouped by category. */
 export default function SettingsScreen() {
-  const colorScheme = useColorScheme() ?? "light";
-  const isDark = colorScheme === "dark";
   const { signOut } = useAuth();
   const colors = useColors();
   const toggles = useSettingsStore((state) => state.toggles);
   const setToggle = useSettingsStore((state) => state.setToggle);
 
-  const sections = useMemo<SettingsSectionType[]>(
-    () =>
-      settingsSections.map((section) => ({
-        ...section,
-        items: section.items.map((item) =>
-          item.hasToggle
-            ? {
-                ...item,
-                enabled:
-                  typeof toggles[item.id] === "boolean"
-                    ? toggles[item.id]
-                    : Boolean(item.enabled),
-              }
-            : item,
-        ),
-      })),
-    [toggles],
-  );
+  const items = useMemo(() => {
+    const result: Record<string, SettingsItem> = {};
+    for (const section of settingsSections) {
+      for (const item of section.items) {
+        result[item.id] = item.hasToggle
+          ? {
+              ...item,
+              enabled:
+                typeof toggles[item.id] === "boolean"
+                  ? toggles[item.id]
+                  : Boolean(item.enabled),
+            }
+          : item;
+      }
+    }
+    return result;
+  }, [toggles]);
 
   const handleToggle = (id: string, enabled: boolean) => {
     setToggle(id, enabled);
@@ -96,6 +91,22 @@ export default function SettingsScreen() {
         setConfirmVisible(false);
       });
   };
+
+  const category = (
+    id: keyof typeof settingsCategories,
+    ...ids: string[]
+  ): SettingsSectionType => ({
+    ...settingsCategories[id],
+    id,
+    items: ids.map((itemId) => items[itemId]),
+  });
+
+  const rows = (...ids: string[]) => (
+    <SettingsRows
+      items={ids.map((itemId) => items[itemId])}
+      onToggle={handleToggle}
+    />
+  );
 
   return (
     <SafeAreaView
@@ -144,63 +155,73 @@ export default function SettingsScreen() {
           </ScalePressable>
         </View>
 
-        <View>
-          <ThemedText
-            type="subtitle"
-            style={[styles.sectionLabel, { color: colors.text }]}
-            lightColor={colors.text}
-            darkColor={colors.text}
+        <SettingsSection section={category("account", "edit-profile")} onToggle={handleToggle} />
+
+        <SettingsSection section={category("privacy")}>
+          <ReadReceiptsCard />
+          <GroupAddPolicyCard />
+          <BlockedUsersCard />
+          {rows("group-unverified-block")}
+          <SealedSenderCard />
+          {rows("privacy")}
+        </SettingsSection>
+
+        <SettingsSection section={category("security")}>
+          <AppLockCard />
+          <KtWitnessCard />
+          <SecuritySummaryCard />
+        </SettingsSection>
+
+        <SettingsSection section={category("appearance")}>
+          <ThemesCard />
+          {rows("appearance", "fast-mode", "notifications")}
+          <BackgroundDeliveryCard />
+        </SettingsSection>
+
+        <SettingsSection section={category("network")}>
+          <ServersCard />
+          <FederationStatusCard />
+          {rows("devices")}
+          <MeshCard />
+        </SettingsSection>
+
+        <SettingsSection section={category("data")}>
+          <BackupCard />
+          {rows("intranet-local-backup-only")}
+          <StorageSummaryCard />
+          {rows("auto-download", "voice-video")}
+        </SettingsSection>
+
+        <SettingsSection section={category("about")}>
+          <UpdateCard />
+          <AboutLegalCard />
+          <CrashReportsCard />
+        </SettingsSection>
+
+        <SettingsSection section={category("account-management")}>
+          <AccountDataCard />
+          <ScalePressable
+            accessibilityRole="button"
+            testID="settings-logout-button"
+            accessibilityLabel="Log out"
+            onPress={handleLogoutPress}
+            contentStyle={styles.logoutContent}
+            style={[
+              styles.logoutRow,
+              {
+                backgroundColor: colors.errorSurface,
+                borderColor: colors.errorBorder,
+              },
+            ]}
           >
-            Theme
-          </ThemedText>
-        </View>
-
-        <ThemesCard />
-        <AppLockCard />
-        <SecuritySummaryCard />
-        <StorageSummaryCard />
-        <BackupCard />
-        <ServersCard />
-        <FederationStatusCard />
-        <SealedSenderCard />
-        <ReadReceiptsCard />
-        <GroupAddPolicyCard />
-        <BlockedUsersCard />
-        <KtWitnessCard />
-        <BackgroundDeliveryCard />
-        <MeshCard />
-        <UpdateCard />
-        <CrashReportsCard />
-
-        {sections.map((section) => (
-          <View key={section.id}>
-            <SettingsSection section={section} onToggle={handleToggle} />
-          </View>
-        ))}
-
-        <AccountDataCard />
-        <AboutLegalCard />
-
-        <ScalePressable
-          accessibilityRole="button"
-          testID="settings-logout-button"
-          accessibilityLabel="Log out"
-          onPress={handleLogoutPress}
-          style={[
-            styles.logoutRow,
-            {
-              backgroundColor: colors.errorSurface,
-              borderColor: colors.errorBorder,
-            },
-          ]}
-        >
-          <MaterialIcons name="logout" size={20} color={colors.error} />
-          <ThemedText
-            style={[styles.logoutText, { color: colors.error }]}
-          >
-            Log out
-          </ThemedText>
-        </ScalePressable>
+            <MaterialIcons name="logout" size={20} color={colors.error} />
+            <ThemedText
+              style={[styles.logoutText, { color: colors.error }]}
+            >
+              Log out
+            </ThemedText>
+          </ScalePressable>
+        </SettingsSection>
       </ScrollView>
       <SignOutConfirmModal
         visible={confirmVisible}
@@ -220,7 +241,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 14,
     paddingBottom: 100,
-    gap: 18,
+    gap: 24,
   },
   headerRow: {
     flexDirection: "row",
@@ -249,15 +270,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 18,
   },
-  sectionLabel: {
-    fontSize: 18,
-    marginBottom: 4,
-    lineHeight: 24,
-  },
   logoutRow: {
-    marginTop: 4,
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: 18,
     paddingVertical: 14,
     paddingHorizontal: 16,
     flexDirection: "row",
@@ -265,8 +280,18 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
   },
+  logoutContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minWidth: 0,
+  },
   logoutText: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 16,
     fontWeight: "700",
+    textAlign: "center",
   },
 });

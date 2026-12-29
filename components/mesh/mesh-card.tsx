@@ -78,7 +78,6 @@ export function MeshCard() {
     setSnap(meshRelayService ? meshRelayService.getSnapshot() : null);
   }
   const [showWarning, setShowWarning] = useState(false);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!meshRelayService) return;
@@ -91,13 +90,8 @@ export function MeshCard() {
 
   const applyPatch = async (patch: Partial<MeshSettings>) => {
     if (!meshRelayService) return;
-    setBusy(true);
-    try {
-      const updated = await meshRelayService.updateSettings(patch);
-      setSettings(updated);
-    } finally {
-      setBusy(false);
-    }
+    const updated = await meshRelayService.updateSettings(patch);
+    setSettings(updated);
   };
 
   const handleMasterPress = () => {
@@ -201,7 +195,7 @@ export function MeshCard() {
             device is nearby while radios are active. Messages stay end-to-end encrypted with
             hourly rotating routing tags.
           </ThemedText>
-          <View style={styles.warningActions}>
+          <View style={styles.warningActions} testID="settings-mesh-warning-actions">
             <ScalePressable
               testID="settings-mesh-warning-confirm"
               accessibilityRole="button"
@@ -289,6 +283,7 @@ export function MeshCard() {
                         borderColor: colors.surfaceBorder,
                       },
                     ]}
+                    contentStyle={styles.transportContent}
                   >
                     <ThemedText style={styles.transportLabel}>{t.label}</ThemedText>
                     <ThemedText
@@ -368,6 +363,7 @@ export function MeshCard() {
           styles.diagBtn,
           { borderColor: colors.surfaceBorder },
         ]}
+        contentStyle={styles.diagContent}
       >
         <MaterialIcons name="speed" size={18} color={colors.tint} />
         <ThemedText style={styles.diagBtnText}>Mesh Diagnostics</ThemedText>
@@ -378,11 +374,10 @@ export function MeshCard() {
 
 const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   card: {
-    borderRadius: 16,
+    borderRadius: 18,
     borderWidth: 1,
     padding: 16,
     gap: 12,
-    marginBottom: 14,
   },
   header: {
     flexDirection: "row",
@@ -391,12 +386,14 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   },
   copy: {
     flex: 1,
+    minWidth: 0,
     gap: 2,
   },
   subtitle: {
     fontSize: 12.5,
   },
   togglePill: {
+    flexShrink: 0,
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 999,
@@ -420,10 +417,15 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   },
   warningActions: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    maxWidth: "100%",
     gap: 8,
     marginTop: 4,
   },
   confirmBtn: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
     backgroundColor: colors.tint,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -435,6 +437,9 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     fontWeight: "600",
   },
   cancelBtn: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -478,7 +483,16 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 9,
   },
+  transportContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    minWidth: 0,
+  },
   transportLabel: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 13,
   },
   transportState: {
@@ -498,7 +512,16 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     borderRadius: 10,
     paddingVertical: 10,
   },
+  diagContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    minWidth: 0,
+  },
   diagBtnText: {
+    flexShrink: 1,
+    minWidth: 0,
     fontSize: 13.5,
     fontWeight: "600",
     color: colors.tint,
