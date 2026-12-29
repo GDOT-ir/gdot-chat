@@ -1,22 +1,8 @@
-import { File, Paths } from "expo-file-system";
+import { File, Paths, type FileHandle } from "expo-file-system";
 
 import { bytesToText, textToBytes } from "@/lib/crypto/encoding";
 
 import type { IExpiryManifestStorage } from "./expiry-reaper-manifest";
-
-type NativeFsFile = {
-  uri: string;
-  exists: boolean;
-  size: number | null;
-  create(): void;
-  delete(): void;
-  open(): {
-    offset: number | null;
-    readBytes(length: number): Uint8Array;
-    writeBytes(bytes: Uint8Array): void;
-    close(): void;
-  };
-};
 
 function normalizeFsPath(uri: string): string {
   return uri.startsWith("file://") ? decodeURIComponent(uri.slice("file://".length)) : uri;
@@ -27,7 +13,7 @@ function normalizeFsPath(uri: string): string {
  * Overwrites old bytes with zeroes before replacing so shredded keys are wiped from disk.
  */
 export function createExpiryManifestStorage(fileName: string): IExpiryManifestStorage {
-  const file = new File(Paths.document, fileName) as unknown as NativeFsFile;
+  const file = new File(Paths.document, fileName);
   const fsPath = normalizeFsPath(file.uri);
 
   return {
@@ -39,10 +25,10 @@ export function createExpiryManifestStorage(fileName: string): IExpiryManifestSt
         if (!file.exists) return null;
         const size = file.size ?? 0;
         if (size <= 0) return null;
-        const handle = file.open();
+        const handle: FileHandle = file.open();
         try {
           handle.offset = 0;
-          const bytes = handle.readBytes(size);
+          const bytes = await handle.readBytes(size);
           return bytesToText(bytes);
         } finally {
           handle.close();
@@ -57,10 +43,10 @@ export function createExpiryManifestStorage(fileName: string): IExpiryManifestSt
         if (file.exists) {
           const oldSize = file.size ?? 0;
           if (oldSize > 0) {
-            const zeroHandle = file.open();
+            const zeroHandle: FileHandle = file.open();
             try {
               zeroHandle.offset = 0;
-              zeroHandle.writeBytes(new Uint8Array(oldSize));
+              await zeroHandle.writeBytes(new Uint8Array(oldSize));
             } finally {
               zeroHandle.close();
             }
@@ -68,10 +54,10 @@ export function createExpiryManifestStorage(fileName: string): IExpiryManifestSt
           file.delete();
         }
         file.create();
-        const handle = file.open();
+        const handle: FileHandle = file.open();
         try {
           handle.offset = 0;
-          handle.writeBytes(nextBytes);
+          await handle.writeBytes(nextBytes);
         } finally {
           handle.close();
         }

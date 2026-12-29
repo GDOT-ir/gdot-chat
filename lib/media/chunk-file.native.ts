@@ -13,20 +13,6 @@ const MEDIA_TMP_DIR = activeNames().mediaTmpDir;
 export type { RandomAccessFile } from "./random-access-file";
 export { MemoryRandomAccessFile, extensionForMime } from "./random-access-file";
 
-type NativeFsFile = {
-  uri: string;
-  exists: boolean;
-  size: number | null;
-  create(): void;
-  delete(): void;
-  open(): {
-    offset: number | null;
-    readBytes(length: number): Uint8Array;
-    writeBytes(bytes: Uint8Array): void;
-    close(): void;
-  };
-};
-
 type NativeFsDirectory = {
   uri?: string;
   exists: boolean;
@@ -37,7 +23,7 @@ type NativeFsDirectory = {
 
 class ExpoRandomAccessFile implements RandomAccessFile {
   constructor(
-    private readonly file: NativeFsFile,
+    private readonly file: File,
     readonly size: number,
   ) {}
 
@@ -45,7 +31,7 @@ class ExpoRandomAccessFile implements RandomAccessFile {
     const handle = this.file.open();
     try {
       handle.offset = offset;
-      return handle.readBytes(length);
+      return await handle.readBytes(length);
     } finally {
       handle.close();
     }
@@ -55,7 +41,7 @@ class ExpoRandomAccessFile implements RandomAccessFile {
     const handle = this.file.open();
     try {
       handle.offset = offset;
-      handle.writeBytes(data);
+      await handle.writeBytes(data);
     } finally {
       handle.close();
     }
@@ -81,7 +67,7 @@ function mediaTmpDir(): NativeFsDirectory {
 }
 
 export async function openExistingFile(uri: string): Promise<RandomAccessFile> {
-  const file = new File(uri) as unknown as NativeFsFile;
+  const file = new File(uri);
   if (!file.exists) {
     throw new Error("Media file is missing");
   }
@@ -102,7 +88,7 @@ export async function createOutputFile(
     Paths.document,
     MEDIA_DIR,
     `${attachmentId}.${MEDIA_AT_REST_EXT}`,
-  ) as unknown as NativeFsFile;
+  );
   if (file.exists) {
     file.delete();
   }
@@ -111,7 +97,7 @@ export async function createOutputFile(
     const handle = file.open();
     try {
       handle.offset = Math.max(0, size - 1);
-      handle.writeBytes(new Uint8Array([0]));
+      await handle.writeBytes(new Uint8Array([0]));
     } finally {
       handle.close();
     }
@@ -130,14 +116,14 @@ export async function createPlainOutputFile(
     Paths.document,
     MEDIA_DIR,
     `${attachmentId}.${extension}`,
-  ) as unknown as NativeFsFile;
+  );
   if (file.exists) file.delete();
   file.create();
   if (size > 0) {
     const handle = file.open();
     try {
       handle.offset = Math.max(0, size - 1);
-      handle.writeBytes(new Uint8Array([0]));
+      await handle.writeBytes(new Uint8Array([0]));
     } finally {
       handle.close();
     }
@@ -147,7 +133,7 @@ export async function createPlainOutputFile(
 
 export async function deleteLocalFile(uri: string): Promise<void> {
   try {
-    const file = new File(uri) as unknown as NativeFsFile;
+    const file = new File(uri);
     if (file.exists) file.delete();
   } catch {
     /* ignore */
@@ -162,7 +148,7 @@ export async function wipeMediaPlaybackTemp(): Promise<number> {
     for (const entry of list) {
       try {
         if (typeof entry === "string") {
-          const f = new File(entry) as unknown as NativeFsFile;
+          const f = new File(entry);
           if (f.exists) {
             f.delete();
             n++;
@@ -171,7 +157,7 @@ export async function wipeMediaPlaybackTemp(): Promise<number> {
           entry.delete();
           n++;
         } else if (entry && typeof entry.uri === "string") {
-          const f = new File(entry.uri) as unknown as NativeFsFile;
+          const f = new File(entry.uri);
           if (f.exists) {
             f.delete();
             n++;
@@ -191,19 +177,19 @@ export async function wipeMediaPlaybackTemp(): Promise<number> {
 export function createNativeVaultFileAccess(): VaultFileAccess {
   return {
     async readFileBytes(uri: string): Promise<Uint8Array> {
-      const file = new File(uri) as unknown as NativeFsFile;
+      const file = new File(uri);
       if (!file.exists) throw new Error("missing file");
       const size = file.size ?? 0;
       const handle = file.open();
       try {
         handle.offset = 0;
-        return handle.readBytes(size);
+        return await handle.readBytes(size);
       } finally {
         handle.close();
       }
     },
     async writeFileBytes(uri: string, bytes: Uint8Array): Promise<void> {
-      const file = new File(uri) as unknown as NativeFsFile;
+      const file = new File(uri);
       if (file.exists) file.delete();
       // Ensure parent dir
       if (uri.includes("gdot-media-tmp")) mediaTmpDir();
@@ -212,7 +198,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
       const handle = file.open();
       try {
         handle.offset = 0;
-        handle.writeBytes(bytes);
+        await handle.writeBytes(bytes);
       } finally {
         handle.close();
       }
@@ -229,7 +215,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
         Paths.document,
         MEDIA_DIR,
         `${attachmentId}.${ext}`,
-      ) as unknown as NativeFsFile;
+      );
       return file.uri;
     },
     tmpUri(attachmentId: string, ext: string): string {
@@ -238,7 +224,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
         Paths.cache,
         MEDIA_TMP_DIR,
         `${attachmentId}.${ext}`,
-      ) as unknown as NativeFsFile;
+      );
       return file.uri;
     },
     async listDurableFiles(): Promise<string[]> {
@@ -258,13 +244,13 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
       mediaTmpDir();
       const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId) as unknown as NativeFsDirectory;
       if (!dir.exists) dir.create();
-      const file = new File(Paths.cache, MEDIA_TMP_DIR, attachmentId, fileName) as unknown as NativeFsFile;
+      const file = new File(Paths.cache, MEDIA_TMP_DIR, attachmentId, fileName);
       if (file.exists) file.delete();
       file.create();
       const handle = file.open();
       try {
         handle.offset = 0;
-        handle.writeBytes(bytes);
+        await handle.writeBytes(bytes);
       } finally {
         handle.close();
       }

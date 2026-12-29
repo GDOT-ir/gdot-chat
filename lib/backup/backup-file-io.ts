@@ -7,7 +7,7 @@
  *   document/gdot-backups/   backups the user chose to keep in the app ("local_save")
  */
 import * as DocumentPicker from "expo-document-picker";
-import { Directory, File, Paths } from "expo-file-system";
+import { Directory, File, Paths, type FileHandle } from "expo-file-system";
 import * as Sharing from "expo-sharing";
 
 import { openExistingFile } from "@/lib/media/chunk-file";
@@ -17,15 +17,11 @@ import { BACKUP_FILE_EXT, BACKUP_MIME } from "./backup-crypto";
 import type { BackupDestinationIo } from "./backup-destinations";
 import type { BackupFilesIo, BackupTempFile } from "./backup-service";
 
-type FsHandle = { offset: number | null; writeBytes(b: Uint8Array): void; close(): void };
-type FsFile = { uri: string; name?: string; exists: boolean; size: number | null; create(): void; delete(): void; open(): FsHandle; move(to: unknown): void; copy(to: unknown): void };
-type FsDir = { uri: string; exists: boolean; create(): void; delete(): void; list(): unknown[] };
-
 const TMP = "gdot-backup-tmp";
 const SAVED = "gdot-backups";
 
-function dir(base: unknown, name: string): FsDir {
-  const d = new Directory(base as never, name) as unknown as FsDir;
+function dir(base: Directory, name: string): Directory {
+  const d = new Directory(base, name);
   if (!d.exists) d.create();
   return d;
 }
@@ -37,16 +33,16 @@ function safeName(name: string): string {
 
 export async function createTempBackupFile(name: string): Promise<BackupTempFile> {
   dir(Paths.cache, TMP);
-  const f = new File(Paths.cache, TMP, safeName(name)) as unknown as FsFile;
+  const f = new File(Paths.cache, TMP, safeName(name));
   if (f.exists) f.delete();
   f.create();
-  const h = f.open();
+  const h: FileHandle = f.open();
   let open = true;
   return {
     uri: f.uri,
     sink: {
       async write(bytes: Uint8Array) {
-        h.writeBytes(bytes);
+        await h.writeBytes(bytes);
       },
       async close() {
         if (open) {
@@ -64,7 +60,7 @@ export async function openBackupFile(uri: string): Promise<RandomAccessFile> {
 
 export async function deleteBackupFile(uri: string): Promise<void> {
   try {
-    const f = new File(uri) as unknown as FsFile;
+    const f = new File(uri);
     if (f.exists) f.delete();
   } catch {
     /* ignore */
@@ -74,7 +70,7 @@ export async function deleteBackupFile(uri: string): Promise<void> {
 /** Remove every temporary backup file (start-up, screen closed). */
 export async function wipeTempBackups(): Promise<void> {
   try {
-    const d = new Directory(Paths.cache, TMP) as unknown as FsDir;
+    const d = new Directory(Paths.cache, TMP);
     if (d.exists) d.delete();
   } catch {
     /* ignore */
@@ -85,11 +81,12 @@ export type SavedBackup = { uri: string; name: string; size: number };
 
 export async function listSavedBackups(): Promise<SavedBackup[]> {
   try {
-    const d = new Directory(Paths.document, SAVED) as unknown as FsDir;
+    const d = new Directory(Paths.document, SAVED);
     if (!d.exists) return [];
     const out: SavedBackup[] = [];
     for (const x of d.list()) {
-      const f = x as FsFile;
+      if (!(x instanceof File)) continue;
+      const f = x;
       if (!f || typeof f.uri !== "string" || !f.uri.endsWith("." + BACKUP_FILE_EXT)) continue;
       out.push({ uri: f.uri, name: f.name ?? f.uri.split("/").pop() ?? "backup", size: f.size ?? 0 });
     }
@@ -101,11 +98,11 @@ export async function listSavedBackups(): Promise<SavedBackup[]> {
 
 async function saveLocal(uri: string, name: string): Promise<string> {
   dir(Paths.document, SAVED);
-  const dest = new File(Paths.document, SAVED, safeName(name)) as unknown as FsFile;
+  const dest = new File(Paths.document, SAVED, safeName(name));
   if (dest.exists) dest.delete();
-  const src = new File(uri) as unknown as FsFile;
-  src.move(dest);
-  return (src as FsFile).uri;
+  const src = new File(uri);
+  await src.move(dest);
+  return src.uri;
 }
 
 async function share(uri: string, _name: string): Promise<void> {

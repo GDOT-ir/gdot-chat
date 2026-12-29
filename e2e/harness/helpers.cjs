@@ -61,7 +61,9 @@ async function bridgePost(endpoint, body = {}) {
 }
 
 const peerApi = {
-  createPeer: (label) => bridgePost("/peers", { label }),
+  createPeer: (label, options = {}) => bridgePost("/peers", { label, media: options.media === true }),
+  receivedMedia: (peerId) => bridgePost("/peers/" + encodeURIComponent(peerId) + "/received-media"),
+  mediaGroups: (peerId) => bridgePost("/peers/" + encodeURIComponent(peerId) + "/media-groups"),
   addContact: (peerId, username) =>
     bridgePost("/peers/" + encodeURIComponent(peerId) + "/add-contact", { username }),
   sendDirect: (peerId, toUsername, text) =>

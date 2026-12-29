@@ -1,13 +1,18 @@
 import { webcrypto } from "node:crypto";
 import http from "node:http";
 
-if (!globalThis.crypto?.getRandomValues) {
-  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
-}
+import { detectGencFormat } from "@/lib/media/genc-range-map";
+import { decryptFixedSlotCipherToPlaintext, decryptPackedCipherToPlaintext } from "@/lib/media/media-at-rest";
+import { MemoryRandomAccessFile } from "@/lib/media/random-access-file";
+import { auditMp4 } from "@/lib/media/sanitize/audit-mp4";
 
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { createClientStack, type ClientStack } from "@/lib/test/server-e2e/client-stack";
+
+if (!globalThis.crypto?.getRandomValues) {
+  Object.defineProperty(globalThis, "crypto", { value: webcrypto, configurable: true });
+}
 
 appLockStore.unlock();
 
@@ -55,7 +60,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/peers") {
       const body = await readJson(req);
       const label = typeof body.label === "string" && body.label ? body.label : "peer";
-      const stack = await createClientStack(label);
+      const stack = await createClientStack(label, { media: body.media === true });
       peers.set(stack.username, stack);
       return sendJson(res, 200, {
         id: stack.username,
@@ -64,7 +69,7 @@ const server = http.createServer(async (req, res) => {
         deviceId: stack.deviceId,
       });
     }
-    const m = url.pathname.match(/^\/peers\/([^/]+)\/(add-contact|send-direct|send-direct-burst|sync|create-group|send-group)$/);
+    const m = url.pathname.match(/^\/peers\/([^/]+)\/(add-contact|send-direct|send-direct-burst|sync|create-group|send-group|received-media|media-groups)$/);
     if (m && req.method === "POST") {
       const peerId = decodeURIComponent(m[1]!);
       const action = m[2]!;
@@ -124,6 +129,63 @@ const server = http.createServer(async (req, res) => {
         const group = await stack.groupsApi.create({ memberUserIds });
         await stack.groupSyncService.syncGroup(group.id, group);
         return sendJson(res, 200, { ok: true, groupId: group.id, name });
+      }
+      if (action === "media-groups") {
+        await stack.syncService.pullPending();
+        await stack.syncService.syncGroups();
+        const groups = await stack.groupStore.listGroups();
+        for (const g of groups) {
+          if (g.inviteState === "pending") await stack.groupStore.setGroupInviteState?.(g.id, "accepted");
+        }
+        return sendJson(res, 200, { ok: true, groups: groups.map((g) => ({ id: g.id, title: g.title ?? null })) });
+      }
+      if (action === "received-media") {
+        if (!stack.mediaTransfer) return sendJson(res, 400, { error: "Peer was not created with media enabled" });
+        await stack.syncService.pullPending();
+        await stack.syncService.syncGroups();
+        await stack.syncService.pullPending();
+        const messages = [...stack.messageStore.messages.values()].filter(
+          (msg) => msg.direction === "incoming" && (msg.kind === "video" || msg.kind === "image" || msg.kind === "voice" || msg.kind === "file"),
+        );
+        const media = [];
+        for (const msg of messages) {
+          const attachmentId = msg.attachmentId;
+          if (!attachmentId) throw new Error("Received media message has no attachment");
+          let row = await stack.stores.attachmentStore.get(attachmentId);
+          if (!row || row.transferState !== "available" || !stack.mediaDownloads.has(attachmentId)) {
+            if (row?.transferState !== "downloading") {
+              await stack.mediaTransfer.downloadAttachment(attachmentId);
+            } else {
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            row = await stack.stores.attachmentStore.get(attachmentId);
+          }
+          const downloaded = stack.mediaDownloads.get(attachmentId);
+          if (!row || row.transferState !== "available" || !downloaded) {
+            throw new Error("Received media is not available yet");
+          }
+          const encrypted = downloaded.bytes();
+          const common = {
+            key: row.mediaKey,
+            noncePrefix: row.noncePrefix,
+            attachmentId,
+            plainSize: row.plainSizeBytes,
+            chunkCount: row.chunkCount,
+          };
+          const format = detectGencFormat(encrypted, row.chunkCount, row.plainSizeBytes, row.chunkSize);
+          const plain = format === "packed"
+            ? decryptPackedCipherToPlaintext({ ...common, packed: encrypted })
+            : decryptFixedSlotCipherToPlaintext({ ...common, chunkSize: row.chunkSize, fileBytes: encrypted });
+          media.push({
+            attachmentId,
+            conversationId: msg.conversationId,
+            kind: msg.kind,
+            mimeType: row.mimeType,
+            base64: Buffer.from(plain).toString("base64"),
+            audit: msg.kind === "video" ? await auditMp4(new MemoryRandomAccessFile(plain)) : [],
+          });
+        }
+        return sendJson(res, 200, { ok: true, media });
       }
       if (action === "send-group") {
         const groupId = String(body.groupId || "");
