@@ -1,4 +1,4 @@
-import { FlashList, type FlashListRef } from "@shopify/flash-list";
+import { FlashList } from "@shopify/flash-list";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
@@ -8,13 +8,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { GestureDetector } from "react-native-gesture-handler";
-import {
-  KeyboardAvoidingView,
-  useKeyboardState,
-} from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ActivityIndicator, StyleSheet } from "react-native";
 
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
 import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
@@ -31,6 +25,11 @@ import {
   type RoomVideoOverlayHandle,
 } from "@/components/chat/room-composer";
 import { RoomHeaderOptions } from "@/components/chat/room-header";
+import { RoomLayout } from "@/components/chat/room-layout";
+import {
+  ROOM_MESSAGE_LIST_PROPS,
+  RoomMessageListArea,
+} from "@/components/chat/room-message-list";
 import {
   RoomReactionOverlay,
   type ReactionAnchor,
@@ -41,13 +40,11 @@ import {
   identityBannerText,
 } from "@/components/identity/identity-alert-banner";
 import { useComposerBlock } from "@/components/identity/send-blocked-banner";
-import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useUnseenIdentityAlerts } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
-import { useKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
@@ -66,11 +63,6 @@ import { useColors } from "@/stores/theme-store";
 
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
-const MAINTAIN_VISIBLE_CONFIG = {
-  startRenderingFromBottom: true,
-  autoscrollToBottomThreshold: 40,
-  animateAutoScrollToBottom: true,
-} as const;
 const GROUP_COMPOSER_TEST_IDS: RoomComposerTestIDs = {
   input: "group-composer-input",
   attach: "group-composer-attach",
@@ -115,6 +107,8 @@ export default function GroupRoomScreen() {
   const [inviteBusy, setInviteBusy] = useState(false);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const { acceptGroup, leaveGroup, leaveAndBlockGroup } = useGroupInvites();
+  const [resolvedInviteGroupId, setResolvedInviteGroupId] = useState<string | null>(null);
+  const inviteResolved = !groupId || resolvedInviteGroupId === groupId;
   const isInvitePending = inviteState === "pending";
   // Phase 2 round 0: this phone may not send (app gate, software-key fallback) → send + record are
   // greyed out and disabled. A member whose identity changed does not block the group (the
@@ -124,14 +118,6 @@ export default function GroupRoomScreen() {
 
   const router = useRouter();
   const colors = useColors();
-  const insets = useSafeAreaInsets();
-  // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const {
-    ref: keyboardRef,
-    onLayout: onKeyboardLayout,
-    offset: keyboardVerticalOffset,
-  } = useKeyboardVerticalOffset();
 
   const [recordingLive, setRecordingLive] = useState(false);
   const [highlightState, setHighlightState] = useState<{
@@ -141,12 +127,15 @@ export default function GroupRoomScreen() {
   const [receiptLabels, setReceiptLabels] = useState<
     Record<string, GroupReceiptLabel>
   >({});
+  const [resolvedReceipts, setResolvedReceipts] = useState<{
+    groupId: string;
+    ids: Set<string>;
+  }>(() => ({ groupId: "", ids: new Set() }));
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(
     null,
   );
   const [activePlaybackId, setActivePlayback] = useState<string | null>(null);
 
-  const listRef = useRef<FlashListRef<Message>>(null);
   const composerRef = useRef<RoomComposerHandle>(null);
   const videoOverlayRef = useRef<RoomVideoOverlayHandle>(null);
   const reactionOverlayRef = useRef<RoomReactionOverlayHandle>(null);
@@ -155,6 +144,7 @@ export default function GroupRoomScreen() {
   const { draft, getDraft, setDraft, clearDraft } = useComposerDraft(groupId);
   const {
     messages: localMessages,
+    loading: messagesLoading,
     attachments,
     reload: reloadMessages,
     loadOlder,
@@ -176,6 +166,7 @@ export default function GroupRoomScreen() {
       setInviteState(g?.inviteState === "pending" ? "pending" : "accepted");
       setInvitedByUserId(g?.invitedByUserId ?? null);
       setLocalTitle(g?.title ?? null);
+      setResolvedInviteGroupId(groupId);
     };
     void loadInvite();
     return () => {
@@ -196,15 +187,17 @@ export default function GroupRoomScreen() {
 
   // FEAT-26 follow-up + FEAT-29: suppress alerts for open accepted group (paused while pending).
   useEffect(() => {
-    if (isInvitePending || !groupId || !messageNotificationCoordinator) return;
+    if (!inviteResolved || isInvitePending || !groupId || !messageNotificationCoordinator) return;
     return messageNotificationCoordinator.setActiveConversation({
       kind: "group",
       id: groupId,
     });
-  }, [groupId, isInvitePending, messageNotificationCoordinator]);
+  }, [groupId, inviteResolved, isInvitePending, messageNotificationCoordinator]);
 
   // Step 9: members' identity alerts (device changes, changed identity -> not sent group messages).
   const [memberList, setMemberList] = useState<{ userId: string; username: string }[]>([]);
+  const [membersSettledFor, setMembersSettledFor] = useState<string | null>(null);
+  const [confirmSettledFor, setConfirmSettledFor] = useState<string | null>(null);
   useEffect(() => {
     if (!groupId) return;
     let cancelled = false;
@@ -215,6 +208,7 @@ export default function GroupRoomScreen() {
       const convs = await conversationStore?.listAll?.().catch(() => []) ?? [];
       const byPeer = new Map(convs.map((c) => [c.peerUserId, c.peerUsername]));
       if (!cancelled) {
+        setMembersSettledFor(groupId);
         setMemberList(list.map((m) => ({ userId: m.userId, username: resolveGroupMemberDisplay({ userId: m.userId, memberUsername: m.username, usernameSource: m.usernameSource, serverDomain: m.serverDomain, local1to1Username: byPeer.get(m.userId) }).label })));
       }
     })();
@@ -262,6 +256,7 @@ export default function GroupRoomScreen() {
       const mine =
         (await groupStore.listMembers(groupId, true).catch(() => [])) ?? [];
       if (cancelled) return;
+      setConfirmSettledFor(groupId);
       setNeedsConfirm(
         !!group &&
           group.membershipConfirmed === false &&
@@ -374,17 +369,41 @@ export default function GroupRoomScreen() {
   useEffect(() => {
     if (!groupId) return;
     let cancelled = false;
+    const markReceiptsResolved = () => {
+      setResolvedReceipts((prev) => {
+        const ids = prev.groupId === groupId ? prev.ids : new Set<string>();
+        if (
+          prev.groupId === groupId &&
+          localMessages.every((m) => ids.has(m.id))
+        ) {
+          return prev;
+        }
+        return {
+          groupId,
+          ids: new Set([...ids, ...localMessages.map((m) => m.id)]),
+        };
+      });
+    };
     void (async () => {
       const next: Record<string, GroupReceiptLabel> = {};
       const members = (
-        (await groupStore.listMembers(groupId, true)) ?? []
+        (await groupStore.listMembers(groupId, true).catch((error: unknown) => {
+          if (!cancelled) markReceiptsResolved();
+          throw error;
+        })) ?? []
       ).filter((m) => m.userId !== currentUserId);
       for (const m of localMessages) {
         if (m.direction !== "outgoing" || m.kind !== "text") continue;
-        const agg = await syncService.getGroupReceiptAggregate(
-          groupId,
-          m.clientId,
-        );
+        let agg: Awaited<ReturnType<typeof syncService.getGroupReceiptAggregate>>;
+        try {
+          agg = await syncService.getGroupReceiptAggregate(
+            groupId,
+            m.clientId,
+          );
+        } catch (error) {
+          if (!cancelled) markReceiptsResolved();
+          throw error;
+        }
         if (!agg) continue;
         const deliveredAll =
           members.length > 0 &&
@@ -412,6 +431,7 @@ export default function GroupRoomScreen() {
         setReceiptLabels((prev) =>
           JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
         );
+        markReceiptsResolved();
       }
 
       const marked = markedReadRef.current.ids;
@@ -444,16 +464,6 @@ export default function GroupRoomScreen() {
       cancelled = true;
     };
   }, [groupId, isInvitePending, localMessages, groupStore, syncService, currentUserId, memberList]);
-
-  const prevMessageCount = useRef(messages.length);
-  useEffect(() => {
-    if (messages.length > prevMessageCount.current) {
-      requestAnimationFrame(() => {
-        listRef.current?.scrollToEnd({ animated: true });
-      });
-    }
-    prevMessageCount.current = messages.length;
-  }, [messages.length]);
 
   const handleOpenGroupInfo = useCallback(() => {
     router.push({
@@ -595,10 +605,11 @@ export default function GroupRoomScreen() {
   );
 
   const listEmptyComponent = useMemo(
-    () => (
-      <ThemedText style={styles.emptyText}>No messages yet</ThemedText>
-    ),
-    [],
+    () =>
+      messagesLoading ? null : (
+        <ThemedText style={styles.emptyText}>No messages yet</ThemedText>
+      ),
+    [messagesLoading],
   );
 
   const listHeaderComponent = useMemo(
@@ -609,31 +620,40 @@ export default function GroupRoomScreen() {
     [loadingOlder],
   );
 
-  return (
-    <View
-      testID="group-bottom-inset"
-      style={[
-        styles.safeArea,
-        {
-          backgroundColor: colors.background,
-          paddingBottom: keyboardVisible ? 0 : insets.bottom,
+  const visibleMessages = useMemo(
+    () =>
+      messages.filter(
+        (m, index) => {
+          const local = localMessages[index];
+          return (
+            !groupId ||
+            !local ||
+            local.direction !== "outgoing" ||
+            local.kind !== "text" ||
+            (resolvedReceipts.groupId === groupId &&
+              resolvedReceipts.ids.has(local.id))
+          );
         },
-      ]}
+      ),
+    [groupId, localMessages, messages, resolvedReceipts],
+  );
+  const initialLoading =
+    Boolean(groupId) &&
+    (!inviteResolved ||
+      messagesLoading ||
+      membersSettledFor !== groupId ||
+      confirmSettledFor !== groupId ||
+      Boolean(groupFederation.loading) ||
+      visibleMessages.length !== messages.length);
+
+  return (
+    <RoomLayout
+      mode="group"
+      gesture={swipeBackGesture}
+      conversationId={groupId}
+      initialLoading={initialLoading}
+      fallbackBottomBar={!inviteResolved || isInvitePending}
     >
-      <GestureDetector gesture={swipeBackGesture}>
-        <View style={styles.gestureFill} testID="group-swipe-root">
-          <ScreenTopAccent />
-          <KeyboardAvoidingView
-            // react-native-keyboard-controller@1.22.7 types ref as Ref<typeof View> under RN 0.88.
-            ref={keyboardRef as never}
-            onLayout={onKeyboardLayout}
-            testID="group-keyboard-avoid"
-            style={styles.keyboardRoot}
-            behavior="padding"
-            // Measured distance from the window top to this view (native header + status bar).
-            keyboardVerticalOffset={keyboardVerticalOffset}
-          >
-            <View style={styles.container}>
               <RoomHeaderOptions
                 title={title}
                 infoButtonTestID="group-info-button"
@@ -642,7 +662,7 @@ export default function GroupRoomScreen() {
 
               <RoomVideoOverlay ref={videoOverlayRef} />
 
-              {isInvitePending ? (
+              {inviteResolved && isInvitePending ? (
                 <GroupInviteBanner
                   invitedByUserId={invitedByUserId}
                   busy={inviteBusy}
@@ -711,22 +731,21 @@ export default function GroupRoomScreen() {
                 testIDPrefix="group"
               />
 
-              <FlashList
-                ref={listRef}
-                testID="group-message-list"
-                data={messages}
-                keyExtractor={keyExtractor}
-                getItemType={getMessageItemType}
-                contentContainerStyle={styles.messageList}
-                keyboardShouldPersistTaps="handled"
-                maintainVisibleContentPosition={MAINTAIN_VISIBLE_CONFIG}
-                drawDistance={280}
-                onStartReached={onEndReachedOlder}
-                onStartReachedThreshold={0.4}
-                ListEmptyComponent={listEmptyComponent}
-                ListHeaderComponent={listHeaderComponent}
-                renderItem={renderItem}
-              />
+              <RoomMessageListArea hold={!inviteResolved}>
+                <FlashList
+                  {...ROOM_MESSAGE_LIST_PROPS}
+                  testID="group-message-list"
+                  data={visibleMessages}
+                  keyExtractor={keyExtractor}
+                  getItemType={getMessageItemType}
+                  drawDistance={280}
+                  onStartReached={onEndReachedOlder}
+                  onStartReachedThreshold={0.4}
+                  ListEmptyComponent={messages.length > 0 ? null : listEmptyComponent}
+                  ListHeaderComponent={listHeaderComponent}
+                  renderItem={renderItem}
+                />
+              </RoomMessageListArea>
 
               <RoomReactionOverlay
                 ref={reactionOverlayRef}
@@ -734,7 +753,7 @@ export default function GroupRoomScreen() {
                 onHighlightChange={setHighlightState}
               />
 
-              {isInvitePending ? null : <RoomComposer
+              {!inviteResolved || isInvitePending ? null : <RoomComposer
                 ref={composerRef}
                 mode="group"
                 conversationId={groupId}
@@ -750,22 +769,13 @@ export default function GroupRoomScreen() {
                 discardVoiceOnBlur
                 testIDs={GROUP_COMPOSER_TEST_IDS}
               />}
-            </View>
-          </KeyboardAvoidingView>
-        </View>
-      </GestureDetector>
-    </View>
+    </RoomLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1 },
-  keyboardRoot: { flex: 1 },
-  container: { flex: 1 },
-  messageList: { padding: 16, gap: 12 },
   confirmBanner: { padding: 12 },
   confirmBannerText: { fontWeight: "700" },
   emptyText: { opacity: 0.6, textAlign: "center" },
   loadingOlderIndicator: { marginVertical: 12 },
-  gestureFill: { flex: 1 },
 });

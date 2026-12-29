@@ -10,6 +10,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { DISAPPEARING_OPTIONS_SEC, ttlChip, ttlLabel, type TimerState } from "@/lib/session/disappearing/timer-policy";
 import { useColors } from "@/stores/theme-store";
+import { useRoomSourceLoading } from "@/components/chat/room-message-list";
 
 export function DisappearingTimerBar({
   conversationId,
@@ -24,6 +25,10 @@ export function DisappearingTimerBar({
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [state, setState] = useState<TimerState | null>(null);
+  const markTimerSettled = useRoomSourceLoading(
+    Boolean(disappearing && conversationId),
+    conversationId,
+  );
   const [canChange, setCanChange] = useState(!isGroup);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -53,6 +58,9 @@ export function DisappearingTimerBar({
       } catch {
         /* locked */
       }
+      finally {
+        if (alive) markTimerSettled();
+      }
     };
     void fetchTimer();
     const unsub = disappearing.onChange((ids) => {
@@ -62,7 +70,7 @@ export function DisappearingTimerBar({
       alive = false;
       unsub();
     };
-  }, [disappearing, conversationId, isGroup]);
+  }, [disappearing, conversationId, isGroup, markTimerSettled]);
 
   if (!disappearing) return null;
   const ttl = state?.ttlSec ?? 0;

@@ -1,27 +1,13 @@
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import React from "react";
-import { Platform, StyleSheet } from "react-native";
+import { StyleSheet } from "react-native";
 import { screen, waitFor } from "@testing-library/react-native";
 
-import { computeKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import ChatRoomScreen from "@/app/ChatRoom";
+import { computeKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import GroupRoomScreen from "@/app/GroupRoom";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
-
-// Controllable measured offset; the measurement itself is covered by the pure-rule tests.
-const mockKeyboardOffset = { fn: jest.fn(() => 0) };
-jest.mock("@/hooks/use-keyboard-vertical-offset", () => {
-  const actual = jest.requireActual("@/hooks/use-keyboard-vertical-offset");
-  return {
-    ...actual,
-    useKeyboardVerticalOffset: () => ({
-      ref: { current: null },
-      offset: mockKeyboardOffset.fn(),
-      onLayout: jest.fn(),
-    }),
-  };
-});
 
 const expoRouter = jest.requireMock("expo-router") as {
   useLocalSearchParams: jest.Mock;
@@ -128,7 +114,7 @@ const safeAreaTestInsets = (
   }
 ).__safeAreaTestInsets;
 
-describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () => {
+describe("Room keyboard and safe-area chrome (react-native-keyboard-controller)", () => {
   const rooms = [
     { name: "ChatRoom", Screen: ChatRoomScreen, testID: "chat-keyboard-avoid", insetID: "chat-bottom-inset", kind: "cid" },
     { name: "GroupRoom", Screen: GroupRoomScreen, testID: "group-keyboard-avoid", insetID: "group-bottom-inset", kind: "gid" },
@@ -144,26 +130,18 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
       paddingBottom?: number;
     }).paddingBottom;
 
-  describe("measured keyboard offset", () => {
-    const originalOS = Platform.OS;
-    afterEach(() => {
-      Platform.OS = originalOS;
-    });
-
+  describe("automatic keyboard offset", () => {
     it.each(rooms)(
-      "$name passes the measured offset from useKeyboardVerticalOffset to the KAV",
+      "$name measures its position automatically with react-native-keyboard-controller",
       async ({ Screen, testID, kind }) => {
-        const offset = 50 + Math.floor(Math.random() * 80) + 0.5;
-        mockKeyboardOffset.fn.mockReturnValue(offset);
         const id = randomId(kind);
         expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "KAV" });
         await renderWithServices(<Screen />, servicesWithDraft(id, ""));
         await waitFor(() => {
-          expect(screen.getByTestId(testID).props.keyboardVerticalOffset).toBe(
-            offset,
-          );
+          expect(screen.getByTestId(testID).props.automaticOffset).toBe(true);
         });
         expect(screen.getByTestId(testID).props.behavior).toBe("padding");
+        expect(screen.getByTestId(testID).props.keyboardVerticalOffset).toBeUndefined();
       },
     );
 
@@ -189,8 +167,9 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
   });
 
   it.each(rooms)(
-    "$name keeps the bottom safe-area inset while the keyboard is closed and drops it while open",
-    async ({ Screen, insetID, kind }) => {
+    "$name applies one bottom safe-area inset inside the composer and drops it while the keyboard is open",
+    async ({ Screen, name, insetID, kind }) => {
+      const barID = name === "ChatRoom" ? "chat-composer-bar" : "group-composer-bar";
       const id = randomId(kind);
       // Random inset simulating a device gesture/navigation bar.
       const bottom = 20 + Math.floor(Math.random() * 40);
@@ -200,7 +179,8 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
       const services = servicesWithDraft(id, "");
       const view = await renderWithServices(<Screen />, services);
       await waitFor(() => {
-        expect(bottomPadding(insetID)).toBe(bottom);
+        expect(bottomPadding(barID)).toBe(10 + bottom);
+        expect(bottomPadding(insetID) ?? 0).toBe(0);
       });
 
       keyboardTestState.isVisible = true;
@@ -210,7 +190,8 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
         </AppServicesProvider></GestureHandlerRootView>,
       );
       await waitFor(() => {
-        expect(bottomPadding(insetID)).toBe(0);
+        expect(bottomPadding(barID)).toBe(10);
+        expect(bottomPadding(insetID) ?? 0).toBe(0);
       });
 
       keyboardTestState.isVisible = false;
@@ -220,36 +201,33 @@ describe("KeyboardAvoidingView chrome (react-native-keyboard-controller)", () =>
         </AppServicesProvider></GestureHandlerRootView>,
       );
       await waitFor(() => {
-        expect(bottomPadding(insetID)).toBe(bottom);
+        expect(bottomPadding(barID)).toBe(10 + bottom);
+        expect(bottomPadding(insetID) ?? 0).toBe(0);
       });
     },
   );
 
-  it("both rooms use the same KAV wiring (source parity, no RN KAV, measured offset, conditional bottom inset)", () => {
+  it("both rooms use the same shared layout wiring (source parity)", () => {
     const fs = require("fs") as typeof import("fs");
     const path = require("path") as typeof import("path");
-    const read = (f: string) =>
-      fs.readFileSync(path.join(__dirname, "..", "..", "app", f), "utf8");
+    const root = path.join(__dirname, "..", "..");
+    const layout = fs.readFileSync(
+      path.join(root, "components", "chat", "room-layout.tsx"),
+      "utf8",
+    );
+    expect(layout).toContain('from "react-native-keyboard-controller"');
+    expect(layout).toContain("automaticOffset");
+    expect(layout).toContain("useKeyboardContext()");
+    expect(layout).not.toContain("useHeaderHeight");
+    expect(layout).not.toContain("<SafeAreaView");
     for (const file of ["ChatRoom.tsx", "GroupRoom.tsx"]) {
-      const src = read(file);
-      expect(src).toMatch(
-        /import \{[^}]*KeyboardAvoidingView[^}]*\} from "react-native-keyboard-controller"/,
-      );
-      // The RN core KAV must not be imported from "react-native".
-      const rnImport = src.match(/import \{([^}]*)\} from "react-native";/);
-      expect(rnImport?.[1] ?? "").not.toContain("KeyboardAvoidingView");
-      expect(src).toContain("keyboardVerticalOffset={keyboardVerticalOffset}");
-      expect(src).toContain("useKeyboardVerticalOffset()");
-      expect(src).toContain("onLayout={onKeyboardLayout}");
-      // No header-height-based or hardcoded offset.
-      expect(src).not.toContain("useHeaderHeight");
-      expect(src).not.toContain("KEYBOARD_EXTRA_OFFSET");
-      expect(src).not.toMatch(/keyboardVerticalOffset=\{\s*\d/);
-      // Bottom inset only while the keyboard is closed.
-      expect(src).toContain("useKeyboardState((state) => state.isVisible)");
-      expect(src).toContain(
-        "paddingBottom: keyboardVisible ? 0 : insets.bottom",
-      );
+      const src = fs.readFileSync(path.join(root, "app", file), "utf8");
+      expect(src).toContain('from "@/components/chat/room-layout"');
+      expect(src).toContain("<RoomLayout");
+      expect(src).toContain("{...ROOM_MESSAGE_LIST_PROPS}");
+      expect(src).not.toContain("KeyboardAvoidingView");
+      expect(src).not.toContain("paddingBottom:");
+      expect(src).not.toContain("autoFocusOnMount");
       expect(src).not.toContain("<SafeAreaView");
       // FEAT-27: both rooms discard an in-progress voice recording on screen blur.
       expect(src).toMatch(/<RoomComposer[\s\S]*?\bdiscardVoiceOnBlur\b[\s\S]*?\/>/);

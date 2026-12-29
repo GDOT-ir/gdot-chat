@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react-native";
+import { render, screen, within } from "@testing-library/react-native";
 
 import { TextMessageBubble } from "@/components/reactions/text-message-bubble";
 import { randomId } from "./helpers";
@@ -26,12 +26,19 @@ async function renderBubble(status: string | undefined, isMine = true) {
   return text;
 }
 
+function expectMeta(glyph: string) {
+  expect(screen.getByText("12:00")).toBeTruthy();
+  const meta = screen.getByText("12:00").parent;
+  if (!meta) throw new Error("Missing message metadata row");
+  expect(within(meta).getByText(glyph)).toBeTruthy();
+}
+
 describe("TextMessageBubble delivery ticks", () => {
   it("shows clock indicator while sending/pending/uploading", async () => {
     for (const status of ["sending", "pending", "uploading"] as const) {
       const text = await renderBubble(status);
       expect(screen.getByText(text)).toBeTruthy();
-      expect(screen.getByText(/12:00 ◷$/)).toBeTruthy();
+      expectMeta("◷");
       await screen.unmount();
     }
   });
@@ -39,13 +46,13 @@ describe("TextMessageBubble delivery ticks", () => {
   it("shows single tick when sent", async () => {
     const text = await renderBubble("sent");
     expect(screen.getByText(text)).toBeTruthy();
-    expect(screen.getByText(/12:00 ✓$/)).toBeTruthy();
+    expectMeta("✓");
   });
 
   it("shows double tick when delivered or read", async () => {
     const deliveredText = await renderBubble("delivered");
     expect(screen.getByText(deliveredText)).toBeTruthy();
-    expect(screen.getByText(/12:00 ✓✓$/)).toBeTruthy();
+    expectMeta("✓✓");
     await screen.unmount();
 
     const readText = await renderBubble("read");

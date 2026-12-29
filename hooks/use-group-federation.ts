@@ -17,6 +17,8 @@ export interface GroupFederationInfo {
   accessibilityLabel: string | undefined;
   /** True when the remote home server or any remote member server has KT quorum M=0. */
   unwitnessedWarning: boolean;
+  /** True only while the first federation lookup for this group is unresolved. */
+  loading?: boolean;
 }
 
 const EMPTY: GroupFederationInfo = {
@@ -38,6 +40,7 @@ export function useGroupFederation(
   federatedTrustStore?: Pick<IFederatedServerTrustStore, "get"> | null,
 ): GroupFederationInfo {
   const [info, setInfo] = useState<GroupFederationInfo>(EMPTY);
+  const [settledGroupId, setSettledGroupId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!groupId || !groupStore) return;
@@ -87,6 +90,7 @@ export function useGroupFederation(
             ? "Federated group with members on " + remoteMemberDomains.join(", ")
             : undefined;
 
+        setSettledGroupId(groupId);
         setInfo({
           homeServerDomain,
           remoteMemberDomains,
@@ -96,7 +100,10 @@ export function useGroupFederation(
           unwitnessedWarning,
         });
       } catch {
-        if (alive) setInfo(EMPTY);
+        if (alive) {
+          setInfo(EMPTY);
+          setSettledGroupId(groupId);
+        }
       }
     })();
     return () => {
@@ -104,5 +111,6 @@ export function useGroupFederation(
     };
   }, [groupId, groupStore, federatedTrustStore]);
 
-  return !groupId || !groupStore ? EMPTY : info;
+  if (!groupId || !groupStore) return EMPTY;
+  return settledGroupId === groupId ? info : { ...info, loading: true };
 }

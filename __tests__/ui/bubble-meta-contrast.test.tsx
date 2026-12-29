@@ -1,6 +1,6 @@
 import React from "react";
 import { StyleSheet, Text } from "react-native";
-import { screen } from "@testing-library/react-native";
+import { screen, within } from "@testing-library/react-native";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { APP_THEMES, resolveThemeColors, type ThemeId } from "@/constants/theme";
@@ -324,9 +324,10 @@ describe.each(VARIANTS)("ChatMessageRow meta color (%s)", (variant) => {
     expect(colorOf(timeNode("09:01"))).toBe(expected.received);
     // The group header (sender name) is present only in the group variant, so both code paths run.
     if (variant === "group") expect(screen.getByTestId(`sender-${incoming.id}`)).toBeTruthy();
-    // Includes the delivery ticks, which share the timestamp's Text and color.
+    // The fixed-width delivery slot uses the same color as the timestamp.
     expect(colorOf(timeNode("09:02"))).toBe(expected.sent);
-    expect(screen.getByText("09:02 ✓✓")).toBeTruthy();
+    const tick = within(screen.getByTestId("delivery-status-slot-" + outgoing.id)).getByText("✓✓");
+    expect(colorOf(tick)).toBe(expected.sent);
   });
 
   it.each(THEME_CASES)("%s: voice/video timestamps (both directions) use the media meta color", async (_n, themeId, mode) => {

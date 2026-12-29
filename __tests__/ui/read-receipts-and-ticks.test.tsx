@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 
 import ChatRoomScreen from "@/app/ChatRoom";
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
@@ -71,7 +71,7 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
         <ChatMessageRow item={failed} currentUserId="me" isActive={false} onLongPress={noop} onReactionPress={noop} onActivatePlayback={noop} onDeactivatePlayback={noop} onDownloadMedia={noop} />
       </>,
     );
-    expect(screen.getByText("10:00 ◷")).toBeTruthy();
+    expect(within(screen.getByTestId("delivery-status-slot-" + pending.id)).getByText("◷")).toBeTruthy();
     expect(screen.getByTestId("delivery-tick-failed")).toBeTruthy();
   });
 
@@ -91,7 +91,7 @@ describe("Rich delivery / seen ticks on text and media bubbles (N4-14)", () => {
       />,
     );
     expect(screen.queryByTestId("delivery-tick-read")).toBeNull();
-    expect(screen.getByText("11:11 ✓✓")).toBeTruthy();
+    expect(within(screen.getByTestId("delivery-status-slot-" + msg.id)).getByText("✓✓")).toBeTruthy();
   });
 });
 

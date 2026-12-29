@@ -55,6 +55,15 @@ export function deliveryIndicatorForStatus(
   return EMPTY_INDICATOR;
 }
 
+/** Compact glyph rendered inside the fixed-width delivery-status slot. */
+export function deliveryGlyphForStatus(
+  isMine: boolean,
+  deliveryStatus: string | undefined,
+): string {
+  const indicator = deliveryIndicatorForStatus(isMine, deliveryStatus);
+  return indicator.tone === "waiting" ? "◷" : indicator.text.trim();
+}
+
 /** Pure outgoing delivery ticks shown next to message time. */
 export function deliveryTicksForStatus(
   isMine: boolean,

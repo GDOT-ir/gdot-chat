@@ -48,6 +48,7 @@ export function useConversationMessages(conversationId: string | undefined) {
   const messagesRef = useRef(messages);
   const attachmentsRef = useRef(attachments);
   const loadingOlderRef = useRef(false);
+  const disappearRevision = useRef(0);
   const hasMoreRef = useRef(hasMore);
   useLayoutEffect(() => {
     messagesRef.current = messages;
@@ -78,23 +79,51 @@ export function useConversationMessages(conversationId: string | undefined) {
             pruneNewerThan:
               latest.length < pageSize ? -Infinity : (latest[0]?.createdAt ?? Infinity),
           });
-      if (merged !== messagesRef.current) {
-        messagesRef.current = merged;
-        setMessages(merged);
+      // Load attachment metadata first so both are published in the same React render.
+      const startDisappearRevision = disappearRevision.current;
+      const startingMessages = messagesRef.current;
+      const startingAttachments = attachmentsRef.current;
+      let att = startingAttachments;
+      let attachmentFailure: { error: unknown } | null = null;
+      try {
+        att = await loadAttachmentsFor(
+          merged,
+          attachmentStore,
+          startingAttachments,
+          mediaVault,
+        );
+      } catch (error) {
+        attachmentFailure = { error };
       }
-      if (firstLoad) {
-        setHasMore(latest.length >= pageSize);
+      if (startDisappearRevision !== disappearRevision.current) {
+        reloadAgain.current = true;
+      } else {
+        // Include any older page published while this page's attachments were loading.
+        let next = merged;
+        if (messagesRef.current !== startingMessages) {
+          const ids = new Set(merged.map((m) => m.id));
+          const older = messagesRef.current.filter(
+            (m) => !ids.has(m.id) && (!merged[0] || m.createdAt <= merged[0].createdAt),
+          );
+          next = appendOlderMessages(merged, older);
+        }
+        if (!attachmentFailure && att !== startingAttachments) {
+          const combined =
+            attachmentsRef.current === startingAttachments
+              ? att
+              : { ...attachmentsRef.current, ...att };
+          attachmentsRef.current = combined;
+          setAttachments(combined);
+        }
+        if (next !== messagesRef.current) {
+          messagesRef.current = next;
+          setMessages(next);
+        }
+        if (firstLoad) {
+          setHasMore(latest.length >= pageSize);
+        }
       }
-      const att = await loadAttachmentsFor(
-        merged,
-        attachmentStore,
-        attachmentsRef.current,
-        mediaVault,
-      );
-      if (att !== attachmentsRef.current) {
-        attachmentsRef.current = att;
-        setAttachments(att);
-      }
+      if (attachmentFailure) throw attachmentFailure.error;
     } finally {
       setLoading(false);
     }
@@ -165,21 +194,41 @@ export function useConversationMessages(conversationId: string | undefined) {
         return;
       }
       if (older.length < pageSize) setHasMore(false);
+      const startingAttachments = attachmentsRef.current;
+      let att = startingAttachments;
+      let attachmentFailure: { error: unknown } | null = null;
+      try {
+        att = await loadAttachmentsFor(
+          older,
+          attachmentStore,
+          startingAttachments,
+          mediaVault,
+        );
+      } catch (error) {
+        attachmentFailure = { error };
+      }
+      if (!attachmentFailure && att !== startingAttachments) {
+        const combined =
+          attachmentsRef.current === startingAttachments
+            ? att
+            : {
+                ...att,
+                ...attachmentsRef.current,
+              };
+        if (combined !== att) {
+          for (const id of Object.keys(att)) {
+            if (att[id] !== startingAttachments[id]) combined[id] = att[id]!;
+          }
+        }
+        attachmentsRef.current = combined;
+        setAttachments(combined);
+      }
       const next = appendOlderMessages(messagesRef.current, older);
       if (next !== messagesRef.current) {
         messagesRef.current = next;
         setMessages(next);
       }
-      const att = await loadAttachmentsFor(
-        older,
-        attachmentStore,
-        attachmentsRef.current,
-        mediaVault,
-      );
-      if (att !== attachmentsRef.current) {
-        attachmentsRef.current = att;
-        setAttachments(att);
-      }
+      if (attachmentFailure) throw attachmentFailure.error;
     } finally {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
@@ -222,6 +271,7 @@ export function useConversationMessages(conversationId: string | undefined) {
           const keep = Math.max(messagesRef.current.length, pageSize);
           const rows = await messageStore.listByConversation(conversationId, keep);
           const fresh = mergeMessagesById(rows, messagesRef.current, { pruneNewerThan: -Infinity });
+          disappearRevision.current += 1;
           messagesRef.current = fresh;
           setMessages(fresh);
           const alive = new Set(fresh.map((m) => m.attachmentId).filter(Boolean));

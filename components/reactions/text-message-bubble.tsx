@@ -52,6 +52,7 @@ export function TextMessageBubble({
 
   return (
     <View
+      testID={"message-bubble-" + messageId}
       style={[styles.wrap, isMine ? styles.wrapMine : styles.wrapTheirs]}
     >
       <Pressable

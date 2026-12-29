@@ -181,9 +181,36 @@ jest.mock("expo-router", () => {
 // with a controllable keyboard state so tests can drive useKeyboardState.
 jest.mock("react-native-keyboard-controller", () => {
   const base = require("react-native-keyboard-controller/jest");
-  const keyboardTestState = { isVisible: false, height: 0 };
+  const keyboardTestState: {
+    isVisible: boolean;
+    height: number;
+    progress?: number;
+  } = { isVisible: false, height: 0 };
+  const shared = (get: () => number) => ({
+    get value() {
+      return get();
+    },
+    get() {
+      return get();
+    },
+  });
+  // The room layout reads the animated keyboard value; keep it in sync with the test state.
+  const keyboardContext = {
+    ...base.useKeyboardContext(),
+    reanimated: {
+      progress: shared(
+        () => keyboardTestState.progress ?? (keyboardTestState.isVisible ? 1 : 0),
+      ),
+      height: shared(() => {
+        const p =
+          keyboardTestState.progress ?? (keyboardTestState.isVisible ? 1 : 0);
+        return p > 0 ? -(keyboardTestState.height || 300) * p : 0;
+      }),
+    },
+  };
   return {
     ...base,
+    useKeyboardContext: () => keyboardContext,
     __keyboardTestState: keyboardTestState,
     useKeyboardState: (selector?: (s: typeof keyboardTestState) => unknown) =>
       selector ? selector(keyboardTestState) : keyboardTestState,

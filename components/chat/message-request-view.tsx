@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
+import { RoomBottomBar } from "./room-layout";
 
 export type MessageRequestViewProps = {
   contactName: string;
@@ -89,8 +90,9 @@ export const MessageRequestView = memo(function MessageRequestView({
           ) : null}
         </View>
       </View>
-      <View
+      <RoomBottomBar
         testID="chat-request-action-bar"
+        basePaddingBottom={12}
         style={[
           styles.requestActionBar,
           {
@@ -171,7 +173,7 @@ export const MessageRequestView = memo(function MessageRequestView({
             {busy === "block" ? "Blocking..." : "Block"}
           </ThemedText>
         </ScalePressable>
-      </View>
+      </RoomBottomBar>
     </>
   );
 });
@@ -215,7 +217,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 12,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   requestActionBtn: {

@@ -18,6 +18,8 @@ import { MeshOfflineBanner } from "@/components/mesh/mesh-offline-banner";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useInputStore } from "@/stores/input-store";
 import { useColors } from "@/stores/theme-store";
+import { RoomBottomBar } from "./room-layout";
+import { useRoomInitialLoading } from "./room-message-list";
 import { ComposerActionArea } from "./composer/composer-action-area";
 import { ComposerAttachmentControls } from "./composer/composer-attachment-controls";
 import { ComposerInputShell } from "./composer/composer-input-shell";
@@ -71,6 +73,16 @@ export const RoomComposer = memo(
     const [needsFirstContactConsent, setNeedsFirstContactConsent] = useState(false);
     const [needsIdentifiedOptIn, setNeedsIdentifiedOptIn] = useState(false);
     const [consentBusy, setConsentBusy] = useState(false);
+    const [consentCheckedFor, setConsentCheckedFor] = useState<string | null>(null);
+    const [identifiedCheckedFor, setIdentifiedCheckedFor] = useState<string | null>(null);
+    useRoomInitialLoading(
+      mode === "direct" &&
+        Boolean(conversationId) &&
+        ((typeof syncService?.needsFirstContactConsent === "function" &&
+          consentCheckedFor !== conversationId) ||
+          (typeof syncService?.needsIdentifiedDeliveryOptIn === "function" &&
+            identifiedCheckedFor !== conversationId)),
+    );
     const colors = useColors();
     const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -87,8 +99,18 @@ export const RoomComposer = memo(
       let active = true;
       const check = () => {
         void syncService.needsFirstContactConsent(conversationId).then(
-          (v) => { if (active) setNeedsFirstContactConsent(v); },
-          () => { if (active) setNeedsFirstContactConsent(false); },
+          (v) => {
+            if (active) {
+              setNeedsFirstContactConsent(v);
+              setConsentCheckedFor(conversationId);
+            }
+          },
+          () => {
+            if (active) {
+              setNeedsFirstContactConsent(false);
+              setConsentCheckedFor(conversationId);
+            }
+          },
         );
       };
       check();
@@ -104,8 +126,18 @@ export const RoomComposer = memo(
       let active = true;
       const check = () => {
         void syncService.needsIdentifiedDeliveryOptIn(conversationId).then(
-          (v) => { if (active) setNeedsIdentifiedOptIn(v); },
-          () => { if (active) setNeedsIdentifiedOptIn(false); },
+          (v) => {
+            if (active) {
+              setNeedsIdentifiedOptIn(v);
+              setIdentifiedCheckedFor(conversationId);
+            }
+          },
+          () => {
+            if (active) {
+              setNeedsIdentifiedOptIn(false);
+              setIdentifiedCheckedFor(conversationId);
+            }
+          },
         );
       };
       check();
@@ -188,7 +220,9 @@ export const RoomComposer = memo(
           visible={mode === "direct" && !needsFirstContactConsent && needsIdentifiedOptIn}
           onOpenSettings={onOpenChatSettings}
         />
-        <View
+        <RoomBottomBar
+          testID={mode === "direct" ? "chat-composer-bar" : "group-composer-bar"}
+          basePaddingBottom={10}
           style={[
             styles.composerShell,
             {
@@ -253,7 +287,7 @@ export const RoomComposer = memo(
               recordHintTestID={testIDs.recordHint}
             />
           </View>
-        </View>
+        </RoomBottomBar>
       </>
     );
   }),
@@ -264,7 +298,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     paddingHorizontal: 12,
     paddingTop: 8,
-    paddingBottom: 10,
     zIndex: 14,
     elevation: 14,
   },

@@ -1,4 +1,4 @@
-import { FlashList, type FlashListRef } from "@shopify/flash-list";
+import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, {
   useCallback,
@@ -8,13 +8,7 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
-import { GestureDetector } from "react-native-gesture-handler";
-import {
-  KeyboardAvoidingView,
-  useKeyboardState,
-} from "react-native-keyboard-controller";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ActivityIndicator, StyleSheet } from "react-native";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
 import { DisappearingTimerBar } from "@/components/chat/disappearing-timer";
@@ -27,6 +21,11 @@ import {
   type RoomVideoOverlayHandle,
 } from "@/components/chat/room-composer";
 import { RoomHeaderOptions } from "@/components/chat/room-header";
+import { RoomLayout } from "@/components/chat/room-layout";
+import {
+  ROOM_MESSAGE_LIST_PROPS,
+  RoomMessageListArea,
+} from "@/components/chat/room-message-list";
 import {
   RoomReactionOverlay,
   type ReactionAnchor,
@@ -38,11 +37,9 @@ import {
   identityBannerText,
 } from "@/components/identity/identity-alert-banner";
 import { useComposerBlock } from "@/components/identity/send-blocked-banner";
-import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { useComposerDraft } from "@/hooks/use-composer-draft";
 import { useContactTrust } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
-import { useKeyboardVerticalOffset } from "@/hooks/use-keyboard-vertical-offset";
 import { useMessageRequests } from "@/hooks/use-message-requests";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
@@ -56,15 +53,9 @@ import {
   READ_RECEIPTS_TOGGLE_ID,
   useSettingsStore,
 } from "@/stores/settings-store";
-import { useColors } from "@/stores/theme-store";
 
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
-const MAINTAIN_VISIBLE_CONFIG = {
-  startRenderingFromBottom: true,
-  autoscrollToBottomThreshold: 40,
-  animateAutoScrollToBottom: true,
-} as const;
 const CHAT_COMPOSER_TEST_IDS: RoomComposerTestIDs = {
   input: "chat-composer-input",
   attach: "chat-composer-attach",
@@ -134,14 +125,12 @@ export default function ChatRoomScreen() {
   } | null>(null);
 
   const { draft, getDraft, setDraft, clearDraft } = useComposerDraft(chatId);
-  const listRef = useRef<FlashListRef<Message>>(null);
   const composerRef = useRef<RoomComposerHandle>(null);
   const videoOverlayRef = useRef<RoomVideoOverlayHandle>(null);
   const reactionOverlayRef = useRef<RoomReactionOverlayHandle>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const router = useRouter();
-  const colors = useColors();
   const readReceiptsEnabled = useSettingsStore(
     (state) => state.toggles[READ_RECEIPTS_TOGGLE_ID] ?? true,
   );
@@ -149,14 +138,6 @@ export default function ChatRoomScreen() {
     chatId: "",
     ids: new Set(),
   });
-  const insets = useSafeAreaInsets();
-  // The keyboard already covers the gesture bar, so drop the bottom inset while it is open.
-  const keyboardVisible = useKeyboardState((state) => state.isVisible);
-  const {
-    ref: keyboardRef,
-    onLayout: onKeyboardLayout,
-    offset: keyboardVerticalOffset,
-  } = useKeyboardVerticalOffset();
 
   const contactName = useMemo(
     () =>
@@ -170,6 +151,7 @@ export default function ChatRoomScreen() {
 
   const {
     messages: localMessages,
+    loading: messagesLoading,
     attachments,
     reload: reloadMessages,
     loadOlder,
@@ -184,6 +166,7 @@ export default function ChatRoomScreen() {
   const [peerUserId, setPeerUserId] = useState("");
   const [peerServerDomain, setPeerServerDomain] = useState<string | null>(null);
   const [peerUnwitnessedKt, setPeerUnwitnessedKt] = useState(false);
+  const [peerSettledChatId, setPeerSettledChatId] = useState<string | null>(null);
 
   // FEAT-26 follow-up: suppress alerts for this open chat and clear any existing notification.
   useEffect(() => {
@@ -231,17 +214,21 @@ export default function ChatRoomScreen() {
   useEffect(() => {
     if (isRequestMode) return;
     void (async () => {
-      const conv = await conversationStore.getById(chatId);
-      if (!conv) return;
-      setPeerDeviceId(conv.peerDeviceId);
-      setPeerUserId(conv.peerUserId);
-      const dom = conv.peerServerDomain ?? null;
-      setPeerServerDomain(dom);
-      if (dom && federatedTrustStore) {
-        const pin = await federatedTrustStore.get(dom).catch(() => null);
-        setPeerUnwitnessedKt((pin?.ktWitnessQuorum ?? 0) === 0);
-      } else {
-        setPeerUnwitnessedKt(false);
+      try {
+        const conv = await conversationStore.getById(chatId);
+        if (!conv) return;
+        setPeerDeviceId(conv.peerDeviceId);
+        setPeerUserId(conv.peerUserId);
+        const dom = conv.peerServerDomain ?? null;
+        setPeerServerDomain(dom);
+        if (dom && federatedTrustStore) {
+          const pin = await federatedTrustStore.get(dom).catch(() => null);
+          setPeerUnwitnessedKt((pin?.ktWitnessQuorum ?? 0) === 0);
+        } else {
+          setPeerUnwitnessedKt(false);
+        }
+      } finally {
+        setPeerSettledChatId(chatId);
       }
     })();
   }, [chatId, conversationStore, federatedTrustStore, isRequestMode]);
@@ -257,7 +244,7 @@ export default function ChatRoomScreen() {
 
   // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
   // changes show a banner (alerts are always on).
-  const { status: trustStatus, reload: reloadTrust } = useContactTrust(
+  const { status: trustStatus, reload: reloadTrust, loading: trustLoading } = useContactTrust(
     peerUserId || null,
   );
   // Phase 2 round 0: one combined block (app gate, software-key fallback, contact identity changed /
@@ -267,6 +254,10 @@ export default function ChatRoomScreen() {
     : (trustStatus?.sendBlocked ?? null);
   const composerBlocked = useComposerBlock(hardwareKeys, peerSendBlock);
   const sendBlockMessage = composerBlocked?.message ?? null;
+  const initialLoading =
+    !isRequestMode &&
+    (messagesLoading || peerSettledChatId !== chatId || trustLoading);
+
   const identityBanner = useMemo(
     () =>
       trustStatus
@@ -336,16 +327,6 @@ export default function ChatRoomScreen() {
   useLayoutEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
-
-  const prevMessageCount = useRef(messages.length);
-  useEffect(() => {
-    if (messages.length > prevMessageCount.current) {
-      requestAnimationFrame(() => {
-        listRef.current?.scrollToEnd({ animated: true });
-      });
-    }
-    prevMessageCount.current = messages.length;
-  }, [messages.length]);
 
   const handleMessageLongPress = useCallback(
     (messageId: string, layout: ReactionAnchor) => {
@@ -540,30 +521,12 @@ export default function ChatRoomScreen() {
   }, [handleBlockRequest]);
 
   return (
-    <View
-      testID="chat-bottom-inset"
-      style={[
-        styles.safeArea,
-        {
-          backgroundColor: colors.background,
-          paddingBottom: keyboardVisible ? 0 : insets.bottom,
-        },
-      ]}
+    <RoomLayout
+      mode="chat"
+      gesture={swipeBackGesture}
+      conversationId={chatId}
+      initialLoading={initialLoading}
     >
-      <GestureDetector gesture={swipeBackGesture}>
-        <View style={styles.gestureFill} testID="chat-swipe-root">
-          <ScreenTopAccent />
-          <KeyboardAvoidingView
-            // react-native-keyboard-controller@1.22.7 types ref as Ref<typeof View> under RN 0.88.
-            ref={keyboardRef as never}
-            onLayout={onKeyboardLayout}
-            testID="chat-keyboard-avoid"
-            style={styles.keyboardRoot}
-            behavior="padding"
-            // Measured distance from the window top to this view (native header + status bar).
-            keyboardVerticalOffset={keyboardVerticalOffset}
-          >
-            <View style={styles.container}>
               <RoomHeaderOptions title={contactName} />
 
               <RoomVideoOverlay ref={videoOverlayRef} />
@@ -600,21 +563,20 @@ export default function ChatRoomScreen() {
                     testIDPrefix="chat"
                   />
 
-                  <FlashList
-                    ref={listRef}
-                    testID="chat-message-list"
-                    data={messages}
-                    keyExtractor={keyExtractor}
-                    getItemType={getMessageItemType}
-                    contentContainerStyle={styles.messageList}
-                    keyboardShouldPersistTaps="handled"
-                    maintainVisibleContentPosition={MAINTAIN_VISIBLE_CONFIG}
-                    drawDistance={280}
-                    onStartReached={onEndReachedOlder}
-                    onStartReachedThreshold={0.4}
-                    ListHeaderComponent={listHeaderComponent}
-                    renderItem={renderItem}
-                  />
+                  <RoomMessageListArea>
+                    <FlashList
+                        {...ROOM_MESSAGE_LIST_PROPS}
+                      testID="chat-message-list"
+                      data={messages}
+                      keyExtractor={keyExtractor}
+                      getItemType={getMessageItemType}
+                      drawDistance={280}
+                      onStartReached={onEndReachedOlder}
+                      onStartReachedThreshold={0.4}
+                      ListHeaderComponent={listHeaderComponent}
+                      renderItem={renderItem}
+                    />
+                  </RoomMessageListArea>
 
                   <RoomReactionOverlay
                     ref={reactionOverlayRef}
@@ -636,38 +598,17 @@ export default function ChatRoomScreen() {
                     onOpenChatSettings={openSafetyNumber}
                     onRecordingLiveChange={setRecordingLive}
                     videoOverlayRef={videoOverlayRef}
-                    autoFocusOnMount
                     discardVoiceOnBlur
                     testIDs={CHAT_COMPOSER_TEST_IDS}
                   />
                 </>
               )}
-            </View>
-          </KeyboardAvoidingView>
-        </View>
-      </GestureDetector>
-    </View>
+    </RoomLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-  },
-  keyboardRoot: {
-    flex: 1,
-  },
-  container: {
-    flex: 1,
-  },
-  messageList: {
-    padding: 16,
-    gap: 12,
-  },
   loadingOlderIndicator: {
     marginVertical: 12,
-  },
-  gestureFill: {
-    flex: 1,
   },
 });

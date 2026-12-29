@@ -11,6 +11,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 export function useContactTrust(userId: string | null | undefined) {
   const { contactTrust, identityAlerts, peerDirectory } = useAppServices();
   const [status, setStatus] = useState<ContactTrustStatus | null>(null);
+  const [settledUserId, setSettledUserId] = useState<string | null>(null);
   const alive = useRef(true);
 
   const reload = useCallback(async () => {
@@ -32,6 +33,8 @@ export function useContactTrust(userId: string | null | undefined) {
         if (alive.current) setStatus(s);
       } catch {
         // Offline / locked: keep what we showed last.
+      } finally {
+        if (alive.current) setSettledUserId(userId);
       }
     };
     void load();
@@ -48,7 +51,7 @@ export function useContactTrust(userId: string | null | undefined) {
     };
   }, [contactTrust, identityAlerts, peerDirectory, userId]);
 
-  return { status, reload };
+  return { status, reload, loading: Boolean(userId && settledUserId !== userId) };
 }
 
 /** Unseen identity alerts for several users (group members), refreshed on every alert change. */
