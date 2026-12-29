@@ -75,7 +75,10 @@ export class InboundEnvelopeProcessor {
 
   /** Expire stale message requests; wipe ciphertext. */
   async expireStaleMessageRequests(): Promise<void> {
-    await this.deps.quarantineStore.expireBefore(this.clock());
+    const expired = await this.deps.quarantineStore.expireBefore(this.clock());
+    if (expired > 0) {
+      emitMessageRequestsChanged(this.runtime);
+    }
   }
 
   async processEnvelope(env: MessageEnvelopeDto): Promise<void> {

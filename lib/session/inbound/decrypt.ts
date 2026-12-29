@@ -15,7 +15,7 @@ import { dispatchPlaintext } from "./dispatch";
 import { handleOwnSync } from "./own-sync";
 import { applyIncomingReceipt, insertPlaceholder } from "./reactions-receipts";
 import { PREDECRYPTED_QUARANTINE_MESSAGE_TYPE, type InboundRuntime } from "./types";
-import { maybeSendSessionReset } from "./verify";
+import { emitMessageRequestsChanged, maybeSendSessionReset } from "./verify";
 
 export async function decryptQuarantined(
   rt: InboundRuntime,
@@ -276,6 +276,7 @@ export async function processGroupPeerDirectEnvelope(
     createdAt: now,
     expiresAt: now + MESSAGE_REQUEST_TTL_MS,
   });
+  emitMessageRequestsChanged(rt);
   rt.deps.logFailure?.({
     envelopeId: env.id,
     errorClass: "message_request",

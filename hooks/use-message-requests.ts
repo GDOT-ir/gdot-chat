@@ -14,6 +14,7 @@ export function useMessageRequests() {
   const [requests, setRequests] = useState<QuarantinedEnvelope[]>([]);
   const [loading, setLoading] = useState(true);
   const mountedRef = useRef(true);
+  const seqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -23,6 +24,7 @@ export function useMessageRequests() {
   }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     if (!syncService?.listMessageRequests) {
       if (mountedRef.current) {
         setRequests([]);
@@ -32,13 +34,13 @@ export function useMessageRequests() {
     }
     try {
       const list = await syncService.listMessageRequests();
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === seqRef.current) {
         setRequests(list);
       }
     } catch {
       // Keep previous list on transient lock/DB errors.
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === seqRef.current) {
         setLoading(false);
       }
     }

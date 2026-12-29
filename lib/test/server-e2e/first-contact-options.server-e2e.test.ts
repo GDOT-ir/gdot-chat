@@ -43,6 +43,10 @@ import { SyncOutgoingSender } from "@/lib/session/sync/outgoing-sender";
 import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
 import { newMikUser } from "./mik-phone";
 import type { GroupsApi } from "@/lib/api/groups-api";
+import { ensureConversation } from "@/lib/auth/start-conversation";
+import type { QuarantinedEnvelope } from "@/lib/db/envelope-quarantine-store";
+import { PREDECRYPTED_QUARANTINE_MESSAGE_TYPE } from "@/lib/session/inbound/types";
+import { createClientStack, pumpAll } from "./client-stack";
 
 type OutgoingSenderHost = ConstructorParameters<typeof SyncOutgoingSender>[0];
 
@@ -495,4 +499,69 @@ describe("First-contact options 5 + 1 + 3 (live server E2E)", () => {
       await dbB.close();
     }
   });
+});
+
+describe("Live message requests from shared-group non-contacts (live server E2E)", () => {
+  it.each(["pending", "accepted"] as const)(
+    "notifies when SyncService pulls a DM from a co-member of a %s group",
+    async (inviteState) => {
+      const suffix = crypto.randomUUID().slice(0, 8);
+      const alice = await createClientStack("lr-a-" + suffix);
+      const bob = await createClientStack("lr-b-" + suffix);
+
+      const group = await alice.groupsApi.create({ memberUserIds: [bob.userId] });
+      await alice.groupSyncService.syncGroup(group.id, group);
+      await bob.syncService.syncGroups();
+      await pumpAll([alice, bob]);
+
+      expect(await bob.groupStore.listActiveGroupIdsForMember(alice.userId)).toContain(group.id);
+      expect(await bob.groupStore.listActiveGroupIdsForMember(bob.userId)).toContain(group.id);
+      await bob.groupStore.setGroupInviteState!(group.id, inviteState);
+      await pumpAll([alice, bob]);
+
+      expect(await bob.syncService.listMessageRequests()).toEqual([]);
+      expect(await bob.conversationStore.getByPeer(alice.userId)).toBeNull();
+
+      const snapshots: Promise<QuarantinedEnvelope[]>[] = [];
+      const unsubscribe = bob.syncService.onMessageRequestsChanged(() => {
+        snapshots.push(bob.syncService.listMessageRequests());
+      });
+      try {
+        const text = "shared group dm " + crypto.randomUUID();
+        const aliceChat = await ensureConversation({
+          conversationStore: alice.conversationStore,
+          peerUserId: bob.userId,
+          peerUsername: bob.username,
+          peerDeviceId: bob.deviceId,
+        });
+        await alice.syncService.sendOutgoing(aliceChat.id, text);
+        await bob.syncService.pullPending();
+
+        const events = await Promise.all(snapshots);
+        expect(events.length).toBeGreaterThan(0);
+        expect(events[0]).toHaveLength(1);
+        expect(events[0]![0]).toMatchObject({
+          senderUserId: alice.userId,
+          kind: "message_request",
+          status: "pending",
+          messageType: PREDECRYPTED_QUARANTINE_MESSAGE_TYPE,
+        });
+
+        const pending = await bob.syncService.listMessageRequests();
+        expect(pending).toHaveLength(1);
+        expect(await bob.conversationStore.getByPeer(alice.userId)).toBeNull();
+
+        await bob.syncService.pullPending();
+        expect(await bob.syncService.listMessageRequests()).toHaveLength(1);
+
+        const accepted = await bob.syncService.acceptMessageRequest(pending[0]!.id);
+        const messages = await bob.messageStore.listByConversation(accepted.id, 100);
+        expect(messages.map((m) => m.plaintext)).toEqual([text]);
+        expect(await bob.syncService.listMessageRequests()).toEqual([]);
+      } finally {
+        unsubscribe();
+      }
+    },
+    180_000,
+  );
 });

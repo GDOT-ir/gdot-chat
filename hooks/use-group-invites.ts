@@ -14,6 +14,7 @@ export function useGroupInvites() {
   const [pendingGroups, setPendingGroups] = useState<LocalGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const mountedRef = useRef(true);
+  const seqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -23,16 +24,17 @@ export function useGroupInvites() {
   }, []);
 
   const refresh = useCallback(async () => {
+    const seq = ++seqRef.current;
     try {
       const all = await groupStore.listGroups();
       const pending = all.filter((g) => g.inviteState === "pending");
-      if (mountedRef.current) {
+      if (mountedRef.current && seq === seqRef.current) {
         setPendingGroups(pending);
       }
     } catch {
       // Keep previous list on transient lock/DB errors.
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current && seq === seqRef.current) setLoading(false);
     }
   }, [groupStore]);
 
