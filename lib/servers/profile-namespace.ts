@@ -86,11 +86,11 @@ export function profileDbKey(passphrase: string, profileId: string): string {
 }
 
 /**
- * SEC-09 Phase 2: byte-only equivalent of {@link profileDbKey} for `sqlite3_key_v2`.
+ * SEC-09 Phase 2: byte-only equivalent of {@link profileDbKey}.
  *
  * When `key` is the 32-byte raw DB key `Uint8Array`, encodes it to 64 lowercase ASCII hex bytes
- * directly (no JS string) — 100% byte-for-byte identical to `PRAGMA key = '<hex>'` on existing
- * databases (both default and non-default profiles). Caller must `.fill(0)` the returned buffer.
+ * directly (no JS string). SQLCipher is keyed through {@link profileSqlCipherKeyBytes}.
+ * Caller must `.fill(0)` the returned buffer.
  */
 export function profileDbKeyBytes(key: Uint8Array | string, profileId: string): Uint8Array {
   if (profileId !== DEFAULT_PROFILE_ID && !isValidProfileId(profileId)) {
@@ -111,4 +111,37 @@ export function profileDbKeyBytes(key: Uint8Array | string, profileId: string): 
   } finally {
     baseBytes.fill(0);
   }
+}
+
+const RAW_KEY_HEX_LENGTH = 64;
+const isHexByte = (b: number) => (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66) || (b >= 0x41 && b <= 0x46);
+
+/** True when the master key is a 256-bit key (32 raw bytes or 64 hex chars), not a human passphrase. */
+function isRaw256BitKey(key: Uint8Array | string): boolean {
+  if (typeof key !== "string") return key.length === 32;
+  return key.length === RAW_KEY_HEX_LENGTH && /^[0-9a-fA-F]+$/.test(key);
+}
+
+/**
+ * The exact bytes handed to `sqlite3_key_v2`. A 256-bit random key is wrapped as SQLCipher's
+ * raw-key literal `x'<64 hex>'`, which skips the redundant 256,000-round PBKDF2. Must match
+ * GdotNativeKeyVault on Android and iOS byte for byte. Anything that is not a 256-bit key keeps
+ * SQLCipher's passphrase KDF. Caller must `.fill(0)` the returned buffer.
+ */
+export function profileSqlCipherKeyBytes(key: Uint8Array | string, profileId: string): Uint8Array {
+  const derived = profileDbKeyBytes(key, profileId);
+  if (!isRaw256BitKey(key) || derived.length !== RAW_KEY_HEX_LENGTH || !derived.every(isHexByte)) return derived;
+  const out = new Uint8Array(RAW_KEY_HEX_LENGTH + 3);
+  out[0] = 0x78; // x
+  out[1] = 0x27; // '
+  out.set(derived, 2);
+  out[out.length - 1] = 0x27;
+  derived.fill(0);
+  return out;
+}
+
+/** String form of {@link profileSqlCipherKeyBytes} for the PRAGMA fallback path. */
+export function profileSqlCipherKey(passphrase: string, profileId: string): string {
+  const derived = profileDbKey(passphrase, profileId);
+  return isRaw256BitKey(passphrase) ? `x'${derived}'` : derived;
 }

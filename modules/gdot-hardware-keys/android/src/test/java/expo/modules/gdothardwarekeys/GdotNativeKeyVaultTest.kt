@@ -101,11 +101,11 @@ class GdotNativeKeyVaultTest {
       assertTrue(ok.usesArgon2)
       assertFalse(ok.needsKdfUpgrade)
 
-      // Profile DB key bridge (64 lowercase ASCII hex bytes)
+      // Profile DB key bridge (SQLCipher raw-key literal around 64 lowercase ASCII hex bytes)
       val defKey = GdotNativeKeyVaultBridge.deriveProfileDbKey(ok.vaultHandle, "default")!!
-      assertEquals("404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f", String(defKey, Charsets.US_ASCII))
+      assertEquals("x'404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f'", String(defKey, Charsets.US_ASCII))
       val profKey = GdotNativeKeyVaultBridge.deriveProfileDbKey(ok.vaultHandle, profileId)!!
-      assertEquals("f3fb669b90502bb0e596dd9863c2e1113ac3e0f908841be8bb61436efc116900", String(profKey, Charsets.US_ASCII))
+      assertEquals("x'f3fb669b90502bb0e596dd9863c2e1113ac3e0f908841be8bb61436efc116900'", String(profKey, Charsets.US_ASCII))
 
       // TS-sealed AuthStore tokens unseal natively
       val tsAuthSealed = """{"v":1,"saltB64":"4OHi4+Tl5ufo6err7O3u7w==","nonceB64":"8PHy8/T19vf4+fr7","ciphertextB64":"wURfnvHs10vRpjHwf3s3jjtSqdCMO2Vx1fmQu2+/5vvz+Z6cwB/wQvOFbHBzzb5EwQjm1Ml76XcMlDUf0lSiiUxPXvzmjse/gVvZGhnp47VvO46zEEIlcK7URxB16vOyr4hPy6we8rGN"}"""

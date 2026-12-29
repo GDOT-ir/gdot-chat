@@ -10,7 +10,7 @@ import { base64ToBytes, bytesToBase64 } from "@/lib/crypto/encoding";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import { currentServerIdForQr } from "@/lib/servers/qr-binding";
-import { USK_PRIVATE_AAD, prepareDevice, type SignalKeyGenerator } from "../account-setup";
+import { USK_PRIVATE_AAD, persistDevicePreKeys, prepareDevice, type SignalKeyGenerator } from "../account-setup";
 import { bytesEqual, zeroize } from "../bytes";
 import { decodeSignedDeviceList } from "../codec";
 import { deriveDeviceListState } from "../device-list";
@@ -141,13 +141,7 @@ export async function completeLink(opts: {
     identityKeyPublic: device.identity.publicKey,
   });
   await opts.cryptoKeyStore.saveIdentityPrivateKey(identityPrivate);
-  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
-  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
-  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
-  if (device.kyberPreKeys && device.kyberPreKeys.length > 0) {
-    await opts.cryptoKeyStore.saveKyberPreKeys?.(device.kyberPreKeys);
-    await opts.cryptoKeyStore.setNextKyberPreKeyId?.(device.kyberPreKeys[device.kyberPreKeys.length - 1]!.keyId + 1);
-  }
+  await persistDevicePreKeys(opts.cryptoKeyStore, device);
   const own: OwnIdentity = {
     userId: payload.userId,
     deviceId: device.deviceId,

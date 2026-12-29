@@ -14,7 +14,7 @@ import type { AccountsApi, CreateAccountResult, DeviceBundlePayload } from "@/li
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { IdentityKeyPair, PreKey, SignedPreKey } from "@/lib/crypto/types";
-import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
+import { saveInitialPreKeys, type ICryptoKeyStore, type StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 
 import { utf8, zeroize } from "./bytes";
@@ -156,6 +156,18 @@ export async function createMikAccount(opts: {
   }
 }
 
+/** Save a prepared device's prekeys and next-id counters in one batch. */
+export function persistDevicePreKeys(store: ICryptoKeyStore, device: PreparedDevice): Promise<void> {
+  const kyberPreKeys = device.kyberPreKeys ?? [];
+  return saveInitialPreKeys(store, {
+    signedPreKey: device.signedPreKey,
+    oneTimePreKeys: device.oneTimePreKeys,
+    nextOtkKeyId: device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1,
+    kyberPreKeys,
+    nextKyberPreKeyId: kyberPreKeys.length > 0 ? kyberPreKeys[kyberPreKeys.length - 1]!.keyId + 1 : undefined,
+  });
+}
+
 /** Save everything the phone needs after the server accepted the account. */
 export async function persistNewAccount(opts: {
   username: string;
@@ -180,13 +192,7 @@ export async function persistNewAccount(opts: {
     identityKeyPublic: device.identity.publicKey,
   });
   await opts.cryptoKeyStore.saveIdentityPrivateKey(device.identity.privateKey);
-  await opts.cryptoKeyStore.saveSignedPreKey(device.signedPreKey);
-  await opts.cryptoKeyStore.saveOneTimePreKeys(device.oneTimePreKeys);
-  await opts.cryptoKeyStore.setNextOtkKeyId(device.oneTimePreKeys[device.oneTimePreKeys.length - 1]!.keyId + 1);
-  if (device.kyberPreKeys && device.kyberPreKeys.length > 0) {
-    await opts.cryptoKeyStore.saveKyberPreKeys?.(device.kyberPreKeys);
-    await opts.cryptoKeyStore.setNextKyberPreKeyId?.(device.kyberPreKeys[device.kyberPreKeys.length - 1]!.keyId + 1);
-  }
+  await persistDevicePreKeys(opts.cryptoKeyStore, device);
   let uskPrivateWrapped: Uint8Array;
   try {
     uskPrivateWrapped = await opts.hardwareKeys.wrap(IDENTITY_WRAP_ALIAS, account.uskSeed, USK_PRIVATE_AAD);

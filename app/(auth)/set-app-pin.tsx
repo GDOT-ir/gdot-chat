@@ -21,6 +21,7 @@ import {
   takePendingAppPinAuth,
 } from "@/lib/auth/pending-app-pin-auth";
 import { clearPendingRegistration } from "@/lib/auth/pending-registration";
+import { REGISTRATION_STAGE_LABELS, type RegistrationStage } from "@/lib/auth/registration-progress";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
 import { zeroize } from "@/lib/identity/bytes";
@@ -54,6 +55,8 @@ export default function SetAppPinScreen() {
   const [pin, setPin] = useState("");
   const [confirm, setConfirm] = useState("");
   const [loading, setLoading] = useState(false);
+  const [stage, setStage] = useState<RegistrationStage>("securing-pin");
+  const stageLabel = REGISTRATION_STAGE_LABELS[stage];
   const biometric = useBiometricLabel();
 
   // SEC-09: never leave the typed PIN / password in React state after leaving this screen.
@@ -107,6 +110,7 @@ export default function SetAppPinScreen() {
       return;
     }
 
+    setStage("securing-pin");
     setLoading(true);
     await yieldToUi();
     beginSuppressBackgroundLock();
@@ -119,6 +123,7 @@ export default function SetAppPinScreen() {
           appPin: pin,
           // Biometrics are offered on the separate optional step after setup, never enabled here.
           enableBiometric: false,
+          onStage: setStage,
         });
         clearPendingRegistration();
         zeroize(pendingAuth.recoveryEntropy);
@@ -129,6 +134,7 @@ export default function SetAppPinScreen() {
           deviceName: pendingAuth.deviceName,
           appPin: pin,
           enableBiometric: false,
+          onStage: setStage,
         });
         zeroize(pendingAuth.recoveryEntropy);
       } else {
@@ -224,9 +230,9 @@ export default function SetAppPinScreen() {
         onPress={() => void onSubmit()}
       >
         {loading ? (
-          <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
+          <View style={styles.busyRow} accessibilityLabel={stageLabel} accessibilityLiveRegion="polite">
             <ActivityIndicator color={colors.onTint} />
-            <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
+            <ThemedText style={styles.buttonText} testID="set-pin-stage-label">{stageLabel}</ThemedText>
           </View>
         ) : (
           <ThemedText style={styles.buttonText}>

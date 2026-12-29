@@ -311,7 +311,7 @@ object GdotNativeKeyVault {
     id == DEFAULT_PROFILE_ID || PROFILE_ID_REGEX.matches(id)
 
   /**
-   * Returns a fresh 64-byte lowercase ASCII hex buffer matching TypeScript's profileDbKeyBytes(K, profileId).
+   * Returns a fresh 67-byte SQLCipher raw key x'<64 lowercase hex>' matching TypeScript's profileSqlCipherKeyBytes(K, profileId).
    * Caller MUST zero the returned ByteArray immediately after passing it to sqlite3_key_v2.
    */
   fun deriveProfileDbKey(vaultHandle: String, profileId: String = DEFAULT_PROFILE_ID): ByteArray? {
@@ -327,7 +327,7 @@ object GdotNativeKeyVault {
       NativeCryptoPrimitives.zero(k)
     }
     if (effectiveProfile == DEFAULT_PROFILE_ID) {
-      return hexBytes
+      return toSqlCipherRawKey(hexBytes)
     }
     return try {
       val derived = NativeCryptoPrimitives.hkdfSha256(
@@ -337,7 +337,7 @@ object GdotNativeKeyVault {
         length = 32,
       )
       try {
-        NativeCryptoPrimitives.toAsciiHexBytes(derived)
+        toSqlCipherRawKey(NativeCryptoPrimitives.toAsciiHexBytes(derived))
       } finally {
         NativeCryptoPrimitives.zero(derived)
       }
@@ -546,7 +546,7 @@ object GdotNativeKeyVault {
 
   private fun derivePinKeyForKdf(pinBytes: ByteArray, salt: ByteArray, kdf: VaultKdfSpec): ByteArray =
     if (kdf.isArgon2) {
-      NativeArgon2id.derive(pinBytes, salt, kdf.m, kdf.t, kdf.p, kdf.dkLen)
+      CArgon2id.derive(pinBytes, salt, kdf.m, kdf.t, kdf.p, kdf.dkLen)
     } else {
       NativeScrypt.derive(pinBytes, salt, kdf.n, kdf.r, kdf.p, kdf.dkLen)
     }

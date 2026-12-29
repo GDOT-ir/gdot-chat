@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import * as SQLite from "expo-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -19,7 +18,7 @@ import {
   SECURE_STORE_KEK_KEY,
 } from "@/lib/db/constants";
 import { bytesToAsciiHexBytes, bytesToHex } from "@/lib/db/sql-utils";
-import { profileDbKey, profileDbKeyBytes } from "@/lib/servers/profile-namespace";
+import { profileDbKey, profileDbKeyBytes, profileSqlCipherKeyBytes } from "@/lib/servers/profile-namespace";
 import { DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
 import { useFastPinKdf, useRealPinKdf } from "@/lib/test/fast-pin-kdf";
 
@@ -170,7 +169,7 @@ describe("P2-21 Option 1 + 2A (SEC-09 Phase 2)", () => {
   it("SqlCipherDatabase.open uses applyKeyBytesAsync with exact bytes and zeroes buffer in finally (success & error)", async () => {
     const rawKey = new Uint8Array(32);
     globalThis.crypto.getRandomValues(rawKey);
-    const expected = profileDbKeyBytes(rawKey, DEFAULT_PROFILE_ID);
+    const expected = profileSqlCipherKeyBytes(rawKey, DEFAULT_PROFILE_ID);
 
     const db = new SqlCipherDatabase(async () => 0, DEFAULT_PROFILE_ID);
     await db.open(rawKey);
@@ -197,7 +196,7 @@ describe("P2-21 Option 1 + 2A (SEC-09 Phase 2)", () => {
     const rawKey = new Uint8Array(32).fill(0xab);
     const db = new SqlCipherDatabase(async () => 0, DEFAULT_PROFILE_ID);
     await db.open(rawKey);
-    expect(sqliteMock.execCalls.some((s) => s === `PRAGMA key = '${bytesToHex(rawKey)}'`)).toBe(true);
+    expect(sqliteMock.execCalls.some((s) => s === `PRAGMA key = "x'${bytesToHex(rawKey)}'"`)).toBe(true);
     await db.close();
   });
 

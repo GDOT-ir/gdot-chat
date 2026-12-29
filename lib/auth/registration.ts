@@ -4,6 +4,7 @@ import type { AuthResult } from "@/lib/api/api-types";
 import type { AuthApi } from "@/lib/api/auth-api";
 import { AppAuthError } from "@/lib/auth/app-auth-error";
 import { challengeLogin, type ChallengeSigner } from "@/lib/auth/challenge-login";
+import { createRegistrationProgress, type RegistrationStageListener } from "@/lib/auth/registration-progress";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import { clearLegacyAsyncStorage } from "@/lib/db/clear-legacy-storage";
 import type { IDatabase } from "@/lib/db/database-types";
@@ -130,6 +131,8 @@ export type RegisterUserParams = {
   /** Also add the fingerprint shortcut (Strong biometric only; PIN keeps working). */
   enableBiometric?: boolean;
   now?: () => number;
+  /** Optional progress callback for the setup screen. */
+  onStage?: RegistrationStageListener;
 };
 
 /**
@@ -140,23 +143,31 @@ export type RegisterUserParams = {
  * half-created server account. Leaves the DB open and the KEK cached so /lock enters directly.
  */
 export async function registerUser(params: RegisterUserParams): Promise<AuthResult> {
+  const progress = createRegistrationProgress(params.onStage);
+  progress.stage("securing-pin");
   const hadKek = await params.kekManager.hasKek();
-  await ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric });
-  await openLocalDb(params, hadKek);
+  await progress.time("create-kek", () => ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric }));
+  await progress.time("open-db", () => openLocalDb(params, hadKek));
   if (await params.identityStore.getLocalIdentity()) throw new AccountFlowError("PHONE_HAS_ACCOUNT");
+  progress.stage("creating-keys");
+  const serverCall = <T>(fn: () => Promise<T>) => {
+    progress.stage("registering-account");
+    return progress.time("server-call", fn);
+  };
 
   const username = params.username.trim().toLowerCase();
-  const device = await prepareDevice({ engine: params.crypto, hardwareKeys: params.hardwareKeys });
-  const account = await createMikAccount({
+  const device = await progress.time("prepare-device", () => prepareDevice({ engine: params.crypto, hardwareKeys: params.hardwareKeys }));
+  const account = await progress.time("create-account", () => createMikAccount({
     username,
     recoveryEntropy: params.recoveryEntropy,
     passphrase: params.passphrase,
     deviceName: params.deviceName,
     device,
-    accountsApi: params.accountsApi,
+    accountsApi: { createAccount: (...args) => serverCall(() => params.accountsApi.createAccount(...args)) },
     now: params.now,
-  });
-  await persistNewAccount({
+  }));
+  progress.stage("registering-account");
+  await progress.time("persist-account", () => persistNewAccount({
     username,
     device,
     account,
@@ -166,14 +177,14 @@ export async function registerUser(params: RegisterUserParams): Promise<AuthResu
     ownIdentityStore: params.ownIdentityStore,
     deviceListStore: params.deviceListStore,
     now: params.now,
-  });
-  const auth = await challengeLogin(params.authApi, {
+  }));
+  const auth = await progress.time("login", () => challengeLogin(params.authApi, {
     deviceId: account.result.deviceId,
     identityPrivateKey: () => params.cryptoKeyStore.getIdentityPrivateKey(),
     hardwareKeys: params.hardwareKeys,
     dskAlias: device.dskAlias,
     expectedOrigin: params.loginOrigin,
-  });
+  }));
   await params.authStore.setTokens(auth);
   return auth;
 }
@@ -188,21 +199,32 @@ export type RecoverOnThisPhoneParams = Omit<RegisterUserParams, "username" | "ac
  * challenge login. The old devices lose their tokens and mailboxes on the server.
  */
 export async function recoverOnThisPhone(params: RecoverOnThisPhoneParams): Promise<AuthResult & { username: string; removedDeviceIds: string[] }> {
+  const progress = createRegistrationProgress(params.onStage);
+  progress.stage("securing-pin");
   const hadKek = await params.kekManager.hasKek();
-  await ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric });
-  await openLocalDb(params, hadKek);
+  await progress.time("create-kek", () => ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric }));
+  await progress.time("open-db", () => openLocalDb(params, hadKek));
   if (await params.identityStore.getLocalIdentity()) throw new AccountFlowError("PHONE_HAS_ACCOUNT");
+  progress.stage("creating-keys");
+  const serverCall = <T>(fn: () => Promise<T>) => {
+    progress.stage("registering-account");
+    return progress.time("server-call", fn);
+  };
 
-  const device = await prepareDevice({ engine: params.crypto, hardwareKeys: params.hardwareKeys });
-  const account = await recoverMikAccount({
+  const device = await progress.time("prepare-device", () => prepareDevice({ engine: params.crypto, hardwareKeys: params.hardwareKeys }));
+  const account = await progress.time("create-account", () => recoverMikAccount({
     recoveryEntropy: params.recoveryEntropy,
     passphrase: params.passphrase,
     deviceName: params.deviceName,
     device,
-    accountsApi: params.accountsApi,
+    accountsApi: {
+      recoveryLookup: (...args) => serverCall(() => params.accountsApi.recoveryLookup(...args)),
+      submitDeviceList: (...args) => serverCall(() => params.accountsApi.submitDeviceList(...args)),
+    },
     now: params.now,
-  });
-  await persistNewAccount({
+  }));
+  progress.stage("registering-account");
+  await progress.time("persist-account", () => persistNewAccount({
     username: account.username,
     device,
     account,
@@ -212,14 +234,14 @@ export async function recoverOnThisPhone(params: RecoverOnThisPhoneParams): Prom
     ownIdentityStore: params.ownIdentityStore,
     deviceListStore: params.deviceListStore,
     now: params.now,
-  });
-  const auth = await challengeLogin(params.authApi, {
+  }));
+  const auth = await progress.time("login", () => challengeLogin(params.authApi, {
     deviceId: account.result.deviceId,
     identityPrivateKey: () => params.cryptoKeyStore.getIdentityPrivateKey(),
     hardwareKeys: params.hardwareKeys,
     dskAlias: device.dskAlias,
     expectedOrigin: params.loginOrigin,
-  });
+  }));
   await params.authStore.setTokens(auth);
   return { ...auth, username: account.username, removedDeviceIds: account.removedDeviceIds };
 }

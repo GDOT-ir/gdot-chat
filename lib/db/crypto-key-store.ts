@@ -1,6 +1,6 @@
 import type { PreKey, SignedPreKey } from "@/lib/crypto/types";
 
-import type { IDatabase } from "./database-types";
+import type { IDatabase, SqlParams } from "./database-types";
 
 export interface StoredKyberPreKey {
   keyId: number;
@@ -11,7 +11,18 @@ export interface StoredKyberPreKey {
   used?: boolean;
 }
 
+/** The full prekey set of a freshly set-up device. */
+export interface InitialPreKeyBatch {
+  signedPreKey: SignedPreKey;
+  oneTimePreKeys: PreKey[];
+  nextOtkKeyId: number;
+  kyberPreKeys: StoredKyberPreKey[];
+  nextKyberPreKeyId?: number;
+}
+
 export interface ICryptoKeyStore {
+  /** Persist a new device's prekeys and id counters atomically (one transaction on SQLite). */
+  saveInitialPreKeys?(batch: InitialPreKeyBatch): Promise<void>;
   getIdentityPrivateKey(): Promise<Uint8Array | null>;
   saveIdentityPrivateKey(privateKey: Uint8Array): Promise<void>;
   getSignedPreKey(keyId: number): Promise<SignedPreKey | null>;
@@ -47,6 +58,24 @@ export class IdentityKeyNotSavedError extends Error {
   }
 }
 
+/** Saves an initial prekey batch, falling back to individual writes for stores without batching. */
+export async function saveInitialPreKeys(store: ICryptoKeyStore, batch: InitialPreKeyBatch): Promise<void> {
+  if (typeof store.saveInitialPreKeys === "function") {
+    await store.saveInitialPreKeys(batch);
+    return;
+  }
+  await store.saveSignedPreKey(batch.signedPreKey);
+  await store.saveOneTimePreKeys(batch.oneTimePreKeys);
+  await store.setNextOtkKeyId(batch.nextOtkKeyId);
+  if (batch.kyberPreKeys.length > 0) {
+    await store.saveKyberPreKeys?.(batch.kyberPreKeys);
+    if (batch.nextKyberPreKeyId !== undefined) await store.setNextKyberPreKeyId?.(batch.nextKyberPreKeyId);
+  }
+}
+
+/** Rows per multi-row INSERT (6 params x 100 rows stays under SQLite's legacy 999-param limit). */
+const INSERT_CHUNK_ROWS = 100;
+
 const PREKEY_COLUMNS = "key_id, key_type, public_key, private_key, signature";
 
 type PreKeyRow = {
@@ -59,6 +88,35 @@ type PreKeyRow = {
 
 export class CryptoKeyStore implements ICryptoKeyStore {
   constructor(private readonly db: IDatabase) {}
+
+  /** One transaction and a handful of multi-row INSERTs instead of one statement per prekey. */
+  async saveInitialPreKeys(batch: InitialPreKeyBatch): Promise<void> {
+    const now = Date.now();
+    await this.db.withTransaction(async () => {
+      await this.saveSignedPreKey(batch.signedPreKey);
+      await this.insertRows(
+        `INSERT OR REPLACE INTO crypto_prekeys (key_id, key_type, public_key, private_key, signature, consumed) VALUES `,
+        "(?, 'onetime', ?, ?, NULL, 0)",
+        batch.oneTimePreKeys.map((k) => [k.keyId, k.publicKey, k.privateKey]),
+      );
+      await this.setNextOtkKeyId(batch.nextOtkKeyId);
+      if (batch.kyberPreKeys.length > 0) {
+        await this.insertRows(
+          `INSERT OR REPLACE INTO crypto_kyber_prekeys (key_id, is_last_resort, record, public_key, signature, used, created_at) VALUES `,
+          "(?, ?, ?, ?, ?, 0, ?)",
+          batch.kyberPreKeys.map((k) => [k.keyId, k.isLastResort ? 1 : 0, k.record, k.publicKey, k.signature, now]),
+        );
+        if (batch.nextKyberPreKeyId !== undefined) await this.setNextKyberPreKeyId(batch.nextKyberPreKeyId);
+      }
+    });
+  }
+
+  private async insertRows(prefix: string, tuple: string, rows: SqlParams[]): Promise<void> {
+    for (let i = 0; i < rows.length; i += INSERT_CHUNK_ROWS) {
+      const chunk = rows.slice(i, i + INSERT_CHUNK_ROWS);
+      await this.db.run(prefix + chunk.map(() => tuple).join(", "), chunk.flat());
+    }
+  }
 
   async getIdentityPrivateKey(): Promise<Uint8Array | null> {
     const row = await this.db.getFirst<{ identity_key_private: Uint8Array | null }>(

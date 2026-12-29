@@ -18,9 +18,11 @@ import {
   AccountFlowError,
   createChallengeReauthenticator,
   ensureKek,
+  recoverOnThisPhone,
   registerUser,
   signInOnThisPhone,
 } from "@/lib/auth/registration";
+import type { RegistrationStage } from "@/lib/auth/registration-progress";
 import { ensureSignalInitialized } from "@/lib/crypto/init-signal";
 import { LibSignalAdapter } from "@/lib/crypto/libsignal-adapter";
 import { KekManager } from "@/lib/db/kek-manager";
@@ -495,5 +497,59 @@ describe("device list wire format", () => {
     const fromServer = decodeSignedDeviceList(base64ToBytes(dto!.signedDeviceListBase64));
     const local = (await p.phone.stores.deviceListStore.latest(auth.userId))!;
     expect(bytesEqual(fromServer.body, local.signed.body)).toBe(true);
+  });
+});
+
+describe("registration progress stages", () => {
+  const STAGES: RegistrationStage[] = ["securing-pin", "creating-keys", "registering-account"];
+
+  beforeEach(async () => {
+    await ensureSignalInitialized();
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    __resetBiometricStub();
+    noBiometrics();
+  });
+
+  it("reports each stage once, in order, switching to registering before the server call", async () => {
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const events: string[] = [];
+    await registerUser({
+      ...p.deps,
+      accountsApi: {
+        createAccount: (body) => {
+          events.push("server");
+          return server.accountsApi.createAccount(body);
+        },
+      },
+      username: usernameFor("stage"),
+      recoveryEntropy: generateRecoveryEntropy(),
+      deviceName: "Pixel",
+      appPin: pinFor(),
+      onStage: (s) => events.push(s),
+    });
+    expect(events).toEqual([...STAGES, "server"]);
+  });
+
+  it("reports the same stages during recovery", async () => {
+    const server = new FakeIdentityServer();
+    const entropy = generateRecoveryEntropy();
+    const auth = await registerUser({ ...newPhone(server).deps, username: usernameFor("rec"), recoveryEntropy: entropy.slice(), deviceName: "Old", appPin: pinFor() });
+    const stages: RegistrationStage[] = [];
+    (SecureStore as { __resetSecureStoreStub?: () => void }).__resetSecureStoreStub?.();
+    const rec = await recoverOnThisPhone({ ...newPhone(server).deps, recoveryEntropy: entropy.slice(), deviceName: "New", appPin: pinFor(), onStage: (s) => stages.push(s) });
+    expect(rec.userId).toBe(auth.userId);
+    expect(stages).toEqual(STAGES);
+  });
+
+  it("stops at securing-pin without a PIN and survives a throwing listener", async () => {
+    const server = new FakeIdentityServer();
+    const p = newPhone(server);
+    const base = { ...p.deps, username: usernameFor("err"), recoveryEntropy: generateRecoveryEntropy(), deviceName: "Pixel" };
+    const stages: RegistrationStage[] = [];
+    await expect(registerUser({ ...base, onStage: (s) => stages.push(s) })).rejects.toMatchObject({ code: "PIN_REQUIRED" });
+    expect(stages).toEqual(["securing-pin"]);
+    const auth = await registerUser({ ...base, appPin: pinFor(), onStage: () => { throw new Error("listener"); } });
+    expect(auth.userId).toBeTruthy();
   });
 });

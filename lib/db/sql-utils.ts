@@ -3,6 +3,11 @@ export function escapeSqlString(value: string): string {
   return value.replace(/'/g, "''");
 }
 
+/** PRAGMA statement for a SQLCipher key; raw `x'<hex>'` keys use SQLCipher's documented quoting. */
+export function sqlcipherKeyPragma(key: string): string {
+  return /^x'[0-9a-fA-F]{64}'$/.test(key) ? `PRAGMA key = "${key}"` : `PRAGMA key = '${escapeSqlString(key)}'`;
+}
+
 const LOWER_HEX_ASCII = new Uint8Array([
   0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
   0x38, 0x39, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66,

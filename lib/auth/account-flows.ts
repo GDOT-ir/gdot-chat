@@ -5,6 +5,7 @@
 import type { AppAuthErrorCode } from "@/lib/auth/app-auth-error";
 import { AppAuthError } from "@/lib/auth/app-auth-error";
 import { recoverOnThisPhone, registerUser, signInOnThisPhone } from "@/lib/auth/registration";
+import type { RegistrationStageListener } from "@/lib/auth/registration-progress";
 import { LOGIN_ORIGIN } from "@/lib/config";
 import type { SignalKeyGenerator } from "@/lib/identity/account-setup";
 import type { AppServices } from "@/lib/services/app-services";
@@ -17,7 +18,7 @@ export { MAX_USERNAME_LENGTH } from "./username";
 
 export function registerWithServices(
   services: AppServices,
-  p: { username: string; deviceName: string; recoveryEntropy: Uint8Array; appPin?: string; enableBiometric?: boolean },
+  p: { username: string; deviceName: string; recoveryEntropy: Uint8Array; appPin?: string; enableBiometric?: boolean; onStage?: RegistrationStageListener },
 ) {
   return registerUser({
     username: p.username,
@@ -37,13 +38,14 @@ export function registerWithServices(
     loginOrigin: LOGIN_ORIGIN,
     appPin: p.appPin,
     enableBiometric: p.enableBiometric,
+    onStage: p.onStage,
   });
 }
 
 /** Step 10: recover the account on this phone with the recovery code (+ passphrase). */
 export function recoverWithServices(
   services: AppServices,
-  p: { recoveryEntropy: Uint8Array; passphrase?: string; deviceName: string; appPin?: string; enableBiometric?: boolean },
+  p: { recoveryEntropy: Uint8Array; passphrase?: string; deviceName: string; appPin?: string; enableBiometric?: boolean; onStage?: RegistrationStageListener },
 ) {
   return recoverOnThisPhone({
     recoveryEntropy: p.recoveryEntropy,
@@ -63,6 +65,7 @@ export function recoverWithServices(
     loginOrigin: LOGIN_ORIGIN,
     appPin: p.appPin,
     enableBiometric: p.enableBiometric,
+    onStage: p.onStage,
   });
 }
 

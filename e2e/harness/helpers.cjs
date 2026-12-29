@@ -183,7 +183,7 @@ async function completeRecoveryCodeSetup() {
   return words;
 }
 
-async function registerWithPin({ username, pin = DEFAULT_PIN }) {
+async function registerWithPin({ username, pin = DEFAULT_PIN, onPinSubmit }) {
   await dismissDevMenuIfPresent();
   try {
     await waitFor(element(by.id("login-register-link"))).toBeVisible().withTimeout(25000);
@@ -202,9 +202,15 @@ async function registerWithPin({ username, pin = DEFAULT_PIN }) {
 
   await waitAndType("set-pin-input", pin, 30000);
   await waitAndType("set-pin-confirm-input", pin, 15000);
-  await waitAndTap("set-pin-submit-button", 15000);
-
-  await skipBiometricsStepIfShown();
+  if (onPinSubmit) {
+    await waitFor(element(by.id("set-pin-submit-button"))).toBeVisible().withTimeout(15000);
+    onPinSubmit();
+    await element(by.id("set-pin-submit-button")).tap();
+    await skipBiometricsStepIfShown(90000);
+  } else {
+    await waitAndTap("set-pin-submit-button", 15000);
+    await skipBiometricsStepIfShown();
+  }
   await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(90000);
 }
 

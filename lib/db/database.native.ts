@@ -1,7 +1,7 @@
 import * as SQLite from "expo-sqlite";
 
 import { activeProfileId } from "@/lib/servers/active-profile";
-import { namesFor, profileDbKey, profileDbKeyBytes } from "@/lib/servers/profile-namespace";
+import { namesFor, profileSqlCipherKey, profileSqlCipherKeyBytes } from "@/lib/servers/profile-namespace";
 import { DEFAULT_PROFILE_ID } from "@/lib/servers/profile-types";
 
 import type { IDatabase, RunResult, SqlParams } from "./database-types";
@@ -18,7 +18,7 @@ import {
   SQLCIPHER_JOURNAL_MODE,
   sqlcipherPostKeyPragmas,
 } from "./sqlcipher-open-pragmas";
-import { bytesToHex, escapeSqlString } from "./sql-utils";
+import { bytesToHex, sqlcipherKeyPragma } from "./sql-utils";
 import { removeSqliteSidecarFiles } from "./sqlite-sidecar-files";
 import type { SqliteSidecarRemover } from "./sqlite-sidecar-paths";
 
@@ -76,7 +76,7 @@ export class SqlCipherDatabase implements IDatabase {
 
   /**
    * D-03 / SEC-09 Phase 2: open SQLCipher using an opaque native key-vault handle.
-   * expo-sqlite fetches the derived 64-byte profile key straight from GdotNativeKeyVaultBridge
+   * expo-sqlite fetches the derived raw profile key (x'<64 hex>') straight from GdotNativeKeyVaultBridge
    * in native memory and passes it to exsqlite3_key_v2 — K never enters Hermes JS.
    */
   openWithNativeVault(vaultHandle: string): Promise<void> {
@@ -120,7 +120,7 @@ export class SqlCipherDatabase implements IDatabase {
       } else if (typeof keyable.applyKeyBytesAsync === "function") {
         // SEC-09 Phase 2: pass SQLCipher key bytes directly to sqlite3_key_v2 without creating
         // a PRAGMA SQL string or JS hex string on the Hermes heap.
-        const keyBytes = profileDbKeyBytes(cred.value, this.profileId);
+        const keyBytes = profileSqlCipherKeyBytes(cred.value, this.profileId);
         try {
           await keyable.applyKeyBytesAsync(keyBytes);
         } finally {
@@ -129,7 +129,7 @@ export class SqlCipherDatabase implements IDatabase {
       } else {
         // Fallback for non-native / mocked SQLite environments without the patched native bridge.
         const passphraseStr = typeof cred.value === "string" ? cred.value : bytesToHex(cred.value);
-        await handle.execAsync(`PRAGMA key = '${escapeSqlString(profileDbKey(passphraseStr, this.profileId))}'`);
+        await handle.execAsync(sqlcipherKeyPragma(profileSqlCipherKey(passphraseStr, this.profileId)));
       }
       for (const pragma of sqlcipherPostKeyPragmas(BUSY_TIMEOUT_MS)) {
         await handle.execAsync(pragma);

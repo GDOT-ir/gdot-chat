@@ -284,7 +284,7 @@ public final class GdotNativeKeyVault {
     return true
   }
 
-  /// Returns a fresh 64-byte lowercase ASCII hex buffer matching profileDbKeyBytes(K, profileId).
+  /// Returns a fresh 67-byte SQLCipher raw key x'<64 lowercase hex>' matching profileSqlCipherKeyBytes(K, profileId).
   /// Caller MUST zero the returned NSMutableData with memset_s immediately after sqlite3_key_v2.
   public static func deriveProfileDbKey(_ vaultHandle: String, profileId: String = defaultProfileId) -> NSMutableData? {
     registryLock.lock()
@@ -298,7 +298,7 @@ public final class GdotNativeKeyVault {
     defer { zeroData(&k) }
     var hexBytes = toAsciiHexBytes(k)
     if effective == defaultProfileId {
-      let out = NSMutableData(data: hexBytes)
+      let out = toSqlCipherRawKey(hexBytes)
       zeroData(&hexBytes)
       return out
     }
@@ -306,7 +306,7 @@ public final class GdotNativeKeyVault {
     var derived = hkdfSha256(ikm: hexBytes, salt: profileDbSalt, info: Data(effective.utf8), length: 32)
     defer { zeroData(&derived) }
     var derivedHex = toAsciiHexBytes(derived)
-    let out = NSMutableData(data: derivedHex)
+    let out = toSqlCipherRawKey(derivedHex)
     zeroData(&derivedHex)
     return out
   }
@@ -483,7 +483,7 @@ public final class GdotNativeKeyVault {
 
   private static func derivePinKey(pinBytes: Data, salt: Data, kdf: VaultKdfSpec) -> Data {
     if kdf.isArgon2 {
-      return NativeArgon2id.derive(password: pinBytes, salt: salt, memoryKiB: kdf.m, passes: kdf.t, parallelism: kdf.p, dkLen: kdf.dkLen)
+      return CArgon2id.derive(password: pinBytes, salt: salt, memoryKiB: kdf.m, passes: kdf.t, parallelism: kdf.p, dkLen: kdf.dkLen)
     }
     return NativeScrypt.derive(password: pinBytes, salt: salt, n: kdf.n, r: kdf.r, p: kdf.p, dkLen: kdf.dkLen)
   }
