@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   View,
@@ -8,6 +9,7 @@ import {
 } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
+import { withAlpha } from "@/lib/ui/contrast";
 import { useColors } from "@/stores/theme-store";
 
 type ErrorHandlerButtonProps = {
@@ -24,6 +26,8 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
   const colors = useColors();
   const { width } = useWindowDimensions();
   const cardMax = Math.min(360, width - 48);
+  // Android draws outset box shadows only on API 28 and newer.
+  const supportsBoxShadow = Platform.OS !== "android" || Number(Platform.Version) >= 28;
 
   useEffect(() => {
     if (!message) return;
@@ -41,6 +45,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
     >
       <View style={StyleSheet.absoluteFill}>
         <Pressable
+          testID="composer-error-modal-backdrop"
           style={[styles.backdrop, { backgroundColor: colors.overlay }]}
           onPress={onDismiss}
           accessibilityRole="button"
@@ -48,46 +53,66 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
         />
         <View style={styles.centerWrap} pointerEvents="box-none">
           <View
+            testID="composer-error-modal-shadow"
+            collapsable={false}
             style={[
-              styles.card,
+              styles.shadowWrapper,
               {
                 maxWidth: cardMax,
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.surfaceBorder,
-                shadowColor: colors.text,
+                ...(supportsBoxShadow
+                  ? {
+                      boxShadow: [
+                        {
+                          offsetX: 0,
+                          offsetY: 0,
+                          blurRadius: 16,
+                          spreadDistance: 0,
+                          color: withAlpha(colors.shadow, 0.18),
+                        },
+                      ],
+                    }
+                  : {}),
               },
             ]}
           >
             <View
-              style={[styles.accentBar, { backgroundColor: colors.error }]}
-            />
-            <Pressable
-              onPress={onDismiss}
-              accessibilityRole="alert"
-              style={styles.cardInner}
+              testID="composer-error-modal-card"
+              style={[
+                styles.card,
+                {
+                  backgroundColor: colors.surfaceElevated,
+                  borderColor: colors.surfaceBorder,
+                },
+              ]}
             >
-              <ThemedText
-                style={[styles.title, { color: colors.text }]}
-                lightColor={colors.text}
-                darkColor={colors.text}
+              <Pressable
+                onPress={onDismiss}
+                accessibilityRole="alert"
+                style={styles.cardInner}
               >
-                Heads up
-              </ThemedText>
-              <ThemedText
-                style={[styles.body, { color: colors.textSecondary }]}
-                lightColor={colors.textSecondary}
-                darkColor={colors.textSecondary}
-              >
-                {message ?? ""}
-              </ThemedText>
-              <ThemedText
-                style={[styles.tapHint, { color: colors.tint }]}
-                lightColor={colors.tint}
-                darkColor={colors.tint}
-              >
-                Tap anywhere to dismiss
-              </ThemedText>
-            </Pressable>
+                <ThemedText
+                  style={[styles.title, { color: colors.text }]}
+                  lightColor={colors.text}
+                  darkColor={colors.text}
+                >
+                  Heads up
+                </ThemedText>
+                <ThemedText
+                  style={[styles.body, { color: colors.textSecondary }]}
+                  lightColor={colors.textSecondary}
+                  darkColor={colors.textSecondary}
+                >
+                  {message ?? ""}
+                </ThemedText>
+                <ThemedText
+                  style={[styles.tapHint, { color: colors.tint }]}
+                  lightColor={colors.tint}
+                  darkColor={colors.tint}
+                >
+                  Tap anywhere to dismiss
+                </ThemedText>
+              </Pressable>
+            </View>
           </View>
         </View>
       </View>
@@ -105,19 +130,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 24,
   },
+  shadowWrapper: {
+    width: "100%",
+    borderRadius: 20,
+    overflow: "visible",
+    elevation: 0,
+  },
   card: {
     width: "100%",
     borderRadius: 20,
     borderWidth: 1,
     overflow: "hidden",
-    shadowOpacity: 0.12,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 8,
-  },
-  accentBar: {
-    height: 4,
-    width: "100%",
   },
   cardInner: {
     paddingHorizontal: 20,
