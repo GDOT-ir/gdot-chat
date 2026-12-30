@@ -12,6 +12,14 @@ import { describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
+export const STRICT_SEALED_ONLY_MODULES = Object.freeze([
+  "lib/session/sealed-sender/sealed-control-transport.ts",
+  "lib/profile/profile-photo-transport.ts",
+  "lib/profile/profile-photo-service.ts",
+  "lib/status/pir-status-distribution.ts",
+  "lib/services/app-services.ts",
+]);
+
 export const KNOWN_SEND_MODULES = Object.freeze([
   "lib/session/sync/outgoing-sender.ts",
   "lib/session/sync/sealed-delivery-queue.ts",
@@ -49,6 +57,23 @@ export type FallbackViolation = {
   snippet: string;
   reason: string;
 };
+
+export function scanStrictSealedOnlyModule(file: string, source: string): FallbackViolation[] {
+  const lines = source.split("\n");
+  const violations: FallbackViolation[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (IDENTIFIED_CALL_RE.test(line)) {
+      violations.push({
+        file,
+        line: i + 1,
+        snippet: line.trim(),
+        reason: "Identified send/upload is forbidden in strict sealed-only modules.",
+      });
+    }
+  }
+  return violations;
+}
 
 export function scanForSilentSealedFallbacks(
   file: string,
@@ -95,6 +120,17 @@ describe("SEC-91/92/94 no silent sealed -> identified fallback guard", () => {
     for (const key of Object.keys(ALLOWED_IDENTIFIED_SITES)) {
       expect(key.endsWith("::user-chosen-identified") || key.endsWith("::user-consented-first-contact") || key.endsWith("::user-opted-in-identified-chat")).toBe(true);
     }
+  });
+
+  it("forbids any identified send in strict sealed-only profile, status, and app-services wiring modules", () => {
+    const violations: FallbackViolation[] = [];
+    for (const rel of STRICT_SEALED_ONLY_MODULES) {
+      const src = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      violations.push(...scanStrictSealedOnlyModule(rel, src));
+    }
+    expect(violations).toEqual([]);
+    const badDirect = "await core.messagesApi.send(payload);";
+    expect(scanStrictSealedOnlyModule("lib/services/app-services.ts", badDirect)).toHaveLength(1);
   });
 
   it("finds zero undeclared fallbacks across all known send and media upload modules", () => {

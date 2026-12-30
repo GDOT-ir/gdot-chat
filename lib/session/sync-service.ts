@@ -89,6 +89,7 @@ export class SyncService {
   private stopped = false;
   private readonly messageChanges: MessageChangeBus;
   private readonly messageRequestListeners = new Set<() => void>();
+  private readonly peerDeliveryKeyListeners = new Set<(deviceId: string) => void | Promise<unknown>>();
   private signalRConnected = false;
   private readonly onSyncConnected?: () => void | Promise<void>;
   private peerSealedRetryTimer: ReturnType<typeof setInterval> | null = null;
@@ -339,6 +340,7 @@ export class SyncService {
   ): Promise<{ flushed: number; waiting: number }> {
     return this.outgoing.setAllowIdentifiedDelivery(conversationId, allowed);
   }
+  addPeerDeliveryKeyListener(fn: (deviceId: string) => void | Promise<unknown>): () => void { this.peerDeliveryKeyListeners.add(fn); return () => { this.peerDeliveryKeyListeners.delete(fn); }; }
   setControlOutboxFlusher(fn: ((deviceId?: string) => Promise<unknown>) | null): void {
     this.controlOutboxFlusher = fn;
   }
@@ -351,6 +353,7 @@ export class SyncService {
       void this.revokeFirstContactConsentForDevice(deviceId).catch(() => undefined);
       void this.flushWaitingForPeerKey(undefined, deviceId).catch(() => undefined);
       void this.controlOutboxFlusher?.(deviceId).catch(() => undefined);
+      for (const l of this.peerDeliveryKeyListeners) void Promise.resolve(l(deviceId)).catch(() => undefined);
     });
   }
 

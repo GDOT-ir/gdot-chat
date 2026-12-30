@@ -178,14 +178,24 @@ jest.mock("@/lib/session/group-sync-service", () => {
     },
   };
 });
-jest.mock("@/lib/session/sync-service", () => ({
-  SyncService: mockMakeClass("SyncService", [
+const mockPeerDkListeners: ((deviceId: string) => void | Promise<unknown>)[] = [];
+jest.mock("@/lib/session/sync-service", () => {
+  const Base = mockMakeClass("SyncService", [
     "setGroupSenderKeyService",
     "setMediaTransfer",
     "setDisappearing",
     "setSealedSender",
-  ]),
-}));
+  ]);
+  return {
+    SyncService: class extends Base {
+      addPeerDeliveryKeyListener(fn: (deviceId: string) => void | Promise<unknown>) {
+        mockRec("SyncService.addPeerDeliveryKeyListener");
+        mockPeerDkListeners.push(fn);
+        return () => undefined;
+      }
+    },
+  };
+});
 jest.mock("@/lib/db/own-sync-store", () => ({ SqlOwnSyncStore: mockMakeClass("SqlOwnSyncStore") }));
 jest.mock("@/lib/identity/send-block", () => ({ softwareFallbackGuard: mockMakeFn("softwareFallbackGuard", () => Promise.resolve(null)) }));
 jest.mock("@/lib/identity/device-link-service", () => ({ DeviceLinkService: mockMakeClass("DeviceLinkService") }));
@@ -285,5 +295,22 @@ describe("appServices passes the real ProfilePhotoService into wireIdentityAndGr
     await (deps.onMemberLeft as (u: string) => Promise<void>)(leftUser);
     expect(lost).toHaveBeenCalledWith(leftUser);
     lost.mockRestore();
+  });
+});
+
+describe("appServices wires peer delivery-key arrival flush for profile photos and PIR status", () => {
+  it("registers addPeerDeliveryKeyListener and flushes both profilePhotoService and pirStatusService", async () => {
+    mockPeerDkListeners.length = 0;
+    let services: import("@/lib/services/app-services").AppServices | null = null;
+    jest.isolateModules(() => {
+      services = (require("@/lib/services/app-services") as typeof import("@/lib/services/app-services")).appServices;
+    });
+    expect(mockPeerDkListeners).toHaveLength(1);
+    const profSpy = jest.spyOn(services!.profilePhotoService, "flushPending").mockResolvedValue(undefined);
+    const pirSpy = jest.spyOn(services!.pirStatusService, "flushPending").mockResolvedValue(undefined);
+    mockPeerDkListeners[0]!("dev-1");
+    await Promise.resolve();
+    expect(profSpy).toHaveBeenCalledTimes(1);
+    expect(pirSpy).toHaveBeenCalledTimes(1);
   });
 });

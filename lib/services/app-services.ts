@@ -9,7 +9,7 @@ import { SqlProfilePhotoStore } from "@/lib/db/profile-photo-store";
 import { ProfileStore } from "@/lib/db/profile-store";
 import { DiskProfilePhotoFileStore } from "@/lib/profile/profile-photo-file-store";
 import { ProfilePhotoService } from "@/lib/profile/profile-photo-service";
-import { sendDirectProfileControl } from "@/lib/profile/profile-photo-transport";
+import { sendDirectProfileControl, sendOwnProfileControl } from "@/lib/profile/profile-photo-transport";
 import type { FederationClient } from "@/lib/federation/federation-client";
 import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { HistoryTransferService } from "@/lib/history/history-transfer-service";
@@ -263,11 +263,9 @@ const profilePhotoService: ProfilePhotoService = new ProfilePhotoService({
     sendDirectControl: (peerUserId, plaintext) =>
       sendDirectProfileControl(
         {
-          getConversationByPeer: (uid) => postVault.conversationStore.getByPeer(uid),
-          encryptAndPost: (conv, pt) => syncService.encryptAndPost(conv, pt),
           sendableDevices: (uid) => identity.peerDirectory.sendableDevices(uid),
           encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
-          sendMessage: (payload) => core.messagesApi.send(payload),
+          getSealedSender: () => sealedSenderService,
         },
         peerUserId,
         plaintext,
@@ -275,12 +273,19 @@ const profilePhotoService: ProfilePhotoService = new ProfilePhotoService({
     sendGroupControl: async (groupId, plaintext) => {
       await identity.groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext);
     },
-    sendOwnDeviceControl: async (deviceId, plaintext) => {
-      const local = await core.identityStore.getLocalIdentity();
-      if (!local) return;
-      const payload = await postVault.signalService.encryptOutgoing(local.userId, deviceId, plaintext);
-      await core.messagesApi.send(payload);
-    },
+    sendOwnDeviceControl: (deviceId, plaintext) =>
+      sendOwnProfileControl(
+        {
+          getLocalIdentity: async () => {
+            const local = await core.identityStore.getLocalIdentity();
+            return local ? { userId: local.userId, deviceId: local.deviceId } : null;
+          },
+          encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
+          getSealedSender: () => sealedSenderService,
+        },
+        deviceId,
+        plaintext,
+      ),
   },
 });
 profilePhotoServiceRef.current = profilePhotoService;
@@ -320,11 +325,9 @@ const pirStatusDistribution = new PirStatusDistributionManager({
     sendDirectControl: (peerUserId, plaintext) =>
       sendDirectProfileControl(
         {
-          getConversationByPeer: (uid) => postVault.conversationStore.getByPeer(uid),
-          encryptAndPost: (conv, pt) => syncService.encryptAndPost(conv, pt),
           sendableDevices: (uid) => identity.peerDirectory.sendableDevices(uid),
           encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
-          sendMessage: (payload) => core.messagesApi.send(payload),
+          getSealedSender: () => sealedSenderService,
         },
         peerUserId,
         plaintext,
@@ -332,12 +335,19 @@ const pirStatusDistribution = new PirStatusDistributionManager({
     sendGroupControl: async (groupId, plaintext) => {
       await identity.groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext);
     },
-    sendOwnDeviceControl: async (deviceId, plaintext) => {
-      const local = await core.identityStore.getLocalIdentity();
-      if (!local) return;
-      const payload = await postVault.signalService.encryptOutgoing(local.userId, deviceId, plaintext);
-      await core.messagesApi.send(payload);
-    },
+    sendOwnDeviceControl: (deviceId, plaintext) =>
+      sendOwnProfileControl(
+        {
+          getLocalIdentity: async () => {
+            const local = await core.identityStore.getLocalIdentity();
+            return local ? { userId: local.userId, deviceId: local.deviceId } : null;
+          },
+          encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
+          getSealedSender: () => sealedSenderService,
+        },
+        deviceId,
+        plaintext,
+      ),
   },
   slotApi: {
     getMySlotIndex: async () => (await pirStatusTransport.getMeta()).mySlotIndex,
@@ -356,6 +366,10 @@ const pirStatusService = new PirStatusService({
   distribution: pirStatusDistribution,
 });
 pirStatusServiceRef.current = pirStatusService;
+syncService.addPeerDeliveryKeyListener(() => {
+  void profilePhotoService.flushPending().catch(() => undefined);
+  void pirStatusService.flushPending().catch(() => undefined);
+});
 
 export const appServices = {
   authStore,
