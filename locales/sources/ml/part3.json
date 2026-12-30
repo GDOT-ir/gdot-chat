@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "അവസാനം പ്രവർത്തിച്ചത് അൽപ്പസമയം മുമ്പ്",
   "status.lastActiveMinutes": "അവസാനം പ്രവർത്തിച്ചത് {count} മിനിറ്റ് മുമ്പ്",
   "status.lastActiveHours": "അവസാനം പ്രവർത്തിച്ചത് {count} മണിക്കൂർ മുമ്പ്",
-  "status.groupOnlineCount": "{count} പേർ ഓൺലൈനിൽ"
+  "status.groupOnlineCount": "{count} പേർ ഓൺലൈനിൽ",
+  "privacy.keyboardLearningTitle": "കീബോർഡ് പഠനവും സ്വയം തിരുത്തലും",
+  "privacy.keyboardLearningSub": "സന്ദേശങ്ങൾ, തിരയൽ, പ്രൊഫൈൽ ഫീൽഡുകൾ എന്നിവയിൽ കീബോർഡ് വാക്കുകൾ പഠിക്കുന്നതോ തിരുത്തലുകൾ നിർദ്ദേശിക്കുന്നതോ തടയാൻ ഓഫാക്കുക. PIN, വീണ്ടെടുക്കൽ ഫീൽഡുകളിൽ കീബോർഡ് പഠനം ഒരിക്കലും അനുവദിക്കില്ല."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "آخری سرگرمی تھوڑی دیر پہلے",
   "status.lastActiveMinutes": "آخری سرگرمی {count} منٹ پہلے",
   "status.lastActiveHours": "آخری سرگرمی {count} گھنٹے پہلے",
-  "status.groupOnlineCount": "{count} آن لائن"
+  "status.groupOnlineCount": "{count} آن لائن",
+  "privacy.keyboardLearningTitle": "کی بورڈ سیکھنا اور خودکار تصحیح",
+  "privacy.keyboardLearningSub": "پیغامات، تلاش اور پروفائل خانوں میں کی بورڈ کو الفاظ سیکھنے یا تصحیح تجویز کرنے سے روکنے کے لیے اسے بند کریں۔ پن اور بحالی کے خانوں میں کی بورڈ سیکھنے کی اجازت کبھی نہیں ہوتی۔"
 }

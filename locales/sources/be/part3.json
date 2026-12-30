@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Апошняя актыўнасць нядаўна",
   "status.lastActiveMinutes": "Апошняя актыўнасць: {count} хв таму",
   "status.lastActiveHours": "Апошняя актыўнасць: {count} гадз таму",
-  "status.groupOnlineCount": "У сетцы: {count}"
+  "status.groupOnlineCount": "У сетцы: {count}",
+  "privacy.keyboardLearningTitle": "Навучанне клавіятуры і аўтавыпраўленне",
+  "privacy.keyboardLearningSub": "Выключыце, каб клавіятура не запамінала словы і не прапаноўвала выпраўленні ў паведамленнях, пошуку і палях профілю. У палях PIN і аднаўлення навучанне клавіятуры заўсёды выключана."
 }

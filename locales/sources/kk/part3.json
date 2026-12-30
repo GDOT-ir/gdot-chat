@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Соңғы белсенділік жақында",
   "status.lastActiveMinutes": "Соңғы белсенділік {count} мин бұрын",
   "status.lastActiveHours": "Соңғы белсенділік {count} сағ бұрын",
-  "status.groupOnlineCount": "{count} адам желіде"
+  "status.groupOnlineCount": "{count} адам желіде",
+  "privacy.keyboardLearningTitle": "Пернетақтаны үйрету және автотүзету",
+  "privacy.keyboardLearningSub": "Хабарламаларда, іздеуде және профиль өрістерінде пернетақтаның сөздерді есте сақтауын немесе түзетулер ұсынуын тоқтату үшін өшіріңіз. PIN және қалпына келтіру өрістерінде пернетақтаны үйрету ешқашан қосылмайды."
 }

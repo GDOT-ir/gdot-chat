@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "最近在线",
   "status.lastActiveMinutes": "{count} 分钟前在线",
   "status.lastActiveHours": "{count} 小时前在线",
-  "status.groupOnlineCount": "{count} 人在线"
+  "status.groupOnlineCount": "{count} 人在线",
+  "privacy.keyboardLearningTitle": "键盘学习与自动更正",
+  "privacy.keyboardLearningSub": "关闭后，键盘将不会在消息、搜索和个人资料栏中学习词语或提示更正。PIN 码和恢复栏始终禁止键盘学习。"
 }

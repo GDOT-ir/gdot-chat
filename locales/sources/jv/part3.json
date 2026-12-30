@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Pungkasan aktif sawetara wektu kepungkur",
   "status.lastActiveMinutes": "Pungkasan aktif {count} menit kepungkur",
   "status.lastActiveHours": "Pungkasan aktif {count} jam kepungkur",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Sinau papan ketik lan koreksi otomatis",
+  "privacy.keyboardLearningSub": "Pateni supaya papan ketik ora nyinaoni tembung utawa menehi saran koreksi ing pesen, telusuran, lan kolom profil. Kolom PIN lan pemulihan ora tau ngidini sinau papan ketik."
 }

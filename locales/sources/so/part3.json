@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Ugu dambeysay firfircoon dhowaan",
   "status.lastActiveMinutes": "Ugu dambeysay firfircoon {count} daqiiqo kahor",
   "status.lastActiveHours": "Ugu dambeysay firfircoon {count} saac kahor",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Barashada kiiboodhka iyo saxidda tooska ah",
+  "privacy.keyboardLearningSub": "Dami si aad uga joojiso kiiboodhka inuu barto erayo ama soo jeediyo sixid farriimaha, raadinta iyo goobaha astaanta. Goobaha PIN iyo soo celinta weligood ma oggola barashada kiiboodhka."
 }

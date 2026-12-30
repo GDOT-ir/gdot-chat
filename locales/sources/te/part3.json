@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "చివరిసారిగా కొద్దిసేపటి క్రితం యాక్టివ్",
   "status.lastActiveMinutes": "చివరిసారిగా {count} నిమిషాల క్రితం యాక్టివ్",
   "status.lastActiveHours": "చివరిసారిగా {count} గం క్రితం యాక్టివ్",
-  "status.groupOnlineCount": "{count} ఆన్‌లైన్"
+  "status.groupOnlineCount": "{count} ఆన్‌లైన్",
+  "privacy.keyboardLearningTitle": "కీబోర్డ్ నేర్చుకోవడం మరియు ఆటోకరెక్ట్",
+  "privacy.keyboardLearningSub": "సందేశాలు, శోధన మరియు ప్రొఫైల్ ఫీల్డ్‌లలో కీబోర్డ్ పదాలను నేర్చుకోవడం లేదా దిద్దుబాట్లను సూచించడం ఆపడానికి ఆఫ్ చేయండి. PIN మరియు రికవరీ ఫీల్డ్‌లలో కీబోర్డ్ నేర్చుకోవడానికి ఎప్పుడూ అనుమతి ఉండదు."
 }

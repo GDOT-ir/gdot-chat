@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "آخری سرگرمی تھوڑی دیر پہلاں",
   "status.lastActiveMinutes": "آخری سرگرمی {count} منٹ پہلاں",
   "status.lastActiveHours": "آخری سرگرمی {count} گھنٹے پہلاں",
-  "status.groupOnlineCount": "{count} آن لائن"
+  "status.groupOnlineCount": "{count} آن لائن",
+  "privacy.keyboardLearningTitle": "کی بورڈ سکھنا تے آٹو کریکٹ",
+  "privacy.keyboardLearningSub": "پیغاماں، لبھن تے پروفائل خانیاں وچ کی بورڈ نوں لفظ سکھن یا درستی دسن توں روکن لئی بند کرو۔ PIN تے بحالی دے خانیاں وچ کی بورڈ سکھن دی اجازت کدی نئیں ہوندی۔"
 }

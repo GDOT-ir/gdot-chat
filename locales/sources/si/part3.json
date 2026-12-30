@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "අවසන් වරට ක්‍රියාකාරී වූයේ මෑතකදී",
   "status.lastActiveMinutes": "අවසන් වරට ක්‍රියාකාරී වූයේ මිනිත්තු {count} කට පෙර",
   "status.lastActiveHours": "අවසන් වරට ක්‍රියාකාරී වූයේ පැය {count} කට පෙර",
-  "status.groupOnlineCount": "{count} දෙනෙකු සබැඳිව"
+  "status.groupOnlineCount": "{count} දෙනෙකු සබැඳිව",
+  "privacy.keyboardLearningTitle": "යතුරුපුවරු ඉගෙනීම සහ ස්වයංක්‍රීය නිවැරදි කිරීම",
+  "privacy.keyboardLearningSub": "පණිවිඩ, සෙවීම සහ පැතිකඩ ක්ෂේත්‍රවල යතුරුපුවරුව වචන ඉගෙනීම හෝ නිවැරදි කිරීම් යෝජනා කිරීම නැවැත්වීමට අක්‍රිය කරන්න. PIN සහ ප්‍රතිසාධන ක්ෂේත්‍රවල යතුරුපුවරු ඉගෙනීමට කිසිදා ඉඩ නොදේ."
 }

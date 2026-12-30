@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "سون فعاّلیت: بو یاخینلاردا",
   "status.lastActiveMinutes": "سون فعاّلیت {count} دقیقه‌ اوّل",
   "status.lastActiveHours": "سون فعاّلیت {count} ساعات اوّل",
-  "status.groupOnlineCount": "{count} نفر اونلاین"
+  "status.groupOnlineCount": "{count} نفر اونلاین",
+  "privacy.keyboardLearningTitle": "کلیپ‌بورد اؤیرَنمه‌سی و اوتوماتیک دوزَلت‌مه",
+  "privacy.keyboardLearningSub": "مئساژلار، آختاریش و پروفایل ساحه‌لرینده کلاویاتورانین سؤزلری اؤیرَنمه‌سینی و یا دوزَلت‌مه تکلیف ائتمه‌سینی دایاندیرماق اوچون سؤندورون. PIN و برپا ساحه‌لرینده هئچ واخت کلاویاتورا اؤیرَنمه‌سی اولمور."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "دوایین چالاکی ماوەیەکی کەم پێش ئێستا",
   "status.lastActiveMinutes": "دوایین چالاکی {count} خولەک پێش ئێستا",
   "status.lastActiveHours": "دوایین چالاکی {count} کاتژمێر پێش ئێستا",
-  "status.groupOnlineCount": "{count} کەس سەرهێڵن"
+  "status.groupOnlineCount": "{count} کەس سەرهێڵن",
+  "privacy.keyboardLearningTitle": "فێربوونی کیبۆرد و ڕاستکردنەوەی خۆکار",
+  "privacy.keyboardLearningSub": "بیکوژێنەرەوە بۆ ڕاگرتنی کیبۆرد لە فێربوونی وشەکان یان پێشنیارکردنی ڕاستکردنەوە لە نامەکان، گەڕان و خانەکانی پرۆفایلدا. خانەکانی PIN و گەڕاندنەوە هەرگیز ڕێگە بە فێربوونی کیبۆرد نادەن."
 }

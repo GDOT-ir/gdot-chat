@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Última actividad hace poco",
   "status.lastActiveMinutes": "Última actividad hace {count} min",
   "status.lastActiveHours": "Última actividad hace {count} h",
-  "status.groupOnlineCount": "{count} en línea"
+  "status.groupOnlineCount": "{count} en línea",
+  "privacy.keyboardLearningTitle": "Aprendizaje del teclado y autocorrección",
+  "privacy.keyboardLearningSub": "Desactívalo para impedir que el teclado aprenda palabras o sugiera correcciones en mensajes, búsquedas y campos del perfil. Los campos de PIN y recuperación nunca permiten el aprendizaje del teclado."
 }

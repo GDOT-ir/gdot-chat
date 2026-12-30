@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Dawiyê vê dawiyê çalak bû",
   "status.lastActiveMinutes": "Dawiyê berî {count} deqîqeyan çalak bû",
   "status.lastActiveHours": "Dawiyê berî {count} saetan çalak bû",
-  "status.groupOnlineCount": "{count} kes onlîn"
+  "status.groupOnlineCount": "{count} kes onlîn",
+  "privacy.keyboardLearningTitle": "Fêrbûna klavyeyê û rastkirina xweser",
+  "privacy.keyboardLearningSub": "Bigire da ku klavye di peyaman, lêgerînê û qadên profîlê de peyvan fêr nebe an rastkirinan pêşniyar neke. Qadên PIN û vegerandinê tu carî destûr nadin fêrbûna klavyeyê."
 }

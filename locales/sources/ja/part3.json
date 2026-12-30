@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "最近オンラインでした",
   "status.lastActiveMinutes": "最終アクティブ：{count}分前",
   "status.lastActiveHours": "最終アクティブ：{count}時間前",
-  "status.groupOnlineCount": "{count}人がオンライン"
+  "status.groupOnlineCount": "{count}人がオンライン",
+  "privacy.keyboardLearningTitle": "キーボードの学習と自動修正",
+  "privacy.keyboardLearningSub": "オフにすると、メッセージ、検索、プロフィール欄でキーボードが単語を学習したり修正候補を表示したりしなくなります。PINや復元欄では常にキーボード学習が無効です。"
 }

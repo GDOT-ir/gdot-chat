@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Остання активність нещодавно",
   "status.lastActiveMinutes": "Остання активність: {count} хв тому",
   "status.lastActiveHours": "Остання активність: {count} год тому",
-  "status.groupOnlineCount": "У мережі: {count}"
+  "status.groupOnlineCount": "У мережі: {count}",
+  "privacy.keyboardLearningTitle": "Навчання клавіатури та автовиправлення",
+  "privacy.keyboardLearningSub": "Вимкніть, щоб клавіатура не запам’ятовувала слова і не пропонувала виправлення в повідомленнях, пошуку та полях профілю. У полях PIN і відновлення навчання клавіатури завжди вимкнено."
 }

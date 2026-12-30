@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Сүүлд саяхан идэвхтэй байсан",
   "status.lastActiveMinutes": "Сүүлд {count} минутын өмнө идэвхтэй байсан",
   "status.lastActiveHours": "Сүүлд {count} цагийн өмнө идэвхтэй байсан",
-  "status.groupOnlineCount": "{count} хүн онлайн"
+  "status.groupOnlineCount": "{count} хүн онлайн",
+  "privacy.keyboardLearningTitle": "Гарын суралцахуй ба авто засвар",
+  "privacy.keyboardLearningSub": "Зурвас, хайлт болон профайлын талбарт гар үг цээжлэх эсвэл засвар санал болгохыг зогсоохын тулд унтраана уу. ПИН болон сэргээх талбарт гарын суралцахуй хэзээ ч ажиллахгүй."
 }

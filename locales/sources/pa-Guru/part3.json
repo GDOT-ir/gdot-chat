@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ਆਖ਼ਰੀ ਸਰਗਰਮੀ ਥੋੜ੍ਹੀ ਦੇਰ ਪਹਿਲਾਂ",
   "status.lastActiveMinutes": "ਆਖ਼ਰੀ ਸਰਗਰਮੀ {count} ਮਿੰਟ ਪਹਿਲਾਂ",
   "status.lastActiveHours": "ਆਖ਼ਰੀ ਸਰਗਰਮੀ {count} ਘੰਟੇ ਪਹਿਲਾਂ",
-  "status.groupOnlineCount": "{count} ਔਨਲਾਈਨ"
+  "status.groupOnlineCount": "{count} ਔਨਲਾਈਨ",
+  "privacy.keyboardLearningTitle": "ਕੀਬੋਰਡ ਸਿੱਖਣਾ ਅਤੇ ਆਟੋਕਰੈਕਟ",
+  "privacy.keyboardLearningSub": "ਸੁਨੇਹਿਆਂ, ਖੋਜ ਅਤੇ ਪ੍ਰੋਫ਼ਾਈਲ ਖੇਤਰਾਂ ਵਿੱਚ ਕੀਬੋਰਡ ਨੂੰ ਸ਼ਬਦ ਸਿੱਖਣ ਜਾਂ ਸੁਧਾਰ ਸੁਝਾਉਣ ਤੋਂ ਰੋਕਣ ਲਈ ਬੰਦ ਕਰੋ। PIN ਅਤੇ ਰਿਕਵਰੀ ਖੇਤਰਾਂ ਵਿੱਚ ਕੀਬੋਰਡ ਸਿੱਖਣ ਦੀ ਕਦੇ ਇਜਾਜ਼ਤ ਨਹੀਂ ਹੁੰਦੀ।"
 }

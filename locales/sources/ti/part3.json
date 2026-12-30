@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "መወዳእታ ንጥፈት ቅድሚ ሕጂ",
   "status.lastActiveMinutes": "መወዳእታ ንጥፈት ቅድሚ {count} ደቒቕ",
   "status.lastActiveHours": "መወዳእታ ንጥፈት ቅድሚ {count} ሰዓት",
-  "status.groupOnlineCount": "{count} ኣብ መስመር"
+  "status.groupOnlineCount": "{count} ኣብ መስመር",
+  "privacy.keyboardLearningTitle": "ትምህርቲ መጠወቒ ሰሌዳን ርእሰ-ምእራምን",
+  "privacy.keyboardLearningSub": "መጠወቒ ሰሌዳ ኣብ መልእኽትታት፣ ድለያን ናይ ፕሮፋይል ቦታታትን ቃላት ከይመሃር ወይ ምእራም ከይጠቅስ ኣጥፍኣዮ። ናይ PIN ን ምምላስን ቦታታት ንትምህርቲ መጠወቒ ሰሌዳ ፈጺሞም ኣይፈቕዱን።"
 }

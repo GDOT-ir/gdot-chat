@@ -1,3 +1,4 @@
+import { useKeyboardPrivacyProps } from "@/lib/ui/keyboard-privacy-props";
 import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -53,6 +54,7 @@ export function ChatSearchBar({
   style,
 }: ChatSearchBarProps) {
   const colors = useColors();
+  const keyboardPrivacy = useKeyboardPrivacyProps();
   const { lighterInterface } = useLighterMode();
   const accentHex = accentHexProp ?? colors.tint;
   const glowHex = glowHexProp ?? colors.accentGlow;
@@ -160,6 +162,7 @@ export function ChatSearchBar({
           style={styles.searchIcon}
         />
         <TextInput
+          {...keyboardPrivacy}
           value={value}
           onChangeText={onChangeText}
           placeholder={t("chats.searchPlaceholder")}

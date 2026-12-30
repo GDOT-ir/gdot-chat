@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Naposledy aktivní nedávno",
   "status.lastActiveMinutes": "Poslední aktivita před {count} min",
   "status.lastActiveHours": "Poslední aktivita před {count} h",
-  "status.groupOnlineCount": "Online: {count}"
+  "status.groupOnlineCount": "Online: {count}",
+  "privacy.keyboardLearningTitle": "Učení klávesnice a automatické opravy",
+  "privacy.keyboardLearningSub": "Vypnutím zabráníte klávesnici učit se slova nebo navrhovat opravy ve zprávách, vyhledávání a polích profilu. Pole pro PIN a obnovení učení klávesnice nikdy nepovolují."
 }

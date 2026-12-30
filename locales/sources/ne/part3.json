@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "अन्तिम पटक केही समयअघि सक्रिय",
   "status.lastActiveMinutes": "अन्तिम पटक {count} मिनेटअघि सक्रिय",
   "status.lastActiveHours": "अन्तिम पटक {count} घण्टाअघि सक्रिय",
-  "status.groupOnlineCount": "{count} जना अनलाइन"
+  "status.groupOnlineCount": "{count} जना अनलाइन",
+  "privacy.keyboardLearningTitle": "किबोर्ड सिकाइ र स्वतः सुधार",
+  "privacy.keyboardLearningSub": "सन्देश, खोज र प्रोफाइल फिल्डहरूमा किबोर्डले शब्दहरू सिक्न वा सुधार सुझाव दिन रोक्न बन्द गर्नुहोस्। PIN र रिकभरी फिल्डहरूले कहिल्यै किबोर्ड सिकाइ अनुमति दिँदैनन्।"
 }

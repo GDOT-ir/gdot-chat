@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "अंतिम सक्रियता थोड़ी देर पहले",
   "status.lastActiveMinutes": "अंतिम सक्रियता {count} मिनट पहले",
   "status.lastActiveHours": "अंतिम सक्रियता {count} घंटे पहले",
-  "status.groupOnlineCount": "{count} ऑनलाइन"
+  "status.groupOnlineCount": "{count} ऑनलाइन",
+  "privacy.keyboardLearningTitle": "कीबोर्ड सीखना और ऑटोकरेक्ट",
+  "privacy.keyboardLearningSub": "संदेशों, खोज और प्रोफ़ाइल फ़ील्ड में कीबोर्ड को शब्द सीखने या सुधार सुझाने से रोकने के लिए इसे बंद करें। PIN और रिकवरी फ़ील्ड में कीबोर्ड सीखने की अनुमति कभी नहीं होती।"
 }

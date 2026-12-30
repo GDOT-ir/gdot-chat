@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "សកម្មចុងក្រោយនាពេលថ្មីៗនេះ",
   "status.lastActiveMinutes": "សកម្មចុងក្រោយ {count} នាទីមុន",
   "status.lastActiveHours": "សកម្មចុងក្រោយ {count} ម៉ោងមុន",
-  "status.groupOnlineCount": "{count} នាក់អនឡាញ"
+  "status.groupOnlineCount": "{count} នាក់អនឡាញ",
+  "privacy.keyboardLearningTitle": "ការរៀនរបស់ក្ដារចុច និងការកែតម្រូវស្វ័យប្រវត្តិ",
+  "privacy.keyboardLearningSub": "បិទដើម្បីបញ្ឈប់ក្ដារចុចពីការរៀនពាក្យ ឬណែនាំការកែតម្រូវក្នុងសារ ការស្វែងរក និងប្រអប់ប្រវត្តិរូប។ ប្រអប់ PIN និងការសង្គ្រោះមិនដែលអនុញ្ញាតឱ្យក្ដារចុចរៀនឡើយ។"
 }

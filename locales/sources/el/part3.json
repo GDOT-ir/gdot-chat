@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Τελευταία δραστηριότητα πρόσφατα",
   "status.lastActiveMinutes": "Τελευταία δραστηριότητα πριν από {count} λεπ.",
   "status.lastActiveHours": "Τελευταία δραστηριότητα πριν από {count} ώρ.",
-  "status.groupOnlineCount": "Σε σύνδεση: {count}"
+  "status.groupOnlineCount": "Σε σύνδεση: {count}",
+  "privacy.keyboardLearningTitle": "Εκμάθηση πληκτρολογίου και αυτόματη διόρθωση",
+  "privacy.keyboardLearningSub": "Απενεργοποιήστε το για να σταματήσει το πληκτρολόγιο να μαθαίνει λέξεις ή να προτείνει διορθώσεις σε μηνύματα, αναζήτηση και πεδία προφίλ. Τα πεδία PIN και ανάκτησης δεν επιτρέπουν ποτέ εκμάθηση."
 }

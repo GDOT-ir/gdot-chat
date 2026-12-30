@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "છેલ્લે થોડા સમય પહેલાં સક્રિય",
   "status.lastActiveMinutes": "છેલ્લે {count} મિનિટ પહેલાં સક્રિય",
   "status.lastActiveHours": "છેલ્લે {count} કલાક પહેલાં સક્રિય",
-  "status.groupOnlineCount": "{count} ઑનલાઇન"
+  "status.groupOnlineCount": "{count} ઑનલાઇન",
+  "privacy.keyboardLearningTitle": "કીબોર્ડ શીખવું અને ઓટોકરેક્ટ",
+  "privacy.keyboardLearningSub": "સંદેશાઓ, શોધ અને પ્રોફાઇલ ફીલ્ડ્સમાં કીબોર્ડને શબ્દો શીખતા અથવા સુધારા સૂચવતા રોકવા માટે બંધ કરો. PIN અને રિકવરી ફીલ્ડ્સમાં કીબોર્ડ શીખવાની ક્યારેય મંજૂરી નથી."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "최근 활동",
   "status.lastActiveMinutes": "마지막 활동 {count}분 전",
   "status.lastActiveHours": "마지막 활동 {count}시간 전",
-  "status.groupOnlineCount": "{count}명 온라인"
+  "status.groupOnlineCount": "{count}명 온라인",
+  "privacy.keyboardLearningTitle": "키보드 학습 및 자동 수정",
+  "privacy.keyboardLearningSub": "끄면 메시지, 검색 및 프로필 입력란에서 키보드가 단어를 학습하거나 수정을 제안하지 않습니다. PIN 및 복구 입력란에서는 항상 키보드 학습이 비활성화됩니다."
 }

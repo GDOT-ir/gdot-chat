@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Hoạt động gần đây",
   "status.lastActiveMinutes": "Hoạt động {count} phút trước",
   "status.lastActiveHours": "Hoạt động {count} giờ trước",
-  "status.groupOnlineCount": "{count} người trực tuyến"
+  "status.groupOnlineCount": "{count} người trực tuyến",
+  "privacy.keyboardLearningTitle": "Học từ của bàn phím và tự động sửa",
+  "privacy.keyboardLearningSub": "Tắt để ngăn bàn phím học từ hoặc gợi ý sửa lỗi trong tin nhắn, tìm kiếm và các trường hồ sơ. Các trường PIN và khôi phục không bao giờ cho phép bàn phím học từ."
 }

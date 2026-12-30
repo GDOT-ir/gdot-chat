@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "கடைசியாகச் சற்று முன்பு செயலில்",
   "status.lastActiveMinutes": "கடைசியாக {count} நிமிடங்களுக்கு முன்பு செயலில்",
   "status.lastActiveHours": "கடைசியாக {count} மணி நேரத்திற்கு முன்பு செயலில்",
-  "status.groupOnlineCount": "{count} பேர் ஆன்லைன்"
+  "status.groupOnlineCount": "{count} பேர் ஆன்லைன்",
+  "privacy.keyboardLearningTitle": "விசைப்பலகை கற்றல் மற்றும் தானியங்கி திருத்தம்",
+  "privacy.keyboardLearningSub": "செய்திகள், தேடல் மற்றும் சுயவிவர புலங்களில் விசைப்பலகை சொற்களைக் கற்பதையோ திருத்தங்களைப் பரிந்துரைப்பதையோ நிறுத்த அணைக்கவும். PIN மற்றும் மீட்டெடுப்பு புலங்களில் விசைப்பலகை கற்றல் ஒருபோதும் அனுமதிக்கப்படாது."
 }

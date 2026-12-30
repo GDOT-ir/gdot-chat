@@ -414,6 +414,8 @@ export const EN_SETTINGS = {
   "privacy.onlineStatusContacts": "Contacts",
   "privacy.onlineStatusNobody": "Nobody",
   "privacy.onlineStatusReciprocalHint": "If you choose Nobody, you also will not see others’ online status.",
+  "privacy.keyboardLearningTitle": "Keyboard learning and autocorrect",
+  "privacy.keyboardLearningSub": "Turn off to stop the keyboard from learning words or suggesting corrections in messages, search, and profile fields. PIN and recovery fields never allow keyboard learning.",
   "status.online": "Online",
   "status.lastActiveRecently": "Last active recently",
   "status.lastActiveMinutes": "Last active {count} min ago",

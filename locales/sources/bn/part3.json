@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "সর্বশেষ সক্রিয় কিছুক্ষণ আগে",
   "status.lastActiveMinutes": "সর্বশেষ সক্রিয় {count} মিনিট আগে",
   "status.lastActiveHours": "সর্বশেষ সক্রিয় {count} ঘণ্টা আগে",
-  "status.groupOnlineCount": "{count} জন অনলাইন"
+  "status.groupOnlineCount": "{count} জন অনলাইন",
+  "privacy.keyboardLearningTitle": "কীবোর্ড শেখা ও স্বয়ংক্রিয় সংশোধন",
+  "privacy.keyboardLearningSub": "বার্তা, অনুসন্ধান এবং প্রোফাইল ঘরে কীবোর্ড যাতে শব্দ না শেখে বা সংশোধন না দেখায় সেজন্য এটি বন্ধ করুন। পিন এবং পুনরুদ্ধার ঘরে কীবোর্ড শেখা কখনোই চালু থাকে না।"
 }

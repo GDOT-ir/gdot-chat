@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Zuletzt kürzlich aktiv",
   "status.lastActiveMinutes": "Zuletzt aktiv vor {count} Min.",
   "status.lastActiveHours": "Zuletzt aktiv vor {count} Std.",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Tastatur-Lernen und Autokorrektur",
+  "privacy.keyboardLearningSub": "Ausschalten, damit die Tastatur in Nachrichten, Suche und Profilfeldern keine Wörter lernt oder Korrekturen vorschlägt. PIN- und Wiederherstellungsfelder erlauben nie Tastatur-Lernen."
 }

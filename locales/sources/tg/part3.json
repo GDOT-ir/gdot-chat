@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Фаъолияти охирин чанде пеш",
   "status.lastActiveMinutes": "Фаъолияти охирин {count} дақиқа пеш",
   "status.lastActiveHours": "Фаъолияти охирин {count} соат пеш",
-  "status.groupOnlineCount": "{count} нафар онлайн"
+  "status.groupOnlineCount": "{count} нафар онлайн",
+  "privacy.keyboardLearningTitle": "Омӯзиши клавиатура ва ислоҳи худкор",
+  "privacy.keyboardLearningSub": "Хомӯш кунед, то клавиатура дар паёмҳо, ҷустуҷӯ ва майдонҳои профил калимаҳоро наомӯзад ё ислоҳ пешниҳод накунад. Майдонҳои PIN ва барқарорсозӣ ҳеҷ гоҳ омӯзиши клавиатураро иҷозат намедиҳанд."
 }

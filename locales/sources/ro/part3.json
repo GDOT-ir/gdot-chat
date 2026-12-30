@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Ultima activitate recent",
   "status.lastActiveMinutes": "Ultima activitate acum {count} min",
   "status.lastActiveHours": "Ultima activitate acum {count} h",
-  "status.groupOnlineCount": "Online: {count}"
+  "status.groupOnlineCount": "Online: {count}",
+  "privacy.keyboardLearningTitle": "Învățarea tastaturii și autocorecția",
+  "privacy.keyboardLearningSub": "Dezactivează pentru a opri tastatura să învețe cuvinte sau să sugereze corecturi în mesaje, căutare și câmpurile profilului. Câmpurile pentru PIN și recuperare nu permit niciodată învățarea tastaturii."
 }

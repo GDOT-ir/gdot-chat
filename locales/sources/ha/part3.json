@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "An yi amfani na ƙarshe kwanan nan",
   "status.lastActiveMinutes": "An yi amfani na ƙarshe minti {count} da suka wuce",
   "status.lastActiveHours": "An yi amfani na ƙarshe awa {count} da suka wuce",
-  "status.groupOnlineCount": "{count} na kan layi"
+  "status.groupOnlineCount": "{count} na kan layi",
+  "privacy.keyboardLearningTitle": "Koyon madannai da gyara ta atomatik",
+  "privacy.keyboardLearningSub": "Kashe don hana madannai koyon kalmomi ko ba da shawarar gyara a cikin saƙonni, bincike, da filayen bayanan martaba. Filayen PIN da na dawo da asusu ba sa taɓa ba da damar koyon madannai."
 }

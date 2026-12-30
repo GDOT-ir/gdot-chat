@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Huling aktibo kamakailan",
   "status.lastActiveMinutes": "Huling aktibo {count} min ang nakalipas",
   "status.lastActiveHours": "Huling aktibo {count} oras ang nakalipas",
-  "status.groupOnlineCount": "{count} ang online"
+  "status.groupOnlineCount": "{count} ang online",
+  "privacy.keyboardLearningTitle": "Pagkatuto ng keyboard at autocorrect",
+  "privacy.keyboardLearningSub": "I-off upang pigilan ang keyboard na matuto ng mga salita o magmungkahi ng mga pagwawasto sa mga mensahe, paghahanap, at mga field ng profile. Hindi kailanman pinapayagan ang pagkatuto ng keyboard sa mga field ng PIN at pagbawi."
 }

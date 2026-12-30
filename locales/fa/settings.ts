@@ -413,6 +413,8 @@ export const FA_SETTINGS = {
   "privacy.onlineStatusContacts": "مخاطبین",
   "privacy.onlineStatusNobody": "هیچ‌کس",
   "privacy.onlineStatusReciprocalHint": "اگر «هیچ‌کس» را انتخاب کنید، وضعیت آنلاین دیگران را نیز نخواهید دید.",
+  "privacy.keyboardLearningTitle": "یادگیری کیبورد و اصلاح خودکار",
+  "privacy.keyboardLearningSub": "برای جلوگیری از یادگیری کلمات یا پیشنهاد اصلاح توسط کیبورد در پیام‌ها، جستجو و بخش‌های پروفایل خاموش کنید. بخش‌های پین و بازیابی هرگز اجازه یادگیری کیبورد نمی‌دهند.",
   "status.online": "آنلاین",
   "status.lastActiveRecently": "آخرین بازدید به‌تازگی",
   "status.lastActiveMinutes": "آخرین بازدید {count} دقیقه پیش",

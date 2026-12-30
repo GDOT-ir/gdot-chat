@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "آخر نشاط قبل وقت قصير",
   "status.lastActiveMinutes": "آخر نشاط قبل {count} د",
   "status.lastActiveHours": "آخر نشاط قبل {count} س",
-  "status.groupOnlineCount": "المتصلون الآن: {count}"
+  "status.groupOnlineCount": "المتصلون الآن: {count}",
+  "privacy.keyboardLearningTitle": "تعلّم لوحة المفاتيح والتصحيح التلقائي",
+  "privacy.keyboardLearningSub": "أوقفه لمنع لوحة المفاتيح من تعلّم الكلمات أو اقتراح التصحيحات في الرسائل والبحث وحقول الملف الشخصي. حقول رمز PIN والاسترداد لا تسمح بتعلّم لوحة المفاتيح أبدًا."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Kali terakhir aktif sebentar tadi",
   "status.lastActiveMinutes": "Kali terakhir aktif {count} minit yang lalu",
   "status.lastActiveHours": "Kali terakhir aktif {count} jam yang lalu",
-  "status.groupOnlineCount": "{count} dalam talian"
+  "status.groupOnlineCount": "{count} dalam talian",
+  "privacy.keyboardLearningTitle": "Pembelajaran papan kekunci dan pembetulan automatik",
+  "privacy.keyboardLearningSub": "Matikan untuk menghentikan papan kekunci daripada mempelajari perkataan atau mencadangkan pembetulan dalam mesej, carian dan medan profil. Medan PIN dan pemulihan tidak pernah membenarkan pembelajaran papan kekunci."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Mara ya mwisho mtandaoni hivi karibuni",
   "status.lastActiveMinutes": "Mara ya mwisho mtandaoni dak {count} zilizopita",
   "status.lastActiveHours": "Mara ya mwisho mtandaoni saa {count} zilizopita",
-  "status.groupOnlineCount": "{count} mtandaoni"
+  "status.groupOnlineCount": "{count} mtandaoni",
+  "privacy.keyboardLearningTitle": "Kujifunza kwa kibodi na usahihishaji otomatiki",
+  "privacy.keyboardLearningSub": "Zima ili kuzuia kibodi kujifunza maneno au kupendekeza masahihisho kwenye ujumbe, utafutaji na sehemu za wasifu. Sehemu za PIN na urejeshaji haziruhusu kamwe kujifunza kwa kibodi."
 }

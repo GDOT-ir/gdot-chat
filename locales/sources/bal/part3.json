@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "آخری چالاکی کمی پیش",
   "status.lastActiveMinutes": "آخری چالاکی {count} منٹ پیش",
   "status.lastActiveHours": "آخری چالاکی {count} ساعت پیش",
-  "status.groupOnlineCount": "{count} آن لائن"
+  "status.groupOnlineCount": "{count} آن لائن",
+  "privacy.keyboardLearningTitle": "کیبوردءَ یاد گرگ ءُ وتکاریں راست کنگ",
+  "privacy.keyboardLearningSub": "پہ بند کنگءَ کہ کیبورد کلوہ، شوہاز ءُ پروفائلءِ جاگہاں لبز یاد مہ گیت یا راست کنگءِ سوج مہ دنت۔ پن ءُ ریکوری جاگہاں ہچبر کیبورد یاد گرگءِ اجازت نیست۔"
 }

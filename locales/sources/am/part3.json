@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "መጨረሻ እንቅስቃሴ በቅርቡ",
   "status.lastActiveMinutes": "መጨረሻ እንቅስቃሴ ከ{count} ደቂቃ በፊት",
   "status.lastActiveHours": "መጨረሻ እንቅስቃሴ ከ{count} ሰዓት በፊት",
-  "status.groupOnlineCount": "{count} በመስመር ላይ"
+  "status.groupOnlineCount": "{count} በመስመር ላይ",
+  "privacy.keyboardLearningTitle": "የቁልፍ ሰሌዳ መማር እና ራስ-ሰር እርማት",
+  "privacy.keyboardLearningSub": "ቁልፍ ሰሌዳው በመልዕክቶች፣ ፍለጋ እና መገለጫ መስኮች ቃላትን እንዳይማር ወይም እርማቶችን እንዳይጠቁም ያጥፉት። የፒን እና የመልሶ ማግኛ መስኮች ሁልጊዜ ጠፍተዋል።"
 }

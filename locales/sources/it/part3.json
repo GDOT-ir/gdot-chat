@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Ultima attività recente",
   "status.lastActiveMinutes": "Ultima attività {count} min fa",
   "status.lastActiveHours": "Ultima attività {count} h fa",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Apprendimento tastiera e correzione automatica",
+  "privacy.keyboardLearningSub": "Disattiva per impedire alla tastiera di imparare parole o suggerire correzioni in messaggi, ricerca e campi del profilo. I campi PIN e recupero non consentono mai l’apprendimento della tastiera."
 }

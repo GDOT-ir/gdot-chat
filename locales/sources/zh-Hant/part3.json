@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "最近曾上線",
   "status.lastActiveMinutes": "{count} 分鐘前上線",
   "status.lastActiveHours": "{count} 小時前上線",
-  "status.groupOnlineCount": "{count} 人在線上"
+  "status.groupOnlineCount": "{count} 人在線上",
+  "privacy.keyboardLearningTitle": "鍵盤學習與自動更正",
+  "privacy.keyboardLearningSub": "關閉後，鍵盤將不會在訊息、搜尋和個人資料欄中學習詞語或提示更正。PIN 碼和復原欄始終禁止鍵盤學習。"
 }

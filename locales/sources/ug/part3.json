@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ئەڭ يېقىنقى پائالىيىتى يېقىندا",
   "status.lastActiveMinutes": "ئەڭ يېقىنقى پائالىيىتى {count} مىنۇت بۇرۇن",
   "status.lastActiveHours": "ئەڭ يېقىنقى پائالىيىتى {count} سائەت بۇرۇن",
-  "status.groupOnlineCount": "{count} ئادەم توردا"
+  "status.groupOnlineCount": "{count} ئادەم توردا",
+  "privacy.keyboardLearningTitle": "كۇنۇپكا تاختىسىنىڭ ئۆگىنىشى ۋە ئاپتوماتىك تۈزىتىش",
+  "privacy.keyboardLearningSub": "ئۇچۇر، ئىزدەش ۋە ئارخىپ كاتەكچىلىرىدە كۇنۇپكا تاختىسىنىڭ سۆز ئۆگىنىشى ياكى تۈزىتىش تەۋسىيە قىلىشىنى توختىتىش ئۈچۈن ئۆچۈرۈڭ. PIN ۋە ئەسلىگە كەلتۈرۈش كاتەكچىلىرىدە كۇنۇپكا تاختىسى ئۆگىنىشىگە ھەرگىز رۇخسەت قىلىنمايدۇ."
 }

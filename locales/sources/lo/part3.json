@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ເຄື່ອນໄຫວຄັ້ງສຸດທ້າຍເມື່ອບໍ່ດົນມານີ້",
   "status.lastActiveMinutes": "ເຄື່ອນໄຫວຄັ້ງສຸດທ້າຍ {count} ນາທີກ່ອນ",
   "status.lastActiveHours": "ເຄື່ອນໄຫວຄັ້ງສຸດທ້າຍ {count} ຊົ່ວໂມງກ່ອນ",
-  "status.groupOnlineCount": "{count} ຄົນອອນລາຍ"
+  "status.groupOnlineCount": "{count} ຄົນອອນລາຍ",
+  "privacy.keyboardLearningTitle": "ການຮຽນຮູ້ຂອງແປ້ນພິມ ແລະ ການແກ້ໄຂອັດຕະໂນມັດ",
+  "privacy.keyboardLearningSub": "ປິດເພື່ອຢຸດແປ້ນພິມບໍ່ໃຫ້ຮຽນຮູ້ຄຳສັບ ຫຼື ແນະນຳການແກ້ໄຂໃນຂໍ້ຄວາມ, ການຄົ້ນຫາ ແລະ ຊ່ອງຂໍ້ມູນໂປຣໄຟລ໌. ຊ່ອງ PIN ແລະ ການກູ້ຄືນບໍ່ເຄີຍອະນຸຍາດໃຫ້ແປ້ນພິມຮຽນຮູ້."
 }

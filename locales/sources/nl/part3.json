@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Onlangs actief",
   "status.lastActiveMinutes": "Laatst actief {count} min geleden",
   "status.lastActiveHours": "Laatst actief {count} uur geleden",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Toetsenbordleren en autocorrectie",
+  "privacy.keyboardLearningSub": "Schakel uit om te voorkomen dat het toetsenbord woorden leert of correcties voorstelt in berichten, zoeken en profielvelden. Pincode- en herstelvelden staan toetsenbordleren nooit toe."
 }

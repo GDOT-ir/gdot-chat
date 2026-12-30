@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Soňky işjeňlik ýakynda",
   "status.lastActiveMinutes": "Soňky işjeňlik {count} min öň",
   "status.lastActiveHours": "Soňky işjeňlik {count} sagat öň",
-  "status.groupOnlineCount": "{count} adam onlaýn"
+  "status.groupOnlineCount": "{count} adam onlaýn",
+  "privacy.keyboardLearningTitle": "Klawiatura öwrenmegi we awtodüzediş",
+  "privacy.keyboardLearningSub": "Habarlarda, gözlegde we profil meýdançalarynda klawiaturanyň sözleri öwrenmegini ýa-da düzediş teklip etmegini togtatmak üçin öçüriň. PIN we dikeldiş meýdançalary hiç haçan klawiatura öwrenmegine rugsat bermeýär."
 }

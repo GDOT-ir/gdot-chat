@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Son etkinlik kısa süre önce",
   "status.lastActiveMinutes": "Son etkinlik {count} dk önce",
   "status.lastActiveHours": "Son etkinlik {count} sa önce",
-  "status.groupOnlineCount": "{count} kişi çevrimiçi"
+  "status.groupOnlineCount": "{count} kişi çevrimiçi",
+  "privacy.keyboardLearningTitle": "Klavye öğrenimi ve otomatik düzeltme",
+  "privacy.keyboardLearningSub": "Klavyenin mesajlarda, aramada ve profil alanlarında kelimeleri öğrenmesini veya düzeltme önermesini durdurmak için kapatın. PIN ve kurtarma alanları klavye öğrenimine hiçbir zaman izin vermez."
 }

@@ -6,6 +6,7 @@
  * the other approves here). "Device approval rules" opens the policy screen (round 9). This phone's Signal identity key can be rotated with the recovery code (step 10):
  * contacts see "device key rotated by owner" and resume after accepting the new safety number.
  */
+import { useKeyboardPrivacyProps } from "@/lib/ui/keyboard-privacy-props";
 import type { AppColorScheme } from "@/constants/theme";
 import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState, useMemo } from "react";
@@ -45,6 +46,7 @@ export default function DevicesScreen() {
   const services = useAppServices();
   const svc = services.deviceLinkService;
   const colors = useColors();
+  const keyboardPrivacy = useKeyboardPrivacyProps();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const state = useStore(svc.store);
   const removalSvc = services.removalCosignService;
@@ -444,6 +446,7 @@ export default function DevicesScreen() {
               {t("devices.renameBody")}
             </ThemedText>
             <TextInput
+              {...keyboardPrivacy}
               testID="rename-device-input"
               style={styles.input}
               autoCapitalize="words"

@@ -1,3 +1,4 @@
+import { useKeyboardPrivacyProps } from "@/lib/ui/keyboard-privacy-props";
 import { Stack, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
@@ -188,6 +189,7 @@ function Field({
   keyboardType?: "default" | "phone-pad";
 }) {
   const colors = useColors();
+  const keyboardPrivacy = useKeyboardPrivacyProps();
   return (
     <View style={styles.field}>
       <ThemedText
@@ -198,6 +200,7 @@ function Field({
         {label}
       </ThemedText>
       <TextInput
+        {...keyboardPrivacy}
         style={[
           styles.input,
           multiline && styles.inputMulti,

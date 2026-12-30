@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ཐེངས་མཐའ་མ་ཉེ་ཆར་ཡོད།",
   "status.lastActiveMinutes": "སྐར་མ་ {count} གི་སྔོན་ལ་ཐེངས་མཐའ་མ་ཡོད།",
   "status.lastActiveHours": "ཆུ་ཚོད་ {count} གི་སྔོན་ལ་ཐེངས་མཐའ་མ་ཡོད།",
-  "status.groupOnlineCount": "མི་ {count} དྲ་ཐོག་ཏུ་ཡོད།"
+  "status.groupOnlineCount": "མི་ {count} དྲ་ཐོག་ཏུ་ཡོད།",
+  "privacy.keyboardLearningTitle": "མཐེབ་གཞོང་སློབ་སྦྱོང་དང་རང་འགུལ་བཅོས་སྒྲིག",
+  "privacy.keyboardLearningSub": "འཕྲིན་ཡིག་དང་འཚོལ་བཤེར། ངོ་སྤྲོད་སྒྲོམ་བཅས་ནང་མཐེབ་གཞོང་གིས་ཚིག་མི་སློབ་པའམ་བཅོས་སྒྲིག་མི་སྟོན་པའི་ཆེད་ཁ་བརྒྱབ་རོགས། PIN དང་སླར་གསོའི་སྒྲོམ་ནང་མཐེབ་གཞོང་སློབ་སྦྱོང་ནམ་ཡང་མི་ཆོག"
 }

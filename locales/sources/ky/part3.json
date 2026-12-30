@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Акыркы активдүүлүк жакында эле",
   "status.lastActiveMinutes": "Акыркы активдүүлүк {count} мүн мурун",
   "status.lastActiveHours": "Акыркы активдүүлүк {count} саат мурун",
-  "status.groupOnlineCount": "{count} адам онлайн"
+  "status.groupOnlineCount": "{count} адам онлайн",
+  "privacy.keyboardLearningTitle": "Баскычтопту үйрөтүү жана автотүзөтүү",
+  "privacy.keyboardLearningSub": "Билдирүүлөрдө, издөөдө жана профиль талааларында баскычтоп сөздөрдү үйрөнбөшү же түзөтүүлөрдү сунуштабашы үчүн өчүрүңүз. PIN жана калыбына келтирүү талааларында баскычтопту үйрөтүү эч качан иштебейт."
 }

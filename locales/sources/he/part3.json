@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "פעילות אחרונה בזמן האחרון",
   "status.lastActiveMinutes": "פעילות אחרונה לפני {count} דק׳",
   "status.lastActiveHours": "פעילות אחרונה לפני {count} שע׳",
-  "status.groupOnlineCount": "{count} מחוברים עכשיו"
+  "status.groupOnlineCount": "{count} מחוברים עכשיו",
+  "privacy.keyboardLearningTitle": "למידת מקלדת ותיקון אוטומטי",
+  "privacy.keyboardLearningSub": "כבה כדי למנוע מהמקלדת ללמוד מילים או להציע תיקונים בהודעות, בחיפוש ובשדות הפרופיל. שדות קוד PIN ושחזור לעולם אינם מאפשרים למידת מקלדת."
 }

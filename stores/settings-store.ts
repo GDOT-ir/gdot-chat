@@ -15,6 +15,13 @@ export type GroupAddPolicy = "everyone" | "contacts" | "nobody";
 /** Opt-in toggle: send PII-scrubbed crash reports to self-hosted GlitchTip when DSN is set (default off). */
 export const CRASH_TELEMETRY_TOGGLE_ID = "crash-telemetry";
 
+/** Privacy toggle: allow system keyboard autocorrect, spellcheck, and learning in sensitive fields (default on). */
+export const KEYBOARD_LEARNING_TOGGLE_ID = "keyboard-learning";
+
+export function isKeyboardLearningEnabled(toggles: Record<string, boolean>): boolean {
+  return toggles[KEYBOARD_LEARNING_TOGGLE_ID] !== false;
+}
+
 export function isCrashTelemetryEnabled(toggles: Record<string, boolean>): boolean {
   return toggles[CRASH_TELEMETRY_TOGGLE_ID] === true;
 }
@@ -23,6 +30,7 @@ function defaultTogglesFromProfile(): Record<string, boolean> {
   const out: Record<string, boolean> = {
     [READ_RECEIPTS_TOGGLE_ID]: true,
     [CRASH_TELEMETRY_TOGGLE_ID]: false,
+    [KEYBOARD_LEARNING_TOGGLE_ID]: true,
   };
   for (const section of settingsSections) {
     for (const item of section.items) {

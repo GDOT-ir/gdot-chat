@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "وروستی فعالیت لږ مخکې",
   "status.lastActiveMinutes": "وروستی فعالیت {count} دقیقې مخکې",
   "status.lastActiveHours": "وروستی فعالیت {count} ساعته مخکې",
-  "status.groupOnlineCount": "{count} آنلاین"
+  "status.groupOnlineCount": "{count} آنلاین",
+  "privacy.keyboardLearningTitle": "د کیبورډ زده کړه او خپلکاره سمونه",
+  "privacy.keyboardLearningSub": "دا بند کړئ ترڅو کیبورډ په پیغامونو، لټون او د پروفایل په برخو کې کلمې زده نه کړي یا د سمون وړاندیز ونه کړي. د پین او بېرته راګرځولو برخې هېڅکله د کیبورډ زده کړې ته اجازه نه ورکوي."
 }

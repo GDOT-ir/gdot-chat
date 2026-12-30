@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "So‘nggi faollik yaqinda",
   "status.lastActiveMinutes": "So‘nggi faollik {count} daqiqa oldin",
   "status.lastActiveHours": "So‘nggi faollik {count} soat oldin",
-  "status.groupOnlineCount": "{count} kishi onlayn"
+  "status.groupOnlineCount": "{count} kishi onlayn",
+  "privacy.keyboardLearningTitle": "Klaviatura o‘rganishi va avtotuzatish",
+  "privacy.keyboardLearningSub": "Xabarlar, qidiruv va profil maydonlarida klaviatura so‘zlarni o‘rganishi yoki tuzatish taklif qilishini to‘xtatish uchun o‘chiring. PIN va tiklash maydonlari hech qachon klaviatura o‘rganishiga ruxsat bermaydi."
 }

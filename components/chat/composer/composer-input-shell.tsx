@@ -1,3 +1,4 @@
+import { useKeyboardPrivacyProps } from "@/lib/ui/keyboard-privacy-props";
 import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { LayoutChangeEvent, StyleSheet, View } from "react-native";
@@ -57,6 +58,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
   const { lighterInterface } = useLighterMode();
   const [inputFocused, setInputFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
+  const keyboardPrivacy = useKeyboardPrivacyProps();
   const shellW = useSharedValue(260);
   const sweep = useSharedValue(0);
   const neonVisible = useSharedValue(0);
@@ -178,6 +180,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
             </View>
           ) : null}
           <ComposerDraftInput
+            {...keyboardPrivacy}
             ref={inputRef}
             testID={inputTestID}
             style={[styles.input, { color: colors.text }]}

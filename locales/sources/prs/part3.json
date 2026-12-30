@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "آخرین فعالیت چندی پیش",
   "status.lastActiveMinutes": "آخرین فعالیت {count} دقیقه پیش",
   "status.lastActiveHours": "آخرین فعالیت {count} ساعت پیش",
-  "status.groupOnlineCount": "{count} نفر آنلاین"
+  "status.groupOnlineCount": "{count} نفر آنلاین",
+  "privacy.keyboardLearningTitle": "یادگیری کیبورد و اصلاح خودکار",
+  "privacy.keyboardLearningSub": "برای جلوگیری از یادگیری کلمات یا پیشنهاد اصلاح توسط کیبورد در پیام‌ها، جستجو و فیلدهای پروفایل، این گزینه را خاموش کنید. فیلدهای پین و بازیابی هرگز اجازه یادگیری کیبورد را نمی‌دهند."
 }

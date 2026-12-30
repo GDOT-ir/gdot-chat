@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ಕೊನೆಯದಾಗಿ ಸ್ವಲ್ಪ ಹಿಂದೆ ಸಕ್ರಿಯ",
   "status.lastActiveMinutes": "ಕೊನೆಯದಾಗಿ {count} ನಿಮಿಷ ಹಿಂದೆ ಸಕ್ರಿಯ",
   "status.lastActiveHours": "ಕೊನೆಯದಾಗಿ {count} ಗಂಟೆ ಹಿಂದೆ ಸಕ್ರಿಯ",
-  "status.groupOnlineCount": "{count} ಆನ್‌ಲೈನ್"
+  "status.groupOnlineCount": "{count} ಆನ್‌ಲೈನ್",
+  "privacy.keyboardLearningTitle": "ಕೀಬೋರ್ಡ್ ಕಲಿಕೆ ಮತ್ತು ಸ್ವಯಂ-ತಿದ್ದುಪಡಿ",
+  "privacy.keyboardLearningSub": "ಸಂದೇಶಗಳು, ಹುಡುಕಾಟ ಮತ್ತು ಪ್ರೊಫೈಲ್ ಕ್ಷೇತ್ರಗಳಲ್ಲಿ ಕೀಬೋರ್ಡ್ ಪದಗಳನ್ನು ಕಲಿಯುವುದನ್ನು ಅಥವಾ ತಿದ್ದುಪಡಿಗಳನ್ನು ಸೂಚಿಸುವುದನ್ನು ನಿಲ್ಲಿಸಲು ಆಫ್ ಮಾಡಿ. PIN ಮತ್ತು ಮರುಪಡೆಯುವಿಕೆ ಕ್ಷೇತ್ರಗಳಲ್ಲಿ ಕೀಬೋರ್ಡ್ ಕಲಿಕೆಗೆ ಎಂದಿಗೂ ಅನುಮತಿ ಇಲ್ಲ."
 }

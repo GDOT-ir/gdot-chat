@@ -8,6 +8,7 @@ import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BlockedUsersCard } from "@/components/privacy/blocked-users-card";
+import { KeyboardLearningCard } from "@/components/privacy/keyboard-learning-card";
 import { OnlineStatusPrivacyCard } from "@/components/privacy/online-status-privacy-card";
 import { ProfilePrivacyCard } from "@/components/privacy/profile-privacy-card";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
@@ -38,6 +39,8 @@ export default function PrivacyScreen() {
         <BlockedUsersCard />
 
         <SealedSenderCard />
+
+        <KeyboardLearningCard />
 
         <View style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
           <View style={styles.row}>

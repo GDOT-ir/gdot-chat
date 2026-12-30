@@ -1,3 +1,4 @@
+import { useKeyboardPrivacyProps } from "@/lib/ui/keyboard-privacy-props";
 import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { FlashList } from "@shopify/flash-list";
 import { Stack, useRouter } from "expo-router";
@@ -31,6 +32,7 @@ export default function CreateGroupScreen() {
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const colors = useColors();
+  const keyboardPrivacy = useKeyboardPrivacyProps();
   const { usersApi, groupsApi, groupSenderKeyService, groupSyncService, identityStore } =
     useAppServices();
 
@@ -112,6 +114,7 @@ export default function CreateGroupScreen() {
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
         <ThemedText style={styles.label}>{t("groups.name")}</ThemedText>
         <TextInput
+{...keyboardPrivacy}
           testID="create-group-name"
           style={[
             styles.input,
@@ -129,6 +132,7 @@ export default function CreateGroupScreen() {
 
         <ThemedText style={styles.label}>{t("groups.addMembers")}</ThemedText>
         <TextInput
+{...keyboardPrivacy}
           testID="create-group-search"
           style={[
             styles.input,

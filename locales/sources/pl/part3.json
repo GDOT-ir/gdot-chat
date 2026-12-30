@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Ostatnia aktywność niedawno",
   "status.lastActiveMinutes": "Ostatnia aktywność: {count} min temu",
   "status.lastActiveHours": "Ostatnia aktywność: {count} godz. temu",
-  "status.groupOnlineCount": "Online: {count}"
+  "status.groupOnlineCount": "Online: {count}",
+  "privacy.keyboardLearningTitle": "Uczenie klawiatury i autokorekta",
+  "privacy.keyboardLearningSub": "Wyłącz, aby klawiatura nie uczyła się słów ani nie podpowiadała poprawek w wiadomościach, wyszukiwaniu i polach profilu. Pola PIN i odzyskiwania nigdy nie zezwalają na uczenie klawiatury."
 }

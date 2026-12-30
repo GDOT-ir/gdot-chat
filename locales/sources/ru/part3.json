@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Был(а) в сети недавно",
   "status.lastActiveMinutes": "Последняя активность: {count} мин назад",
   "status.lastActiveHours": "Последняя активность: {count} ч назад",
-  "status.groupOnlineCount": "В сети: {count}"
+  "status.groupOnlineCount": "В сети: {count}",
+  "privacy.keyboardLearningTitle": "Обучение клавиатуры и автоисправление",
+  "privacy.keyboardLearningSub": "Выключите, чтобы клавиатура не запоминала слова и не предлагала исправления в сообщениях, поиске и полях профиля. В полях PIN и восстановления обучение клавиатуры всегда отключено."
 }

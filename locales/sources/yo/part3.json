@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Ó wà lórí ayélujára láìpẹ́ yìí",
   "status.lastActiveMinutes": "Ó wà lórí ayélujára ìṣẹ́jú {count} sẹ́yìn",
   "status.lastActiveHours": "Ó wà lórí ayélujára wákàtí {count} sẹ́yìn",
-  "status.groupOnlineCount": "{count} lórí ayélujára"
+  "status.groupOnlineCount": "{count} lórí ayélujára",
+  "privacy.keyboardLearningTitle": "Ẹ̀kọ́ bọ́tìnì ìtẹ̀wé àti àtúnṣe aládàáṣe",
+  "privacy.keyboardLearningSub": "Pa á láti dá bọ́tìnì ìtẹ̀wé dúró láti kọ́ àwọn ọ̀rọ̀ tàbí dámọ̀ràn àtúnṣe nínú ìfiranṣẹ́, ìwádìí, àti àwọn ààyè profaili. Àwọn ààyè PIN àti ìgbàpadà kì í fàyè gba ẹ̀kọ́ bọ́tìnì ìtẹ̀wé láé."
 }

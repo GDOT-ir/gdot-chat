@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Dhiheenya kana socho'e",
   "status.lastActiveMinutes": "Daqiiqaa {count} dura socho'e",
   "status.lastActiveHours": "Sa'aatii {count} dura socho'e",
-  "status.groupOnlineCount": "{count} toora irra"
+  "status.groupOnlineCount": "{count} toora irra",
+  "privacy.keyboardLearningTitle": "Barnoota kiiboordii fi sirreessa ofumaa",
+  "privacy.keyboardLearningSub": "Ergaalee, barbaachaa fi dirree piroofaayilii keessatti kiiboordiin jechoota akka hin baranne yookaan sirreessa akka hin eerne cufi. Dirreewwan PIN fi deebisuu barnoota kiiboordii gonkumaa hin hayyaman."
 }

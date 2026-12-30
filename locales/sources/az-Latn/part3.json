@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Son aktivlik: bu yaxınlarda",
   "status.lastActiveMinutes": "Son aktivlik {count} dəq əvvəl",
   "status.lastActiveHours": "Son aktivlik {count} saat əvvəl",
-  "status.groupOnlineCount": "{count} nəfər onlayn"
+  "status.groupOnlineCount": "{count} nəfər onlayn",
+  "privacy.keyboardLearningTitle": "Klaviatura öyrənməsi və avtomatik düzəliş",
+  "privacy.keyboardLearningSub": "Mesajlarda, axtarışda və profil sahələrində klaviaturanın sözləri öyrənməsini və ya düzəliş təklif etməsini dayandırmaq üçün söndürün. PIN və bərpa sahələri heç vaxt klaviatura öyrənməsinə icazə vermir."
 }

@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Terakhir aktif baru-baru ini",
   "status.lastActiveMinutes": "Terakhir aktif {count} menit lalu",
   "status.lastActiveHours": "Terakhir aktif {count} jam lalu",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Pembelajaran papan ketik dan koreksi otomatis",
+  "privacy.keyboardLearningSub": "Matikan agar papan ketik tidak mempelajari kata atau menyarankan koreksi di pesan, pencarian, dan kolom profil. Kolom PIN dan pemulihan tidak pernah mengizinkan pembelajaran papan ketik."
 }

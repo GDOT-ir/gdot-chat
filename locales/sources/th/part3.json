@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "ใช้งานล่าสุดเมื่อเร็ว ๆ นี้",
   "status.lastActiveMinutes": "ใช้งานล่าสุดเมื่อ {count} นาทีที่แล้ว",
   "status.lastActiveHours": "ใช้งานล่าสุดเมื่อ {count} ชั่วโมงที่แล้ว",
-  "status.groupOnlineCount": "ออนไลน์ {count} คน"
+  "status.groupOnlineCount": "ออนไลน์ {count} คน",
+  "privacy.keyboardLearningTitle": "การเรียนรู้ของแป้นพิมพ์และการแก้คำอัตโนมัติ",
+  "privacy.keyboardLearningSub": "ปิดเพื่อหยุดไม่ให้แป้นพิมพ์เรียนรู้คำหรือแนะนำการแก้ไขในข้อความ การค้นหา และช่องโปรไฟล์ ช่องรหัส PIN และการกู้คืนจะไม่อนุญาตให้แป้นพิมพ์เรียนรู้เสมอ"
 }

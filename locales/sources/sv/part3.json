@@ -585,5 +585,7 @@
   "status.lastActiveRecently": "Senast aktiv nyligen",
   "status.lastActiveMinutes": "Senast aktiv för {count} min sedan",
   "status.lastActiveHours": "Senast aktiv för {count} tim sedan",
-  "status.groupOnlineCount": "{count} online"
+  "status.groupOnlineCount": "{count} online",
+  "privacy.keyboardLearningTitle": "Tangentbordsinlärning och autokorrigering",
+  "privacy.keyboardLearningSub": "Stäng av för att hindra tangentbordet från att lära sig ord eller föreslå korrigeringar i meddelanden, sökning och profilfält. PIN- och återställningsfält tillåter aldrig tangentbordsinlärning."
 }
