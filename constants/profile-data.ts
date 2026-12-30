@@ -18,7 +18,7 @@ export type SettingsItem = {
   value?: string;
   hasToggle?: boolean;
   enabled?: boolean;
-  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality";
+  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality" | "/privacy";
 };
 
 export type SettingsSection = {
@@ -86,10 +86,10 @@ export const settingsSections: SettingsSection[] = [
       },
       {
         id: "privacy",
+        href: "/privacy",
         title: "Privacy and safety",
-        subtitle: "Blocked contacts, last seen, and calls",
+        subtitle: "Blocked contacts, who can message you, and invite links",
         icon: "shield",
-        value: "Strict",
       },
       {
         id: "devices",
@@ -97,7 +97,7 @@ export const settingsSections: SettingsSection[] = [
         title: "Your devices",
         subtitle: "Phones linked to your account",
         icon: "devices",
-        value: "2",
+
       },
     ],
   },

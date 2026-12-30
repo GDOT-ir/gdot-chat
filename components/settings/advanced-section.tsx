@@ -3,7 +3,7 @@
  * Holds technical options most people never need. Defaults stay in effect when it is
  * never opened, because moving an entry point does not change any stored setting.
  */
-import { type Href, useRouter } from "expo-router";
+import { type Href, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
@@ -83,7 +83,14 @@ export function AdvancedSection({ items, onToggle }: Props) {
   const colors = useColors();
   const router = useRouter();
   const { sealedSenderService } = useAppServices();
-  const [open, setOpen] = useState(false);
+  const params = useLocalSearchParams<{ openAdvanced?: string }>();
+  const requestedOpen = params.openAdvanced === "1";
+  const [open, setOpen] = useState(requestedOpen);
+  const [seenRequest, setSeenRequest] = useState(requestedOpen);
+  if (requestedOpen && !seenRequest) {
+    setSeenRequest(true);
+    setOpen(true);
+  }
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const localBackup = items["intranet-local-backup-only"];

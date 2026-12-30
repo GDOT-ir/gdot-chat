@@ -124,6 +124,14 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Blocked sender management; internal navigation only.",
   },
+  privacy: {
+    access: "internal-only",
+    reason: "Privacy and safety settings; internal navigation only.",
+  },
+  "safety-checkup": {
+    access: "internal-only",
+    reason: "Safety checkup checklist; internal navigation only.",
+  },
   CreateGroup: {
     access: "internal-only",
     reason: "Group creation screen; internal navigation only.",

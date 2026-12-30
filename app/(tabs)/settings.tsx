@@ -1,6 +1,11 @@
 import { WhatsThis } from "@/components/whats-this";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { type Href, useFocusEffect, useRouter } from "expo-router";
+import { createStore, useStore } from "zustand";
+import { useAppServices } from "@/lib/services/app-services-context";
+import type { DeviceLinkState } from "@/lib/identity/device-link-service";
+
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -39,8 +44,24 @@ import { VIDEO_RECORDING_QUALITY_LABELS } from "@/lib/media/video-recording-qual
 import { useMediaStore } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
 
+/** Used when the device list service is not available, so Settings shows no invented count. */
+const missingDeviceStore = createStore<Pick<DeviceLinkState, "loaded" | "devices" | "error">>(() => ({
+  loaded: false,
+  devices: [],
+  error: null,
+}));
+
+
 /** Account preferences, privacy, appearance, and storage, grouped by category. */
 export default function SettingsScreen() {
+  const router = useRouter();
+  const { deviceLinkService } = useAppServices();
+  const deviceState = useStore(deviceLinkService?.store ?? missingDeviceStore);
+  useFocusEffect(
+    useCallback(() => {
+      void deviceLinkService?.refresh();
+    }, [deviceLinkService]),
+  );
   const { signOut } = useAuth();
   const colors = useColors();
   const toggles = useSettingsStore((state) => state.toggles);
@@ -108,7 +129,15 @@ export default function SettingsScreen() {
       items={ids.map((itemId) =>
         itemId === "voice-video"
           ? { ...items[itemId], value: VIDEO_RECORDING_QUALITY_LABELS[videoRecordingQuality]?.title ?? "HD" }
-          : items[itemId],
+          : itemId === "devices"
+            ? {
+                ...items[itemId],
+                value:
+                  deviceState.loaded && !deviceState.error
+                    ? String(deviceState.devices.length)
+                    : undefined,
+              }
+            : items[itemId],
       )}
       onToggle={handleToggle}
     />
@@ -139,12 +168,10 @@ export default function SettingsScreen() {
           </View>
 
           <ScalePressable
-            onPress={() =>
-              Alert.alert(
-                "QR scanner",
-                "QR contact adding will be connected soon.",
-              )
-            }
+            testID="settings-header-qr"
+            accessibilityRole="button"
+            accessibilityLabel="Contact QR"
+            onPress={() => router.push("/contact-qr" as Href)}
             style={[
               styles.iconButton,
               {

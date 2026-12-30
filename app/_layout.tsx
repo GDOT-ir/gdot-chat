@@ -95,6 +95,8 @@ function RootNavigation() {
           name="device-policy"
           options={{ title: "Rules for adding and removing devices" }}
         />
+        <Stack.Screen name="safety-checkup" options={{ title: "Safety checkup" }} />
+        <Stack.Screen name="privacy" options={{ title: "Privacy and safety" }} />
         <Stack.Screen name="duress-pin" options={{ title: "Emergency erase PIN" }} />
         <Stack.Screen name="change-pin" options={{ title: "Change PIN or password" }} />
         <Stack.Screen name="enable-biometrics" options={{ headerShown: false, gestureEnabled: false }} />

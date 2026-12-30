@@ -2,23 +2,20 @@ import { useMemo } from "react";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
+import { type Href, useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 
 export function SecuritySummaryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const router = useRouter();
 
   return (
     <Pressable
       testID="settings-security-summary-card"
-      onPress={() =>
-        Alert.alert(
-          'Safety checkup',
-          'Security review screens will be connected when account flows are added.'
-        )
-      }
+      onPress={() => router.push('/safety-checkup' as Href)}
       style={({ pressed }) => [
         styles.card,
         {
@@ -35,7 +32,7 @@ export function SecuritySummaryCard() {
           Safety checkup
         </ThemedText>
         <ThemedText style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Two-step verification, device sessions, and privacy controls are ready to review.
+          Check app lock, backups, your devices, and contacts.
         </ThemedText>
       </View>
       <MaterialIcons name="chevron-right" size={24} color={colors.success} />
