@@ -55,6 +55,7 @@ export class MediaTransferService {
   private readonly mediaVault: MediaPlaybackVault | null;
   private readonly clock: Clock;
   private readonly sanitizer: MediaSanitizer;
+  private readonly isGroupInvitePending: ((groupId: string) => Promise<boolean>) | null;
   private readonly federation: FederatedMediaAccess | null;
   private localServerDomainCache: string | null = null;
   private sendGroupPlaintext:
@@ -94,6 +95,7 @@ export class MediaTransferService {
     this.sendGroupPlaintext = extras?.sendGroupPlaintext ?? null;
     this.sanitizer = extras?.sanitizer ?? sanitizeMedia;
     this.federation = extras?.federation ?? null;
+    this.isGroupInvitePending = extras?.isGroupInvitePending ?? null;
     this.ctx = {
       attachmentsApi: this.attachmentsApi,
       messageStore: this.messageStore,
@@ -108,6 +110,7 @@ export class MediaTransferService {
       clock: this.clock,
       sanitizer: this.sanitizer,
       federation: this.federation,
+      isGroupInvitePending: this.isGroupInvitePending,
       anonymousUploadTokens: this.anonymousUploadTokens,
       transferFlights: this.transferFlights,
       getLocalServerDomainCache: () => this.localServerDomainCache,

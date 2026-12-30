@@ -69,8 +69,9 @@ export default function ChatsScreen() {
         kind: "group" as const,
         id: g.id,
         title: groupTitles[g.id] ?? fallbackGroupTitle(g.id),
-        preview: "",
+        preview: g.lastMessagePreview ?? "",
         at: Date.parse(g.lastActivityAt || g.createdAt) || 0,
+        unreadCount: g.unreadCount ?? 0,
       }));
     const chatRows = filteredChats.map((c) => ({
       kind: "dm" as const,
@@ -346,7 +347,7 @@ export default function ChatsScreen() {
                     >
                       {item.preview || "No messages yet"}
                     </ThemedText>
-                    {item.kind === "dm" && (item as { unreadCount?: number }).unreadCount ? (
+                    {(item.kind === "dm" || item.kind === "group") && (item as { unreadCount?: number }).unreadCount ? (
                       <View
                         style={[
                           styles.unreadBadge,

@@ -36,7 +36,6 @@ export function ProfileAvatar({
           {initials}
         </ThemedText>
       )}
-      <View style={styles.statusDot} />
     </View>
   );
 }
@@ -58,16 +57,5 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   initials: {
     fontWeight: "800",
     letterSpacing: 1,
-  },
-  statusDot: {
-    position: "absolute",
-    right: 6,
-    bottom: 6,
-    width: 18,
-    height: 18,
-    borderRadius: 9,
-    borderWidth: 3,
-    borderColor: colors.surfaceElevated,
-    backgroundColor: colors.success,
   },
 });

@@ -112,6 +112,7 @@ const { mediaTransfer } = wireMediaTransfer({
   mediaVault,
   syncService,
   groupSenderKeyService: identity.groupSenderKeyService,
+  groupStore: stores.groupStore,
   mediaTransferRef: identity.mediaTransferRef,
   getFederationClient: () => federationClientRef.current!,
 });

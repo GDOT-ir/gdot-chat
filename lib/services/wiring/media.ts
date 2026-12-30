@@ -47,6 +47,7 @@ export function wireMediaTransfer(deps: {
   mediaVault: MediaPlaybackVault;
   syncService: SyncService;
   groupSenderKeyService: GroupSenderKeyService;
+  groupStore: { getGroup(id: string): Promise<{ inviteState?: string } | null> };
   mediaTransferRef: { current: MediaTransferService | null };
   getFederationClient: () => FederationClient;
 }) {
@@ -61,6 +62,7 @@ export function wireMediaTransfer(deps: {
     mediaVault,
     syncService,
     groupSenderKeyService,
+    groupStore,
     mediaTransferRef,
     getFederationClient,
   } = deps;
@@ -76,6 +78,10 @@ export function wireMediaTransfer(deps: {
     {
       outboxStore,
       mediaBlobCache,
+      isGroupInvitePending: async (groupId) => {
+        const group = await groupStore.getGroup(groupId).catch(() => null);
+        return !group || group.inviteState === "pending";
+      },
       mediaVault,
       sendGroupPlaintext: (groupId, plaintext) => {
         if (!groupSenderKeyService) {

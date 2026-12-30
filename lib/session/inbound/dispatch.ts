@@ -1,3 +1,4 @@
+import { shouldAutoDownloadIncoming } from "@/lib/media/auto-download-policy";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import { randomUUID } from "@/lib/crypto/random-id";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
@@ -187,10 +188,23 @@ export async function dispatchPlaintext(
       }
     }
     if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
-    if (fromOwnDevice || (stillPresent && useMediaStore.getState().autoDownloadPolicy !== "never")) {
-      void rt.deps.mediaTransfer.downloadAttachment(
-        parsed.payload.attachmentId,
-      );
+    if (fromOwnDevice || stillPresent) {
+      const groupId = isGroupChannel && env.groupId ? env.groupId : null;
+      let accepted = true;
+      if (groupId) {
+        const group = await rt.deps.groupStore?.getGroup(groupId).catch(() => null);
+        accepted = !!group && group.inviteState !== "pending";
+      }
+      const allowed = await shouldAutoDownloadIncoming({
+        policy: useMediaStore.getState().autoDownloadPolicy,
+        fromOwnDevice,
+        accepted,
+      });
+      if (allowed) {
+        void rt.deps.mediaTransfer.downloadAttachment(
+          parsed.payload.attachmentId,
+        );
+      }
     }
     return;
   }

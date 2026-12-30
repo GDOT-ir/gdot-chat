@@ -1,7 +1,7 @@
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import { type Href, useRouter } from 'expo-router';
-import { Alert, Pressable, StyleSheet, Switch, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import type { SettingsItem } from '@/constants/profile-data';
@@ -23,16 +23,17 @@ export function SettingsRow({ item, isLast, onToggle }: SettingsRowProps) {
 
     if (item.href) {
       router.push(item.href as Href);
-      return;
     }
-
-    Alert.alert(item.title, 'This setting screen will be connected in the next build pass.');
   };
+
+  const actionable = Boolean(item.hasToggle || item.href);
 
   return (
     <Pressable
       testID={'settings-row-' + item.id}
-      onPress={handlePress}
+      disabled={!actionable}
+      accessibilityRole={actionable ? 'button' : undefined}
+      onPress={actionable ? handlePress : undefined}
       style={({ pressed }) => [
         styles.row,
         {

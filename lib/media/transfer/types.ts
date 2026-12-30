@@ -70,6 +70,8 @@ export type MediaTransferExtras = {
    * descriptor names a different server are downloaded per chunk through the federation proxy.
    */
   federation?: FederatedMediaAccess;
+  /** True when this group invite is still waiting for the user to accept it. */
+  isGroupInvitePending?: (groupId: string) => Promise<boolean>;
 };
 
 /**
@@ -113,6 +115,7 @@ export interface MediaTransferCtx {
   readonly clock: Clock;
   readonly sanitizer: MediaSanitizer;
   readonly federation: FederatedMediaAccess | null;
+  readonly isGroupInvitePending: ((groupId: string) => Promise<boolean>) | null;
   readonly anonymousUploadTokens: Map<string, string>;
   getLocalServerDomainCache(): string | null;
   setLocalServerDomainCache(domain: string | null): void;

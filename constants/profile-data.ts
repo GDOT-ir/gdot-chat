@@ -1,14 +1,5 @@
-import avatarImage from "@/assets/images/freakyyahh.jpg";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ComponentProps } from "react";
-
-export type ProfileAction = {
-  id: string;
-  title: string;
-  value: string;
-  icon: ComponentProps<typeof MaterialIcons>["name"];
-  tone: "primary" | "success" | "warning";
-};
 
 export type SettingsItem = {
   id: string;
@@ -18,7 +9,7 @@ export type SettingsItem = {
   value?: string;
   hasToggle?: boolean;
   enabled?: boolean;
-  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality" | "/privacy";
+  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality" | "/privacy" | "/auto-download";
 };
 
 export type SettingsSection = {
@@ -26,43 +17,6 @@ export type SettingsSection = {
   title: string;
   items: SettingsItem[];
 };
-
-export const profile = {
-  /** Shown centered under the avatar */
-  name: "AmirMatin",
-  /** @handle — also shown in the info panel row */
-  handle: "@BestNigga",
-  avatarInitials: "AM",
-  avatarImage,
-
-  phoneE164: "+989121234567",
-  bio: "Building Smash. Secure chats, voice notes, and good typography.",
-  birthday: "May 12, 1998",
-};
-
-export const profileActions: ProfileAction[] = [
-  {
-    id: "contacts",
-    title: "Contacts",
-    value: "248",
-    icon: "contacts",
-    tone: "primary",
-  },
-  {
-    id: "groups",
-    title: "Groups",
-    value: "18",
-    icon: "groups",
-    tone: "success",
-  },
-  {
-    id: "channels",
-    title: "Channels",
-    value: "7",
-    icon: "campaign",
-    tone: "warning",
-  },
-];
 
 export const settingsSections: SettingsSection[] = [
   {
@@ -73,7 +27,7 @@ export const settingsSections: SettingsSection[] = [
         id: "edit-profile",
         href: "/edit-profile",
         title: "Edit profile",
-        subtitle: "Name, username, avatar, and bio",
+        subtitle: "Display name, bio, phone, and birthday",
         icon: "person",
       },
       {
@@ -108,7 +62,7 @@ export const settingsSections: SettingsSection[] = [
       {
         id: "notifications",
         title: "Smart notifications",
-        subtitle: "Mentions, calls, and priority chats",
+        subtitle: "Show notifications for new messages",
         icon: "notifications",
         hasToggle: true,
         enabled: true,
@@ -125,9 +79,8 @@ export const settingsSections: SettingsSection[] = [
         id: "appearance",
         href: "/profile-themes",
         title: "Appearance",
-        subtitle: "Theme, wallpaper, and chat bubble style",
+        subtitle: "Choose the color theme",
         icon: "palette",
-        value: "System",
       },
     ],
   },
@@ -137,15 +90,15 @@ export const settingsSections: SettingsSection[] = [
     items: [
       {
         id: "auto-download",
+        href: "/auto-download",
         title: "Auto-download media",
-        subtitle: "Photos, videos, app files, and other files",
+        subtitle: "Photos, videos, voice notes, and files from accepted contacts and groups",
         icon: "download",
-        value: "Wi-Fi",
       },
       {
         id: "voice-video",
         title: "Voice and video messages",
-        subtitle: "Recording quality and playback",
+        subtitle: "Video recording quality",
         icon: "mic",
         href: "/video-quality",
       },

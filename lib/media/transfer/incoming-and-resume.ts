@@ -1,3 +1,4 @@
+import { shouldAutoDownloadIncoming } from "@/lib/media/auto-download-policy";
 /**
  * Incoming media ingestion, resumable chunk download (local and federated),
  * and startup resume of interrupted outgoing/incoming transfers.
@@ -318,11 +319,20 @@ export async function resumeInterrupted(ctx: MediaTransferCtx): Promise<void> {
           continue;
         }
       }
-      if (useMediaStore.getState().autoDownloadPolicy === "never") {
-        // Phase 3 round 1: media we sent (synced from another own device) is always fetched.
-        const m = await ctx.messageStore.getById(row.messageId);
-        if (m?.direction !== "outgoing") continue;
+      const m = await ctx.messageStore.getById(row.messageId);
+      const fromOwnDevice = m?.direction === "outgoing";
+      let accepted = true;
+      if (!fromOwnDevice && row.groupId) {
+        accepted = ctx.isGroupInvitePending
+          ? !(await ctx.isGroupInvitePending(row.groupId).catch(() => true))
+          : false;
       }
+      const allowed = await shouldAutoDownloadIncoming({
+        policy: useMediaStore.getState().autoDownloadPolicy,
+        fromOwnDevice,
+        accepted,
+      });
+      if (!allowed) continue;
       await downloadAttachment(ctx, row.attachmentId);
     } catch {
       /* resume best-effort */

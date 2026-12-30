@@ -896,6 +896,11 @@
       "id": "SEC-115",
       "status": "Done",
       "guard": "guard: lib/security/jargon-guard.test.ts"
+    },
+    {
+      "id": "SEC-116",
+      "status": "Done",
+      "guard": "guard: lib/media/auto-download-policy.test.ts"
     }
   ]
 }

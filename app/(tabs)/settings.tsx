@@ -41,8 +41,10 @@ import {
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useSettingsStore } from "@/stores/settings-store";
 import { VIDEO_RECORDING_QUALITY_LABELS } from "@/lib/media/video-recording-quality";
+import { AUTO_DOWNLOAD_LABELS } from "@/lib/media/auto-download-policy";
+import { APP_THEMES } from "@/constants/theme";
 import { useMediaStore } from "@/stores/media-store";
-import { useColors } from "@/stores/theme-store";
+import { useColors, useThemeStore } from "@/stores/theme-store";
 
 /** Used when the device list service is not available, so Settings shows no invented count. */
 const missingDeviceStore = createStore<Pick<DeviceLinkState, "loaded" | "devices" | "error">>(() => ({
@@ -124,11 +126,17 @@ export default function SettingsScreen() {
   });
 
   const videoRecordingQuality = useMediaStore((s) => s.videoRecordingQuality);
+  const autoDownloadPolicy = useMediaStore((s) => s.autoDownloadPolicy);
+  const themeId = useThemeStore((s) => s.themeId);
   const rows = (...ids: string[]) => (
     <SettingsRows
       items={ids.map((itemId) =>
         itemId === "voice-video"
           ? { ...items[itemId], value: VIDEO_RECORDING_QUALITY_LABELS[videoRecordingQuality]?.title ?? "HD" }
+          : itemId === "auto-download"
+            ? { ...items[itemId], value: AUTO_DOWNLOAD_LABELS[autoDownloadPolicy] }
+            : itemId === "appearance"
+              ? { ...items[itemId], value: APP_THEMES.find((theme) => theme.id === themeId)?.label ?? "Theme" }
           : itemId === "devices"
             ? {
                 ...items[itemId],

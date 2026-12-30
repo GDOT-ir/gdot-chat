@@ -67,6 +67,8 @@ export function localGroupToSummary(g: LocalGroup): GroupSummary {
     memberCount: 0,
     myRole: g.myRole,
     homeServerDomain: g.homeServerDomain ?? null,
+    lastMessagePreview: g.lastMessagePreview ?? "",
+    unreadCount: g.unreadCount ?? 0,
   };
 }
 
@@ -160,6 +162,8 @@ export function sameGroupSummaries(a: readonly GroupSummary[], b: readonly Group
       x.myRole !== y.myRole ||
       x.memberCount !== y.memberCount ||
       (x.homeServerDomain ?? null) !== (y.homeServerDomain ?? null) ||
+      (x.lastMessagePreview ?? "") !== (y.lastMessagePreview ?? "") ||
+      (x.unreadCount ?? 0) !== (y.unreadCount ?? 0) ||
       x.encryptedMetadataBase64 !== y.encryptedMetadataBase64 ||
       x.createdByUserId !== y.createdByUserId
     ) {

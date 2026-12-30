@@ -1,14 +1,43 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { StyleSheet, View } from "react-native";
+import { useFocusEffect } from "expo-router";
 
 import { ThemedText } from "@/components/themed-text";
+import { formatStorageSize, measureAppStorage, type StorageUsage } from "@/lib/storage/app-storage-usage";
 
 export function StorageSummaryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const [usage, setUsage] = useState<StorageUsage | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      setFailed(false);
+      void measureAppStorage()
+        .then((next) => {
+          if (alive) setUsage(next);
+        })
+        .catch(() => {
+          if (alive) {
+            setUsage(null);
+            setFailed(true);
+          }
+        });
+      return () => {
+        alive = false;
+      };
+    }, []),
+  );
+
+  const checked = usage != null && !failed;
+  const share = checked && usage.totalBytes > 0 ? usage.appBytes / usage.totalBytes : 0;
+  const percent = checked ? Math.min(100, Math.max(0, Math.round(share * 100))) : null;
+  const barWidth = checked ? Math.min(100, Math.max(0, share * 100)) : 0;
 
   return (
     <View
@@ -34,16 +63,17 @@ export function StorageSummaryCard() {
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            Photos, videos, voice notes, app files, and shared files
+            Space used by Gdot Chat on this phone, including chats and media
           </ThemedText>
         </View>
         <ThemedText
+          testID="settings-storage-percent"
           type="defaultSemiBold"
           style={styles.percent}
           lightColor={colors.tint}
           darkColor={colors.tint}
         >
-          25%
+          {percent == null ? (failed ? "Not checked" : "…") : percent + "%"}
         </ThemedText>
       </View>
 
@@ -53,23 +83,25 @@ export function StorageSummaryCard() {
           { backgroundColor: colors.surfaceBorder },
         ]}
       >
-        <View style={styles.progress} />
+        <View style={[styles.progress, { width: (barWidth + "%") as never }]} />
       </View>
 
       <View style={styles.footer}>
         <ThemedText
+          testID="settings-storage-used"
           style={styles.footerText}
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          12.4 GB used
+          {checked ? formatStorageSize(usage.appBytes) + " used by this app" : failed ? "Not checked" : "Checking…"}
         </ThemedText>
         <ThemedText
+          testID="settings-storage-free"
           style={styles.footerText}
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          29.6 GB free
+          {checked ? formatStorageSize(usage.freeBytes) + " free of " + formatStorageSize(usage.totalBytes) : failed ? "Not checked" : ""}
         </ThemedText>
       </View>
     </View>
@@ -117,7 +149,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     borderRadius: 999,
   },
   progress: {
-    width: "42%",
     height: "100%",
     borderRadius: 999,
     backgroundColor: colors.tint,
@@ -125,8 +156,10 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   footer: {
     flexDirection: "row",
     justifyContent: "space-between",
+    gap: 8,
   },
   footerText: {
     fontSize: 12,
+    flexShrink: 1,
   },
 });

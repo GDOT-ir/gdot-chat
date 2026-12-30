@@ -11,6 +11,10 @@ export type GroupSummary = {
   myRole: string;
   /** Optional remote group home server domain (null/undefined for local). */
   homeServerDomain?: string | null;
+  /** Stored last-message preview for the chat list. */
+  lastMessagePreview?: string;
+  /** Stored unread count for the chat list. */
+  unreadCount?: number;
 };
 
 export type GroupListPage = {

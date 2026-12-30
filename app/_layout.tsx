@@ -92,6 +92,10 @@ function RootNavigation() {
           options={{ title: "Voice and video messages" }}
         />
         <Stack.Screen
+          name="auto-download"
+          options={{ title: "Auto-download media" }}
+        />
+        <Stack.Screen
           name="device-policy"
           options={{ title: "Rules for adding and removing devices" }}
         />

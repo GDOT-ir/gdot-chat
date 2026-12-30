@@ -1,6 +1,6 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ComponentProps } from "react";
-import { Alert, Pressable, StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
@@ -65,16 +65,6 @@ export function ProfilePrimaryActions({
       ))}
     </View>
   );
-}
-
-/** Default handlers until flows are wired (photo picker, edit profile screen). */
-export function profilePrimaryActionPlaceholders() {
-  return {
-    onSetPhoto: () =>
-      void Alert.alert("Set photo", "Photo picker will be connected here."),
-    onEditInfo: () =>
-      void Alert.alert("Edit info", "Profile editing will open here."),
-  };
 }
 
 const styles = StyleSheet.create({
