@@ -7,7 +7,7 @@ export type AutoDownloadPolicy = "wifi" | "always" | "never";
 
 export type ImageSendQuality = "full" | "balanced" | "data_saver";
 
-export type VideoRecordingQuality = "hd" | "standard";
+export type VideoRecordingQuality = "original" | "hd" | "standard";
 
 type MediaState = {
   autoDownloadPolicy: AutoDownloadPolicy;

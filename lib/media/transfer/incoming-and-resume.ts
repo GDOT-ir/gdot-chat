@@ -31,6 +31,7 @@ import {
   uploadRemainingFromDurableCipher,
   verifyStatusMatchesDescriptor,
 } from "./chunks-and-crypto";
+import { downloadFlightKey, joinFlight, runSingleFlight, uploadFlightKey } from "./single-flight";
 import { federationFieldsFromCreate, isNotFoundTransferError, remoteFederationSource } from "./federation";
 import { finishOutgoingSignal, persistOutgoingAtRest } from "./outgoing";
 import type { MediaTransferCtx } from "./types";
@@ -167,6 +168,16 @@ export async function ingestIncomingMedia(
 }
 
 export async function downloadAttachment(
+  ctx: MediaTransferCtx,
+  attachmentId: string,
+): Promise<void> {
+  // Single-flight: auto-download, resumeInterrupted, history fetch and a manual tap share one download.
+  return runSingleFlight(ctx, downloadFlightKey(attachmentId), () =>
+    downloadAttachmentOnce(ctx, attachmentId),
+  );
+}
+
+async function downloadAttachmentOnce(
   ctx: MediaTransferCtx,
   attachmentId: string,
 ): Promise<void> {
@@ -320,7 +331,22 @@ export async function resumeInterrupted(ctx: MediaTransferCtx): Promise<void> {
 }
 
 export async function resumeOutgoing(ctx: MediaTransferCtx, row: LocalAttachment): Promise<void> {
-  const message = await ctx.messageStore.getById(row.messageId);
+  const key = uploadFlightKey(row.messageId);
+  const running = joinFlight(ctx, key);
+  if (running) {
+    // The original send (or another resume) of this message is still uploading: wait for it
+    // instead of uploading the same chunks again. If it failed, resume below.
+    try {
+      await running;
+      return;
+    } catch {
+      /* the running upload failed; fall through and resume */
+    }
+  }
+  return runSingleFlight(ctx, key, () => resumeOutgoingOnce(ctx, row));
+}
+
+async function resumeOutgoingOnce(ctx: MediaTransferCtx, row: LocalAttachment): Promise<void> {  const message = await ctx.messageStore.getById(row.messageId);
   const conversationId = message?.conversationId ?? "";
   let conversation = await ctx.conversationStore.getById(conversationId);
   const groupId = row.groupId;

@@ -53,7 +53,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, ownIdentityStore, disappearing, messageNotificationCoordinator } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, mediaTransfer, ownIdentityStore, disappearing, messageNotificationCoordinator } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -82,10 +82,12 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   }, [controller]);
   const pathnameRef = useRef(pathname);
   const routerRef = useRef(router);
+  const mediaTransferRef = useRef(mediaTransfer);
   useLayoutEffect(() => {
     pathnameRef.current = pathname;
     routerRef.current = router;
-  }, [pathname, router]);
+    mediaTransferRef.current = mediaTransfer;
+  }, [pathname, router, mediaTransfer]);
 
   useEffect(() => {
     void ensureSignalInitialized();
@@ -253,6 +255,8 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       kekManager.clearCachedPassphrase();
       // Clear native streaming media keys and wipe any leftover gdot-media-tmp (Documents stay ciphertext-only).
       void mediaVault.clearOnLock();
+      // Drop single-flight markers so a transfer interrupted by the lock never blocks a later one.
+      mediaTransferRef.current?.clearTransferFlights?.();
       setIsUnlocked(false);
       setDbReady(false);
       setLockEpoch((n) => n + 1);
@@ -268,7 +272,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         closeDb: () => db.close(),
       });
     });
-  }, [appLockStore, kekManager, db, syncService, mediaVault, controller, disappearing]);
+  }, [appLockStore, authStore, kekManager, db, syncService, mediaVault, controller, disappearing]);
 
   // GC-16: a dead native DB handle cannot recover in place — lock, so the next unlock reopens it.
   useEffect(() => {

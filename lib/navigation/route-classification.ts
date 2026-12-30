@@ -128,6 +128,10 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Group creation screen; internal navigation only.",
   },
+  "video-quality": {
+    access: "internal-only",
+    reason: "Video message recording quality preference; internal navigation only.",
+  },
   "device-policy": {
     access: "internal-only",
     reason: "Security device-approval policy screen; strictly forbidden from external links.",

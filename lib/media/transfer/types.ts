@@ -120,7 +120,12 @@ export interface MediaTransferCtx {
   getSealedSenderApi(): SealedSenderApi | null;
   isSealedSenderEnabled(): boolean;
   onAnonymousUploadPending?(messageId: string, groupId?: string): void;
+  /** Single-flight registry: one running transfer per attachment / outgoing message. */
+  transferFlights?: TransferFlights;
   getSendGroupPlaintext():
     | ((groupId: string, plaintext: string) => Promise<{ envelopeIds: string[] }>)
     | null;
 }
+
+/** In-flight transfers keyed by "dl:<attachmentId>" or "ul:<messageId>". */
+export type TransferFlights = Map<string, Promise<unknown>>;

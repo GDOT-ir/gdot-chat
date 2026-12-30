@@ -27,7 +27,7 @@ export function readBackupSettings(): BackupSettings {
 
 const POLICIES: readonly string[] = ["wifi", "always", "never"];
 const QUALITIES: readonly string[] = ["full", "balanced", "data_saver"];
-const VIDEO: readonly string[] = ["hd", "standard"];
+const VIDEO: readonly string[] = ["original", "hd", "standard"];
 
 export function applyBackupSettings(s: BackupSettings): void {
   useSettingsStore.setState({ toggles: mergeToggles(useSettingsStore.getState().toggles, s.toggles) });

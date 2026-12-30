@@ -68,6 +68,7 @@ export class MediaTransferService {
   private readonly uploadBackoff = new Map<string, { attempts: number; nextRetryAt: number }>();
   private uploadFlushInFlight: Promise<{ flushed: number; waiting: number }> | null = null;
   private readonly ctx: MediaTransferCtx;
+  private readonly transferFlights = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly attachmentsApi: AttachmentsApi,
@@ -108,6 +109,7 @@ export class MediaTransferService {
       sanitizer: this.sanitizer,
       federation: this.federation,
       anonymousUploadTokens: this.anonymousUploadTokens,
+      transferFlights: this.transferFlights,
       getLocalServerDomainCache: () => this.localServerDomainCache,
       setLocalServerDomainCache: (d) => {
         this.localServerDomainCache = d;
@@ -228,6 +230,11 @@ export class MediaTransferService {
     ciphertext: Uint8Array;
   }): Promise<MediaPayload> {
     return reuploadFromCachedCiphertextImpl(this.ctx, params);
+  }
+
+  /** Forget in-flight transfer markers (called on lock). Running transfers settle on their own. */
+  clearTransferFlights(): void {
+    this.transferFlights.clear();
   }
 
   /** SEC-103: wipe all cached anonymous upload tokens from memory (called on sign-out). */

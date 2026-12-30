@@ -34,6 +34,8 @@ import {
 } from "@/constants/profile-data";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useSettingsStore } from "@/stores/settings-store";
+import { VIDEO_RECORDING_QUALITY_LABELS } from "@/lib/media/video-recording-quality";
+import { useMediaStore } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
 
 /** Account preferences, privacy, appearance, and storage, grouped by category. */
@@ -101,9 +103,14 @@ export default function SettingsScreen() {
     items: ids.map((itemId) => items[itemId]),
   });
 
+  const videoRecordingQuality = useMediaStore((s) => s.videoRecordingQuality);
   const rows = (...ids: string[]) => (
     <SettingsRows
-      items={ids.map((itemId) => items[itemId])}
+      items={ids.map((itemId) =>
+        itemId === "voice-video"
+          ? { ...items[itemId], value: VIDEO_RECORDING_QUALITY_LABELS[videoRecordingQuality]?.title ?? "HD" }
+          : items[itemId],
+      )}
       onToggle={handleToggle}
     />
   );

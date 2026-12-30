@@ -25,6 +25,7 @@ import {
   uploadRemainingChunks,
 } from "./chunks-and-crypto";
 import { federationFieldsFromCreate } from "./federation";
+import { runSingleFlight, uploadFlightKey } from "./single-flight";
 import type { MediaTransferCtx, SendMediaInput } from "./types";
 
 /**
@@ -219,6 +220,31 @@ export async function sendOutgoingMedia(
   const clientId = randomUUID();
   const createdAt = ctx.clock();
   const tempId = `local-${randomUUID()}`;
+  // Single-flight: while this send uploads, resumeInterrupted / the anonymous-upload flush join it
+  // instead of uploading the same chunks a second time.
+  await runSingleFlight(ctx, uploadFlightKey(messageId), () =>
+    sendOutgoingMediaHeld(ctx, input, { conversation, local, source, size, extra, key, noncePrefix, messageId, clientId, createdAt, tempId }),
+  );
+}
+
+async function sendOutgoingMediaHeld(
+  ctx: MediaTransferCtx,
+  input: SendMediaInput,
+  held: {
+    conversation: Conversation;
+    local: Awaited<ReturnType<MediaTransferCtx["identityStore"]["getLocalIdentity"]>>;
+    source: RandomAccessFile;
+    size: number;
+    extra: ReturnType<typeof buildOutgoingAttachmentExtras>;
+    key: Uint8Array;
+    noncePrefix: Uint8Array;
+    messageId: string;
+    clientId: string;
+    createdAt: number;
+    tempId: string;
+  },
+): Promise<void> {
+  const { conversation, local, source, size, extra, key, noncePrefix, messageId, clientId, createdAt, tempId } = held;
 
   const message: LocalMessage = {
     id: messageId,

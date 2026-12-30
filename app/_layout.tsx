@@ -88,6 +88,10 @@ function RootNavigation() {
         <Stack.Screen name="profile-themes" options={{ title: "Themes" }} />
         <Stack.Screen name="devices" options={{ title: "Your devices" }} />
         <Stack.Screen
+          name="video-quality"
+          options={{ title: "Voice and video messages" }}
+        />
+        <Stack.Screen
           name="device-policy"
           options={{ title: "Device approval rules" }}
         />

@@ -18,6 +18,8 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import { CircularProgressRing } from "@/components/circular-progress-ring";
 import { VIDEO_RECORD_MAX_MS } from "@/lib/config";
 import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
+import { videoRecordingProfile } from "@/lib/media/video-recording-quality";
+import { useMediaStore } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
 /** Visible camera disc */
 const CIRCLE = 212;
@@ -57,6 +59,8 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
   function VideoMessage({ active, elapsedMs = 0 }, ref) {
     const colors = useColors();
     const styles = useMemo(() => createStyles(colors), [colors]);
+    const recordingQuality = useMediaStore((s) => s.videoRecordingQuality);
+    const recordingProfile = useMemo(() => videoRecordingProfile(recordingQuality), [recordingQuality]);
     const cameraRef = useRef<CameraViewRef>(null);
     const [cameraPermission, requestCameraPermission] = useCameraPermissions();
     const [micPermission, requestMicPermission] = useMicrophonePermissions();
@@ -144,6 +148,8 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
           recordingActiveRef.current = true;
           const p = cam.recordAsync({
             maxDuration: Math.ceil(VIDEO_RECORD_MAX_MS / 1000),
+            // iOS honours the videoBitrate cap only when a codec is given; Original sets no codec.
+            ...(recordingProfile.codec ? { codec: recordingProfile.codec } : {}),
           });
           recordingPromiseRef.current = p;
         },
@@ -168,7 +174,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
           }
         },
       }),
-      [active, ensurePermissions, waitForCameraReady],
+      [active, ensurePermissions, waitForCameraReady, recordingProfile],
     );
 
     const onCameraReady = useCallback(() => {
@@ -237,6 +243,8 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
                     style={styles.camera}
                     facing="front"
                     mode="video"
+                    videoQuality={recordingProfile.videoQuality}
+                    videoBitrate={recordingProfile.videoBitrate}
                     mirror
                     onCameraReady={onCameraReady}
                   />

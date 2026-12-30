@@ -18,7 +18,7 @@ export type SettingsItem = {
   value?: string;
   hasToggle?: boolean;
   enabled?: boolean;
-  href?: "/edit-profile" | "/devices" | "/profile-themes";
+  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality";
 };
 
 export type SettingsSection = {
@@ -147,7 +147,7 @@ export const settingsSections: SettingsSection[] = [
         title: "Voice and video messages",
         subtitle: "Recording quality and playback",
         icon: "mic",
-        value: "HD",
+        href: "/video-quality",
       },
     ],
   },
