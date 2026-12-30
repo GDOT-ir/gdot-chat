@@ -125,7 +125,7 @@ export default function DevicePolicyScreen() {
         </>
       ) : null}
 
-      <ScalePressable testID="policy-save" style={[styles.button, (!change.changed || busy || (!thisActive && !needsRecovery)) && styles.disabled]} disabled={!change.changed || busy || (!thisActive && !needsRecovery)} onPress={() => void onSave()}>
+      <ScalePressable testID="policy-save" style={[styles.button, (!change.changed || busy || (!thisActive && !needsRecovery)) && styles.disabled]} contentStyle={{ alignItems: "center" }} disabled={!change.changed || busy || (!thisActive && !needsRecovery)} onPress={() => void onSave()}>
         {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Save rules</ThemedText>}
       </ScalePressable>
 

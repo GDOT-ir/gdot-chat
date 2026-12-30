@@ -11,7 +11,6 @@ import { Modal, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 
 export interface BleMediaSpeedupModalProps {
   visible: boolean;
@@ -30,7 +29,6 @@ export function BleMediaSpeedupModal({
 }: BleMediaSpeedupModalProps) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const isDark = (useColorScheme() ?? "light") === "dark";
 
   if (!visible) return null;
 
@@ -75,6 +73,7 @@ export function BleMediaSpeedupModal({
               disabled={pairing}
               onPress={onPairAndUpgrade}
               style={[styles.primaryBtn, pairing && styles.disabledBtn]}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.primaryBtnText}>
                 {pairing ? "Pairing..." : "Pair for faster transfer"}
@@ -93,6 +92,7 @@ export function BleMediaSpeedupModal({
                   backgroundColor: colors.backgroundSecondary,
                 },
               ]}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.secondaryBtnText}>
                 Continue over BLE

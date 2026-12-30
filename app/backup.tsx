@@ -81,10 +81,10 @@ export default function BackupScreen() {
         </ThemedText>
       ) : null}
 
-      <ScalePressable testID="backup-create" accessibilityRole="button" style={[styles.button, styles.primary]} onPress={() => router.push("/backup-create" as Href)}>
+      <ScalePressable testID="backup-create" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/backup-create" as Href)}>
         <ThemedText style={styles.primaryText}>Create a backup</ThemedText>
       </ScalePressable>
-      <ScalePressable testID="backup-restore" accessibilityRole="button" style={styles.button} onPress={() => router.push("/backup-restore" as Href)}>
+      <ScalePressable testID="backup-restore" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/backup-restore" as Href)}>
         <ThemedText style={styles.buttonText}>Restore from a backup</ThemedText>
       </ScalePressable>
 

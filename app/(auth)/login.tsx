@@ -75,7 +75,7 @@ export default function LoginScreen() {
       </ThemedText>
       {hasLocalAccount === null ? <ActivityIndicator /> : null}
       {hasLocalAccount ? (
-        <ScalePressable style={styles.button} disabled={loading} onPress={() => void onSignInHere()}>
+        <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={loading} onPress={() => void onSignInHere()}>
           {loading ? (
             <View style={styles.busyRow} accessibilityLabel="Signing in…">
               <ActivityIndicator color={colors.onTint} />
@@ -86,14 +86,14 @@ export default function LoginScreen() {
           )}
         </ScalePressable>
       ) : null}
-      <ScalePressable style={styles.secondary} onPress={() => router.push("/(auth)/link-device" as Href)}>
+      <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/(auth)/link-device" as Href)}>
         <ThemedText style={styles.secondaryText}>Link to an existing device</ThemedText>
       </ScalePressable>
-      <ScalePressable style={styles.secondary} testID="login-recover"
+      <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} testID="login-recover"
         onPress={() => router.push("/(auth)/enter-recovery-code?mode=recover" as Href)}>
         <ThemedText style={styles.secondaryText}>Recover with recovery code</ThemedText>
       </ScalePressable>
-      <ScalePressable testID="login-register-link" style={styles.link} onPress={() => router.push("/(auth)/register" as Href)}>
+      <ScalePressable testID="login-register-link" style={styles.link} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/(auth)/register" as Href)}>
         <ThemedText type="link">Create account</ThemedText>
       </ScalePressable>
       {/* Round 4 decision 3: the default server is pre-filled; another one can be chosen. */}

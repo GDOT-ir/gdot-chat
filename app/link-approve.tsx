@@ -115,13 +115,13 @@ export default function LinkApproveScreen() {
             />
           </View>
         ) : (
-          <ScalePressable style={styles.button} onPress={() => void requestPermission()}>
+          <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void requestPermission()}>
             <ThemedText style={styles.buttonText}>Allow camera</ThemedText>
           </ScalePressable>
         )}
         <ThemedText style={styles.sub}>Or paste the link text:</ThemedText>
         <TextInput testID="link-manual-input" style={styles.input} placeholder="gdot-link:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
-        <ScalePressable style={styles.button} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
+        <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
           {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
         </ScalePressable>
       </ScrollView>
@@ -134,6 +134,7 @@ export default function LinkApproveScreen() {
       accessibilityRole="radio"
       accessibilityState={{ selected: mode === m }}
       style={[styles.option, mode === m && styles.optionSelected]}
+      contentStyle={{ gap: 4 }}
       onPress={() => setMode(m)}
     >
       <ThemedText type="defaultSemiBold">{`${mode === m ? "● " : "○ "}${title}`}</ThemedText>
@@ -157,10 +158,10 @@ export default function LinkApproveScreen() {
           <TextInput testID="link-recovery-passphrase" style={styles.input} placeholder="Passphrase (only if you set one)" secureTextEntry autoCapitalize="none" value={passphrase} onChangeText={setPassphrase} />
         </>
       ) : null}
-      <ScalePressable testID="link-approve-button" style={styles.button} disabled={busy} onPress={() => void onApprove()}>
+      <ScalePressable testID="link-approve-button" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onApprove()}>
         {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Add device</ThemedText>}
       </ScalePressable>
-      <ScalePressable style={styles.secondary} disabled={busy} onPress={() => setScanned(null)}>
+      <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setScanned(null)}>
         <ThemedText>Numbers don&apos;t match — cancel</ThemedText>
       </ScalePressable>
     </ScrollView>

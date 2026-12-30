@@ -129,6 +129,7 @@ export default function ServerAddScreen() {
             testID={"server-probe-cert-" + i}
             accessibilityRole="button"
             style={[ui.card, i === probe.pick ? { borderColor: colors.tint, borderWidth: 2 } : null]}
+            contentStyle={{ gap: 6 }}
             onPress={() => setProbe({ ...probe, pick: i })}
           >
             <ThemedText type="defaultSemiBold">{i === 0 ? "Server certificate" : c.isCa ? "Certificate authority" : "Certificate"}</ThemedText>

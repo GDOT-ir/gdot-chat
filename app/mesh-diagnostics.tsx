@@ -12,7 +12,6 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { MeshRelayStats } from "@/lib/db/mesh-relay-store";
 import type {
   MeshDiagnosticsPingResult,
@@ -39,7 +38,6 @@ export default function MeshDiagnosticsScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { meshRelayService } = useAppServices();
-  const isDark = (useColorScheme() ?? "light") === "dark";
 
   const [caps, setCaps] = useState<MeshCapabilities | null>(null);
   const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
@@ -167,6 +165,7 @@ export default function MeshDiagnosticsScreen() {
               testID="mesh-diag-override-btn"
               onPress={() => void handleToggleOverride()}
               style={styles.primaryBtn}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.primaryBtnText}>
                 {snap?.manualOverrideActive
@@ -181,6 +180,7 @@ export default function MeshDiagnosticsScreen() {
                 styles.secondaryBtn,
                 { borderColor: colors.surfaceBorder },
               ]}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.secondaryBtnText}>
                 Make Bluetooth Discoverable (2 min)

@@ -141,6 +141,7 @@ export function SecurePinKeypad({
               <ScalePressable
                 key={digit}
                 style={styles.keyButton}
+                contentStyle={{ alignItems: "center", justifyContent: "center" }}
                 disabled={disabled || busy}
                 testID={`pin-key-${digit}`}
                 accessibilityRole="button"
@@ -156,6 +157,7 @@ export function SecurePinKeypad({
         <View style={styles.row}>
           <ScalePressable
             style={[styles.keyButton, styles.actionKey]}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
             disabled={disabled || busy || length === 0}
             testID="pin-key-clear"
             accessibilityRole="button"
@@ -167,6 +169,7 @@ export function SecurePinKeypad({
 
           <ScalePressable
             style={styles.keyButton}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
             disabled={disabled || busy}
             testID="pin-key-0"
             accessibilityRole="button"
@@ -178,6 +181,7 @@ export function SecurePinKeypad({
 
           <ScalePressable
             style={[styles.keyButton, styles.actionKey]}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
             disabled={disabled || busy || length === 0}
             testID="pin-key-backspace"
             accessibilityRole="button"
@@ -191,6 +195,7 @@ export function SecurePinKeypad({
 
       <ScalePressable
         style={styles.submitButton}
+        contentStyle={{ alignItems: "center" }}
         disabled={disabled || busy}
         testID={submitTestID}
         accessibilityRole="button"

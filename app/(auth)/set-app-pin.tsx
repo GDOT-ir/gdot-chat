@@ -247,6 +247,7 @@ export default function SetAppPinScreen() {
       ) : null}
       <ScalePressable
         style={styles.button}
+        contentStyle={{ alignItems: "center" }}
         disabled={loading}
         testID="set-pin-submit-button"
         onPress={() => void onSubmit()}

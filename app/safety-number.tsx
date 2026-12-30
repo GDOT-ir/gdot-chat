@@ -188,17 +188,18 @@ export default function SafetyNumberScreen() {
         ) : null}
 
         {status?.mikChanged ? (
-          <ScalePressable testID="safety-accept-identity" style={[styles.button, styles.accept]} disabled={busy} onPress={() => void onAccept()}>
+          <ScalePressable testID="safety-accept-identity" style={[styles.button, styles.accept]} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onAccept()}>
             <ThemedText style={styles.buttonText}>Accept new identity</ThemedText>
           </ScalePressable>
         ) : status?.verified ? (
-          <ScalePressable testID="safety-unverify" style={[styles.button, styles.neutral]} disabled={busy} onPress={() => void run(() => contactTrust.unverify(peerUserId!))}>
+          <ScalePressable testID="safety-unverify" style={[styles.button, styles.neutral]} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void run(() => contactTrust.unverify(peerUserId!))}>
             <ThemedText style={styles.buttonText}>Remove verification</ThemedText>
           </ScalePressable>
         ) : (
           <ScalePressable
             testID="safety-mark-verified"
             style={styles.button}
+            contentStyle={{ alignItems: "center" }}
             disabled={busy || !status?.safetyNumber}
             onPress={() => void run(() => contactTrust.markVerified(peerUserId!))}
           >

@@ -146,6 +146,7 @@ export default function SettingsScreen() {
                 borderColor: colors.surfaceBorder,
               },
             ]}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
           >
             <MaterialIcons
               name="qr-code-scanner"

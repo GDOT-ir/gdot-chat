@@ -130,6 +130,7 @@ export default function ContactsTabScreen() {
                   borderColor: colors.surfaceBorder,
                 },
               ]}
+              contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
               onPress={() =>
                 router.push({
                   pathname: "/ChatRoom",

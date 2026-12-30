@@ -5,7 +5,6 @@ import { ActivityIndicator, Modal, Pressable, StyleSheet, View } from "react-nat
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useColors } from "@/stores/theme-store";
 
 export const SIGN_OUT_WARNING_TITLE = "Log out and erase this phone?";
@@ -24,7 +23,6 @@ type Props = {
 export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm }: Props) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const isDark = (useColorScheme() ?? "light") === "dark";
 
   return (
     <Modal
@@ -71,6 +69,7 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
                 styles.button,
                 { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
               ]}
+              contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
               <ThemedText style={[styles.buttonText, { color: colors.text }]}>Cancel</ThemedText>
             </ScalePressable>
@@ -86,6 +85,7 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
                   borderColor: colors.errorBorder,
                 },
               ]}
+              contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
               {busy ? (
                 <ActivityIndicator color={colors.error} />

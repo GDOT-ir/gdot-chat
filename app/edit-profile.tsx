@@ -124,6 +124,7 @@ export default function EditProfileScreen() {
 
         <ScalePressable
           style={[styles.saveBtn, { backgroundColor: colors.tint }]}
+          contentStyle={{ alignItems: "center", justifyContent: "center" }}
           onPress={onSave}
         >
           <ThemedText

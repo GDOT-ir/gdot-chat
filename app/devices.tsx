@@ -275,7 +275,7 @@ export default function DevicesScreen() {
               <ScalePressable testID="devices-history-resume" style={styles.smallButton} onPress={() => void services.historyTransfer.resume()}>
                 <ThemedText style={styles.buttonText}>Continue</ThemedText>
               </ScalePressable>
-              <ScalePressable testID="devices-history-cancel" style={styles.secondaryButton} onPress={onCancelHistory}>
+              <ScalePressable testID="devices-history-cancel" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} onPress={onCancelHistory}>
                 <ThemedText>Stop</ThemedText>
               </ScalePressable>
             </>
@@ -329,27 +329,27 @@ export default function DevicesScreen() {
             ) : null}
           </View>
           {thisActive && state.hasUsk ? (
-            <ScalePressable testID={`rename-${d.deviceId}`} style={styles.secondaryButton} disabled={busy} onPress={() => openRenameModal(d)}>
+            <ScalePressable testID={`rename-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => openRenameModal(d)}>
               <ThemedText>Rename</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
-            <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} disabled={busy} onPress={() => onVeto(d)}>
+            <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => onVeto(d)}>
               <ThemedText style={styles.dangerButtonText}>Cancel</ThemedText>
             </ScalePressable>
           ) : null}
           {d.isThisDevice && thisActive ? (
-            <ScalePressable testID="rotate-key" style={styles.secondaryButton} disabled={busy} onPress={() => setRotating(true)}>
+            <ScalePressable testID="rotate-key" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setRotating(true)}>
               <ThemedText>Rotate key</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice && thisActive && d.state === "ACTIVE" ? (
-            <ScalePressable testID={`history-send-${d.deviceId}`} style={styles.secondaryButton} disabled={busy || historyRunning} onPress={() => openHistory("send", d.deviceId)}>
+            <ScalePressable testID={`history-send-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy || historyRunning} onPress={() => openHistory("send", d.deviceId)}>
               <ThemedText>Send chats</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice ? (
-            <ScalePressable testID={`remove-${d.deviceId}`} style={styles.secondaryButton} disabled={busy} onPress={() => setRemoveTarget(d)}>
+            <ScalePressable testID={`remove-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setRemoveTarget(d)}>
               <ThemedText>Remove</ThemedText>
             </ScalePressable>
           ) : null}
@@ -357,22 +357,22 @@ export default function DevicesScreen() {
       ))}
 
       {thisActive ? (
-        <ScalePressable testID="devices-link-new" style={styles.button} disabled={busy} onPress={() => router.push("/link-approve" as Href)}>
+        <ScalePressable testID="devices-link-new" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => router.push("/link-approve" as Href)}>
           <ThemedText style={styles.buttonText}>Link a new device</ThemedText>
         </ScalePressable>
       ) : null}
       {thisActive && otherActive.length > 0 ? (
-        <ScalePressable testID="devices-history-receive" style={styles.secondaryButton} disabled={busy || historyRunning} onPress={() => openHistory("receive")}>
+        <ScalePressable testID="devices-history-receive" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy || historyRunning} onPress={() => openHistory("receive")}>
           <ThemedText>Get chats from another phone</ThemedText>
         </ScalePressable>
       ) : null}
       {thisActive || state.loaded ? (
-        <ScalePressable testID="devices-policy" style={styles.secondaryButton} onPress={() => router.push("/device-policy" as Href)}>
+        <ScalePressable testID="devices-policy" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/device-policy" as Href)}>
           <ThemedText>{`Device approval rules · ${state.policy.addMode === "cosign" ? "two devices to add" : `${state.policy.pendingWindowHours} h wait`}${state.policy.removeByDevices === "cosign" ? " · two devices to remove" : ""}`}</ThemedText>
         </ScalePressable>
       ) : null}
       {thisActive || state.loaded ? (
-        <ScalePressable testID="devices-rotate-usk" style={styles.secondaryButton} disabled={busy} onPress={() => setRotatingUsk(true)}>
+        <ScalePressable testID="devices-rotate-usk" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setRotatingUsk(true)}>
           <ThemedText>Rotate account key (USK)</ThemedText>
         </ScalePressable>
       ) : null}
@@ -418,19 +418,19 @@ export default function DevicesScreen() {
             <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
             <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
             {rotating ? (
-              <ScalePressable testID="rotate-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRotate()}>
+              <ScalePressable testID="rotate-confirm" style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRotate()}>
                 <ThemedText style={styles.dangerButtonText}>Rotate key</ThemedText>
               </ScalePressable>
             ) : rotatingUsk ? (
-              <ScalePressable testID="rotate-usk-confirm" style={styles.button} disabled={busy} onPress={() => void onConfirmRotateUsk()}>
+              <ScalePressable testID="rotate-usk-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRotateUsk()}>
                 <ThemedText style={styles.buttonText}>Rotate account key (USK)</ThemedText>
               </ScalePressable>
             ) : (
-              <ScalePressable testID="remove-confirm" style={styles.dangerButton} disabled={busy} onPress={() => void onConfirmRemove()}>
+              <ScalePressable testID="remove-confirm" style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRemove()}>
                 <ThemedText style={styles.dangerButtonText}>Remove device</ThemedText>
               </ScalePressable>
             )}
-            <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeModal}>
+            <ScalePressable style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={closeModal}>
               <ThemedText>Cancel</ThemedText>
             </ScalePressable>
           </View>
@@ -452,10 +452,10 @@ export default function DevicesScreen() {
               value={renameValue}
               onChangeText={setRenameValue}
             />
-            <ScalePressable testID="rename-device-confirm" style={styles.button} disabled={busy} onPress={() => void onConfirmRename()}>
+            <ScalePressable testID="rename-device-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRename()}>
               <ThemedText style={styles.buttonText}>Save name</ThemedText>
             </ScalePressable>
-            <ScalePressable style={styles.secondaryButton} disabled={busy} onPress={closeRenameModal}>
+            <ScalePressable style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={closeRenameModal}>
               <ThemedText>Cancel</ThemedText>
             </ScalePressable>
           </View>

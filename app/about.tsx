@@ -94,6 +94,7 @@ export default function AboutScreen() {
             accessibilityLabel="Privacy Policy"
             onPress={() => setActiveDoc(PRIVACY_POLICY)}
             style={[styles.row, { borderBottomColor: colors.surfaceBorder, borderBottomWidth: StyleSheet.hairlineWidth }]}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="privacy-tip" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
@@ -111,6 +112,7 @@ export default function AboutScreen() {
             accessibilityLabel="Terms of Use"
             onPress={() => setActiveDoc(TERMS_OF_USE)}
             style={[styles.row, { borderBottomColor: colors.surfaceBorder, borderBottomWidth: StyleSheet.hairlineWidth }]}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="description" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
@@ -128,6 +130,7 @@ export default function AboutScreen() {
             accessibilityLabel="Open-source licenses"
             onPress={() => setLicensesVisible(true)}
             style={styles.row}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="code" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
@@ -156,6 +159,7 @@ export default function AboutScreen() {
               accessibilityLabel={"Open support on " + SUPPORT_CONTACT.label}
               onPress={openSupport}
               style={styles.supportRow}
+              contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
             >
               <MaterialIcons name="support-agent" size={22} color={colors.tint} />
               <View style={styles.rowCopy}>

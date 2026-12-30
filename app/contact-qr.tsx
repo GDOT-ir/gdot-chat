@@ -357,6 +357,7 @@ export default function ContactQrScreen() {
                   accessibilityLabel="Share contact invite link"
                   onPress={() => void handleShare()}
                   style={styles.primaryBtn}
+                  contentStyle={{ alignItems: "center" }}
                 >
                   <ThemedText style={styles.primaryBtnText}>Share invite link</ThemedText>
                 </ScalePressable>
@@ -367,6 +368,7 @@ export default function ContactQrScreen() {
                   disabled={rotating}
                   onPress={() => void handleRotate()}
                   style={styles.secondaryBtn}
+                  contentStyle={{ alignItems: "center" }}
                 >
                   <ThemedText style={styles.secondaryBtnText}>
                     {rotating ? "Rotating…" : "Rotate delivery key"}
@@ -396,6 +398,7 @@ export default function ContactQrScreen() {
                 accessibilityLabel="Enable camera to scan contact QR code"
                 onPress={() => void requestPermission()}
                 style={styles.secondaryBtn}
+                contentStyle={{ alignItems: "center" }}
               >
                 <ThemedText style={styles.secondaryBtnText}>Enable camera to scan</ThemedText>
               </ScalePressable>
@@ -437,6 +440,7 @@ export default function ContactQrScreen() {
               disabled={accepting}
               onPress={() => void handleAccept(linkInput)}
               style={styles.primaryBtn}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.primaryBtnText}>
                 {accepting ? "Verifying…" : "Verify & add contact"}

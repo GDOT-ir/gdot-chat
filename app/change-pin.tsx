@@ -147,6 +147,7 @@ export default function ChangePinScreen() {
         testID="change-pin-submit"
         disabled={busy}
         style={styles.button}
+        contentStyle={{ alignItems: "center" }}
         accessibilityRole="button"
         onPress={() => void onSubmit()}
       >

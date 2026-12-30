@@ -180,6 +180,7 @@ export default function CreateGroupScreen() {
               backgroundColor: canSubmit ? colors.tint : colors.surfaceBorder,
             },
           ]}
+          contentStyle={{ alignItems: "center" }}
         >
           {busy ? (
             <ActivityIndicator color={colors.onTint} />

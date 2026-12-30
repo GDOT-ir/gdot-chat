@@ -164,7 +164,7 @@ export default function LinkDeviceScreen() {
           </ThemedText>
           <TextInput style={styles.input} placeholder={`PIN or password (min ${APP_PIN_MIN_LENGTH})`} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
           <TextInput style={styles.input} placeholder="Confirm PIN or password" secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
-          <ScalePressable style={styles.button} disabled={busy} onPress={onStart}>
+          <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={onStart}>
             {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Preparing…" /> : <ThemedText style={styles.buttonText}>Show link code</ThemedText>}
           </ScalePressable>
         </ScrollView>
@@ -202,7 +202,7 @@ export default function LinkDeviceScreen() {
       <SafeAreaView style={styles.container}>
         <ThemedText type="title">Code expired</ThemedText>
         <ThemedText style={styles.sub}>Link codes are valid for 5 minutes and can be used once. Start again to get a new one.</ThemedText>
-        <ScalePressable style={styles.button} disabled={busy} onPress={() => void begin(pin)}>
+        <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void begin(pin)}>
           <ThemedText style={styles.buttonText}>New code</ThemedText>
         </ScalePressable>
       </SafeAreaView>
@@ -219,7 +219,7 @@ export default function LinkDeviceScreen() {
       ) : (
         <ThemedText style={styles.sub}>This phone is active and will receive your new messages.</ThemedText>
       )}
-      <ScalePressable style={styles.button} disabled={busy} onPress={() => void onContinue()}>
+      <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onContinue()}>
         <ThemedText style={styles.buttonText}>Continue</ThemedText>
       </ScalePressable>
     </SafeAreaView>

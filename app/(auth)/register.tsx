@@ -130,7 +130,7 @@ export default function RegisterScreen() {
         </ThemedText>
         .
       </ThemedText>
-      <ScalePressable testID="register-continue-button" style={styles.button} disabled={checking} onPress={() => void onContinue()}>
+      <ScalePressable testID="register-continue-button" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={checking} onPress={() => void onContinue()}>
         {checking ? (
           <View accessibilityLabel="Checking username…">
             <ActivityIndicator color={colors.onTint} />
@@ -140,7 +140,7 @@ export default function RegisterScreen() {
         )}
       </ScalePressable>
       <Link href={"/(auth)/login" as Href} asChild>
-        <ScalePressable style={styles.link}>
+        <ScalePressable style={styles.link} contentStyle={{ alignItems: "center" }}>
           <ThemedText type="link">Already have an account?</ThemedText>
         </ScalePressable>
       </Link>

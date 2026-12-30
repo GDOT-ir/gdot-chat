@@ -177,7 +177,7 @@ export default function BackupRestoreScreen() {
             Member lists of {report.membershipsSkipped.length} group(s) could not be checked and will be fetched again from the group.
           </ThemedText>
         ) : null}
-        <ScalePressable testID="backup-restore-done" accessibilityRole="button" style={[styles.button, styles.primary]} onPress={finish}>
+        <ScalePressable testID="backup-restore-done" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={finish}>
           <ThemedText style={styles.primaryText}>Done</ThemedText>
         </ScalePressable>
       </ScrollView>
@@ -193,7 +193,7 @@ export default function BackupRestoreScreen() {
         </ThemedText>
         <ThemedText style={styles.muted}>Keep the app open. The screen stays on until it is done.</ThemedText>
         {ui.phase !== "rolling_back" ? (
-          <ScalePressable testID="backup-restore-cancel" accessibilityRole="button" style={styles.button} onPress={() => svc.cancel()}>
+          <ScalePressable testID="backup-restore-cancel" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => svc.cancel()}>
             <ThemedText style={styles.buttonText}>Cancel</ThemedText>
           </ScalePressable>
         ) : null}
@@ -208,12 +208,12 @@ export default function BackupRestoreScreen() {
 
       <ThemedText type="defaultSemiBold">Backup file</ThemedText>
       {saved.map((s) => (
-        <ScalePressable key={s.uri} testID="backup-restore-saved" accessibilityRole="radio" accessibilityState={{ selected: chosen?.uri === s.uri }} style={[styles.option, chosen?.uri === s.uri && styles.optionOn]} onPress={() => void choose(s, false)}>
+        <ScalePressable key={s.uri} testID="backup-restore-saved" accessibilityRole="radio" accessibilityState={{ selected: chosen?.uri === s.uri }} style={[styles.option, chosen?.uri === s.uri && styles.optionOn]} contentStyle={{ gap: 2 }} onPress={() => void choose(s, false)}>
           <ThemedText>{s.name}</ThemedText>
           <ThemedText style={styles.muted}>{formatBackupSize(s.size)}</ThemedText>
         </ScalePressable>
       ))}
-      <ScalePressable testID="backup-restore-pick" accessibilityRole="button" style={styles.button} onPress={() => void pick()}>
+      <ScalePressable testID="backup-restore-pick" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void pick()}>
         <ThemedText style={styles.buttonText}>Choose a file…</ThemedText>
       </ScalePressable>
       {chosen ? (
@@ -244,11 +244,11 @@ export default function BackupRestoreScreen() {
         </ThemedText>
       ) : null}
 
-      <ScalePressable testID="backup-restore-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} onPress={() => void start()}>
+      <ScalePressable testID="backup-restore-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} contentStyle={{ alignItems: "center" }} onPress={() => void start()}>
         <ThemedText style={styles.primaryText}>Restore</ThemedText>
       </ScalePressable>
       {fresh ? (
-        <ScalePressable testID="backup-restore-skip" accessibilityRole="button" style={styles.button} onPress={finish}>
+        <ScalePressable testID="backup-restore-skip" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={finish}>
           <ThemedText style={styles.buttonText}>Skip</ThemedText>
         </ScalePressable>
       ) : null}

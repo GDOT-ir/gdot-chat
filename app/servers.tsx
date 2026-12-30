@@ -72,6 +72,7 @@ export default function ServersScreen() {
             testID={"server-row-" + p.id}
             accessibilityRole="button"
             style={[ui.card, active ? { borderColor: colors.tint, borderWidth: 2 } : null]}
+            contentStyle={{ gap: 6 }}
             onPress={() => router.push(("/server-detail?id=" + encodeURIComponent(p.id)) as Href)}
           >
             <View style={ui.row}>

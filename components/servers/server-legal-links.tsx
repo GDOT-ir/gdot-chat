@@ -49,6 +49,7 @@ export function ServerLegalLinks({
           accessibilityRole="link"
           onPress={() => openSafe(privacy)}
           style={[styles.row, { borderColor: colors.surfaceBorder }]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", gap: 10 }}
         >
           <MaterialIcons name="privacy-tip" size={18} color={colors.tint} />
           <ThemedText style={[styles.linkText, { color: colors.tint }]} numberOfLines={1}>
@@ -63,6 +64,7 @@ export function ServerLegalLinks({
           accessibilityRole="link"
           onPress={() => openSafe(terms)}
           style={[styles.row, { borderColor: colors.surfaceBorder }]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", gap: 10 }}
         >
           <MaterialIcons name="description" size={18} color={colors.tint} />
           <ThemedText style={[styles.linkText, { color: colors.tint }]} numberOfLines={1}>
@@ -78,6 +80,7 @@ export function ServerLegalLinks({
             accessibilityRole="link"
             onPress={() => openSafe(contactLink)}
             style={[styles.row, { borderColor: colors.surfaceBorder }]}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: 10 }}
           >
             <MaterialIcons name="support-agent" size={18} color={colors.tint} />
             <ThemedText style={[styles.linkText, { color: colors.tint }]} numberOfLines={2}>

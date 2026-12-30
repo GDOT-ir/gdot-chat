@@ -90,10 +90,10 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
     <View style={styles.wrap}>
       <ThemedText type="title">Restore your account</ThemedText>
       <View style={styles.tabs}>
-        <ScalePressable style={[styles.tab, mode === "words" && styles.tabOn]} onPress={() => setMode("words")} accessibilityState={{ selected: mode === "words" }}>
+        <ScalePressable style={[styles.tab, mode === "words" && styles.tabOn]} contentStyle={{ alignItems: "center" }} onPress={() => setMode("words")} accessibilityState={{ selected: mode === "words" }}>
           <ThemedText>24 words</ThemedText>
         </ScalePressable>
-        <ScalePressable style={[styles.tab, mode === "shares" && styles.tabOn]} onPress={() => setMode("shares")} accessibilityState={{ selected: mode === "shares" }}>
+        <ScalePressable style={[styles.tab, mode === "shares" && styles.tabOn]} contentStyle={{ alignItems: "center" }} onPress={() => setMode("shares")} accessibilityState={{ selected: mode === "shares" }}>
           <ThemedText>Backup shares</ThemedText>
         </ScalePressable>
       </View>
@@ -136,7 +136,7 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
               onChangeText={(t) => setShares((all) => all.map((x, j) => (j === i ? t : x)))}
             />
           ))}
-          <ScalePressable style={styles.secondary} onPress={() => setShares((all) => [...all, ""])}>
+          <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={() => setShares((all) => [...all, ""])}>
             <ThemedText>Add another share</ThemedText>
           </ScalePressable>
         </>
@@ -156,7 +156,7 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
           {error}
         </ThemedText>
       ) : null}
-      <ScalePressable style={styles.button} disabled={busy} onPress={() => void submit()}>
+      <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void submit()}>
         {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Restoring…" /> : <ThemedText style={styles.buttonText}>Restore</ThemedText>}
       </ScalePressable>
     </View>

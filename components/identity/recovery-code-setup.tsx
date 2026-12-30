@@ -94,7 +94,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
             ))}
           </View>
         ) : null}
-        <ScalePressable testID="recovery-wrote-down-button" style={styles.button} onPress={startConfirm}>
+        <ScalePressable testID="recovery-wrote-down-button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={startConfirm}>
           <ThemedText style={styles.buttonText}>I wrote it down</ThemedText>
         </ScalePressable>
       </View>
@@ -123,10 +123,10 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
           {error}
         </ThemedText>
       ) : null}
-      <ScalePressable testID="recovery-confirm-button" style={styles.button} onPress={onConfirm}>
+      <ScalePressable testID="recovery-confirm-button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={onConfirm}>
         <ThemedText style={styles.buttonText}>Confirm</ThemedText>
       </ScalePressable>
-      <ScalePressable style={styles.secondary} onPress={showAgain}>
+      <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={showAgain}>
         <ThemedText>Show the words again</ThemedText>
       </ScalePressable>
     </View>

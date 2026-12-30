@@ -268,6 +268,7 @@ export default function GroupInfoScreen() {
             })();
           }}
           style={[styles.leave, { borderColor: colors.error }]}
+          contentStyle={{ alignItems: "center" }}
         >
           <ThemedText style={{ color: colors.error, fontWeight: "700" }}>
             Leave group

@@ -58,6 +58,7 @@ export default function SetUpAgainScreen() {
       <ThemedText style={[styles.center, styles.sub]}>{SET_UP_AGAIN_BODY}</ThemedText>
       <ScalePressable
         style={styles.button}
+        contentStyle={{ alignItems: "center" }}
         disabled={busy}
         accessibilityLabel="Erase and set up again"
         onPress={() => setConfirmVisible(true)}

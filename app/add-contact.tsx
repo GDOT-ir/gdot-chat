@@ -229,6 +229,7 @@ export default function AddContactScreen() {
               marginBottom: 4,
             },
           ]}
+          contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
         >
           <ThemedText
             type="defaultSemiBold"
@@ -288,6 +289,7 @@ export default function AddContactScreen() {
                 marginBottom: 12,
               },
             ]}
+            contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
             disabled={startingId !== null}
             onPress={() => void onSelectFederatedUser(federatedResult)}
           >
@@ -343,6 +345,7 @@ export default function AddContactScreen() {
                     opacity: startingId && !busy ? 0.5 : 1,
                   },
                 ]}
+                contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
                 testID={`add-contact-result-${item.username}`}
                 disabled={startingId !== null}
                 onPress={() => void onSelectUser(item)}

@@ -143,17 +143,17 @@ export default function BackupCreateScreen() {
         </ThemedText>
         <ThemedText style={styles.muted}>Now put the file somewhere safe that is not only this phone. Anyone with the file still needs your passphrase.</ThemedText>
         {policy.allowedDestinations().includes("share") ? (
-          <ScalePressable testID="backup-dest-share" accessibilityRole="button" style={[styles.button, styles.primary]} onPress={() => void deliver("share")}>
+          <ScalePressable testID="backup-dest-share" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={() => void deliver("share")}>
             <ThemedText style={styles.primaryText}>Share or save the file…</ThemedText>
           </ScalePressable>
         ) : null}
         {policy.allowedDestinations().includes("local_save") && delivered !== "local_save" ? (
-          <ScalePressable testID="backup-dest-local" accessibilityRole="button" style={styles.button} onPress={() => void deliver("local_save")}>
+          <ScalePressable testID="backup-dest-local" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void deliver("local_save")}>
             <ThemedText style={styles.buttonText}>Keep it in this app</ThemedText>
           </ScalePressable>
         ) : null}
         {delivered ? <ThemedText testID="backup-dest-done">{delivered === "local_save" ? "Kept in this app." : "Shared."}</ThemedText> : null}
-        <ScalePressable testID="backup-create-close" accessibilityRole="button" style={styles.button} onPress={() => router.back()}>
+        <ScalePressable testID="backup-create-close" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.back()}>
           <ThemedText style={styles.buttonText}>Done</ThemedText>
         </ScalePressable>
       </ScrollView>
@@ -166,7 +166,7 @@ export default function BackupCreateScreen() {
         <ActivityIndicator />
         <ThemedText>{ui.phase === "writing" ? "Writing backup… " + ui.messages + " messages · " + formatBackupSize(ui.bytes) : "Preparing…"}</ThemedText>
         <ThemedText style={styles.muted}>Keep the app open. The screen stays on until it is done.</ThemedText>
-        <ScalePressable testID="backup-create-cancel" accessibilityRole="button" style={styles.button} onPress={() => svc.cancel()}>
+        <ScalePressable testID="backup-create-cancel" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => svc.cancel()}>
           <ThemedText style={styles.buttonText}>Cancel</ThemedText>
         </ScalePressable>
       </View>
@@ -197,7 +197,7 @@ export default function BackupCreateScreen() {
         </ThemedText>
       ) : null}
       {pass && confirm && !passphrasesMatch(pass, confirm) ? <ThemedText testID="backup-mismatch" style={styles.error}>The two passphrases are not the same.</ThemedText> : null}
-      <ScalePressable testID="backup-generate" accessibilityRole="button" style={styles.button} onPress={useGenerated}>
+      <ScalePressable testID="backup-generate" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={useGenerated}>
         <ThemedText style={styles.buttonText}>Suggest a passphrase (6 random words)</ThemedText>
       </ScalePressable>
       {generated ? (
@@ -219,7 +219,7 @@ export default function BackupCreateScreen() {
         <ThemedText style={styles.rowText}>I understand: if I forget this passphrase, nobody can open the backup — not even the app team. It cannot be reset.</ThemedText>
       </View>
 
-      <ScalePressable testID="backup-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} onPress={() => void start()}>
+      <ScalePressable testID="backup-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} contentStyle={{ alignItems: "center" }} onPress={() => void start()}>
         <ThemedText style={styles.primaryText}>Create backup</ThemedText>
       </ScalePressable>
       {ui.phase === "error" && ui.errorCode !== "CANCELLED" && ui.error ? (

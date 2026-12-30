@@ -59,6 +59,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
               styles.closeButton,
               { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
             ]}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
           >
             <MaterialIcons name="close" size={22} color={colors.text} />
           </ScalePressable>
@@ -92,6 +93,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
                   styles.webButton,
                   { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder },
                 ]}
+                contentStyle={{ flexDirection: "row", alignItems: "center", gap: 8 }}
               >
                 <MaterialIcons name="open-in-new" size={18} color={colors.tint} />
                 <ThemedText style={[styles.webButtonText, { color: colors.tint }]}>

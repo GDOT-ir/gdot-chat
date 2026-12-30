@@ -260,6 +260,7 @@ export default function LockScreen() {
           />
           <ScalePressable
             style={styles.button}
+            contentStyle={{ alignItems: "center" }}
             disabled={busy || waitLeftMs > 0}
             testID="pin-unlock-button"
             onPress={onPassphraseUnlock}

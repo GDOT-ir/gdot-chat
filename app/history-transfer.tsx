@@ -249,7 +249,7 @@ export default function HistoryTransferScreen() {
           <View style={styles.notice} testID="history-paused">
             <ThemedText type="defaultSemiBold">Paused</ThemedText>
             <ThemedText style={styles.sub}>{ui.error ?? "The other phone stopped answering."} {progressText(ui)}</ThemedText>
-            <ScalePressable testID="history-resume" style={styles.button} onPress={() => void svc.resume()}>
+            <ScalePressable testID="history-resume" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void svc.resume()}>
               <ThemedText style={styles.buttonText}>Continue</ThemedText>
             </ScalePressable>
           </View>
@@ -258,7 +258,7 @@ export default function HistoryTransferScreen() {
           <>
             <ThemedText type="subtitle" testID="history-done">All chats copied</ThemedText>
             <ThemedText>{progressText(ui)}</ThemedText>
-            <ScalePressable testID="history-close" style={styles.button} onPress={close}>
+            <ScalePressable testID="history-close" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={close}>
               <ThemedText style={styles.buttonText}>Done</ThemedText>
             </ScalePressable>
           </>
@@ -268,7 +268,7 @@ export default function HistoryTransferScreen() {
             <ThemedText type="subtitle" testID="history-ended">{ui.phase === "failed" ? "Copying failed" : "Copying stopped"}</ThemedText>
             {ui.error ? <ThemedText style={styles.error}>{ui.error}</ThemedText> : null}
             <ThemedText style={styles.sub}>Nothing half-copied stays on the new phone. You can start again from Devices.</ThemedText>
-            <ScalePressable testID="history-close" style={styles.button} onPress={close}>
+            <ScalePressable testID="history-close" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={close}>
               <ThemedText style={styles.buttonText}>Close</ThemedText>
             </ScalePressable>
           </>
@@ -280,12 +280,13 @@ export default function HistoryTransferScreen() {
               <ThemedText style={styles.sub}>Copying keeps going while this screen is open. Leaving does not stop it; you can come back from Devices.</ThemedText>
               <TextInput testID="history-leave-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={leavePin} onChangeText={setLeavePin} />
               {leaveError ? <ThemedText style={styles.error} testID="history-leave-error">{leaveError}</ThemedText> : null}
-              <ScalePressable testID="history-leave-confirm" style={styles.button} disabled={leaveBusy || leavePin.length < 4} onPress={() => void confirmLeave()}>
+              <ScalePressable testID="history-leave-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={leaveBusy || leavePin.length < 4} onPress={() => void confirmLeave()}>
                 {leaveBusy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Leave</ThemedText>}
               </ScalePressable>
               <ScalePressable
                 testID="history-leave-stay"
                 style={styles.secondary}
+                contentStyle={{ alignItems: "center" }}
                 disabled={leaveBusy}
                 onPress={() => {
                   pendingAction.current = null;
@@ -299,7 +300,7 @@ export default function HistoryTransferScreen() {
           </View>
         </Modal>
         {ui.phase === "waiting" || ui.phase === "sending" || ui.phase === "receiving" || ui.phase === "paused" ? (
-          <ScalePressable testID="history-cancel" style={styles.secondary} onPress={onCancel}>
+          <ScalePressable testID="history-cancel" style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={onCancel}>
             <ThemedText style={styles.danger}>Stop</ThemedText>
           </ScalePressable>
         ) : null}
@@ -332,6 +333,7 @@ export default function HistoryTransferScreen() {
           <ScalePressable
             testID="history-new-qr"
             style={styles.button}
+            contentStyle={{ alignItems: "center" }}
             onPress={() => {
               svc.stopReceive();
               void svc.startReceive().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not start."));
@@ -343,6 +345,7 @@ export default function HistoryTransferScreen() {
         <ScalePressable
           testID="history-close"
           style={styles.secondary}
+          contentStyle={{ alignItems: "center" }}
           onPress={() => {
             svc.stopReceive();
             router.back();
@@ -370,13 +373,13 @@ export default function HistoryTransferScreen() {
             />
           </View>
         ) : (
-          <ScalePressable style={styles.button} onPress={() => void requestPermission()}>
+          <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void requestPermission()}>
             <ThemedText style={styles.buttonText}>Allow camera</ThemedText>
           </ScalePressable>
         )}
         <ThemedText style={styles.sub}>Or paste the code text:</ThemedText>
         <TextInput testID="history-manual-input" style={styles.input} placeholder="gdot-hist:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
-        <ScalePressable testID="history-manual-continue" style={styles.button} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
+        <ScalePressable testID="history-manual-continue" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
           {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
         </ScalePressable>
       </ScrollView>
@@ -397,6 +400,7 @@ export default function HistoryTransferScreen() {
           accessibilityRole="radio"
           accessibilityState={{ selected: media === c.mode }}
           style={[styles.option, media === c.mode && styles.optionSelected]}
+          contentStyle={{ gap: 4 }}
           onPress={() => setMedia(c.mode)}
         >
           <ThemedText type="defaultSemiBold">{`${media === c.mode ? "● " : "○ "}${c.title}`}</ThemedText>
@@ -405,12 +409,13 @@ export default function HistoryTransferScreen() {
       ))}
       <ThemedText type="defaultSemiBold">Your app PIN</ThemedText>
       <TextInput testID="history-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={pin} onChangeText={setPin} />
-      <ScalePressable testID="history-send" style={styles.button} disabled={busy || pin.length < 4} onPress={() => void onSend()}>
+      <ScalePressable testID="history-send" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || pin.length < 4} onPress={() => void onSend()}>
         {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Copy chats</ThemedText>}
       </ScalePressable>
       <ScalePressable
         testID="history-rescan"
         style={styles.secondary}
+        contentStyle={{ alignItems: "center" }}
         disabled={busy}
         onPress={() => {
           svc.discardScan();

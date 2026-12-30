@@ -171,6 +171,7 @@ export function KtWitnessCard({
               disabled={busy}
               onPress={() => void handleConfirm()}
               style={[styles.btnPrimary, { opacity: busy ? 0.5 : 1 }]}
+              contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.btnPrimaryText}>Confirm change</ThemedText>
             </ScalePressable>
@@ -181,6 +182,7 @@ export function KtWitnessCard({
                 disabled={busy}
                 onPress={onDismissChange}
                 style={[styles.btnSecondary, { borderColor: colors.surfaceBorder }]}
+                contentStyle={{ alignItems: "center" }}
               >
                 <ThemedText style={styles.btnSecondaryText}>Keep current</ThemedText>
               </ScalePressable>
@@ -202,6 +204,7 @@ export function KtWitnessCard({
               opacity: busy ? 0.5 : 1,
             },
           ]}
+          contentStyle={{ alignItems: "center" }}
         >
           <ThemedText type="defaultSemiBold" style={styles.refreshLabel}>
             {busy ? "Checking witnesses..." : "Check witness checkpoint"}

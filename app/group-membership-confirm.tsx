@@ -4,7 +4,7 @@
  * so a server-added member is not signed in unless the admin chooses them.
  */
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -25,20 +25,6 @@ export default function GroupMembershipConfirmScreen() {
   const [rows, setRows] = useState<Row[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(async () => {
-    if (!id) return;
-    const own = await ownIdentityStore.get();
-    const list = (await groupsApi.listMembers(id)).filter((m: GroupMember) => !m.leftAt);
-    const next: Row[] = [];
-    for (const m of list) {
-      const status = await contactTrust.status(m.userId).catch(() => null);
-      const state = status?.mikChanged ? "Key changed" : status?.verified ? "Verified" : "Not verified";
-      const self = m.userId === own?.userId;
-      next.push({ ...m, state, checked: self || state === "Verified" });
-    }
-    setRows(next);
-  }, [contactTrust, groupsApi, id, ownIdentityStore]);
 
   useEffect(() => {
     if (!id) return;
@@ -114,6 +100,7 @@ export default function GroupMembershipConfirmScreen() {
                   setRows((cur) => cur.map((r) => (r.userId === row.userId ? { ...r, checked: !r.checked } : r)))
                 }
                 style={[styles.row, { borderColor: warn ? colors.error : colors.surfaceBorder, backgroundColor: warn ? colors.errorSurface : colors.surfaceElevated }]}
+                contentStyle={{ flexDirection: "row", justifyContent: "space-between" }}
               >
                 <ThemedText>
                   {row.checked ? "✓ " : "○ "}
@@ -126,7 +113,7 @@ export default function GroupMembershipConfirmScreen() {
             );
           })}
           {error ? <ThemedText style={{ color: colors.error }}>{error}</ThemedText> : null}
-          <ScalePressable testID="confirm-membership" disabled={busy} onPress={() => void confirm()} style={[styles.go, { backgroundColor: colors.primary }]}>
+          <ScalePressable testID="confirm-membership" disabled={busy} onPress={() => void confirm()} style={[styles.go, { backgroundColor: colors.primary }]} contentStyle={{ alignItems: "center" }}>
             <ThemedText style={{ color: colors.onPrimary, fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
           </ScalePressable>
         </ScrollView>

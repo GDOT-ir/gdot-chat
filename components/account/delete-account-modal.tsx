@@ -140,6 +140,7 @@ export function DeleteAccountModal({
                 styles.button,
                 { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
               ]}
+              contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
               <ThemedText style={[styles.buttonText, { color: colors.text }]}>Cancel</ThemedText>
             </ScalePressable>
@@ -158,6 +159,7 @@ export function DeleteAccountModal({
                   opacity: canConfirm || busy ? 1 : 0.45,
                 },
               ]}
+              contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
               {busy ? (
                 <ActivityIndicator color={colors.error} />

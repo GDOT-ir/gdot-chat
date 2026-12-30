@@ -96,11 +96,11 @@ export default function FinishRegistrationScreen() {
         <>
           <ThemedText style={styles.error}>{error.message}</ThemedText>
           {error.usernameProblem ? (
-            <ScalePressable style={styles.button} onPress={() => router.replace("/(auth)/register" as Href)}>
+            <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.replace("/(auth)/register" as Href)}>
               <ThemedText style={styles.buttonText}>Choose another username</ThemedText>
             </ScalePressable>
           ) : (
-            <ScalePressable style={styles.button} onPress={() => void run()}>
+            <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void run()}>
               <ThemedText style={styles.buttonText}>Try again</ThemedText>
             </ScalePressable>
           )}

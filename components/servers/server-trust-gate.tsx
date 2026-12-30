@@ -74,7 +74,7 @@ function ConfirmServer({ onDone }: { onDone: () => void }) {
       ) : (
         <>
           {chain.map((c, i) => (
-            <ScalePressable key={c.pin + i} testID={"trust-gate-cert-" + i} accessibilityRole="button" onPress={() => setPick(i)} style={[ui.card, i === pick ? { borderColor: colors.tint, borderWidth: 2 } : null]}>
+            <ScalePressable key={c.pin + i} testID={"trust-gate-cert-" + i} accessibilityRole="button" onPress={() => setPick(i)} style={[ui.card, i === pick ? { borderColor: colors.tint, borderWidth: 2 } : null]} contentStyle={{ gap: 6 }}>
               <ThemedText type="defaultSemiBold">{i === 0 ? "Server certificate" : "Certificate authority"}</ThemedText>
               <ThemedText style={ui.muted}>{c.subject}</ThemedText>
               <Fingerprint pin={c.pin} />

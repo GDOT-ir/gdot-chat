@@ -120,6 +120,7 @@ export function SealedSenderCard() {
                   borderColor: selected ? colors.tint : colors.surfaceBorder,
                 },
               ]}
+              contentStyle={{ gap: 2 }}
             >
               <ThemedText
                 style={[styles.modeLabel, { color: selected ? colors.onTint : colors.text }]}
@@ -148,6 +149,7 @@ export function SealedSenderCard() {
             opacity: busy || !configured ? 0.5 : 1,
           },
         ]}
+        contentStyle={styles.rotateContent}
       >
         <ThemedText type="defaultSemiBold" style={styles.rotateLabel}>
           Rotate delivery access key
@@ -172,7 +174,8 @@ const styles = StyleSheet.create({
   modeBtn: { borderRadius: 12, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, gap: 2 },
   modeLabel: { fontSize: 14, fontWeight: "600" },
   modeHint: { fontSize: 12, lineHeight: 16 },
-  rotateBtn: { borderRadius: 10, borderWidth: 1, paddingVertical: 9, alignItems: "center" },
+  rotateBtn: { borderRadius: 10, borderWidth: 1, paddingVertical: 9, paddingHorizontal: 12, alignItems: "center" },
+  rotateContent: { alignItems: "center", justifyContent: "center" },
   rotateLabel: { fontSize: 13 },
   notice: { fontSize: 12, lineHeight: 16 },
 });

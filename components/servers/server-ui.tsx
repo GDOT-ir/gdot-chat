@@ -38,6 +38,7 @@ export function PrimaryButton(p: { label: string; onPress: () => void; testID?: 
       accessibilityRole="button"
       disabled={p.disabled || p.busy}
       style={[ui.button, p.danger ? ui.danger : null, p.disabled || p.busy ? ui.disabled : null]}
+      contentStyle={{ alignItems: "center" }}
       onPress={p.onPress}
     >
       {p.busy ? <ActivityIndicator color={p.danger ? colors.onError : colors.onTint} /> : <ThemedText style={[ui.buttonText, p.danger ? { color: colors.onError } : null]}>{p.label}</ThemedText>}
@@ -48,7 +49,7 @@ export function PrimaryButton(p: { label: string; onPress: () => void; testID?: 
 export function SecondaryButton(p: { label: string; onPress: () => void; testID?: string; disabled?: boolean }) {
   const ui = useServerUi();
   return (
-    <ScalePressable testID={p.testID} accessibilityRole="button" disabled={p.disabled} style={[ui.secondary, p.disabled ? ui.disabled : null]} onPress={p.onPress}>
+    <ScalePressable testID={p.testID} accessibilityRole="button" disabled={p.disabled} style={[ui.secondary, p.disabled ? ui.disabled : null]} contentStyle={{ alignItems: "center" }} onPress={p.onPress}>
       <ThemedText style={ui.secondaryText}>{p.label}</ThemedText>
     </ScalePressable>
   );

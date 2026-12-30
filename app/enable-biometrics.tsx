@@ -77,6 +77,7 @@ export default function EnableBiometricsScreen() {
         ) : null}
         <ScalePressable
           style={styles.button}
+          contentStyle={{ alignItems: "center" }}
           disabled={busy}
           testID="enable-biometrics-enable"
           accessibilityRole="button"
@@ -86,6 +87,7 @@ export default function EnableBiometricsScreen() {
         </ScalePressable>
         <ScalePressable
           style={styles.secondaryButton}
+          contentStyle={{ alignItems: "center" }}
           disabled={busy}
           testID="enable-biometrics-skip"
           accessibilityRole="button"

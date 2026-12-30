@@ -124,10 +124,10 @@ export default function DuressPinScreen() {
       <TextInput testID="duress-app-pin" style={input} placeholder="Your app PIN" placeholderTextColor={colors.icon} secureTextEntry value={appPin} onChangeText={setAppPin} autoCapitalize="none" />
       <TextInput testID="duress-new-pin" style={input} placeholder={`${duressNoun} (at least ${APP_PIN_MIN_LENGTH} characters${digitsOnly ? ", digits only" : ""})`} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
       <TextInput testID="duress-confirm-pin" style={input} placeholder={`${duressNoun} again`} placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
-      <ScalePressable testID="duress-save" disabled={busy || !appPin || !duress} style={[styles.button, { backgroundColor: colors.tint }]} onPress={onSave}>
+      <ScalePressable testID="duress-save" disabled={busy || !appPin || !duress} style={[styles.button, { backgroundColor: colors.tint }]} contentStyle={{ alignItems: "center" }} onPress={onSave}>
         {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>{`Save ${duressNoun.toLowerCase()}`}</ThemedText>}
       </ScalePressable>
-      <ScalePressable testID="duress-remove" disabled={busy || !appPin} style={[styles.button, styles.secondary, { borderColor: colors.surfaceBorder }]} onPress={onRemove}>
+      <ScalePressable testID="duress-remove" disabled={busy || !appPin} style={[styles.button, styles.secondary, { borderColor: colors.surfaceBorder }]} contentStyle={{ alignItems: "center" }} onPress={onRemove}>
         <ThemedText>{`Remove ${duressNoun.toLowerCase()}`}</ThemedText>
       </ScalePressable>
     </ScrollView>

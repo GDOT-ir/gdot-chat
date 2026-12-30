@@ -44,6 +44,7 @@ export function OpenSourceLicensesModal({ visible, entries, onClose }: OpenSourc
               styles.closeButton,
               { backgroundColor: colors.surface, borderColor: colors.surfaceBorder },
             ]}
+            contentStyle={{ alignItems: "center", justifyContent: "center" }}
           >
             <MaterialIcons name="close" size={22} color={colors.text} />
           </ScalePressable>
