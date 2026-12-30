@@ -30,6 +30,7 @@ import type { PinInput } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { rememberRemovalIdentity } from "@/lib/session/attempt-wipe";
 import { runLockShutdown } from "@/lib/session/lock-shutdown";
+import { usePirStatusStore } from "@/stores/pir-status-store";
 
 export type UnlockResult =
   | { ok: true }
@@ -53,7 +54,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, mediaTransfer, ownIdentityStore, disappearing, messageNotificationCoordinator, profilePhotoService } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, mediaTransfer, ownIdentityStore, disappearing, messageNotificationCoordinator, profilePhotoService, pirStatusService } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -224,6 +225,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         appLockStore.unlock();
         setIsUnlocked(true);
         void profilePhotoService?.flushPending?.().catch(() => undefined);
+        void pirStatusService?.flushPending?.().catch(() => undefined);
         controller.onUnlocked();
         if (!appLockStore.isUnlocked) return { ok: false, code: "USER_CANCEL" };
         return { ok: true };
@@ -243,7 +245,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         if (suppress) appLockStore.endSuppressBackgroundLock();
       }
     },
-    [openDatabase, appLockStore, authStore, controller, kekManager, db, profilePhotoService],
+    [openDatabase, appLockStore, authStore, controller, kekManager, db, profilePhotoService, pirStatusService],
   );
 
   useEffect(() => {
@@ -334,6 +336,24 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       router.replace(LOCK_ROUTE as Href);
     }
   }, [dbReady, pathname, router]);
+
+  useEffect(() => {
+    if (isUnlocked) {
+      if (pirStatusService) pirStatusService.handleUnlock();
+      else usePirStatusStore.getState().handleUnlock();
+    } else {
+      if (pirStatusService) pirStatusService.handleLock();
+      else usePirStatusStore.getState().handleLock();
+    }
+  }, [isUnlocked, pirStatusService]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (next: AppStateStatus) => {
+      if (pirStatusService) pirStatusService.handleAppState(next);
+      else usePirStatusStore.getState().handleAppState(next);
+    });
+    return () => sub.remove();
+  }, [pirStatusService]);
 
   return (
     <AppLockContext.Provider

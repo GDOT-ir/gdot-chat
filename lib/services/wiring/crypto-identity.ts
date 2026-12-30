@@ -182,11 +182,13 @@ export function wireIdentityAndGroups(deps: {
   getConversationStore?: () => ConversationStore | null;
   getLocalServerDomain?: () => Promise<string | null>;
   getProfilePhotoService?: () => { onAccessPossiblyLost(userId: string): Promise<void> } | null;
+  getPirStatusService?: () => { onAccessPossiblyLost(userId: string): Promise<void> } | null;
 }) {
   const {
     getConversationStore,
     getLocalServerDomain,
     getProfilePhotoService,
+    getPirStatusService,
     core: {
       apiClient,
       identityStore,
@@ -469,6 +471,8 @@ export function wireIdentityAndGroups(deps: {
     onMemberLeft: async (userId) => {
       const svc = getProfilePhotoService?.();
       if (svc) await svc.onAccessPossiblyLost(userId);
+      const pir = getPirStatusService?.();
+      if (pir) await pir.onAccessPossiblyLost(userId).catch(() => undefined);
     },
     groupsApi,
     groupStore,

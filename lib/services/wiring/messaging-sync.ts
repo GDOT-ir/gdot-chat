@@ -149,6 +149,16 @@ export function wireSyncAndLinking(deps: {
     hasCachedPeerProfile?: (userId: string) => Promise<boolean>;
     handleStrangerRevocation?: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string }) => Promise<boolean>;
   } | null;
+  getPirStatusService?: () => {
+    handleIncomingControl: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string; channel: "direct" | "group"; groupId?: string }) => Promise<boolean>;
+    handleStrangerRevocation: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string }) => Promise<boolean>;
+    hasCachedPeerStatus: (userId: string) => Promise<boolean>;
+    onContactBlocked: (userId: string) => Promise<void>;
+    onContactUnblocked: (userId: string) => Promise<void>;
+    onPeerBecameEligible: (userId: string) => Promise<void>;
+    onAccessPossiblyLost: (userId: string) => Promise<void>;
+    flushPending: () => Promise<void>;
+  } | null;
 }) {
   const {
     core: {
@@ -191,6 +201,7 @@ export function wireSyncAndLinking(deps: {
     getHistoryTransfer,
     getSealedSenderService,
     getProfilePhotoService,
+    getPirStatusService,
   } = deps;
 
   // FEAT-29 Option 3: wire group invite request policy using 1:1 acceptance (conversationStore.getByPeer).
@@ -279,13 +290,16 @@ export function wireSyncAndLinking(deps: {
         (await getProfilePhotoService?.()?.handleOwnDeviceControl(plaintext, ctx) ?? false),
       ingestProfileControl: async (plaintext, ctx) => {
         const photoHandled = (await getProfilePhotoService?.()?.handleIncomingControl(plaintext, ctx)) ?? false;
-        return photoHandled;
+        const statusHandled = (await getPirStatusService?.()?.handleIncomingControl(plaintext, ctx)) ?? false;
+        return photoHandled || statusHandled;
       },
       onSenderBlocked: async (userId) => {
         await getProfilePhotoService?.()?.onContactBlocked(userId);
+        await getPirStatusService?.()?.onContactBlocked(userId).catch(() => undefined);
       },
       onSenderUnblocked: async (userId) => {
         await getProfilePhotoService?.()?.onContactUnblocked(userId);
+        await getPirStatusService?.()?.onContactUnblocked(userId).catch(() => undefined);
       },
       onMessageRequestAccepted: async (userId) => {
         const svc = getProfilePhotoService?.();
@@ -293,18 +307,23 @@ export function wireSyncAndLinking(deps: {
           await svc.onPeerBecameEligible(userId);
           await svc.fetchPeerPhoto(userId);
         }
+        await getPirStatusService?.()?.onPeerBecameEligible(userId).catch(() => undefined);
       },
       onMessageRequestRejected: async (userId) => {
         await getProfilePhotoService?.()?.onAccessPossiblyLost(userId);
+        await getPirStatusService?.()?.onAccessPossiblyLost(userId).catch(() => undefined);
       },
       onSyncConnected: () => {
         void getProfilePhotoService?.()?.flushPending().catch(() => undefined);
+        void getPirStatusService?.()?.flushPending().catch(() => undefined);
       },
       hasCachedPeerProfile: async (userId) =>
-        ((await getProfilePhotoService?.()?.hasCachedPeerProfile?.(userId)) ?? false),
+        ((await getProfilePhotoService?.()?.hasCachedPeerProfile?.(userId)) ?? false) ||
+        ((await getPirStatusService?.()?.hasCachedPeerStatus?.(userId)) ?? false),
       ingestStrangerProfileRevocation: async (plaintext, ctx) => {
         const photoHandled = (await getProfilePhotoService?.()?.handleStrangerRevocation?.(plaintext, ctx)) ?? false;
-        return photoHandled;
+        const statusHandled = (await getPirStatusService?.()?.handleStrangerRevocation?.(plaintext, ctx)) ?? false;
+        return photoHandled || statusHandled;
       },
     },
   );

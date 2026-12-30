@@ -56,6 +56,7 @@ public sealed class AccountDeletionCoverageTests
         "GroupMember.UserId",
         "HistoryBlob.UserId",
         "ProfilePhoto.UserId",
+        "PirSlotAssignment.UserId", // deleted explicitly in DeleteMyAccountAsync (user row is tombstoned, so FK cascade never fires)
         "LinkSession.CosignUserId",
         "LinkSession.ApprovedUserId",
 

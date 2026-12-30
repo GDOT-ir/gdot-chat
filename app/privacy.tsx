@@ -8,6 +8,8 @@ import { ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { BlockedUsersCard } from "@/components/privacy/blocked-users-card";
+import { OnlineStatusPrivacyCard } from "@/components/privacy/online-status-privacy-card";
+import { ProfilePrivacyCard } from "@/components/privacy/profile-privacy-card";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -28,6 +30,10 @@ export default function PrivacyScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={["bottom"]}>
       <ScrollView testID="privacy-screen" contentContainerStyle={styles.content}>
         <ThemedText type="title">{t("nav.privacy")}</ThemedText>
+
+        <ProfilePrivacyCard />
+
+        <OnlineStatusPrivacyCard />
 
         <BlockedUsersCard />
 

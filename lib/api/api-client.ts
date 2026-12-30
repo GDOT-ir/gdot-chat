@@ -339,6 +339,15 @@ export class ApiClient {
     await this.requestBinary("PUT", path, body, timeoutMs, "bytes", signal);
   }
 
+  async postOctetStream(
+    path: string,
+    body: Uint8Array,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    return await this.requestBinary("POST", path, body, timeoutMs, "bytes", signal);
+  }
+
   async getOctetStream(
     path: string,
     timeoutMs: number,

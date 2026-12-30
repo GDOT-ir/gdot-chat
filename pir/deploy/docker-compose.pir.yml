@@ -1,0 +1,31 @@
+# Standalone locked-down PIR sidecar container definition.
+# Communicates ONLY via a shared Unix domain socket with the .NET relay server (network_mode: none).
+# Do NOT run docker compose without Arian's explicit permission.
+services:
+  gdot-pir-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    user: "65532:65532"
+    read_only: true
+    network_mode: "none"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./seccomp-pir.json
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    cpus: "2.0"
+    environment:
+      GDOT_PIR_SOCKET: /run/gdot-pir/pir.sock
+      GDOT_PIR_NUM_SLOTS: "${GDOT_PIR_NUM_SLOTS:-2048}"
+      GDOT_PIR_BOARD_THRESHOLD: "${GDOT_PIR_BOARD_THRESHOLD:-10000}"
+      GDOT_PIR_REBUILD_INTERVAL_SECS: "${GDOT_PIR_REBUILD_INTERVAL_SECS:-30}"
+    volumes:
+      - gdot-pir-socket:/run/gdot-pir
+    restart: unless-stopped
+
+volumes:
+  gdot-pir-socket:

@@ -46,6 +46,7 @@ import { MIGRATION_043_SQL } from "./migrations/043-sealed-control-outbox";
 import { MIGRATION_044_SQL } from "./migrations/044-allow-identified-delivery";
 import { MIGRATION_045_SQL } from "./migrations/045-anonymous-upload-token";
 import { MIGRATION_046_SQL } from "./migrations/046-profile-photos";
+import { MIGRATION_047_SQL } from "./migrations/047-pir-status";
 import { splitStatements } from "./sql-utils";
 
 const MIGRATIONS: { version: number; sql: string }[] = [
@@ -95,6 +96,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   { version: 44, sql: MIGRATION_044_SQL },
   { version: 45, sql: MIGRATION_045_SQL },
   { version: 46, sql: MIGRATION_046_SQL },
+  { version: 47, sql: MIGRATION_047_SQL },
 ];
 
 /** Highest schema version (tests compare against it instead of a hard-coded number). */

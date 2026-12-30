@@ -4,6 +4,7 @@ import { sqlCipherDatabase } from "@/lib/db/database";
 import { DraftStore } from "@/lib/db/draft-store";
 import { kekManager } from "@/lib/db/kek-manager";
 import { ProfilePhotoApi } from "@/lib/api/profile-photo-api";
+import { SqlPirStatusStore } from "@/lib/db/pir-status-store";
 import { SqlProfilePhotoStore } from "@/lib/db/profile-photo-store";
 import { ProfileStore } from "@/lib/db/profile-store";
 import { DiskProfilePhotoFileStore } from "@/lib/profile/profile-photo-file-store";
@@ -21,6 +22,10 @@ import { appLockStore } from "@/lib/session/app-lock-store";
 import { authStore } from "@/lib/session/auth-store";
 import { SecureStorePendingRevokeStore } from "@/lib/session/pending-revoke-store";
 import { useSettingsStore } from "@/stores/settings-store";
+import { createPirStatusKeyProvider, PirStatusDistributionManager } from "@/lib/status/pir-status-distribution";
+import { usePirStatusStore } from "@/stores/pir-status-store";
+import { PirStatusService } from "@/lib/status/pir-status-service";
+import { createApiPirTransport, createNativePirCryptoAdapter } from "@/lib/status/pir-status-transport";
 
 import {
   wireCoreAndCrypto,
@@ -61,6 +66,7 @@ const profilesRef: { current: ReturnType<typeof createAppProfiles> | null } = { 
 const federationClientRef: { current: FederationClient | null } = { current: null };
 const sealedSenderRef: { current: SealedSenderService | null } = { current: null };
 const profilePhotoServiceRef: { current: ProfilePhotoService | null } = { current: null };
+const pirStatusServiceRef: { current: PirStatusService | null } = { current: null };
 
 const localServerDomainCache = new Map<string, string | null>();
 const getLocalServerDomain = async (): Promise<string | null> => {
@@ -94,6 +100,7 @@ const identity = wireIdentityAndGroups({
   getConversationStore: () => postVault.conversationStore,
   getLocalServerDomain,
   getProfilePhotoService: () => profilePhotoServiceRef.current,
+  getPirStatusService: () => pirStatusServiceRef.current,
 });
 
 const { syncService, deviceLinkService } = wireSyncAndLinking({
@@ -106,6 +113,7 @@ const { syncService, deviceLinkService } = wireSyncAndLinking({
   getHistoryTransfer: () => historyTransferRef.current!,
   getSealedSenderService: () => sealedSenderRef.current,
   getProfilePhotoService: () => profilePhotoServiceRef.current,
+  getPirStatusService: () => pirStatusServiceRef.current,
 });
 deviceLinkRef.current = deviceLinkService;
 
@@ -277,6 +285,78 @@ const profilePhotoService: ProfilePhotoService = new ProfilePhotoService({
 });
 profilePhotoServiceRef.current = profilePhotoService;
 
+const pirStatusStore = new SqlPirStatusStore(sqlCipherDatabase);
+const pirStatusTransport = createApiPirTransport(core.apiClient);
+const pirStatusDistribution = new PirStatusDistributionManager({
+  store: pirStatusStore,
+  blockedSenderStore: stores.blockedSenderStore,
+  audience: {
+    listAcceptedConversationPeerIds: async () => (await postVault.conversationStore.listAll()).map((c) => c.peerUserId),
+    listActiveGroupMemberIds: async () => {
+      const groups = await stores.groupStore.listGroups();
+      const out: { groupId: string; userIds: string[] }[] = [];
+      for (const g of groups) {
+        if (g.inviteState === "pending") continue;
+        const members = await stores.groupStore.listMembers(g.id, true);
+        out.push({ groupId: g.id, userIds: members.map((m) => m.userId) });
+      }
+      return out;
+    },
+    listBlockedUserIds: async () => {
+      const rows = await stores.blockedSenderStore.list();
+      return rows.map((r) => r.senderUserId).filter((u): u is string => typeof u === "string" && u.length > 0);
+    },
+    listActiveOwnDeviceIds: async () => {
+      const devices = await core.devicesApi.listMyDevices().catch(() => []);
+      return devices.map((d) => d.deviceId);
+    },
+    getLocalIdentity: async () => {
+      const id = await core.identityStore.getLocalIdentity();
+      return id ? { userId: id.userId, deviceId: id.deviceId } : null;
+    },
+    getLocalServerDomain,
+  },
+  transport: {
+    sendDirectControl: (peerUserId, plaintext) =>
+      sendDirectProfileControl(
+        {
+          getConversationByPeer: (uid) => postVault.conversationStore.getByPeer(uid),
+          encryptAndPost: (conv, pt) => syncService.encryptAndPost(conv, pt),
+          sendableDevices: (uid) => identity.peerDirectory.sendableDevices(uid),
+          encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
+          sendMessage: (payload) => core.messagesApi.send(payload),
+        },
+        peerUserId,
+        plaintext,
+      ),
+    sendGroupControl: async (groupId, plaintext) => {
+      await identity.groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext);
+    },
+    sendOwnDeviceControl: async (deviceId, plaintext) => {
+      const local = await core.identityStore.getLocalIdentity();
+      if (!local) return;
+      const payload = await postVault.signalService.encryptOutgoing(local.userId, deviceId, plaintext);
+      await core.messagesApi.send(payload);
+    },
+  },
+  slotApi: {
+    getMySlotIndex: async () => (await pirStatusTransport.getMeta()).mySlotIndex,
+    rotateSlot: async () => {
+      const res = await pirStatusTransport.deleteSlot?.();
+      return typeof res?.newSlotIndex === "number" ? res.newSlotIndex : null;
+    },
+  },
+  onPeerRemoved: (uid) => usePirStatusStore.getState().removeContactStatus(uid),
+});
+const pirStatusService = new PirStatusService({
+  crypto: createNativePirCryptoAdapter(),
+  transport: pirStatusTransport,
+  keys: createPirStatusKeyProvider(pirStatusStore),
+  getContacts: () => pirStatusDistribution.getContacts(),
+  distribution: pirStatusDistribution,
+});
+pirStatusServiceRef.current = pirStatusService;
+
 export const appServices = {
   authStore,
   profiles,
@@ -332,6 +412,8 @@ export const appServices = {
   profilePhotoStore,
   profilePhotoApi,
   profilePhotoService,
+  pirStatusStore,
+  pirStatusService,
   draftStore: new DraftStore(sqlCipherDatabase),
   sessionStore: core.sessionStore,
   messageStore: stores.messageStore,

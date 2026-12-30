@@ -34,6 +34,7 @@ public class AppDbContext : DbContext
     public DbSet<RelaySeenEntry> RelaySeenEntries => Set<RelaySeenEntry>();
     public DbSet<PendingObjectDeletion> PendingObjectDeletions => Set<PendingObjectDeletion>();
     public DbSet<ProfilePhoto> ProfilePhotos => Set<ProfilePhoto>();
+    public DbSet<PirSlotAssignment> PirSlotAssignments => Set<PirSlotAssignment>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

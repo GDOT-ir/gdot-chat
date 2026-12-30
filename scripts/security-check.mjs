@@ -73,6 +73,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/jargon-guard.test.ts",
   "lib/i18n/i18n-parity.test.ts",
   "lib/security/raw-ui-string-guard.test.ts",
+  "lib/security/local-module-gradle-guard.test.ts",
   "lib/media/auto-download-policy.test.ts",
 ]);
 

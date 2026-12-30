@@ -88,3 +88,43 @@ updates:
       - "dependencies"
       - "docker"
       - "security"
+
+  - package-ecosystem: "docker"
+    directory: "/pir/deploy"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:00"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+      - "security"
+
+  - package-ecosystem: "cargo"
+    directory: "/pir"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:05"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "rust"
+      - "security"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/pir/deploy"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "05:10"
+      timezone: "UTC"
+    open-pull-requests-limit: 5
+    labels:
+      - "dependencies"
+      - "docker"
+      - "security"
+

@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230180000_AddProfilePhotos";
+    public override string LastMigrationId => "20261230181124_AddPirSlotAssignments";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -966,6 +966,22 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("pending_object_deletions");
             });
 
+        modelBuilder.Entity("GdotChat.Domain.Entities.PirSlotAssignment", b =>
+            {
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<int>("SlotIndex")
+                    .HasColumnType("integer");
+
+                b.HasKey("UserId");
+
+                b.HasIndex("SlotIndex")
+                    .IsUnique();
+
+                b.ToTable("pir_slot_assignments");
+            });
+
         modelBuilder.Entity("GdotChat.Domain.Entities.ProfilePhoto", b =>
             {
                 b.Property<Guid>("Id")
@@ -1345,6 +1361,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Device");
+            });
+
+        modelBuilder.Entity("GdotChat.Domain.Entities.PirSlotAssignment", b =>
+            {
+                b.HasOne("GdotChat.Domain.Entities.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("GdotChat.Domain.Entities.ProfilePhoto", b =>

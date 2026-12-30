@@ -12,8 +12,8 @@ describe("SEC-37 companion guard: Dependabot container & ecosystem coverage", ()
   it("real .github/dependabot.yml covers every Dockerfile dir, compose dir, and baseline ecosystem", () => {
     const yaml = readFileSync(path.join(repoRoot, ".github/dependabot.yml"), "utf8");
     const { dockerfileDirs, composeDirs } = discoverContainerDirectories(repoRoot);
-    expect(dockerfileDirs).toEqual(["/server/GdotChat.Api"]);
-    expect(composeDirs).toEqual(["/deploy", "/server"]);
+    expect(dockerfileDirs).toEqual(["/pir/deploy", "/server/GdotChat.Api"]);
+    expect(composeDirs).toEqual(["/deploy", "/pir/deploy", "/server"]);
 
     const result = auditDependabotCoverage(yaml, dockerfileDirs, composeDirs);
     expect(result.missingEntries).toEqual([]);

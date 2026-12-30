@@ -26,6 +26,7 @@ import {
   type RoomVideoOverlayHandle,
 } from "@/components/chat/room-composer";
 import { RoomHeaderOptions } from "@/components/chat/room-header";
+import { usePirGroupOnlineStatus } from "@/stores/pir-status-store";
 import { RoomLayout } from "@/components/chat/room-layout";
 import {
   ROOM_MESSAGE_LIST_PROPS,
@@ -216,6 +217,7 @@ export default function GroupRoomScreen() {
   }, [groupId, groupStore, conversationStore, currentUserId]);
 
   const memberIds = useMemo(() => memberList.map((m) => m.userId), [memberList]);
+  const groupStatus = usePirGroupOnlineStatus(memberIds);
   const memberAlerts = useUnseenIdentityAlerts(memberIds);
   const memberBanner = useMemo(() => {
     const withAlerts = memberList.filter((m) => memberAlerts[m.userId]?.length);
@@ -612,6 +614,8 @@ export default function GroupRoomScreen() {
     >
               <RoomHeaderOptions
                 title={title}
+                statusLabel={groupStatus?.label}
+                statusOnline={groupStatus?.online}
                 infoButtonTestID="group-info-button"
                 onPressInfo={handleOpenGroupInfo}
               />

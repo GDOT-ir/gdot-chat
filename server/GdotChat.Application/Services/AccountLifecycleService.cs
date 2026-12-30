@@ -55,6 +55,8 @@ public class AccountLifecycleService : IAccountLifecycleService
     private readonly IdentityClock _clock;
     private readonly IOptionsMonitor<FederationOptions>? _federation;
     private readonly ILogger<AccountLifecycleService> _logger;
+    private readonly IPirSlotRegistry? _pirSlots;
+    private readonly IPirSidecarClient? _pirSidecar;
 
     public AccountLifecycleService(
         DbContext db,
@@ -63,7 +65,9 @@ public class AccountLifecycleService : IAccountLifecycleService
         IOptions<IdentityOptions> identityOptions,
         IdentityClock clock,
         ILogger<AccountLifecycleService> logger,
-        IOptionsMonitor<FederationOptions>? federationOptions = null)
+        IOptionsMonitor<FederationOptions>? federationOptions = null,
+        IPirSlotRegistry? pirSlots = null,
+        IPirSidecarClient? pirSidecar = null)
     {
         _db = db;
         _pendingDeletions = pendingDeletions;
@@ -72,6 +76,8 @@ public class AccountLifecycleService : IAccountLifecycleService
         _clock = clock;
         _logger = logger;
         _federation = federationOptions;
+        _pirSlots = pirSlots;
+        _pirSidecar = pirSidecar;
     }
 
     public async Task StreamMyDataExportAsync(
@@ -506,6 +512,7 @@ public class AccountLifecycleService : IAccountLifecycleService
         Guid[] deviceIds;
         List<(Guid Id, int ChunkCount)> historyBlobsToDelete;
         List<(Guid Id, int ChunkCount)> attachmentsToDelete;
+        int? pirSlotToWipe = null;
         List<Guid> enqueuedDeletionIds = [];
 
         await using (var tx = await _db.Database.BeginTransactionAsync(ct))
@@ -782,6 +789,17 @@ public class AccountLifecycleService : IAccountLifecycleService
                 .Where(t => t.RecipientUserId == userId)
                 .ExecuteDeleteAsync(ct);
 
+            // 7c. PIR online status: drop the user's persisted slot assignment inside the same
+            //     transaction. The user row is only tombstoned, so the FK cascade never fires.
+            pirSlotToWipe = await _db.Set<PirSlotAssignment>()
+                .AsNoTracking()
+                .Where(a => a.UserId == userId)
+                .Select(a => (int?)a.SlotIndex)
+                .FirstOrDefaultAsync(ct);
+            await _db.Set<PirSlotAssignment>()
+                .Where(a => a.UserId == userId)
+                .ExecuteDeleteAsync(ct);
+
             // 8. Delete devices (wipes push tokens, identity keys, DSKs, delivery access key hashes).
             if (deviceIds.Length > 0)
             {
@@ -817,6 +835,54 @@ public class AccountLifecycleService : IAccountLifecycleService
                     "SEC-25: immediate object deletion drain failed for user {UserId}; {Count} row(s) remain queued for retry",
                     userId,
                     enqueuedDeletionIds.Count);
+            }
+        }
+
+        // PIR online status: free the slot in this process's registry (and any row re-created by a
+        // concurrent request), wipe the slot ciphertext, and evict every cached session packing key
+        // of the deleted user's devices. Best-effort: the DB row is already gone.
+        int? freedSlot = null;
+        if (_pirSlots is not null)
+        {
+            try
+            {
+                var registrySlot = await _pirSlots.RemoveUserAsync(userId, ct);
+                freedSlot = registrySlot ?? pirSlotToWipe;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "PIR slot registry cleanup failed after account deletion for user {UserId}", userId);
+            }
+        }
+        if (_pirSidecar is not null)
+        {
+            if (freedSlot is int slot)
+            {
+                try
+                {
+                    await _pirSidecar.DeleteSlotAsync(slot, ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "PIR sidecar slot wipe failed after account deletion for user {UserId}", userId);
+                }
+            }
+            var sessionKeyIds = new List<string> { $"{userId:N}:default" };
+            foreach (var id in deviceIds)
+            {
+                sessionKeyIds.Add($"{userId:N}:{id}");
+                sessionKeyIds.Add($"{userId:N}:{id:N}");
+            }
+            foreach (var sessionKeyId in sessionKeyIds)
+            {
+                try
+                {
+                    await _pirSidecar.EvictSessionKeyAsync(sessionKeyId, ct);
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(ex, "PIR sidecar session-key eviction failed after account deletion for user {UserId}", userId);
+                }
             }
         }
 

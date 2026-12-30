@@ -23,6 +23,7 @@ import {
 } from "@/components/chat/room-composer";
 import { RoomHeaderOptions } from "@/components/chat/room-header";
 import { usePeerProfile } from "@/hooks/use-profile-photo";
+import { usePirContactStatus } from "@/stores/pir-status-store";
 import { RoomLayout } from "@/components/chat/room-layout";
 import {
   ROOM_MESSAGE_LIST_PROPS,
@@ -517,6 +518,7 @@ export default function ChatRoomScreen() {
     void handleRejectRequest();
   }, [handleRejectRequest]);
   const peerProfile = usePeerProfile(peerUserId, { previewOnly: isRequestMode });
+  const peerStatus = usePirContactStatus(peerUserId);
   const onBlockPress = useCallback(() => {
     void handleBlockRequest();
   }, [handleBlockRequest]);
@@ -532,6 +534,8 @@ export default function ChatRoomScreen() {
                 title={peerProfile.displayName || contactName}
                 avatarUserId={peerUserId}
                 avatarPreviewOnly={isRequestMode}
+                statusLabel={peerStatus?.label}
+                statusOnline={peerStatus?.online}
                 infoButtonLabel={t("room.info")}
                 infoButtonTestID="chat-room-info-button"
                 onPressInfo={peerUserId && !isRequestMode ? openSafetyNumber : undefined}

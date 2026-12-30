@@ -125,7 +125,7 @@ export async function changePolicyFromServices(services: AppServices, policy: De
  */
 export async function revokeDeviceFromServices(services: AppServices, deviceId: string, recovery: { entropy: Uint8Array; passphrase?: string }) {
   const deps = await approverDepsFromServices(services);
-  return revokeDeviceWithMik(
+  const res = await revokeDeviceWithMik(
     {
       ...deps,
       submit: services.accountsApi,
@@ -139,6 +139,8 @@ export async function revokeDeviceFromServices(services: AppServices, deviceId: 
     deviceId,
     recovery,
   );
+  await services.pirStatusService?.onOwnDeviceRemoved?.(deviceId).catch(() => undefined);
+  return res;
 }
 
 /**

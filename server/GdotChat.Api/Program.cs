@@ -150,6 +150,7 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 });
 
 builder.Services.AddInfrastructure(builder.Configuration, builder.Environment);
+GdotChat.Api.Extensions.PirStatusExtensions.AddPirStatus(builder.Services, builder.Configuration);
 var mvcBuilder = builder.Services.AddControllers();
 if (!testHooksEnabled)
 {
@@ -607,6 +608,47 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = profilePhotoOptions.DeletePermitLimit,
                 Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+            }));
+
+    // PIR private online status: declarative per-device limits on top of the per-user PirStatusRateLimiter.
+    var pirStatusRateOptions = builder.Configuration.GetSection(PirStatusOptions.SectionName).Get<PirStatusOptions>() ?? new PirStatusOptions();
+    options.AddPolicy("pir-status-write", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, pirStatusRateOptions.WritePermitLimitPerMinute),
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("pir-status-session-key", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, pirStatusRateOptions.SessionKeyPermitLimitPerMinute),
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("pir-status-query", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, pirStatusRateOptions.QueryPermitLimitPerMinute),
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+    options.AddPolicy("pir-status-s2s", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            httpContext.Items.TryGetValue(S2SAuthFilter.OriginDomainItemKey, out var pirPeer) && pirPeer is string pirPeerDomain
+                ? $"pir-s2s:peer:{pirPeerDomain}"
+                : IpPartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = Math.Max(1, pirStatusRateOptions.QueryPermitLimitPerMinute),
+                Window = TimeSpan.FromMinutes(1),
                 QueueLimit = 0,
             }));
 

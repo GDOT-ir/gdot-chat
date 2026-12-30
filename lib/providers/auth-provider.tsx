@@ -91,6 +91,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
     pendingRevokes: services.pendingRevokes,
     stopSync: async () => {
       await services.notificationRouteStore?.clear().catch(() => undefined);
+      await services.pirStatusService?.teardownOnSignOut().catch(() => undefined);
       await services.pushController.stopAndClear().catch(() => undefined);
       await services.syncService.stop();
     },

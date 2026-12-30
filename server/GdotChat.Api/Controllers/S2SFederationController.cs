@@ -1622,4 +1622,71 @@ public sealed class S2SFederationController : ControllerBase
             CaPins: caPins,
             RelayEncryptionPublicKey: fed.Enabled && _relayEncryptionKey.IsConfigured ? Convert.ToBase64String(_relayEncryptionKey.PublicKey) : null);
     }
+
+    // --- PIR Private Online Status S2S (called by peer servers' /v1/federation/status/* proxy) ---
+    // Authenticated by the class-level S2SAuthFilter (Ed25519 peer request signature + timestamp + nonce),
+    // exactly like every other /v1/s2s/* action on this controller.
+
+    [EnableRateLimiting("pir-status-s2s")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "PirFederation_ProxyAndS2S_RejectUnauthenticatedAndUnsignedRequests")]
+    [HttpGet("status/meta")]
+    public async Task<IActionResult> GetPirStatusMetaAsync(
+        [FromServices] IOptionsMonitor<PirStatusOptions> pirOptions,
+        [FromServices] IPirSidecarClient pirSidecar,
+        CancellationToken ct = default)
+    {
+        if (!pirOptions.CurrentValue.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "PIR_STATUS_DISABLED" });
+        try
+        {
+            var meta = await pirSidecar.GetMetaAsync(ct);
+            return Ok(meta);
+        }
+        catch (PirSidecarUnavailableException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "PIR_SIDECAR_UNAVAILABLE" });
+        }
+    }
+
+    public sealed record S2SPirQueryRequest(string QueryBase64);
+
+    [EnableRateLimiting("pir-status-s2s")]
+    [RequestSizeLimit(768 * 1024)]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "PirFederation_ProxyAndS2S_RejectUnauthenticatedAndUnsignedRequests")]
+    [HttpPost("status/query")]
+    public async Task<IActionResult> QueryPirStatusAsync(
+        [FromBody] S2SPirQueryRequest? body,
+        [FromServices] IOptionsMonitor<PirStatusOptions> pirOptions,
+        [FromServices] IPirSidecarClient pirSidecar,
+        CancellationToken ct = default)
+    {
+        var opts = pirOptions.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "PIR_STATUS_DISABLED" });
+        if (body is null || string.IsNullOrWhiteSpace(body.QueryBase64))
+            return BadRequest(new { error = "EMPTY_QUERY" });
+
+        byte[] queryBytes;
+        try { queryBytes = Convert.FromBase64String(body.QueryBase64); }
+        catch (FormatException) { return BadRequest(new { error = "INVALID_QUERY_BASE64" }); }
+
+        if (queryBytes.Length == 0)
+            return BadRequest(new { error = "EMPTY_QUERY" });
+        if (queryBytes.Length > opts.MaxQueryBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "QUERY_TOO_LARGE" });
+
+        try
+        {
+            var responseBytes = await pirSidecar.QueryAsync(queryBytes, ct);
+            return Ok(new { responseBase64 = Convert.ToBase64String(responseBytes) });
+        }
+        catch (ArgumentException)
+        {
+            return BadRequest(new { error = "INVALID_QUERY" });
+        }
+        catch (PirSidecarUnavailableException)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "PIR_SIDECAR_UNAVAILABLE" });
+        }
+    }
 }

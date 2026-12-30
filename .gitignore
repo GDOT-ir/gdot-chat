@@ -70,3 +70,8 @@ modules/gdot-libsignal/ios/Frameworks/GdotLibSignal.xcframework/
 
 # Detox E2E artifacts
 artifacts/
+
+# PIR Rust build output and native module CMake intermediates
+/pir/target/
+modules/gdot-pir/android/.cxx/
+modules/gdot-pir/ios/GdotPirFfi.xcframework/

@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { settingsSections } from "@/constants/profile-data";
+import { DEFAULT_STATUS_VISIBILITY, type StatusVisibility } from "@/lib/status/pir-status-types";
 import { resolveLocale, setActiveLocale, type LanguagePreference } from "@/lib/i18n";
 
 /** Privacy toggle: send and display 1:1 read receipts (Signal-style mutual opt-out, default on). */
@@ -50,6 +51,7 @@ type SettingsState = {
   autoBlockDisallowedGroupAdder: boolean;
   /** UI language preference ("system" | "en" | "fa"). */
   languagePreference: LanguagePreference;
+  onlineStatusVisibility: StatusVisibility;
 };
 
 type SettingsActions = {
@@ -59,6 +61,7 @@ type SettingsActions = {
   setGroupAddPolicy: (policy: GroupAddPolicy) => void;
   setAutoBlockDisallowedGroupAdder: (enabled: boolean) => void;
   setLanguagePreference: (pref: LanguagePreference) => void;
+  setOnlineStatusVisibility: (vis: StatusVisibility) => void;
   resetTogglesToDefaults: () => void;
 };
 
@@ -72,6 +75,7 @@ export const useSettingsStore = create<SettingsStore>()(
       groupAddPolicy: "everyone",
       autoBlockDisallowedGroupAdder: false,
       languagePreference: "system",
+      onlineStatusVisibility: DEFAULT_STATUS_VISIBILITY,
 
       setToggle: (id: string, enabled: boolean) => {
         set((state) => ({
@@ -104,12 +108,19 @@ export const useSettingsStore = create<SettingsStore>()(
         setActiveLocale(resolveLocale(pref));
       },
 
+
+
+      setOnlineStatusVisibility: (vis: StatusVisibility) => {
+        set({ onlineStatusVisibility: vis });
+      },
+
       resetTogglesToDefaults: () => {
         set({
           toggles: defaultTogglesFromProfile(),
           groupAddPolicy: "everyone",
           autoBlockDisallowedGroupAdder: false,
           languagePreference: "system",
+          onlineStatusVisibility: DEFAULT_STATUS_VISIBILITY,
         });
         setActiveLocale(resolveLocale("system"));
       },
@@ -130,6 +141,7 @@ export const useSettingsStore = create<SettingsStore>()(
         groupAddPolicy: state.groupAddPolicy,
         autoBlockDisallowedGroupAdder: state.autoBlockDisallowedGroupAdder,
         languagePreference: state.languagePreference,
+        onlineStatusVisibility: state.onlineStatusVisibility,
       }),
     },
   ),

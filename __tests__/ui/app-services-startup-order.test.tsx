@@ -285,5 +285,25 @@ describe("app-services startup and construction order (PERF-29)", () => {
     expect(photoDeps.profileStore).toBe(s.profileStore);
     expect(photoDeps.store).toBe(s.profilePhotoStore);
 
+    const pirKeys = (s.pirStatusService as unknown as {
+      deps: { keys: { getOwnProfileKey(): Promise<Uint8Array | null>; getContactProfileKey(userId: string): Promise<Uint8Array | null> } };
+    }).deps.keys;
+    const key = new Uint8Array(32).fill(7);
+    const peerId = "peer-" + Math.random().toString(36).slice(2);
+    const own = jest.spyOn(s.pirStatusStore, "getOwn").mockResolvedValue({ statusKey: key } as never);
+    const peer = jest.spyOn(s.pirStatusStore, "getPeer").mockResolvedValue({ statusKey: key } as never);
+    try {
+      await expect(pirKeys.getOwnProfileKey()).resolves.toEqual(key);
+      await expect(pirKeys.getContactProfileKey(peerId)).resolves.toEqual(key);
+      expect(own).toHaveBeenCalledTimes(1);
+      expect(peer).toHaveBeenCalledWith(peerId);
+      expect(mockEvents).not.toContain("db.getFirst");
+      // The database spy is live: an actual read is recorded.
+      await db!.getFirst();
+      expect(mockEvents).toContain("db.getFirst");
+    } finally {
+      own.mockRestore();
+      peer.mockRestore();
+    }
   });
 });

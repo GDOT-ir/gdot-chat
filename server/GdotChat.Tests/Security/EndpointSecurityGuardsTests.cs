@@ -136,6 +136,8 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
             ["S2SFederationController.ReceiveRelayReceipt"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.RetireGroupRouteAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
             ["S2SFederationController.GetProfilePhotoAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature) plus signed X-Gdot-Download-Token capability."),
+            ["S2SFederationController.GetPirStatusMetaAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
+            ["S2SFederationController.QueryPirStatusAsync"] = new("S2S-FILTER-COVERED", "Authenticated by class-level S2SAuthFilter (Ed25519 request signature)."),
 
             // Test-only hooks (return 404 unless ASPNETCORE_ENVIRONMENT=Testing AND GDOT_TEST_HOOKS=1).
             ["TestHooksController.HideMembership"] = new("TEST-ONLY", "Returns 404 outside Testing + GDOT_TEST_HOOKS=1."),
@@ -149,7 +151,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["PUBLIC-BY-DESIGN"] = 26, // SEC-96: GET /v1/sealed/attachments/{id} (token-gated)
-            ["S2S-FILTER-COVERED"] = 13,
+            ["S2S-FILTER-COVERED"] = 15,
             ["TEST-ONLY"] = 5,
         };
 

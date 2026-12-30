@@ -1145,4 +1145,61 @@ public sealed class FederationProxyController : ControllerBase
 
         return Ok(new FederatedGroupSendResponse(groupId, deliveries));
     }
+
+    // --- PIR Private Online Status Federated Proxy ---
+
+    public sealed record FederatedPirQueryRequest(string QueryBase64);
+
+    [Authorize(Policy = ScopePolicies.Session)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-media")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "PirFederation_ProxyAndS2S_RejectUnauthenticatedAndUnsignedRequests")]
+    [HttpGet("status/meta/{serverDomain}")]
+    public async Task<IActionResult> GetFederatedPirMetaAsync(string serverDomain, CancellationToken ct = default)
+    {
+        if (!_options.CurrentValue.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+        if (!FederationDomain.TryNormalize(serverDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Media);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
+        var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Get, "/v1/s2s/status/meta", ct: ct);
+        if (!res.IsSuccess || string.IsNullOrWhiteSpace(res.ResponseBody))
+            return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_PIR_META_PROXY_FAILED" });
+        return Content(res.ResponseBody, "application/json");
+    }
+
+    [Authorize(Policy = ScopePolicies.Session)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-media")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "PirFederation_ProxyAndS2S_RejectUnauthenticatedAndUnsignedRequests")]
+    [RequestSizeLimit(768 * 1024)]
+    [HttpPost("status/query/{serverDomain}")]
+    public async Task<IActionResult> ProxyFederatedPirQueryAsync(
+        string serverDomain,
+        [FromBody] FederatedPirQueryRequest? body,
+        CancellationToken ct = default)
+    {
+        if (!_options.CurrentValue.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+        if (!FederationDomain.TryNormalize(serverDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+        if (body is null || string.IsNullOrWhiteSpace(body.QueryBase64))
+            return BadRequest(new { error = "EMPTY_QUERY" });
+        if (body.QueryBase64.Length > 700_000)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "QUERY_TOO_LARGE" });
+
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Media);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
+        var payload = System.Text.Json.JsonSerializer.Serialize(new { queryBase64 = body.QueryBase64 });
+        var res = await _httpClient.SendSignedAsync(targetDomain, HttpMethod.Post, "/v1/s2s/status/query", payload, ct: ct);
+        if (!res.IsSuccess || string.IsNullOrWhiteSpace(res.ResponseBody))
+            return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_PIR_QUERY_PROXY_FAILED" });
+        return Content(res.ResponseBody, "application/json");
+    }
 }

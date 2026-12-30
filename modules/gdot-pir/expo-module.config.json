@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["GdotPirModule"] },
+  "android": { "modules": ["expo.modules.gdotpir.GdotPirModule"] }
+}
