@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum GencFormat: String {
@@ -43,12 +44,27 @@ enum GencCrypto {
     expectedCiphertextLength(try plainChunkLength(plainSize: plainSize, chunkSize: chunkSize, chunkIndex: chunkIndex, chunkCount: chunkCount))
   }
 
-  static func chunkNonce(noncePrefix: Data, chunkIndex: Int) throws -> Data {
+  private static let nonceV2Label = Array("gdot-media-nonce-v2".utf8)
+
+  /// SEC-100 nonce, identical to lib/crypto/media-aead.ts chunkNonce:
+  /// SHA-256("gdot-media-nonce-v2" || 0x1F || noncePrefix(8B) || 0x1F || UTF-8(attachmentId) || 0x1F || uint32be(chunkIndex))[0..12].
+  static func chunkNonce(noncePrefix: Data, chunkIndex: Int, attachmentId: String) throws -> Data {
     guard noncePrefix.count == noncePrefixBytes else { throw GencCryptoError.badNonce }
-    var nonce = Data(count: nonceBytes)
-    nonce.replaceSubrange(0..<noncePrefixBytes, with: noncePrefix)
-    writeUint32Be(&nonce, offset: 8, value: UInt32(chunkIndex))
-    return nonce
+    guard chunkIndex >= 0 else { throw GencCryptoError.range }
+    guard !attachmentId.isEmpty else { throw GencCryptoError.badNonce }
+    let idBytes = Array(attachmentId.utf8)
+    var input = Data()
+    input.append(contentsOf: nonceV2Label)
+    input.append(aadSep)
+    input.append(noncePrefix)
+    input.append(aadSep)
+    input.append(contentsOf: idBytes)
+    input.append(aadSep)
+    var idx = Data(count: 4)
+    writeUint32Be(&idx, offset: 0, value: UInt32(chunkIndex))
+    input.append(idx)
+    let digest = SHA256.hash(data: input)
+    return Data(digest.prefix(nonceBytes))
   }
 
   static func buildChunkAad(attachmentId: String, chunkIndex: Int, chunkCount: Int, plaintextSize: Int64) -> Data {
@@ -75,7 +91,7 @@ enum GencCrypto {
   ) throws -> Data {
     guard key.count == keyBytes else { throw GencCryptoError.badKey }
     guard ciphertext.count >= tagBytes else { throw GencCryptoError.authFailed }
-    var nonce = try chunkNonce(noncePrefix: noncePrefix, chunkIndex: chunkIndex)
+    var nonce = try chunkNonce(noncePrefix: noncePrefix, chunkIndex: chunkIndex, attachmentId: attachmentId)
     var aad = buildChunkAad(attachmentId: attachmentId, chunkIndex: chunkIndex, chunkCount: chunkCount, plaintextSize: plaintextSize)
     defer {
       zero(&nonce)

@@ -1,0 +1,50 @@
+{
+  "description": "Media chunk AEAD vectors produced by lib/crypto/media-aead.ts encryptChunk. Nonce = SHA-256('gdot-media-nonce-v2' || 0x1F || noncePrefix(8B) || 0x1F || UTF-8(attachmentId) || 0x1F || uint32be(chunkIndex))[0..12]. The native decryptors (Android GencCrypto.kt, iOS GencCrypto.swift) must decrypt these exactly.",
+  "algorithm": "A256GCM-CHUNKED-V1",
+  "vectors": [
+    {
+      "attachmentId": "be97f11f-989e-4716-9df0-f64682fe6079",
+      "chunkIndex": 0,
+      "chunkCount": 2,
+      "plaintextSize": 48,
+      "keyHex": "2a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0e7eef5fc03",
+      "noncePrefixHex": "60676e757c838a91",
+      "nonceHex": "431c73371d5c0dcefaaeccd7",
+      "plaintextHex": "969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b222930373e454c535a61686f",
+      "ciphertextHex": "f6cba496c8912e342eebc7812e544b891f70254e8f1deb969032bab82df1549343c62084b25b28f8fbb724ed396273b5"
+    },
+    {
+      "attachmentId": "be97f11f-989e-4716-9df0-f64682fe6079",
+      "chunkIndex": 1,
+      "chunkCount": 2,
+      "plaintextSize": 48,
+      "keyHex": "4950575e656c737a81888f969da4abb2b9c0c7ced5dce3eaf1f8ff060d141b22",
+      "noncePrefixHex": "7f868d949ba2a9b0",
+      "nonceHex": "b53482ad9f385f509eb2637e",
+      "plaintextHex": "b5bcc3cad1d8dfe6edf4fb020910171e",
+      "ciphertextHex": "d6090535a52299d6ced1ed885db9cc9ee43834c3e8f96f2abae23b4e89df18c1"
+    },
+    {
+      "attachmentId": "att-with-utf8-é-✓",
+      "chunkIndex": 3,
+      "chunkCount": 4,
+      "plaintextSize": 100,
+      "keyHex": "686f767d848b9299a0a7aeb5bcc3cad1d8dfe6edf4fb020910171e252c333a41",
+      "noncePrefixHex": "9ea5acb3bac1c8cf",
+      "nonceHex": "1e4bc2dc9ed82db02da9a907",
+      "plaintextHex": "d4dbe2e9f0f7fe050c131a21282f363d444b5259",
+      "ciphertextHex": "410c612071e440b5df5a6a2eea219b2625124274384d79c441cb12985ad41ed1b63981eb"
+    },
+    {
+      "attachmentId": "single",
+      "chunkIndex": 0,
+      "chunkCount": 1,
+      "plaintextSize": 5,
+      "keyHex": "878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960",
+      "noncePrefixHex": "bdc4cbd2d9e0e7ee",
+      "nonceHex": "80214433abb1d5e8986c8df4",
+      "plaintextHex": "f3fa01080f",
+      "ciphertextHex": "0ca35dea43fe9886028d0b0971fab0e95207b05530"
+    }
+  ]
+}

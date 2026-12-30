@@ -40,12 +40,31 @@ object GencCrypto {
     return expectedCiphertextLength(plainChunkLength(plainSize, chunkSize, chunkIndex, chunkCount))
   }
 
-  fun chunkNonce(noncePrefix: ByteArray, chunkIndex: Int): ByteArray {
+  private val NONCE_V2_LABEL = "gdot-media-nonce-v2".toByteArray(StandardCharsets.UTF_8)
+
+  /**
+   * SEC-100 nonce, identical to lib/crypto/media-aead.ts chunkNonce:
+   * SHA-256("gdot-media-nonce-v2" || 0x1F || noncePrefix(8B) || 0x1F || UTF-8(attachmentId) || 0x1F || uint32be(chunkIndex))[0..12].
+   */
+  fun chunkNonce(noncePrefix: ByteArray, chunkIndex: Int, attachmentId: String): ByteArray {
     require(noncePrefix.size == NONCE_PREFIX_BYTES) { "noncePrefix must be 8 bytes" }
-    val nonce = ByteArray(NONCE_BYTES)
-    System.arraycopy(noncePrefix, 0, nonce, 0, NONCE_PREFIX_BYTES)
-    writeUint32Be(nonce, 8, chunkIndex)
-    return nonce
+    require(chunkIndex >= 0) { "chunkIndex out of range" }
+    require(attachmentId.isNotEmpty()) { "attachmentId is required for chunk nonce derivation" }
+    val idBytes = attachmentId.toByteArray(StandardCharsets.UTF_8)
+    val input = ByteArray(NONCE_V2_LABEL.size + 1 + noncePrefix.size + 1 + idBytes.size + 1 + 4)
+    var o = 0
+    System.arraycopy(NONCE_V2_LABEL, 0, input, o, NONCE_V2_LABEL.size)
+    o += NONCE_V2_LABEL.size
+    input[o++] = AAD_SEP
+    System.arraycopy(noncePrefix, 0, input, o, noncePrefix.size)
+    o += noncePrefix.size
+    input[o++] = AAD_SEP
+    System.arraycopy(idBytes, 0, input, o, idBytes.size)
+    o += idBytes.size
+    input[o++] = AAD_SEP
+    writeUint32Be(input, o, chunkIndex)
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(input)
+    return digest.copyOf(NONCE_BYTES)
   }
 
   fun buildChunkAad(
@@ -83,7 +102,7 @@ object GencCrypto {
   ): ByteArray {
     require(key.size == KEY_BYTES) { "media key must be 32 bytes" }
     require(ciphertext.size >= TAG_BYTES) { "ciphertext too short" }
-    val nonce = chunkNonce(noncePrefix, chunkIndex)
+    val nonce = chunkNonce(noncePrefix, chunkIndex, attachmentId)
     val aad = buildChunkAad(attachmentId, chunkIndex, chunkCount, plaintextSize)
     return try {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")

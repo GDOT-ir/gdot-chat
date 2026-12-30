@@ -4,10 +4,8 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.charset.StandardCharsets
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 /**
  * Vectors mirror lib/crypto/media-aead.ts (A256GCM-CHUNKED-V1).
@@ -29,34 +27,31 @@ class GencCryptoTest {
   }
 
   @Test
-  fun decryptChunk_roundTripMatchesJsAead() {
-    val key = ByteArray(32) { it.toByte() }
-    val noncePrefix = ByteArray(8) { (it + 10).toByte() }
-    val attachmentId = "att-android-vector"
-    val plainSize = 64L
-    val chunkSize = 32
-    val chunkCount = 2
-    val plain0 = ByteArray(32) { (it * 3).toByte() }
+  fun decryptChunk_decryptsRealJsVectors() {
 
-    val ciphertext = encryptLikeJs(
-      key, noncePrefix, attachmentId, 0, chunkCount, plainSize, plain0,
-    )
-    val out = GencCrypto.decryptChunk(
-      key, noncePrefix, attachmentId, 0, chunkCount, plainSize, ciphertext,
-    )
-    assertArrayEquals(plain0, out)
+    val vectors = loadJsVectors()
+    assertTrue(vectors.size >= 4)
+    for (v in vectors) {
+      val out = GencCrypto.decryptChunk(
+        v.key, v.noncePrefix, v.attachmentId, v.chunkIndex, v.chunkCount, v.plaintextSize, v.ciphertext,
+      )
+      assertArrayEquals("vector " + v.attachmentId + "#" + v.chunkIndex, v.plaintext, out)
+      assertArrayEquals(
+        "nonce " + v.attachmentId + "#" + v.chunkIndex,
+        v.nonce,
+        GencCrypto.chunkNonce(v.noncePrefix, v.chunkIndex, v.attachmentId),
+      )
+    }
   }
 
   @Test
   fun decryptChunk_failsClosedOnTamper() {
-    val key = ByteArray(32) { 1 }
-    val noncePrefix = ByteArray(8) { 2 }
-    val plain = ByteArray(16) { 7 }
-    val ct = encryptLikeJs(key, noncePrefix, "x", 0, 1, 16, plain)
+    val v = loadJsVectors().first()
+    val ct = v.ciphertext.copyOf()
     ct[0] = (ct[0].toInt() xor 0xff).toByte()
     var failed = false
     try {
-      GencCrypto.decryptChunk(key, noncePrefix, "x", 0, 1, 16, ct)
+      GencCrypto.decryptChunk(v.key, v.noncePrefix, v.attachmentId, v.chunkIndex, v.chunkCount, v.plaintextSize, ct)
     } catch (e: GencAuthException) {
       failed = true
     }
@@ -75,20 +70,52 @@ class GencCryptoTest {
     }
   }
 
-  private fun encryptLikeJs(
-    key: ByteArray,
-    noncePrefix: ByteArray,
-    attachmentId: String,
-    chunkIndex: Int,
-    chunkCount: Int,
-    plaintextSize: Long,
-    plaintext: ByteArray,
-  ): ByteArray {
-    val nonce = GencCrypto.chunkNonce(noncePrefix, chunkIndex)
-    val aad = GencCrypto.buildChunkAad(attachmentId, chunkIndex, chunkCount, plaintextSize)
-    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-    cipher.updateAAD(aad)
-    return cipher.doFinal(plaintext)
+  private data class Vector(
+    val attachmentId: String,
+    val chunkIndex: Int,
+    val chunkCount: Int,
+    val plaintextSize: Long,
+    val key: ByteArray,
+    val noncePrefix: ByteArray,
+    val nonce: ByteArray,
+    val plaintext: ByteArray,
+    val ciphertext: ByteArray,
+  )
+
+  private fun hex(s: String): ByteArray =
+    ByteArray(s.length / 2) { i -> s.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+
+  /** Shared fixture written by the real JS encryptChunk (lib/crypto/media-aead.ts). */
+  private fun loadJsVectors(): List<Vector> {
+    val candidates = listOf(
+      File("lib/crypto/fixtures/media-nonce-v2-vectors.json"),
+      File("../../../lib/crypto/fixtures/media-nonce-v2-vectors.json"),
+      File("../../../../lib/crypto/fixtures/media-nonce-v2-vectors.json"),
+    )
+    val file = candidates.firstOrNull { it.isFile }
+      ?: throw AssertionError("JS vector fixture not found from " + File(".").absolutePath)
+    // Minimal reader for this flat fixture (no org.json dependency in plain JVM unit tests).
+    val text = file.readText(StandardCharsets.UTF_8)
+    val objects = Regex("\\{[^{}]*\\}").findAll(text).map { it.value }.toList()
+    val quote = "\""
+    fun str(obj: String, key: String): String =
+      Regex(quote + key + quote + "\\s*:\\s*" + quote + "([^" + quote + "]*)" + quote).find(obj)?.groupValues?.get(1)
+        ?: throw AssertionError("missing " + key)
+    fun num(obj: String, key: String): Long =
+      Regex(quote + key + quote + "\\s*:\\s*(\\d+)").find(obj)?.groupValues?.get(1)?.toLong()
+        ?: throw AssertionError("missing " + key)
+    return objects.filter { it.contains(quote + "ciphertextHex" + quote) }.map { o ->
+      Vector(
+        attachmentId = str(o, "attachmentId"),
+        chunkIndex = num(o, "chunkIndex").toInt(),
+        chunkCount = num(o, "chunkCount").toInt(),
+        plaintextSize = num(o, "plaintextSize"),
+        key = hex(str(o, "keyHex")),
+        noncePrefix = hex(str(o, "noncePrefixHex")),
+        nonce = hex(str(o, "nonceHex")),
+        plaintext = hex(str(o, "plaintextHex")),
+        ciphertext = hex(str(o, "ciphertextHex")),
+      )
+    }
   }
 }
