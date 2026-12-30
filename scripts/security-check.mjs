@@ -70,6 +70,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/media-nonce-uniqueness-guard.test.ts",
   "lib/security/api-client-path-prefix-guard.test.ts",
   "lib/security/expo-file-system-cast-guard.test.ts",
+  "lib/security/jargon-guard.test.ts",
 ]);
 
 export const DOTNET_SECURITY_FILTER = [

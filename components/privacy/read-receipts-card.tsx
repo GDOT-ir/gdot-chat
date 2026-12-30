@@ -41,7 +41,7 @@ export function ReadReceiptsCard() {
           >
             {enabled
               ? "Send and see read receipts in 1:1 chats."
-              : "Off. You won't send 1:1 read receipts or see when peers read your messages."}
+              : "Off. You won't send 1:1 read receipts or see when your contacts read your messages."}
           </ThemedText>
         </View>
         <Switch

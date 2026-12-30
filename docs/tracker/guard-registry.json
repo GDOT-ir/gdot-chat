@@ -891,6 +891,11 @@
       "id": "SEC-114",
       "status": "Done",
       "guard": "guard: lib/security/media-nonce-v2-native-vectors.test.ts, modules/gdot-encrypted-media/android/src/test/java/expo/modules/gdotencryptedmedia/GencCryptoTest.kt, modules/gdot-encrypted-media/ios-tests/GencCryptoVectorsTest.swift"
+    },
+    {
+      "id": "SEC-115",
+      "status": "Done",
+      "guard": "guard: lib/security/jargon-guard.test.ts"
     }
   ]
 }
