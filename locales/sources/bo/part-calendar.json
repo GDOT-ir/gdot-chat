@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ལོ་ཐོ་དང་ཨང་གྲངས།",
+  "settings.calendarDigits": "ལོ་ཐོ་དང་ཨང་གྲངས།",
+  "settings.calendarDigitsSub": "སྤྱི་ལོའམ་ས་གནས་ལོ་ཐོ་དང་ 0–9 འམ་ས་གནས་ཨང་གྲངས་འདེམས།",
+  "calendarDigits.intro": "GDOT Chat ནང་ཚེས་གྲངས་དང་དུས་ཚོད། ཨང་གྲངས་བཅས་ཇི་ལྟར་སྟོན་རྒྱུ་འདེམས།",
+  "calendarDigits.calendarSection": "ལོ་ཐོ།",
+  "calendarDigits.calendarDefault": "སྐད་ཡིག་གི་སྔོན་སྒྲིག",
+  "calendarDigits.calendarGregorian": "སྤྱི་ལོ།",
+  "calendarDigits.calendarLocal": "ས་གནས་ལོ་ཐོ ({name})",
+  "calendarDigits.calendarLocalGeneric": "ས་གནས་ལོ་ཐོ།",
+  "calendarDigits.digitsSection": "ཨང་གྲངས།",
+  "calendarDigits.digitsDefault": "སྐད་ཡིག་གི་སྔོན་སྒྲིག",
+  "calendarDigits.digitsLatin": "ནུབ་ཕྱོགས་ཨང་གྲངས (0–9)",
+  "calendarDigits.digitsLocal": "ས་གནས་ཨང་གྲངས ({sample})",
+  "calendarDigits.previewLabel": "སྔོན་ལྟ།"
+}

@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Lịch và chữ số",
+  "settings.calendarDigits": "Lịch và chữ số",
+  "settings.calendarDigitsSub": "Chọn lịch Dương hoặc lịch địa phương và chữ số 0–9 hoặc địa phương",
+  "calendarDigits.intro": "Chọn cách hiển thị ngày, giờ và số trong GDOT Chat.",
+  "calendarDigits.calendarSection": "Lịch",
+  "calendarDigits.calendarDefault": "Mặc định của ngôn ngữ",
+  "calendarDigits.calendarGregorian": "Dương lịch",
+  "calendarDigits.calendarLocal": "Lịch địa phương ({name})",
+  "calendarDigits.calendarLocalGeneric": "Lịch địa phương",
+  "calendarDigits.digitsSection": "Chữ số",
+  "calendarDigits.digitsDefault": "Mặc định của ngôn ngữ",
+  "calendarDigits.digitsLatin": "Chữ số Tây phương (0–9)",
+  "calendarDigits.digitsLocal": "Chữ số địa phương ({sample})",
+  "calendarDigits.previewLabel": "Xem trước"
+}

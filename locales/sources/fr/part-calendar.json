@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Calendrier et chiffres",
+  "settings.calendarDigits": "Calendrier et chiffres",
+  "settings.calendarDigitsSub": "Choisir un calendrier grégorien ou local et des chiffres 0–9 ou locaux",
+  "calendarDigits.intro": "Choisissez comment les dates, heures et nombres s’affichent dans GDOT Chat.",
+  "calendarDigits.calendarSection": "Calendrier",
+  "calendarDigits.calendarDefault": "Par défaut pour la langue",
+  "calendarDigits.calendarGregorian": "Grégorien",
+  "calendarDigits.calendarLocal": "Calendrier local ({name})",
+  "calendarDigits.calendarLocalGeneric": "Calendrier local",
+  "calendarDigits.digitsSection": "Chiffres",
+  "calendarDigits.digitsDefault": "Par défaut pour la langue",
+  "calendarDigits.digitsLatin": "Chiffres occidentaux (0–9)",
+  "calendarDigits.digitsLocal": "Chiffres locaux ({sample})",
+  "calendarDigits.previewLabel": "Aperçu"
+}

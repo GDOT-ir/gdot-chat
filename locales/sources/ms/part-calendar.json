@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalendar & angka",
+  "settings.calendarDigits": "Kalendar & angka",
+  "settings.calendarDigitsSub": "Pilih kalendar Gregorian atau tempatan serta angka 0–9 atau tempatan",
+  "calendarDigits.intro": "Pilih cara tarikh, masa, dan nombor dipaparkan di GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalendar",
+  "calendarDigits.calendarDefault": "Lalai bahasa",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Kalendar tempatan ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalendar tempatan",
+  "calendarDigits.digitsSection": "Angka",
+  "calendarDigits.digitsDefault": "Lalai bahasa",
+  "calendarDigits.digitsLatin": "Angka Barat (0–9)",
+  "calendarDigits.digitsLocal": "Angka tempatan ({sample})",
+  "calendarDigits.previewLabel": "Pratonton"
+}

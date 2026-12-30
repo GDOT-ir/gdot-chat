@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "کیلنڈر اتے ہندسے",
+  "settings.calendarDigits": "کیلنڈر اتے ہندسے",
+  "settings.calendarDigitsSub": "میلادی یا مقامی کیلنڈر اتے 0–9 یا مقامی ہندسے چُݨو",
+  "calendarDigits.intro": "چُݨو کہ GDOT Chat وچ تاریخاں، ویلا اتے نمبر کیویں نظر آؤݨ۔",
+  "calendarDigits.calendarSection": "کیلنڈر",
+  "calendarDigits.calendarDefault": "زبان دا ڈیفالٹ",
+  "calendarDigits.calendarGregorian": "میلادی",
+  "calendarDigits.calendarLocal": "مقامی کیلنڈر ({name})",
+  "calendarDigits.calendarLocalGeneric": "مقامی کیلنڈر",
+  "calendarDigits.digitsSection": "ہندسے",
+  "calendarDigits.digitsDefault": "زبان دا ڈیفالٹ",
+  "calendarDigits.digitsLatin": "مغربی ہندسے (0–9)",
+  "calendarDigits.digitsLocal": "مقامی ہندسے ({sample})",
+  "calendarDigits.previewLabel": "پیش منظر"
+}

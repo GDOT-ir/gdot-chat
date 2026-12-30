@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalèndher & angka",
+  "settings.calendarDigits": "Kalèndher & angka",
+  "settings.calendarDigitsSub": "Pilih kalèndher Gregorian utawa lokal lan angka 0–9 utawa lokal",
+  "calendarDigits.intro": "Pilih carané tanggal, wektu, lan angka ditampilaké ing GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalèndher",
+  "calendarDigits.calendarDefault": "Baku basa",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Kalèndher lokal ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalèndher lokal",
+  "calendarDigits.digitsSection": "Angka",
+  "calendarDigits.digitsDefault": "Baku basa",
+  "calendarDigits.digitsLatin": "Angka Kulon (0–9)",
+  "calendarDigits.digitsLocal": "Angka lokal ({sample})",
+  "calendarDigits.previewLabel": "Pratinjau"
+}

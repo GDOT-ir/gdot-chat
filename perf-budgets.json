@@ -5,14 +5,14 @@
   "maxGrowthRatio": 0.05,
   "bundles": {
     "android": {
-      "bundleBytes": 10899645,
-      "assetBytes": 5084552,
-      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform android"
+      "bundleBytes": 9773028,
+      "assetBytes": 6883528,
+      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform android; Option 3 approved by Arian 2026-12-30; Option A approved by Arian 2026-12-30: measure shipped form (external source maps), verified against intranet release APK"
     },
     "ios": {
-      "bundleBytes": 10821201,
-      "assetBytes": 4107982,
-      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform ios (runs without Xcode)"
+      "bundleBytes": 9692504,
+      "assetBytes": 5906958,
+      "note": "Hermes bytecode (.hbc) + exported assets from npx expo export --platform ios (runs without Xcode); Option 3 approved by Arian 2026-12-30; Option A approved by Arian 2026-12-30: measure shipped form (external source maps), verified against intranet release APK; iOS shipped form is unverified because Xcode is not installed"
     }
   },
   "apks": {

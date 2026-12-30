@@ -1,8 +1,9 @@
 /**
- * Typed i18n helper for GDOT-chat (Option C: own lightweight module, no i18n deps).
- * - Source of truth: locales/en.ts
+ * Typed i18n helper for GDOT-chat (Option C + Option 3 compressed locale packs).
+ * - Source of truth & built-in fallback: locales/en.ts
+ * - Non-en locales load lazily from SHA-256-verified gzipped packs (only active locale in RAM)
  * - Type-safe keys and {placeholder} checking at compile time
- * - Plurals via Intl.PluralRules (with safe fallback)
+ * - Full CLDR 6-category plurals (zero/one/two/few/many/other) with Hermes-safe fallback
  * - RTL synchronization via I18nManager + Unicode LTR isolation helper
  */
 import * as Localization from "expo-localization";
@@ -10,12 +11,26 @@ import { useEffect, useState } from "react";
 import { I18nManager } from "react-native";
 
 import { EN_MESSAGES, type MessageKey } from "@/locales/en";
-import { FA_MESSAGES } from "@/locales/fa";
-import { toPersianDigits } from "./jalali";
+import { getActiveDigitsPreference, setActiveCalendarPreference, setActiveDigitsPreference } from "./format";
+import { resolveDigitSystem, toLocaleDigits, type CalendarPreference, type DigitsPreference } from "./locale-conventions";
+import {
+  ALL_LOCALE_CODES,
+  LOCALE_META_BY_CODE,
+  LOCALE_META_LIST,
+  matchDeviceLocale,
+  RTL_LOCALES,
+  VAZIRMATN_LOCALES,
+  type AppLocale,
+  type LanguagePreference,
+  type LocaleMeta,
+  type PackLocale,
+} from "./locales-meta";
+import { getCachedPack, loadLocalePack, loadPackSyncInNode } from "./pack-loader";
+import { selectPluralCategory, type PluralCategory } from "./plural-rules";
 
-export type { MessageKey };
-export type AppLocale = "en" | "fa";
-export type LanguagePreference = "system" | AppLocale;
+export type { AppLocale, CalendarPreference, DigitsPreference, LanguagePreference, LocaleMeta, MessageKey, PackLocale, PluralCategory };
+export { setActiveCalendarPreference, setActiveDigitsPreference };
+export { ALL_LOCALE_CODES, LOCALE_META_BY_CODE, LOCALE_META_LIST, matchDeviceLocale, RTL_LOCALES, VAZIRMATN_LOCALES };
 
 /** Extract "{placeholder}" names from a string literal type. */
 type ExtractPlaceholders<S extends string> =
@@ -28,20 +43,24 @@ export type ParamsFor<K extends MessageKey> =
     ? undefined
     : Record<ExtractPlaceholders<(typeof EN_MESSAGES)[K]>, string | number>;
 
-const CATALOGS: Record<AppLocale, Partial<Record<MessageKey, string>>> = {
-  en: EN_MESSAGES,
-  fa: FA_MESSAGES,
-};
+export type PluralForms = Partial<Record<PluralCategory, MessageKey>> & { other: MessageKey };
 
 let activeLocale: AppLocale = "en";
 const listeners = new Set<() => void>();
 
+function notifyListeners(): void {
+  for (const listener of listeners) listener();
+}
+
 export function resolveDeviceLocale(): AppLocale {
   try {
     const locales = Localization.getLocales?.();
-    const first = Array.isArray(locales) ? locales[0] : undefined;
-    const code = (first?.languageCode ?? "").toLowerCase();
-    if (code === "fa") return "fa";
+    if (Array.isArray(locales)) {
+      for (const entry of locales) {
+        const matched = matchDeviceLocale(entry);
+        if (matched) return matched;
+      }
+    }
   } catch {
     // Non-native test or web fallback.
   }
@@ -57,13 +76,41 @@ export function getActiveLocale(): AppLocale {
 }
 
 export function isRtlLocale(locale: AppLocale = activeLocale): boolean {
-  return locale === "fa";
+  return RTL_LOCALES.has(locale);
 }
 
+export function usesVazirmatnFont(locale: AppLocale = activeLocale): boolean {
+  return VAZIRMATN_LOCALES.has(locale);
+}
+
+/** Switch active locale synchronously (auto-loads pack synchronously in Node tests; kicks off async load on RN). */
 export function setActiveLocale(locale: AppLocale): void {
+  if (locale !== "en" && !getCachedPack(locale)) {
+    const syncLoaded = loadPackSyncInNode(locale);
+    if (!syncLoaded) {
+      void loadLocalePack(locale).then((loaded) => {
+        if (loaded && activeLocale === locale) notifyListeners();
+      });
+    }
+  }
   if (activeLocale === locale) return;
   activeLocale = locale;
-  for (const listener of listeners) listener();
+  notifyListeners();
+}
+
+/** Load the pack for `locale` before switching active locale; falls back to en silently on error. */
+export async function ensureLocaleLoaded(locale: AppLocale): Promise<AppLocale> {
+  if (locale === "en") {
+    setActiveLocale("en");
+    return "en";
+  }
+  const loaded = await loadLocalePack(locale);
+  const next: AppLocale = loaded ? locale : "en";
+  if (activeLocale !== next) {
+    activeLocale = next;
+  }
+  notifyListeners();
+  return next;
 }
 
 export function syncRtlDirection(locale: AppLocale): { needsRestart: boolean } {
@@ -85,10 +132,13 @@ export function subscribeLocale(listener: () => void): () => void {
   };
 }
 
-/** React hook that re-renders when the active locale changes. */
+/** React hook that re-renders when the active locale changes or its pack finishes loading. */
 export function useI18n() {
-  const [locale, setLocale] = useState<AppLocale>(activeLocale);
-  useEffect(() => subscribeLocale(() => setLocale(activeLocale)), []);
+  // A new snapshot is needed even when the locale code stays the same:
+  // the locale can become active before its asynchronous pack load completes.
+  const [snapshot, setSnapshot] = useState(() => ({ locale: activeLocale }));
+  useEffect(() => subscribeLocale(() => setSnapshot({ locale: activeLocale })), []);
+  const { locale } = snapshot;
   return {
     locale,
     isRtl: isRtlLocale(locale),
@@ -103,29 +153,24 @@ function interpolate(
   locale: AppLocale,
 ): string {
   if (!params) return template;
+  const digitSystem = resolveDigitSystem(locale, getActiveDigitsPreference());
   return template.replace(/\{([A-Za-z0-9_]+)\}/g, (match, name: string) => {
     if (!Object.prototype.hasOwnProperty.call(params, name)) return match;
     const val = params[name];
     const raw = String(val);
-    if (locale === "fa") {
-      if (typeof val === "number") return toPersianDigits(val);
+    if (digitSystem !== "latn") {
+      if (typeof val === "number") return toLocaleDigits(val, digitSystem);
       if (!raw.startsWith("\u2066") && !/^(?:https?:|gdotchat:|gdot-s1-|sha256\/|@)/.test(raw)) {
-        return toPersianDigits(raw);
+        return toLocaleDigits(raw, digitSystem);
       }
     }
     return raw;
   });
 }
 
-function selectPlural(count: number, locale: AppLocale): "one" | "other" {
-  try {
-    if (typeof Intl !== "undefined" && typeof Intl.PluralRules === "function") {
-      return new Intl.PluralRules(locale).select(count) === "one" ? "one" : "other";
-    }
-  } catch {
-    // Fallback below.
-  }
-  return count === 1 ? "one" : "other";
+function activeCatalogFor(locale: AppLocale): Record<MessageKey, string> | null {
+  if (locale === "en") return EN_MESSAGES;
+  return getCachedPack(locale) ?? loadPackSyncInNode(locale);
 }
 
 /** Translate a message key with compile-time key and placeholder checking. */
@@ -133,29 +178,41 @@ export function t<K extends MessageKey>(
   ...args: ParamsFor<K> extends undefined ? [key: K] : [key: K, params: ParamsFor<K>]
 ): string {
   const [key, params] = args;
-  const template = CATALOGS[activeLocale]?.[key] ?? EN_MESSAGES[key];
+  const catalog = activeCatalogFor(activeLocale);
+  const template = catalog?.[key] ?? EN_MESSAGES[key];
   return interpolate(template, params as Record<string, string | number> | undefined, activeLocale);
 }
 
-/** Plural-aware translation using Intl.PluralRules (with safe fallback). */
+/**
+ * Plural-aware translation supporting all 6 CLDR categories (zero/one/two/few/many/other)
+ * with built-in Hermes-safe fallback and 'other' fallback when a category is omitted.
+ */
 export function tPlural(
   count: number,
-  forms: { one: MessageKey; other: MessageKey },
+  forms: PluralForms,
   params?: Record<string, string | number>,
   locale: AppLocale = activeLocale,
 ): string {
-  const hasLocalized =
-    CATALOGS[locale]?.[forms.one] !== undefined && CATALOGS[locale]?.[forms.other] !== undefined;
-  const effectiveLocale: AppLocale = hasLocalized ? locale : "en";
-  const category = selectPlural(count, effectiveLocale);
-  const key = category === "one" ? forms.one : forms.other;
-  const template = CATALOGS[effectiveLocale]?.[key] ?? EN_MESSAGES[key];
-  return interpolate(template, { count, ...params }, locale);
+  const catalog = activeCatalogFor(locale);
+  const effectiveLocale: AppLocale = catalog ? locale : "en";
+  const category = selectPluralCategory(count, effectiveLocale);
+  let template: string | undefined;
+  const explicitKey = forms[category];
+  if (explicitKey) {
+    template = catalog?.[explicitKey] ?? EN_MESSAGES[explicitKey];
+  } else if (forms.other.endsWith(".other")) {
+    const derivedKey = `${forms.other.slice(0, -6)}.${category}`;
+    template = (catalog as Record<string, string> | null)?.[derivedKey];
+  }
+  if (template === undefined) {
+    template = catalog?.[forms.other] ?? EN_MESSAGES[forms.other];
+  }
+  return interpolate(template, { count, ...params }, effectiveLocale);
 }
 
 /**
  * Wrap LTR-only tokens (usernames, @server, URLs, security codes, safety numbers)
- * in Unicode Left-to-Right Isolate (U+2066 .. U+2069) so they stay readable inside RTL text.
+ * in Unicode Left-to-Right Isolate (U+2066 .. U+2069) when the active locale is RTL.
  */
 export function ltrIsolate(text: string, locale: AppLocale = activeLocale): string {
   return isRtlLocale(locale) ? `\u2066${text}\u2069` : text;
@@ -165,6 +222,5 @@ export function getVazirmatnFontFamily(weight?: string | number): string {
   const w = String(weight ?? "400");
   if (w === "bold" || w === "700" || w === "800" || w === "900") return "Vazirmatn-Bold";
   if (w === "600") return "Vazirmatn-Bold";
-  if (w === "500") return "Vazirmatn-Regular";
   return "Vazirmatn-Regular";
 }

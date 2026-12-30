@@ -1,0 +1,9 @@
+{
+  "devices.askedOther.few": "Am solicitat alte {count} dispozitive. Deschide Dispozitive pe unul dintre ele și aprobă eliminarea acolo.",
+  "groupRoom.moreAlerts.few": "{body} (S-au schimbat și alți {count} membri.)",
+  "mesh.connectionType.few": "{count} tipuri de conexiune",
+  "mesh.nearbyPhone.few": "{count} telefoane din apropiere",
+  "messageRequest.pending.few": "{count} mesaje în așteptare",
+  "offlineBanner.active.few": "Mesagerie offline activă · {count} telefoane din apropiere",
+  "safetyNumber.newDeviceWaiting.few": " {count} dispozitive noi așteaptă aprobarea ta."
+}

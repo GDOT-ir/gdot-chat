@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalenda na tarakimu",
+  "settings.calendarDigits": "Kalenda na tarakimu",
+  "settings.calendarDigitsSub": "Chagua kalenda ya Gregori au ya kienyeji na tarakimu za 0–9 au za kienyeji",
+  "calendarDigits.intro": "Chagua jinsi tarehe, nyakati, na nambari zinavyoonekana katika GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalenda",
+  "calendarDigits.calendarDefault": "Chaguo-msingi la lugha",
+  "calendarDigits.calendarGregorian": "Gregori",
+  "calendarDigits.calendarLocal": "Kalenda ya kienyeji ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalenda ya kienyeji",
+  "calendarDigits.digitsSection": "Tarakimu",
+  "calendarDigits.digitsDefault": "Chaguo-msingi la lugha",
+  "calendarDigits.digitsLatin": "Tarakimu za Magharibi (0–9)",
+  "calendarDigits.digitsLocal": "Tarakimu za kienyeji ({sample})",
+  "calendarDigits.previewLabel": "Hakikisho"
+}

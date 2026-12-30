@@ -1,0 +1,9 @@
+{
+  "devices.askedOther.few": "Požádali jsme {count} další zařízení. Otevřete na jednom z nich Zařízení a schvalte tam odebrání.",
+  "groupRoom.moreAlerts.few": "{body} (Změnili se také {count} další členové.)",
+  "mesh.connectionType.few": "{count} typy připojení",
+  "mesh.nearbyPhone.few": "{count} telefony v okolí",
+  "messageRequest.pending.few": "{count} čekající zprávy",
+  "offlineBanner.active.few": "Offline zprávy zapnuté · {count} telefony v okolí",
+  "safetyNumber.newDeviceWaiting.few": " {count} nová zařízení čekají na vaše schválení."
+}

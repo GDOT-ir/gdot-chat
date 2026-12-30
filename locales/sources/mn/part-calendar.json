@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Хуанли ба тоо",
+  "settings.calendarDigits": "Хуанли ба тоо",
+  "settings.calendarDigitsSub": "Григориан эсвэл орон нутгийн хуанли, 0–9 эсвэл орон нутгийн тоог сонгоно уу",
+  "calendarDigits.intro": "GDOT Chat дээр огноо, цаг, тоо хэрхэн харагдахыг сонгоно уу.",
+  "calendarDigits.calendarSection": "Хуанли",
+  "calendarDigits.calendarDefault": "Хэлний үндсэн тохиргоо",
+  "calendarDigits.calendarGregorian": "Григориан",
+  "calendarDigits.calendarLocal": "Орон нутгийн хуанли ({name})",
+  "calendarDigits.calendarLocalGeneric": "Орон нутгийн хуанли",
+  "calendarDigits.digitsSection": "Тоо",
+  "calendarDigits.digitsDefault": "Хэлний үндсэн тохиргоо",
+  "calendarDigits.digitsLatin": "Латин тоо (0–9)",
+  "calendarDigits.digitsLocal": "Орон нутгийн тоо ({sample})",
+  "calendarDigits.previewLabel": "Урьдчилан харах"
+}

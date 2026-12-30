@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kàlẹ́ńdà àti nọ́mbà",
+  "settings.calendarDigits": "Kàlẹ́ńdà àti nọ́mbà",
+  "settings.calendarDigitsSub": "Yan kàlẹ́ńdà Gregorian tàbí ti ìbílẹ̀ àti àwọn nọ́mbà 0–9 tàbí ti ìbílẹ̀",
+  "calendarDigits.intro": "Yan bí déètì, àkókò, àti nọ́mbà ṣe ń hàn nínú GDOT Chat.",
+  "calendarDigits.calendarSection": "Kàlẹ́ńdà",
+  "calendarDigits.calendarDefault": "Àkọ́yàn èdè",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Kàlẹ́ńdà ìbílẹ̀ ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kàlẹ́ńdà ìbílẹ̀",
+  "calendarDigits.digitsSection": "Àwọn nọ́mbà",
+  "calendarDigits.digitsDefault": "Àkọ́yàn èdè",
+  "calendarDigits.digitsLatin": "Àwọn nọ́mbà Ìwọ̀-oòrùn (0–9)",
+  "calendarDigits.digitsLocal": "Àwọn nọ́mbà ìbílẹ̀ ({sample})",
+  "calendarDigits.previewLabel": "Àwòkọ́"
+}

@@ -2,6 +2,21 @@ import path from "node:path";
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  plugins: [
+    {
+      // Vitest runs as ESM, where the loader's indirect Node require is unavailable.
+      // Give only this test environment access to the actual built locale packs.
+      name: "vitest-node-locale-packs",
+      enforce: "pre",
+      transform(code, id) {
+        if (!id.split("?")[0].endsWith("/lib/i18n/pack-loader.ts")) return null;
+        return code.replace(
+          'const req = Function("return require")() as NodeJS.Require;',
+          'const req = ((moduleId: string) => process.getBuiltinModule(moduleId)) as NodeJS.Require;',
+        );
+      },
+    },
+  ],
   define: {
     __DEV__: false,
   },

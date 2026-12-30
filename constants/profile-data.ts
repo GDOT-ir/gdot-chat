@@ -16,6 +16,7 @@ export type SettingsItem = {
     | "/devices"
     | "/profile-themes"
     | "/language"
+    | "/calendar-digits"
     | "/video-quality"
     | "/privacy"
     | "/auto-download";
@@ -97,6 +98,13 @@ export function getSettingsSections(): SettingsSection[] {
           title: t("settings.language"),
           subtitle: t("settings.languageSub"),
           icon: "language",
+        },
+        {
+          id: "calendar-digits",
+          href: "/calendar-digits",
+          title: t("settings.calendarDigits"),
+          subtitle: t("settings.calendarDigitsSub"),
+          icon: "calendar-today",
         },
       ],
     },

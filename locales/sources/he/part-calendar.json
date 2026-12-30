@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "לוח שנה וספרות",
+  "settings.calendarDigits": "לוח שנה וספרות",
+  "settings.calendarDigitsSub": "בחרו לוח שנה גרגוריאני או מקומי וספרות 0–9 או מקומיות",
+  "calendarDigits.intro": "בחרו כיצד יוצגו תאריכים, שעות ומספרים ב-GDOT Chat.",
+  "calendarDigits.calendarSection": "לוח שנה",
+  "calendarDigits.calendarDefault": "ברירת מחדל של השפה",
+  "calendarDigits.calendarGregorian": "גרגוריאני",
+  "calendarDigits.calendarLocal": "לוח שנה מקומי ({name})",
+  "calendarDigits.calendarLocalGeneric": "לוח שנה מקומי",
+  "calendarDigits.digitsSection": "ספרות",
+  "calendarDigits.digitsDefault": "ברירת מחדל של השפה",
+  "calendarDigits.digitsLatin": "ספרות מערביות (0–9)",
+  "calendarDigits.digitsLocal": "ספרות מקומיות ({sample})",
+  "calendarDigits.previewLabel": "תצוגה מקדימה"
+}

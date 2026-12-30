@@ -1,0 +1,16 @@
+{
+  "devices.askedOther.few": "Мы отправили запрос {count} другим устройствам. Откройте «Устройства» на одном из них и одобрите удаление там.",
+  "devices.askedOther.many": "Мы отправили запрос {count} другим устройствам. Откройте «Устройства» на одном из них и одобрите удаление там.",
+  "groupRoom.moreAlerts.few": "{body} (Также изменились ещё {count} участника.)",
+  "groupRoom.moreAlerts.many": "{body} (Также изменились ещё {count} участников.)",
+  "mesh.connectionType.few": "{count} типа соединения",
+  "mesh.connectionType.many": "{count} типов соединения",
+  "mesh.nearbyPhone.few": "{count} телефона поблизости",
+  "mesh.nearbyPhone.many": "{count} телефонов поблизости",
+  "messageRequest.pending.few": "{count} ожидающих сообщения",
+  "messageRequest.pending.many": "{count} ожидающих сообщений",
+  "offlineBanner.active.few": "Офлайн-сообщения включены · {count} телефона поблизости",
+  "offlineBanner.active.many": "Офлайн-сообщения включены · {count} телефонов поблизости",
+  "safetyNumber.newDeviceWaiting.few": " {count} новых устройства ожидают вашего одобрения.",
+  "safetyNumber.newDeviceWaiting.many": " {count} новых устройств ожидают вашего одобрения."
+}

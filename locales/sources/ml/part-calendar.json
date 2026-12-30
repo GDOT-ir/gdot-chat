@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "കലണ്ടറും അക്കങ്ങളും",
+  "settings.calendarDigits": "കലണ്ടറും അക്കങ്ങളും",
+  "settings.calendarDigitsSub": "ഗ്രിഗോറിയൻ അല്ലെങ്കിൽ പ്രാദേശിക കലണ്ടറും 0–9 അല്ലെങ്കിൽ പ്രാദേശിക അക്കങ്ങളും തിരഞ്ഞെടുക്കുക",
+  "calendarDigits.intro": "GDOT Chat-ൽ തീയതികൾ, സമയം, സംഖ്യകൾ എന്നിവ എങ്ങനെ കാണിക്കണമെന്ന് തിരഞ്ഞെടുക്കുക.",
+  "calendarDigits.calendarSection": "കലണ്ടർ",
+  "calendarDigits.calendarDefault": "ഭാഷയുടെ സ്ഥിരസ്ഥിതി",
+  "calendarDigits.calendarGregorian": "ഗ്രിഗോറിയൻ",
+  "calendarDigits.calendarLocal": "പ്രാദേശിക കലണ്ടർ ({name})",
+  "calendarDigits.calendarLocalGeneric": "പ്രാദേശിക കലണ്ടർ",
+  "calendarDigits.digitsSection": "അക്കങ്ങൾ",
+  "calendarDigits.digitsDefault": "ഭാഷയുടെ സ്ഥിരസ്ഥിതി",
+  "calendarDigits.digitsLatin": "പാശ്ചാത്യ അക്കങ്ങൾ (0–9)",
+  "calendarDigits.digitsLocal": "പ്രാദേശിക അക്കങ്ങൾ ({sample})",
+  "calendarDigits.previewLabel": "പ്രിവ്യൂ"
+}

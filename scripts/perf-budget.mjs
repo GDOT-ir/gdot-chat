@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // GDOT Chat bundle & APK size budget guard (PERF-24).
+// Hermes is measured with external source maps, matching the Android release build
+// (-output-source-map), so embedded debug info is not counted.
 // Measures Expo Hermes/JS bundle + total asset bytes in a temp dir outside the repo
 // and checks arm64-v8a release APKs when present.
 //
@@ -105,7 +107,7 @@ export function runExpoExport(repoRoot, platform) {
   try {
     execFileSync(
       "npx",
-      ["expo", "export", "--platform", platform, "--output-dir", outDir],
+      ["expo", "export", "--platform", platform, "--source-maps", "external", "--output-dir", outDir],
       {
         cwd: repoRoot,
         env: {

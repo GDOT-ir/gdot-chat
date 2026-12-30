@@ -2,9 +2,10 @@ import "@/lib/polyfills";
 import { AppErrorBoundary } from "@/components/telemetry/app-error-boundary";
 import { installGlobalCrashHandler } from "@/lib/telemetry/crash-reporter";
 import { useFonts } from "expo-font";
+import * as SplashScreen from "expo-splash-screen";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -19,7 +20,7 @@ import { buildNavigationTheme } from "@/constants/theme";
 import { httpFetch } from "@/lib/api/http-fetch";
 import { checkServerMinVersionOnce } from "@/lib/app-gate/server-min-version";
 import { API_BASE_URL, CLIENT_VERSION, KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
-import { resolveLocale, setActiveLocale, syncRtlDirection, useI18n } from "@/lib/i18n";
+import { ensureLocaleLoaded, resolveLocale, setActiveCalendarPreference, setActiveDigitsPreference, syncRtlDirection, useI18n } from "@/lib/i18n";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { AppLockProvider } from "@/lib/providers/app-lock-provider";
 import { AuthProvider } from "@/lib/providers/auth-provider";
@@ -39,6 +40,8 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
   const setSystemMode = useThemeStore((state) => state.setSystemMode);
   const systemScheme = useColorScheme();
   const languagePreference = useSettingsStore((state) => state.languagePreference);
+  const calendarPreference = useSettingsStore((state) => state.calendarPreference);
+  const digitsPreference = useSettingsStore((state) => state.digitsPreference);
 
   useFonts({
     "Vazirmatn-Regular": require("@/assets/fonts/Vazirmatn-Regular.ttf"),
@@ -54,12 +57,31 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
     setSystemMode(mode);
   }, [systemScheme, setSystemMode]);
 
+  const [localeReady, setLocaleReady] = useState(() => resolveLocale(languagePreference) === "en");
+
   useEffect(() => {
+    let cancelled = false;
     const resolved = resolveLocale(languagePreference);
-    setActiveLocale(resolved);
     syncRtlDirection(resolved);
+    void ensureLocaleLoaded(resolved)
+      .catch(() => undefined)
+      .finally(() => {
+        if (!cancelled) {
+          setLocaleReady(true);
+          void SplashScreen.hideAsync().catch(() => undefined);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [languagePreference]);
 
+  useEffect(() => {
+    setActiveCalendarPreference(calendarPreference);
+    setActiveDigitsPreference(digitsPreference);
+  }, [calendarPreference, digitsPreference]);
+
+  if (!localeReady) return null;
   return <>{children}</>;
 }
 
@@ -106,6 +128,7 @@ function RootNavigation() {
         />
         <Stack.Screen name="profile-themes" options={{ title: t("nav.themes") }} />
         <Stack.Screen name="language" options={{ title: t("nav.language") }} />
+        <Stack.Screen name="calendar-digits" options={{ title: t("nav.calendarDigits") }} />
         <Stack.Screen name="devices" options={{ title: t("nav.devices") }} />
         <Stack.Screen
           name="video-quality"
@@ -154,6 +177,7 @@ function RootNavigation() {
   );
 }
 
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 installGlobalCrashHandler();
 
 /** P2-15: once per launch, open the update gate early if the server needs a newer app (offline-safe). */

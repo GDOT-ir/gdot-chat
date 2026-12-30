@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Takvim ve rakamlar",
+  "settings.calendarDigits": "Takvim ve rakamlar",
+  "settings.calendarDigitsSub": "Miladi veya yerel takvim ile 0–9 veya yerel rakamları seçin",
+  "calendarDigits.intro": "GDOT Chat genelinde tarih, saat ve sayıların nasıl görüneceğini seçin.",
+  "calendarDigits.calendarSection": "Takvim",
+  "calendarDigits.calendarDefault": "Dil varsayılanı",
+  "calendarDigits.calendarGregorian": "Miladi",
+  "calendarDigits.calendarLocal": "Yerel takvim ({name})",
+  "calendarDigits.calendarLocalGeneric": "Yerel takvim",
+  "calendarDigits.digitsSection": "Rakamlar",
+  "calendarDigits.digitsDefault": "Dil varsayılanı",
+  "calendarDigits.digitsLatin": "Batı rakamları (0–9)",
+  "calendarDigits.digitsLocal": "Yerel rakamlar ({sample})",
+  "calendarDigits.previewLabel": "Önizleme"
+}

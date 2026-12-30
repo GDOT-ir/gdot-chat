@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalandarka iyo tirooyinka",
+  "settings.calendarDigits": "Kalandarka iyo tirooyinka",
+  "settings.calendarDigitsSub": "Dooro kalandarka Gregorian ama midka deegaanka iyo tirooyinka 0–9 ama deegaanka",
+  "calendarDigits.intro": "Dooro sida taariikhaha, waqtiyada, iyo tirooyinku uga muuqdaan GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalandarka",
+  "calendarDigits.calendarDefault": "U gaarka luuqadda",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Kalandarka deegaanka ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalandarka deegaanka",
+  "calendarDigits.digitsSection": "Tirooyinka",
+  "calendarDigits.digitsDefault": "U gaarka luuqadda",
+  "calendarDigits.digitsLatin": "Tirooyinka Galbeedka (0–9)",
+  "calendarDigits.digitsLocal": "Tirooyinka deegaanka ({sample})",
+  "calendarDigits.previewLabel": "Horudhac"
+}

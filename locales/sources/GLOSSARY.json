@@ -1,0 +1,245 @@
+{
+  "_note": "Core GDOT Chat security and product glossary. Localize each term consistently per language; never soften security warnings.",
+  "terms": [
+    {
+      "en": "GDOT Chat",
+      "guidance": "Keep in Latin ('GDOT Chat') for all 66 new languages (only fa uses «جی‌دات چت»)."
+    },
+    {
+      "en": "End-to-end encrypted",
+      "guidance": "Only you and the recipient can read messages; not even the server can read them."
+    },
+    {
+      "en": "Safety number",
+      "guidance": "Unique number shared with a contact to verify their identity in person."
+    },
+    {
+      "en": "Security identity",
+      "guidance": "A person's cryptographic identity in GDOT Chat (plain-language term for identity key)."
+    },
+    {
+      "en": "Security identity changed",
+      "guidance": "Security warning: the contact's identity key changed (reinstall, new phone, or possible interception). Never soften."
+    },
+    {
+      "en": "Safety checkup",
+      "guidance": "Guided security review checklist in Settings."
+    },
+    {
+      "en": "Blocked contacts",
+      "guidance": "Use one consistent term for blocked users/contacts everywhere."
+    },
+    {
+      "en": "Message requests",
+      "guidance": "Incoming messages from people who are not yet in your contacts."
+    },
+    {
+      "en": "Disappearing messages",
+      "guidance": "Messages that automatically delete after a chosen timer."
+    },
+    {
+      "en": "App PIN",
+      "guidance": "Numeric PIN (min 8 digits) that protects local encrypted chats on this phone."
+    },
+    {
+      "en": "Emergency erase PIN",
+      "guidance": "Secondary PIN that wipes local chats when entered on the lock screen (plain-language term for duress PIN)."
+    },
+    {
+      "en": "Recovery code",
+      "guidance": "24-word secret phrase used to recover the account if all devices are lost."
+    },
+    {
+      "en": "Backup piece",
+      "guidance": "One secret-sharing piece of a split recovery code (starts with gdot-s1-…)."
+    },
+    {
+      "en": "Chat backup",
+      "guidance": "Encrypted local/exported backup of chat history."
+    },
+    {
+      "en": "Copy chats",
+      "guidance": "Direct device-to-device encrypted chat history transfer."
+    },
+    {
+      "en": "Link a new device",
+      "guidance": "Attach another phone/device to the same account via QR code."
+    },
+    {
+      "en": "Your devices",
+      "guidance": "List of linked devices on the user's account."
+    },
+    {
+      "en": "Waiting (device)",
+      "guidance": "A newly linked device waiting through its safety delay before becoming active."
+    },
+    {
+      "en": "Approve together",
+      "guidance": "Requiring a second existing device or recovery code to approve a device change."
+    },
+    {
+      "en": "Server",
+      "guidance": "The GDOT Chat server hosting the user's account."
+    },
+    {
+      "en": "Other servers",
+      "guidance": "Federated servers that this server can communicate with."
+    },
+    {
+      "en": "Approved list",
+      "guidance": "List of other servers allowed to exchange messages with your server."
+    },
+    {
+      "en": "Server security code",
+      "guidance": "Certificate pin / fingerprint verifying the server's identity."
+    },
+    {
+      "en": "Certificate issuer",
+      "guidance": "Certificate Authority (CA) that issued the server's TLS certificate."
+    },
+    {
+      "en": "Public record of accounts",
+      "guidance": "Key Transparency log showing everyone the same device list for an account."
+    },
+    {
+      "en": "Independent checkers",
+      "guidance": "Key Transparency witnesses that co-sign the server's public record."
+    },
+    {
+      "en": "Nearby offline messaging",
+      "guidance": "Phone-to-phone Bluetooth / Wi-Fi mesh messaging without internet."
+    },
+    {
+      "en": "Connection type",
+      "guidance": "Mesh transport (LAN/hotspot, Wi-Fi Direct, Bluetooth, BLE)."
+    },
+    {
+      "en": "Nearby phone",
+      "guidance": "A nearby GDOT Chat device discovered over Bluetooth or Wi-Fi."
+    },
+    {
+      "en": "Passed on by another phone",
+      "guidance": "Multi-hop mesh relay through another nearby phone."
+    },
+    {
+      "en": "Radio visibility notice",
+      "guidance": "Security/privacy notice that enabling Mesh makes the device detectable to nearby Bluetooth/Wi-Fi scanners. Keep exact meaning."
+    },
+    {
+      "en": "Secure chip",
+      "guidance": "Phone's hardware keystore (Secure Enclave / StrongBox / TEE)."
+    },
+    {
+      "en": "Secure hardware failed",
+      "guidance": "Hard security error when hardware keystore fails; app will NOT fall back to software keys. Keep verbatim meaning."
+    },
+    {
+      "en": "Anonymous delivery",
+      "guidance": "Sealed sender — hiding from the server who sent a message."
+    },
+    {
+      "en": "Identified delivery",
+      "guidance": "Revealing the sender to the server when the recipient's server doesn't support anonymous delivery."
+    },
+    {
+      "en": "Invite link / Contact QR",
+      "guidance": "Signed QR code or link used to add a contact and verify their keys."
+    },
+    {
+      "en": "Read receipts",
+      "guidance": "Indicators showing when a message was read."
+    },
+    {
+      "en": "Lighter mode",
+      "guidance": "Performance mode reducing animations, shadows, and blur."
+    },
+    {
+      "en": "Smart notifications",
+      "guidance": "Privacy-preserving message notifications."
+    },
+    {
+      "en": "Background delivery",
+      "guidance": "Receiving messages when the app is in the background."
+    },
+    {
+      "en": "Auto-download media",
+      "guidance": "Automatic downloading of incoming photos, voice notes, videos, and files."
+    },
+    {
+      "en": "Voice and video messages",
+      "guidance": "Recording quality settings for voice/video notes."
+    },
+    {
+      "en": "Private network",
+      "guidance": "Intranet / local-only mode without public internet services."
+    },
+    {
+      "en": "Crash reports",
+      "guidance": "Optional privacy-scrubbed crash diagnostics."
+    },
+    {
+      "en": "Export my data",
+      "guidance": "Exporting a copy of the user's account/chat data."
+    },
+    {
+      "en": "Delete account",
+      "guidance": "Permanent, irreversible deletion of server account and local data."
+    },
+    {
+      "en": "Sign out",
+      "guidance": "Erasing local chats and encryption keys on this phone and signing this device out."
+    },
+    {
+      "en": "Verified / Not verified",
+      "guidance": "Whether a contact's safety number has been confirmed."
+    },
+    {
+      "en": "Key changed",
+      "guidance": "Short warning badge when a group member's security identity changed."
+    },
+    {
+      "en": "Group info",
+      "guidance": "Group details, members, and settings screen."
+    },
+    {
+      "en": "Confirm members",
+      "guidance": "Confirming a group's signed member list."
+    },
+    {
+      "en": "Admin / Member",
+      "guidance": "Roles inside a group chat."
+    },
+    {
+      "en": "Pending",
+      "guidance": "Waiting for approval or confirmation."
+    },
+    {
+      "en": "Delivered / Read / Sent / Failed",
+      "guidance": "Message delivery status labels."
+    },
+    {
+      "en": "Waiting to send securely",
+      "guidance": "Message queued until recipient's encryption keys are confirmed."
+    },
+    {
+      "en": "Privacy policy / Terms of use",
+      "guidance": "Legal documents (bodies remain in English; titles/buttons are translated)."
+    },
+    {
+      "en": "Open-source licenses",
+      "guidance": "List of third-party open-source components and licenses."
+    },
+    {
+      "en": "System default",
+      "guidance": "Follow the phone's operating system language setting."
+    },
+    {
+      "en": "Restart the app",
+      "guidance": "Close the app completely and open it again to apply RTL/LTR layout change."
+    },
+    {
+      "en": "B / KB / MB / GB / TB",
+      "guidance": "Byte size units; translate where natural in the target language."
+    }
+  ]
+}

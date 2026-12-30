@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -76,4 +76,31 @@ describe("perf-budget guard (PERF-24)", () => {
     writeFileSync(path.join(relDir, "app-intranet-arm64-v8a-release.apk"), Buffer.alloc(1100));
     expect(runPerfBudget(["--apk-only", "--require-apk", "--json"], repo)).toBe(1);
   });
+
+  it("measures the shipped Hermes form with external source maps", () => {
+    const script = readFileSync(path.resolve(__dirname, "..", "..", "scripts", "perf-budget.mjs"), "utf8");
+    expect(script).toContain('"--source-maps", "external"');
+
+    const gradlePlugin = readFileSync(
+      path.resolve(
+        __dirname,
+        "..",
+        "..",
+        "node_modules/@react-native/gradle-plugin/react-native-gradle-plugin/src/main/kotlin/com/facebook/react/ReactExtension.kt",
+      ),
+      "utf8",
+    );
+    expect(gradlePlugin).toContain('convention(listOf("-O", "-output-source-map"))');
+
+    const appGradle = readFileSync(path.resolve(__dirname, "..", "..", "android", "app", "build.gradle"), "utf8");
+    const override = appGradle.match(/^\s*hermesFlags\s*=\s*(\[[^\]]*\])/m);
+    if (override) expect(override[1]).toContain("-output-source-map");
+
+    const xcode = readFileSync(
+      path.resolve(__dirname, "..", "..", "node_modules/react-native/scripts/react-native-xcode.sh"),
+      "utf8",
+    );
+    expect(xcode).toContain("-output-source-map");
+  });
+
 });

@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ዓውደ-ኣዋርሕን ኣሃዛትን",
+  "settings.calendarDigits": "ዓውደ-ኣዋርሕን ኣሃዛትን",
+  "settings.calendarDigitsSub": "ግሪጎሪያዊ ወይ ከባብያዊ ዓውደ-ኣዋርሕን 0–9 ወይ ከባብያዊ ኣሃዛትን ምረጽ",
+  "calendarDigits.intro": "ዕለታት፣ ሰዓታትን ኣሃዛትን ኣብ GDOT Chat ከመይ ከም ዝርኣዩ ምረጽ።",
+  "calendarDigits.calendarSection": "ዓውደ-ኣዋርሕ",
+  "calendarDigits.calendarDefault": "ናይ ቋንቋ ነባሪ",
+  "calendarDigits.calendarGregorian": "ግሪጎሪያዊ",
+  "calendarDigits.calendarLocal": "ከባብያዊ ዓውደ-ኣዋርሕ ({name})",
+  "calendarDigits.calendarLocalGeneric": "ከባብያዊ ዓውደ-ኣዋርሕ",
+  "calendarDigits.digitsSection": "ኣሃዛት",
+  "calendarDigits.digitsDefault": "ናይ ቋንቋ ነባሪ",
+  "calendarDigits.digitsLatin": "ምዕራባዊ ኣሃዛት (0–9)",
+  "calendarDigits.digitsLocal": "ከባብያዊ ኣሃዛት ({sample})",
+  "calendarDigits.previewLabel": "ቅድመ-ርእይቶ"
+}

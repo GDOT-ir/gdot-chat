@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalanda da lambobi",
+  "settings.calendarDigits": "Kalanda da lambobi",
+  "settings.calendarDigitsSub": "Zaɓi kalandar Gregorian ko ta gida da lambobin 0–9 ko na gida",
+  "calendarDigits.intro": "Zaɓi yadda kwanan wata, lokaci, da lambobi ke bayyana a GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalanda",
+  "calendarDigits.calendarDefault": "Na asali na harshe",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Kalandar gida ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalandar gida",
+  "calendarDigits.digitsSection": "Lambobi",
+  "calendarDigits.digitsDefault": "Na asali na harshe",
+  "calendarDigits.digitsLatin": "Lambobin yamma (0–9)",
+  "calendarDigits.digitsLocal": "Lambobin gida ({sample})",
+  "calendarDigits.previewLabel": "Samfoti"
+}

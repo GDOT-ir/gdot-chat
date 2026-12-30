@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ប្រតិទិន និងលេខ",
+  "settings.calendarDigits": "ប្រតិទិន និងលេខ",
+  "settings.calendarDigitsSub": "ជ្រើសប្រតិទិនសកល ឬប្រតិទិនក្នុងស្រុក និងលេខ 0–9 ឬលេខក្នុងស្រុក",
+  "calendarDigits.intro": "ជ្រើសរបៀបបង្ហាញកាលបរិច្ឆេទ ម៉ោង និងលេខនៅក្នុង GDOT Chat។",
+  "calendarDigits.calendarSection": "ប្រតិទិន",
+  "calendarDigits.calendarDefault": "លំនាំដើមនៃភាសា",
+  "calendarDigits.calendarGregorian": "សកល (Gregorian)",
+  "calendarDigits.calendarLocal": "ប្រតិទិនក្នុងស្រុក ({name})",
+  "calendarDigits.calendarLocalGeneric": "ប្រតិទិនក្នុងស្រុក",
+  "calendarDigits.digitsSection": "លេខ",
+  "calendarDigits.digitsDefault": "លំនាំដើមនៃភាសា",
+  "calendarDigits.digitsLatin": "លេខឡាតាំង (0–9)",
+  "calendarDigits.digitsLocal": "លេខក្នុងស្រុក ({sample})",
+  "calendarDigits.previewLabel": "មើលជាមុន"
+}

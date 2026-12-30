@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "달력 및 숫자",
+  "settings.calendarDigits": "달력 및 숫자",
+  "settings.calendarDigitsSub": "그레고리력 또는 현지 달력과 0–9 또는 현지 숫자를 선택하세요",
+  "calendarDigits.intro": "GDOT Chat에서 날짜, 시간 및 숫자가 표시되는 방식을 선택합니다.",
+  "calendarDigits.calendarSection": "달력",
+  "calendarDigits.calendarDefault": "언어 기본값",
+  "calendarDigits.calendarGregorian": "그레고리력",
+  "calendarDigits.calendarLocal": "현지 달력 ({name})",
+  "calendarDigits.calendarLocalGeneric": "현지 달력",
+  "calendarDigits.digitsSection": "숫자",
+  "calendarDigits.digitsDefault": "언어 기본값",
+  "calendarDigits.digitsLatin": "서양 숫자 (0–9)",
+  "calendarDigits.digitsLocal": "현지 숫자 ({sample})",
+  "calendarDigits.previewLabel": "미리보기"
+}

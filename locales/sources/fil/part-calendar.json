@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalendaryo at mga numero",
+  "settings.calendarDigits": "Kalendaryo at mga numero",
+  "settings.calendarDigitsSub": "Pumili ng Gregorian o lokal na kalendaryo at 0–9 o lokal na mga numero",
+  "calendarDigits.intro": "Piliin kung paano ipinapakita ang mga petsa, oras, at numero sa GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalendaryo",
+  "calendarDigits.calendarDefault": "Default ng wika",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Lokal na kalendaryo ({name})",
+  "calendarDigits.calendarLocalGeneric": "Lokal na kalendaryo",
+  "calendarDigits.digitsSection": "Mga numero",
+  "calendarDigits.digitsDefault": "Default ng wika",
+  "calendarDigits.digitsLatin": "Kanluraning numero (0–9)",
+  "calendarDigits.digitsLocal": "Lokal na mga numero ({sample})",
+  "calendarDigits.previewLabel": "Preview"
+}

@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "የቀን መቁጠሪያ እና ቁጥሮች",
+  "settings.calendarDigits": "የቀን መቁጠሪያ እና ቁጥሮች",
+  "settings.calendarDigitsSub": "የግሪጎሪያን ወይም የአካባቢ የቀን መቁጠሪያ እና 0–9 ወይም የአካባቢ ቁጥሮችን ይምረጡ",
+  "calendarDigits.intro": "ቀኖች፣ ሰዓቶች እና ቁጥሮች በGDOT Chat ውስጥ እንዴት እንደሚታዩ ይምረጡ።",
+  "calendarDigits.calendarSection": "የቀን መቁጠሪያ",
+  "calendarDigits.calendarDefault": "የቋንቋ ነባሪ",
+  "calendarDigits.calendarGregorian": "ግሪጎሪያን",
+  "calendarDigits.calendarLocal": "የአካባቢ የቀን መቁጠሪያ ({name})",
+  "calendarDigits.calendarLocalGeneric": "የአካባቢ የቀን መቁጠሪያ",
+  "calendarDigits.digitsSection": "ቁጥሮች",
+  "calendarDigits.digitsDefault": "የቋንቋ ነባሪ",
+  "calendarDigits.digitsLatin": "ምዕራባዊ ቁጥሮች (0–9)",
+  "calendarDigits.digitsLocal": "የአካባቢ ቁጥሮች ({sample})",
+  "calendarDigits.previewLabel": "ቅድመ-ዕይታ"
+}

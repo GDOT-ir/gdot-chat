@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "કૅલેન્ડર અને અંકો",
+  "settings.calendarDigits": "કૅલેન્ડર અને અંકો",
+  "settings.calendarDigitsSub": "ગ્રેગોરિયન અથવા સ્થાનિક કૅલેન્ડર અને 0–9 અથવા સ્થાનિક અંકો પસંદ કરો",
+  "calendarDigits.intro": "GDOT Chat માં તારીખ, સમય અને અંકો કેવી રીતે દેખાય તે પસંદ કરો.",
+  "calendarDigits.calendarSection": "કૅલેન્ડર",
+  "calendarDigits.calendarDefault": "ભાષાનો ડિફૉલ્ટ",
+  "calendarDigits.calendarGregorian": "ગ્રેગોરિયન",
+  "calendarDigits.calendarLocal": "સ્થાનિક કૅલેન્ડર ({name})",
+  "calendarDigits.calendarLocalGeneric": "સ્થાનિક કૅલેન્ડર",
+  "calendarDigits.digitsSection": "અંકો",
+  "calendarDigits.digitsDefault": "ભાષાનો ડિફૉલ્ટ",
+  "calendarDigits.digitsLatin": "પશ્ચિમી અંકો (0–9)",
+  "calendarDigits.digitsLocal": "સ્થાનિક અંકો ({sample})",
+  "calendarDigits.previewLabel": "પૂર્વાવલોકન"
+}

@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "カレンダーと数字",
+  "settings.calendarDigits": "カレンダーと数字",
+  "settings.calendarDigitsSub": "西暦または現地暦と、0–9または現地の数字を選択します",
+  "calendarDigits.intro": "GDOT Chat で日付・時刻・数字をどのように表示するかを選択します。",
+  "calendarDigits.calendarSection": "カレンダー",
+  "calendarDigits.calendarDefault": "言語の既定",
+  "calendarDigits.calendarGregorian": "西暦",
+  "calendarDigits.calendarLocal": "現地暦（{name}）",
+  "calendarDigits.calendarLocalGeneric": "現地暦",
+  "calendarDigits.digitsSection": "数字",
+  "calendarDigits.digitsDefault": "言語の既定",
+  "calendarDigits.digitsLatin": "算用数字（0–9）",
+  "calendarDigits.digitsLocal": "現地の数字（{sample}）",
+  "calendarDigits.previewLabel": "プレビュー"
+}

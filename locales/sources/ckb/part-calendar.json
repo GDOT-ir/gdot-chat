@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ڕۆژژمێر و ژمارەکان",
+  "settings.calendarDigits": "ڕۆژژمێر و ژمارەکان",
+  "settings.calendarDigitsSub": "ڕۆژژمێری زایینی یان ناوخۆیی و ژمارەی 0–9 یان ناوخۆیی هەڵبژێرە",
+  "calendarDigits.intro": "هەڵبژێرە چۆن بەروار، کات و ژمارەکان لە GDOT Chat پیشان بدرێن.",
+  "calendarDigits.calendarSection": "ڕۆژژمێر",
+  "calendarDigits.calendarDefault": "بنەڕەتی زمان",
+  "calendarDigits.calendarGregorian": "زایینی",
+  "calendarDigits.calendarLocal": "ڕۆژژمێری ناوخۆیی ({name})",
+  "calendarDigits.calendarLocalGeneric": "ڕۆژژمێری ناوخۆیی",
+  "calendarDigits.digitsSection": "ژمارەکان",
+  "calendarDigits.digitsDefault": "بنەڕەتی زمان",
+  "calendarDigits.digitsLatin": "ژمارەی ڕۆژئاوایی (0–9)",
+  "calendarDigits.digitsLocal": "ژمارەی ناوخۆیی ({sample})",
+  "calendarDigits.previewLabel": "پێشبینین"
+}

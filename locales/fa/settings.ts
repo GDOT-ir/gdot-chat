@@ -380,7 +380,6 @@ export const FA_SETTINGS = {
   "language.persianSub": "فارسی (راست‌به‌چپ، تقویم خورشیدی)",
   "language.restartTitle": "برنامه را دوباره باز کنید",
   "language.restartBody": "برای اعمال جهت چیدمان جدید، برنامه را کاملاً ببندید و دوباره باز کنید.",
-  "language.faPendingNote": "ترجمه فارسی آماده است.",
   "profilePhoto.change": "تغییر عکس",
   "profilePhoto.chooseFromLibrary": "انتخاب از گالری",
   "profilePhoto.takePhoto": "گرفتن عکس",

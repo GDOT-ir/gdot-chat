@@ -1,5 +1,6 @@
 import type { MessageKey } from "./en";
 import { FA_AUTH } from "./fa/auth";
+import { FA_CALENDAR } from "./fa/calendar";
 import { FA_BACKUP_MESH_SERVERS } from "./fa/backup-mesh-servers";
 import { FA_CHAT } from "./fa/chat";
 import { FA_COMMON } from "./fa/common";
@@ -16,4 +17,5 @@ export const FA_MESSAGES: Record<MessageKey, string> = {
   ...FA_SECURITY,
   ...FA_SETTINGS,
   ...FA_BACKUP_MESH_SERVERS,
+  ...FA_CALENDAR,
 };

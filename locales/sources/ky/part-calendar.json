@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Календарь жана сандар",
+  "settings.calendarDigits": "Календарь жана сандар",
+  "settings.calendarDigitsSub": "Григориан же жергиликтүү календарды жана 0–9 же жергиликтүү сандарды тандаңыз",
+  "calendarDigits.intro": "GDOT Chat ичинде дата, убакыт жана сандар кантип көрсөтүлөрүн тандаңыз.",
+  "calendarDigits.calendarSection": "Календарь",
+  "calendarDigits.calendarDefault": "Тилдин демейкиси",
+  "calendarDigits.calendarGregorian": "Григориан",
+  "calendarDigits.calendarLocal": "Жергиликтүү календарь ({name})",
+  "calendarDigits.calendarLocalGeneric": "Жергиликтүү календарь",
+  "calendarDigits.digitsSection": "Сандар",
+  "calendarDigits.digitsDefault": "Тилдин демейкиси",
+  "calendarDigits.digitsLatin": "Батыш сандары (0–9)",
+  "calendarDigits.digitsLocal": "Жергиликтүү сандар ({sample})",
+  "calendarDigits.previewLabel": "Алдын ала көрүү"
+}

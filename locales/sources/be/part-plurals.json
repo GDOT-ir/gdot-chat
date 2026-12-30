@@ -1,0 +1,16 @@
+{
+  "devices.askedOther.few": "Мы адправілі запыт {count} іншым прыладам. Адкрыйце «Прылады» на адной з іх і ўхваліце выдаленне там.",
+  "devices.askedOther.many": "Мы адправілі запыт {count} іншым прыладам. Адкрыйце «Прылады» на адной з іх і ўхваліце выдаленне там.",
+  "groupRoom.moreAlerts.few": "{body} (Таксама змяніліся яшчэ {count} удзельнікі.)",
+  "groupRoom.moreAlerts.many": "{body} (Таксама змянілася яшчэ {count} удзельнікаў.)",
+  "mesh.connectionType.few": "{count} тыпы злучэння",
+  "mesh.connectionType.many": "{count} тыпаў злучэння",
+  "mesh.nearbyPhone.few": "{count} тэлефоны побач",
+  "mesh.nearbyPhone.many": "{count} тэлефонаў побач",
+  "messageRequest.pending.few": "{count} паведамленні, якія чакаюць",
+  "messageRequest.pending.many": "{count} паведамленняў, якія чакаюць",
+  "offlineBanner.active.few": "Афлайн-паведамленні ўключаныя · {count} тэлефоны побач",
+  "offlineBanner.active.many": "Афлайн-паведамленні ўключаныя · {count} тэлефонаў побач",
+  "safetyNumber.newDeviceWaiting.few": " {count} новыя прылады чакаюць вашага ўхвалення.",
+  "safetyNumber.newDeviceWaiting.many": " {count} новых прылад чакаюць вашага ўхвалення."
+}

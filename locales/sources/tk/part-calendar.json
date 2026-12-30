@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Senenama we sanlar",
+  "settings.calendarDigits": "Senenama we sanlar",
+  "settings.calendarDigitsSub": "Grigorian ýa-da ýerli senenamany we 0–9 ýa-da ýerli sanlary saýlaň",
+  "calendarDigits.intro": "GDOT Chat-da seneleriň, wagtlaryň we sanlaryň nähili görkeziljekdigini saýlaň.",
+  "calendarDigits.calendarSection": "Senenama",
+  "calendarDigits.calendarDefault": "Diliň başlangyç sazlamasy",
+  "calendarDigits.calendarGregorian": "Grigorian",
+  "calendarDigits.calendarLocal": "Ýerli senenama ({name})",
+  "calendarDigits.calendarLocalGeneric": "Ýerli senenama",
+  "calendarDigits.digitsSection": "Sanlar",
+  "calendarDigits.digitsDefault": "Diliň başlangyç sazlamasy",
+  "calendarDigits.digitsLatin": "Günbatar sanlary (0–9)",
+  "calendarDigits.digitsLocal": "Ýerli sanlar ({sample})",
+  "calendarDigits.previewLabel": "Öňünden görüş"
+}

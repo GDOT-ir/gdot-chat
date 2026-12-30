@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "التقويم والأرقام",
+  "settings.calendarDigits": "التقويم والأرقام",
+  "settings.calendarDigitsSub": "اختر التقويم الميلادي أو المحلي والأرقام 0–9 أو المحلية",
+  "calendarDigits.intro": "اختر كيفية عرض التواريخ والأوقات والأرقام في GDOT Chat.",
+  "calendarDigits.calendarSection": "التقويم",
+  "calendarDigits.calendarDefault": "افتراضي اللغة",
+  "calendarDigits.calendarGregorian": "ميلادي",
+  "calendarDigits.calendarLocal": "التقويم المحلي ({name})",
+  "calendarDigits.calendarLocalGeneric": "التقويم المحلي",
+  "calendarDigits.digitsSection": "الأرقام",
+  "calendarDigits.digitsDefault": "افتراضي اللغة",
+  "calendarDigits.digitsLatin": "الأرقام اللاتينية (0–9)",
+  "calendarDigits.digitsLocal": "الأرقام المحلية ({sample})",
+  "calendarDigits.previewLabel": "معاينة"
+}

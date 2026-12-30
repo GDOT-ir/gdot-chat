@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Təqvim və rəqəmlər",
+  "settings.calendarDigits": "Təqvim və rəqəmlər",
+  "settings.calendarDigitsSub": "Qriqorian və ya yerli təqvimi, 0–9 və ya yerli rəqəmləri seçin",
+  "calendarDigits.intro": "GDOT Chat-da tarixlərin, saatların və rəqəmlərin necə göstəriləcəyini seçin.",
+  "calendarDigits.calendarSection": "Təqvim",
+  "calendarDigits.calendarDefault": "Dil standartı",
+  "calendarDigits.calendarGregorian": "Qriqorian",
+  "calendarDigits.calendarLocal": "Yerli təqvim ({name})",
+  "calendarDigits.calendarLocalGeneric": "Yerli təqvim",
+  "calendarDigits.digitsSection": "Rəqəmlər",
+  "calendarDigits.digitsDefault": "Dil standartı",
+  "calendarDigits.digitsLatin": "Qərb rəqəmləri (0–9)",
+  "calendarDigits.digitsLocal": "Yerli rəqəmlər ({sample})",
+  "calendarDigits.previewLabel": "Önizləmə"
+}

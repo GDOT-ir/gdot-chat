@@ -1,0 +1,16 @@
+{
+  "devices.askedOther.few": "Wysłaliśmy prośbę do {count} innych urządzeń. Otwórz Urządzenia na jednym z nich i zatwierdź tam usunięcie.",
+  "devices.askedOther.many": "Wysłaliśmy prośbę do {count} innych urządzeń. Otwórz Urządzenia na jednym z nich i zatwierdź tam usunięcie.",
+  "groupRoom.moreAlerts.few": "{body} (Zmieniło się również {count} innych członków.)",
+  "groupRoom.moreAlerts.many": "{body} (Zmieniło się również {count} innych członków.)",
+  "mesh.connectionType.few": "{count} typy połączenia",
+  "mesh.connectionType.many": "{count} typów połączenia",
+  "mesh.nearbyPhone.few": "{count} telefony w pobliżu",
+  "mesh.nearbyPhone.many": "{count} telefonów w pobliżu",
+  "messageRequest.pending.few": "{count} oczekujące wiadomości",
+  "messageRequest.pending.many": "{count} oczekujących wiadomości",
+  "offlineBanner.active.few": "Wiadomości offline włączone · {count} telefony w pobliżu",
+  "offlineBanner.active.many": "Wiadomości offline włączone · {count} telefonów w pobliżu",
+  "safetyNumber.newDeviceWaiting.few": " {count} nowe urządzenia czekają na Twoje zatwierdzenie.",
+  "safetyNumber.newDeviceWaiting.many": " {count} nowych urządzeń czeka na Twoje zatwierdzenie."
+}

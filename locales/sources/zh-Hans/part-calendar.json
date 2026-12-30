@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "日历与数字",
+  "settings.calendarDigits": "日历与数字",
+  "settings.calendarDigitsSub": "选择公历或本地日历，以及 0–9 或本地数字",
+  "calendarDigits.intro": "选择 GDOT Chat 中日期、时间和数字的显示方式。",
+  "calendarDigits.calendarSection": "日历",
+  "calendarDigits.calendarDefault": "语言默认",
+  "calendarDigits.calendarGregorian": "公历",
+  "calendarDigits.calendarLocal": "本地日历（{name}）",
+  "calendarDigits.calendarLocalGeneric": "本地日历",
+  "calendarDigits.digitsSection": "数字",
+  "calendarDigits.digitsDefault": "语言默认",
+  "calendarDigits.digitsLatin": "西文数字（0–9）",
+  "calendarDigits.digitsLocal": "本地数字（{sample}）",
+  "calendarDigits.previewLabel": "预览"
+}

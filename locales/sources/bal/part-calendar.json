@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "کیلنڈر ءُ عدد",
+  "settings.calendarDigits": "کیلنڈر ءُ عدد",
+  "settings.calendarDigitsSub": "میلادی یا مقامی کیلنڈر ءُ 0–9 یا مقامی عدد گچین کن",
+  "calendarDigits.intro": "GDOT Chat ءَ تاریخ، وخت ءُ عدد چطور پیش دارگ بہ بنت گچین کن۔",
+  "calendarDigits.calendarSection": "کیلنڈر",
+  "calendarDigits.calendarDefault": "زبان ءِ ڈیفالٹ",
+  "calendarDigits.calendarGregorian": "میلادی",
+  "calendarDigits.calendarLocal": "مقامی کیلنڈر ({name})",
+  "calendarDigits.calendarLocalGeneric": "مقامی کیلنڈر",
+  "calendarDigits.digitsSection": "عدد",
+  "calendarDigits.digitsDefault": "زبان ءِ ڈیفالٹ",
+  "calendarDigits.digitsLatin": "مغربی عدد (0–9)",
+  "calendarDigits.digitsLocal": "مقامی عدد ({sample})",
+  "calendarDigits.previewLabel": "پیش نظارہ"
+}

@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Ημερολόγιο & ψηφία",
+  "settings.calendarDigits": "Ημερολόγιο & ψηφία",
+  "settings.calendarDigitsSub": "Επιλέξτε γρηγοριανό ή τοπικό ημερολόγιο και ψηφία 0–9 ή τοπικά",
+  "calendarDigits.intro": "Επιλέξτε πώς εμφανίζονται οι ημερομηνίες, οι ώρες και οι αριθμοί στο GDOT Chat.",
+  "calendarDigits.calendarSection": "Ημερολόγιο",
+  "calendarDigits.calendarDefault": "Προεπιλογή γλώσσας",
+  "calendarDigits.calendarGregorian": "Γρηγοριανό",
+  "calendarDigits.calendarLocal": "Τοπικό ημερολόγιο ({name})",
+  "calendarDigits.calendarLocalGeneric": "Τοπικό ημερολόγιο",
+  "calendarDigits.digitsSection": "Ψηφία",
+  "calendarDigits.digitsDefault": "Προεπιλογή γλώσσας",
+  "calendarDigits.digitsLatin": "Δυτικά ψηφία (0–9)",
+  "calendarDigits.digitsLocal": "Τοπικά ψηφία ({sample})",
+  "calendarDigits.previewLabel": "Προεπισκόπηση"
+}

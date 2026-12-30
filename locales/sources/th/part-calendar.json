@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ปฏิทินและตัวเลข",
+  "settings.calendarDigits": "ปฏิทินและตัวเลข",
+  "settings.calendarDigitsSub": "เลือกปฏิทินสากลหรือท้องถิ่น และตัวเลข 0–9 หรือตัวเลขท้องถิ่น",
+  "calendarDigits.intro": "เลือกวิธีแสดงวันที่ เวลา และตัวเลขใน GDOT Chat",
+  "calendarDigits.calendarSection": "ปฏิทิน",
+  "calendarDigits.calendarDefault": "ค่าเริ่มต้นของภาษา",
+  "calendarDigits.calendarGregorian": "คริสต์ศักราช (Gregorian)",
+  "calendarDigits.calendarLocal": "ปฏิทินท้องถิ่น ({name})",
+  "calendarDigits.calendarLocalGeneric": "ปฏิทินท้องถิ่น",
+  "calendarDigits.digitsSection": "ตัวเลข",
+  "calendarDigits.digitsDefault": "ค่าเริ่มต้นของภาษา",
+  "calendarDigits.digitsLatin": "เลขอารบิก (0–9)",
+  "calendarDigits.digitsLocal": "ตัวเลขท้องถิ่น ({sample})",
+  "calendarDigits.previewLabel": "ตัวอย่าง"
+}

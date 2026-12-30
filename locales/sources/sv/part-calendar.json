@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalender och siffror",
+  "settings.calendarDigits": "Kalender och siffror",
+  "settings.calendarDigitsSub": "Välj gregoriansk eller lokal kalender samt 0–9 eller lokala siffror",
+  "calendarDigits.intro": "Välj hur datum, tider och siffror visas i GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalender",
+  "calendarDigits.calendarDefault": "Språkets standard",
+  "calendarDigits.calendarGregorian": "Gregoriansk",
+  "calendarDigits.calendarLocal": "Lokal kalender ({name})",
+  "calendarDigits.calendarLocalGeneric": "Lokal kalender",
+  "calendarDigits.digitsSection": "Siffror",
+  "calendarDigits.digitsDefault": "Språkets standard",
+  "calendarDigits.digitsLatin": "Västerländska siffror (0–9)",
+  "calendarDigits.digitsLocal": "Lokala siffror ({sample})",
+  "calendarDigits.previewLabel": "Förhandsgranskning"
+}

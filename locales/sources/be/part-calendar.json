@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Каляндар і лічбы",
+  "settings.calendarDigits": "Каляндар і лічбы",
+  "settings.calendarDigitsSub": "Выберыце грыгарыянскі або мясцовы каляндар і лічбы 0–9 або мясцовыя",
+  "calendarDigits.intro": "Выберыце, як даты, час і лічбы будуць паказвацца ў GDOT Chat.",
+  "calendarDigits.calendarSection": "Каляндар",
+  "calendarDigits.calendarDefault": "Па змаўчанні для мовы",
+  "calendarDigits.calendarGregorian": "Грыгарыянскі",
+  "calendarDigits.calendarLocal": "Мясцовы каляндар ({name})",
+  "calendarDigits.calendarLocalGeneric": "Мясцовы каляндар",
+  "calendarDigits.digitsSection": "Лічбы",
+  "calendarDigits.digitsDefault": "Па змаўчанні для мовы",
+  "calendarDigits.digitsLatin": "Заходнія лічбы (0–9)",
+  "calendarDigits.digitsLocal": "Мясцовыя лічбы ({sample})",
+  "calendarDigits.previewLabel": "Папярэдні прагляд"
+}

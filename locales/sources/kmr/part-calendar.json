@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Salname û hejmar",
+  "settings.calendarDigits": "Salname û hejmar",
+  "settings.calendarDigitsSub": "Salnameya Mîladî an herêmî û hejmarên 0–9 an herêmî hilbijêre",
+  "calendarDigits.intro": "Hilbijêre ka dîrok, dem û hejmar di GDOT Chat de çawa werin nîşandan.",
+  "calendarDigits.calendarSection": "Salname",
+  "calendarDigits.calendarDefault": "Berdesta ziman",
+  "calendarDigits.calendarGregorian": "Mîladî",
+  "calendarDigits.calendarLocal": "Salnameya herêmî ({name})",
+  "calendarDigits.calendarLocalGeneric": "Salnameya herêmî",
+  "calendarDigits.digitsSection": "Hejmar",
+  "calendarDigits.digitsDefault": "Berdesta ziman",
+  "calendarDigits.digitsLatin": "Hejmarên rojavayî (0–9)",
+  "calendarDigits.digitsLocal": "Hejmarên herêmî ({sample})",
+  "calendarDigits.previewLabel": "Pêşdîtin"
+}

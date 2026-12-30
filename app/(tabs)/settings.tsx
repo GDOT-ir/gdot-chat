@@ -39,7 +39,7 @@ import {
   type SettingsSection as SettingsSectionType,
 } from "@/constants/profile-data";
 import { useAuth } from "@/lib/providers/auth-provider";
-import { useI18n } from "@/lib/i18n";
+import { LOCALE_META_BY_CODE, useI18n } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settings-store";
 import { VIDEO_RECORDING_QUALITY_LABELS } from "@/lib/media/video-recording-quality";
 import { AUTO_DOWNLOAD_LABELS } from "@/lib/media/auto-download-policy";
@@ -141,7 +141,7 @@ export default function SettingsScreen() {
             : itemId === "appearance"
               ? { ...items[itemId], value: APP_THEMES.find((theme) => theme.id === themeId)?.label ?? t("themes.fallback") }
             : itemId === "language"
-              ? { ...items[itemId], value: languagePreference === "system" ? t("language.system") : languagePreference === "fa" ? t("language.persian") : t("language.english") }
+              ? { ...items[itemId], value: languagePreference === "system" ? t("language.system") : (LOCALE_META_BY_CODE[languagePreference]?.nativeName ?? t("language.english")) }
           : itemId === "devices"
             ? {
                 ...items[itemId],
@@ -225,7 +225,7 @@ export default function SettingsScreen() {
 
         <SettingsSection section={category("appearance")}>
           <ThemesCard />
-          {rows("appearance", "language", "fast-mode", "notifications")}
+          {rows("appearance", "language", "calendar-digits", "fast-mode", "notifications")}
           <BackgroundDeliveryCard />
         </SettingsSection>
 

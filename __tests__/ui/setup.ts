@@ -1,5 +1,25 @@
 
 
+jest.mock("@/lib/i18n/pack-manifest", () => {
+  const fixture = require("./locale-packs-fixture") as typeof import("./locale-packs-fixture");
+  return fixture.localePackManifest();
+});
+
+jest.mock("expo-asset", () => {
+  const fixture = require("./locale-packs-fixture") as typeof import("./locale-packs-fixture");
+  return fixture.withLocaleAssets(jest.requireActual<typeof import("expo-asset")>("expo-asset"));
+});
+
+jest.mock("expo-file-system", () => {
+  const fixture = require("./locale-packs-fixture") as typeof import("./locale-packs-fixture");
+  return fixture.withLocaleFileSystem(jest.requireActual<typeof import("expo-file-system")>("expo-file-system"));
+});
+
+jest.mock("@/lib/i18n/pack-loader", () => {
+  const fixture = require("./locale-packs-fixture") as typeof import("./locale-packs-fixture");
+  return fixture.nativePackLoaderForJest();
+});
+
 jest.mock("@/components/voice-message-bubble", () => {
   const React = require("react");
   return {

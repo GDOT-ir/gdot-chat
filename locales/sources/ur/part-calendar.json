@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "کیلنڈر اور ہندسے",
+  "settings.calendarDigits": "کیلنڈر اور ہندسے",
+  "settings.calendarDigitsSub": "عیسوی یا مقامی کیلنڈر اور 0–9 یا مقامی ہندسے منتخب کریں",
+  "calendarDigits.intro": "منتخب کریں کہ GDOT Chat میں تاریخیں، اوقات اور اعداد کیسے دکھائی دیں۔",
+  "calendarDigits.calendarSection": "کیلنڈر",
+  "calendarDigits.calendarDefault": "زبان کی ڈیفالٹ ترتیب",
+  "calendarDigits.calendarGregorian": "عیسوی",
+  "calendarDigits.calendarLocal": "مقامی کیلنڈر ({name})",
+  "calendarDigits.calendarLocalGeneric": "مقامی کیلنڈر",
+  "calendarDigits.digitsSection": "ہندسے",
+  "calendarDigits.digitsDefault": "زبان کی ڈیفالٹ ترتیب",
+  "calendarDigits.digitsLatin": "مغربی ہندسے (0–9)",
+  "calendarDigits.digitsLocal": "مقامی ہندسے ({sample})",
+  "calendarDigits.previewLabel": "پیش نظارہ"
+}

@@ -1,28 +1,32 @@
 /**
- * Settings -> Language: choose System default, English, or Persian (فارسی).
- * Synchronizes I18nManager RTL direction and shows a plain restart notice when direction changes.
+ * Settings -> Language: searchable picker for System default + all 68 languages.
+ * Loads compressed locale packs lazily, synchronizes I18nManager RTL direction,
+ * and shows a plain restart notice when layout direction changes.
  */
 import React, { useMemo, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { FlashList } from "@shopify/flash-list";
+import { StyleSheet, TextInput, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { AppColorScheme } from "@/constants/theme";
 import {
+  ensureLocaleLoaded,
+  LOCALE_META_LIST,
   resolveLocale,
   syncRtlDirection,
   useI18n,
   type LanguagePreference,
 } from "@/lib/i18n";
-import { FA_LOCALE_COMPLETE } from "@/locales/fa";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
-const OPTIONS = [
-  { id: "system", labelKey: "language.system", subtitleKey: "language.systemSub" },
-  { id: "en", labelKey: "language.english", subtitleKey: "language.englishSub" },
-  { id: "fa", labelKey: "language.persian", subtitleKey: "language.persianSub" },
-] as const;
+type LanguageRow = {
+  id: LanguagePreference;
+  nativeName: string;
+  subtitle: string;
+  searchKey: string;
+};
 
 export default function LanguageScreen() {
   const colors = useColors();
@@ -30,67 +34,116 @@ export default function LanguageScreen() {
   const { t } = useI18n();
   const preference = useSettingsStore((s) => s.languagePreference);
   const setPreference = useSettingsStore((s) => s.setLanguagePreference);
+  const [query, setQuery] = useState("");
   const [restartNeeded, setRestartNeeded] = useState(false);
+
+  const allRows = useMemo<LanguageRow[]>(() => {
+    const systemRow: LanguageRow = {
+      id: "system",
+      nativeName: t("language.system"),
+      subtitle: t("language.systemSub"),
+      searchKey: ("system " + t("language.system") + " " + t("language.systemSub")).toLowerCase(),
+    };
+    const localeRows: LanguageRow[] = LOCALE_META_LIST.map((meta) => ({
+      id: meta.code,
+      nativeName: meta.nativeName,
+      subtitle: meta.englishName,
+      searchKey: `${meta.code} ${meta.nativeName} ${meta.englishName}`.toLowerCase(),
+    }));
+    return [systemRow, ...localeRows];
+  }, [t]);
+
+  const filteredRows = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return allRows;
+    return allRows.filter((row) => row.searchKey.includes(q));
+  }, [allRows, query]);
 
   const onSelect = (next: LanguagePreference) => {
     setPreference(next);
-    const { needsRestart } = syncRtlDirection(resolveLocale(next));
+    const resolved = resolveLocale(next);
+    const { needsRestart } = syncRtlDirection(resolved);
     setRestartNeeded(needsRestart);
+    void ensureLocaleLoaded(resolved);
   };
 
-  const resolved = resolveLocale(preference);
-
   return (
-    <ScrollView contentContainerStyle={styles.container} testID="language-screen">
-      <ThemedText style={styles.sub}>{t("language.intro")}</ThemedText>
-      <View style={styles.list}>
-        {OPTIONS.map((option) => {
-          const selected = option.id === preference;
-          const label = t(option.labelKey);
+    <View style={styles.screen} testID="language-screen">
+      <View style={styles.header}>
+        <ThemedText style={styles.sub}>{t("language.intro")}</ThemedText>
+        <TextInput
+          testID="language-search-input"
+          value={query}
+          onChangeText={setQuery}
+          placeholder={t("chats.searchPlaceholder")}
+          placeholderTextColor={colors.textMuted}
+          style={styles.searchInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+        />
+        {restartNeeded ? (
+          <View style={styles.notice} testID="language-restart-notice">
+            <ThemedText type="defaultSemiBold">{t("language.restartTitle")}</ThemedText>
+            <ThemedText style={styles.sub}>{t("language.restartBody")}</ThemedText>
+          </View>
+        ) : null}
+      </View>
+
+      <FlashList
+        extraData={preference}
+        ItemSeparatorComponent={LanguageRowSeparator}
+        data={filteredRows}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.list}
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item }) => {
+          const selected = item.id === preference;
           return (
             <ScalePressable
-              key={option.id}
-              testID={"language-option-" + option.id}
+              testID={"language-option-" + item.id}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
-              accessibilityLabel={label}
-              onPress={() => onSelect(option.id)}
+              accessibilityLabel={item.nativeName}
+              onPress={() => onSelect(item.id)}
               style={[styles.option, selected && styles.optionSelected]}
               contentStyle={styles.optionContent}
             >
               <View style={styles.optionText}>
-                <ThemedText type="defaultSemiBold">{label}</ThemedText>
-                <ThemedText style={styles.sub}>{t(option.subtitleKey)}</ThemedText>
+                <ThemedText type="defaultSemiBold">{item.nativeName}</ThemedText>
+                <ThemedText style={styles.sub}>{item.subtitle}</ThemedText>
               </View>
               <View style={[styles.radio, selected && styles.radioSelected]}>
                 {selected ? <View style={styles.radioDot} /> : null}
               </View>
             </ScalePressable>
           );
-        })}
-      </View>
-
-      {restartNeeded ? (
-        <View style={styles.notice} testID="language-restart-notice">
-          <ThemedText type="defaultSemiBold">{t("language.restartTitle")}</ThemedText>
-          <ThemedText style={styles.sub}>{t("language.restartBody")}</ThemedText>
-        </View>
-      ) : null}
-
-      {resolved === "fa" && !FA_LOCALE_COMPLETE ? (
-        <View style={styles.notice} testID="language-fa-pending-notice">
-          <ThemedText style={styles.sub}>{t("language.faPendingNote")}</ThemedText>
-        </View>
-      ) : null}
-    </ScrollView>
+        }}
+      />
+    </View>
   );
+}
+
+function LanguageRowSeparator() {
+  return <View style={{ height: 10 }} />;
 }
 
 const createStyles = (colors: AppColorScheme) =>
   StyleSheet.create({
-    container: { padding: 20, gap: 16 },
+    screen: { flex: 1 },
+    header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 10, gap: 12 },
     sub: { color: colors.textMuted },
-    list: { gap: 10 },
+    searchInput: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.inputBorder,
+      backgroundColor: colors.surfaceElevated,
+      color: colors.text,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      fontSize: 15,
+    },
+    list: { paddingHorizontal: 20, paddingBottom: 28 },
     option: {
       borderRadius: 14,
       borderWidth: 1,

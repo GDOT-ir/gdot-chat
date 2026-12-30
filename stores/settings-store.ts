@@ -4,7 +4,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { settingsSections } from "@/constants/profile-data";
 import { DEFAULT_STATUS_VISIBILITY, type StatusVisibility } from "@/lib/status/pir-status-types";
-import { resolveLocale, setActiveLocale, type LanguagePreference } from "@/lib/i18n";
+import { resolveLocale, setActiveCalendarPreference, setActiveDigitsPreference, setActiveLocale, type CalendarPreference, type DigitsPreference, type LanguagePreference } from "@/lib/i18n";
 
 /** Privacy toggle: send and display 1:1 read receipts (Signal-style mutual opt-out, default on). */
 export const READ_RECEIPTS_TOGGLE_ID = "read-receipts";
@@ -51,6 +51,8 @@ type SettingsState = {
   autoBlockDisallowedGroupAdder: boolean;
   /** UI language preference ("system" | "en" | "fa"). */
   languagePreference: LanguagePreference;
+  calendarPreference: CalendarPreference;
+  digitsPreference: DigitsPreference;
   onlineStatusVisibility: StatusVisibility;
 };
 
@@ -61,6 +63,8 @@ type SettingsActions = {
   setGroupAddPolicy: (policy: GroupAddPolicy) => void;
   setAutoBlockDisallowedGroupAdder: (enabled: boolean) => void;
   setLanguagePreference: (pref: LanguagePreference) => void;
+  setCalendarPreference: (pref: CalendarPreference) => void;
+  setDigitsPreference: (pref: DigitsPreference) => void;
   setOnlineStatusVisibility: (vis: StatusVisibility) => void;
   resetTogglesToDefaults: () => void;
 };
@@ -75,6 +79,8 @@ export const useSettingsStore = create<SettingsStore>()(
       groupAddPolicy: "everyone",
       autoBlockDisallowedGroupAdder: false,
       languagePreference: "system",
+      calendarPreference: "default",
+      digitsPreference: "default",
       onlineStatusVisibility: DEFAULT_STATUS_VISIBILITY,
 
       setToggle: (id: string, enabled: boolean) => {
@@ -108,7 +114,15 @@ export const useSettingsStore = create<SettingsStore>()(
         setActiveLocale(resolveLocale(pref));
       },
 
+      setCalendarPreference: (pref: CalendarPreference) => {
+        set({ calendarPreference: pref });
+        setActiveCalendarPreference(pref);
+      },
 
+      setDigitsPreference: (pref: DigitsPreference) => {
+        set({ digitsPreference: pref });
+        setActiveDigitsPreference(pref);
+      },
 
       setOnlineStatusVisibility: (vis: StatusVisibility) => {
         set({ onlineStatusVisibility: vis });
@@ -120,9 +134,13 @@ export const useSettingsStore = create<SettingsStore>()(
           groupAddPolicy: "everyone",
           autoBlockDisallowedGroupAdder: false,
           languagePreference: "system",
+          calendarPreference: "default",
+          digitsPreference: "default",
           onlineStatusVisibility: DEFAULT_STATUS_VISIBILITY,
         });
         setActiveLocale(resolveLocale("system"));
+        setActiveCalendarPreference("default");
+        setActiveDigitsPreference("default");
       },
     }),
     {
@@ -135,14 +153,7 @@ export const useSettingsStore = create<SettingsStore>()(
         delete copy.crashTelemetryDsn;
         return copy as unknown as SettingsState;
       },
-      partialize: (state) => ({
-        toggles: state.toggles,
-        acceptedLegalVersions: state.acceptedLegalVersions,
-        groupAddPolicy: state.groupAddPolicy,
-        autoBlockDisallowedGroupAdder: state.autoBlockDisallowedGroupAdder,
-        languagePreference: state.languagePreference,
-        onlineStatusVisibility: state.onlineStatusVisibility,
-      }),
+      partialize: ({ toggles, acceptedLegalVersions, groupAddPolicy, autoBlockDisallowedGroupAdder, languagePreference, calendarPreference, digitsPreference, onlineStatusVisibility }) => ({ toggles, acceptedLegalVersions, groupAddPolicy, autoBlockDisallowedGroupAdder, languagePreference, calendarPreference, digitsPreference, onlineStatusVisibility }),
     },
   ),
 );

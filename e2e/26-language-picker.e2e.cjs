@@ -1,26 +1,37 @@
 /**
- * Detox E2E: Settings -> Language picker (System / English / فارسی) and RTL restart notice.
+ * Detox E2E: Searchable 68-language picker (Settings -> Language), RTL restart notice, and switching back to English.
  */
-const { expectVisible, tapById } = require("./helpers/actions.cjs");
-const { launchFreshAndRegister } = require("./helpers/auth.cjs");
+const {
+  DEFAULT_PIN,
+  registerFreshAccount,
+  tapById,
+  typeTextById,
+  waitVisible,
+} = require("./harness/helpers.cjs");
 
-describe("26 — Language picker", () => {
+describe("26 — Language picker (68 languages)", () => {
   beforeAll(async () => {
-    await launchFreshAndRegister("e2e_lang");
+    const username = "e2e_lang_" + Date.now().toString(36);
+    await registerFreshAccount(username, DEFAULT_PIN);
   });
 
-  it("opens Language from Settings, switches to Persian, shows restart notice, and switches back to English", async () => {
+  it("opens Settings -> Language, searches and picks RTL Persian, sees restart notice, searches Arabic, and switches back to English", async () => {
     await tapById("tab-settings");
     await tapById("settings-row-language");
-    await expectVisible("language-screen");
-    await expectVisible("language-option-system");
-    await expectVisible("language-option-en");
-    await expectVisible("language-option-fa");
+    await waitVisible("language-screen");
+    await waitVisible("language-search-input");
+    await waitVisible("language-option-system");
+    await waitVisible("language-option-en");
+    await waitVisible("language-option-fa");
 
     await tapById("language-option-fa");
-    await expectVisible("language-restart-notice");
+    await waitVisible("language-restart-notice");
 
+    await typeTextById("language-search-input", "Arabic");
+    await waitVisible("language-option-ar");
+
+    await element(by.id("language-search-input")).clearText();
     await tapById("language-option-en");
-    await expectVisible("language-option-en");
+    await waitVisible("language-option-en");
   });
 });

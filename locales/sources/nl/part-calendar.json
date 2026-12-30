@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalender en cijfers",
+  "settings.calendarDigits": "Kalender en cijfers",
+  "settings.calendarDigitsSub": "Kies gregoriaanse of lokale kalender en 0–9 of lokale cijfers",
+  "calendarDigits.intro": "Kies hoe datums, tijden en getallen worden weergegeven in GDOT Chat.",
+  "calendarDigits.calendarSection": "Kalender",
+  "calendarDigits.calendarDefault": "Taalstandaard",
+  "calendarDigits.calendarGregorian": "Gregoriaans",
+  "calendarDigits.calendarLocal": "Lokale kalender ({name})",
+  "calendarDigits.calendarLocalGeneric": "Lokale kalender",
+  "calendarDigits.digitsSection": "Cijfers",
+  "calendarDigits.digitsDefault": "Taalstandaard",
+  "calendarDigits.digitsLatin": "Westerse cijfers (0–9)",
+  "calendarDigits.digitsLocal": "Lokale cijfers ({sample})",
+  "calendarDigits.previewLabel": "Voorbeeld"
+}

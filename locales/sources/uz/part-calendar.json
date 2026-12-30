@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Taqvim va raqamlar",
+  "settings.calendarDigits": "Taqvim va raqamlar",
+  "settings.calendarDigitsSub": "Grigorian yoki mahalliy taqvim hamda 0–9 yoki mahalliy raqamlarni tanlang",
+  "calendarDigits.intro": "GDOT Chat da sana, vaqt va raqamlar qanday ko‘rinishini tanlang.",
+  "calendarDigits.calendarSection": "Taqvim",
+  "calendarDigits.calendarDefault": "Til bo‘yicha standart",
+  "calendarDigits.calendarGregorian": "Grigorian",
+  "calendarDigits.calendarLocal": "Mahalliy taqvim ({name})",
+  "calendarDigits.calendarLocalGeneric": "Mahalliy taqvim",
+  "calendarDigits.digitsSection": "Raqamlar",
+  "calendarDigits.digitsDefault": "Til bo‘yicha standart",
+  "calendarDigits.digitsLatin": "G‘arb raqamlari (0–9)",
+  "calendarDigits.digitsLocal": "Mahalliy raqamlar ({sample})",
+  "calendarDigits.previewLabel": "Oldindan ko‘rish"
+}

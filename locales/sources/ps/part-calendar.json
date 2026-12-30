@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "کلیزه او شمېرې",
+  "settings.calendarDigits": "کلیزه او شمېرې",
+  "settings.calendarDigitsSub": "میلادي یا سیمه‌ییزه کلیزه او 0–9 یا سیمه‌ییزې شمېرې غوره کړئ",
+  "calendarDigits.intro": "غوره کړئ چې نېټې، وختونه او شمېرې په GDOT Chat کې څنګه ښکاره شي.",
+  "calendarDigits.calendarSection": "کلیزه",
+  "calendarDigits.calendarDefault": "د ژبې اصلي حالت",
+  "calendarDigits.calendarGregorian": "میلادي",
+  "calendarDigits.calendarLocal": "سیمه‌ییزه کلیزه ({name})",
+  "calendarDigits.calendarLocalGeneric": "سیمه‌ییزه کلیزه",
+  "calendarDigits.digitsSection": "شمېرې",
+  "calendarDigits.digitsDefault": "د ژبې اصلي حالت",
+  "calendarDigits.digitsLatin": "لوېدیځې شمېرې (0–9)",
+  "calendarDigits.digitsLocal": "سیمه‌ییزې شمېرې ({sample})",
+  "calendarDigits.previewLabel": "مخکتنه"
+}

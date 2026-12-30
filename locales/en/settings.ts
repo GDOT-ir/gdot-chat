@@ -381,7 +381,6 @@ export const EN_SETTINGS = {
   "language.persianSub": "Persian (right-to-left, Solar Hijri dates)",
   "language.restartTitle": "Restart the app",
   "language.restartBody": "Close the app completely and open it again to apply the new layout direction.",
-  "language.faPendingNote": "Persian translations will appear once the review table is approved. Right-to-left layout, Vazirmatn font, and Solar Hijri formatting are ready.",
   "profilePhoto.change": "Change photo",
   "profilePhoto.chooseFromLibrary": "Choose from library",
   "profilePhoto.takePhoto": "Take photo",

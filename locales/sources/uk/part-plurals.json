@@ -1,0 +1,16 @@
+{
+  "devices.askedOther.few": "Ми надіслали запит {count} іншим пристроям. Відкрийте «Пристрої» на одному з них і схваліть видалення там.",
+  "devices.askedOther.many": "Ми надіслали запит {count} іншим пристроям. Відкрийте «Пристрої» на одному з них і схваліть видалення там.",
+  "groupRoom.moreAlerts.few": "{body} (Також змінилися ще {count} учасники.)",
+  "groupRoom.moreAlerts.many": "{body} (Також змінилося ще {count} учасників.)",
+  "mesh.connectionType.few": "{count} типи з’єднання",
+  "mesh.connectionType.many": "{count} типів з’єднання",
+  "mesh.nearbyPhone.few": "{count} телефони поруч",
+  "mesh.nearbyPhone.many": "{count} телефонів поруч",
+  "messageRequest.pending.few": "{count} повідомлення, що очікують",
+  "messageRequest.pending.many": "{count} повідомлень, що очікують",
+  "offlineBanner.active.few": "Офлайн-повідомлення ввімкнено · {count} телефони поруч",
+  "offlineBanner.active.many": "Офлайн-повідомлення ввімкнено · {count} телефонів поруч",
+  "safetyNumber.newDeviceWaiting.few": " {count} нові пристрої очікують вашого схвалення.",
+  "safetyNumber.newDeviceWaiting.many": " {count} нових пристроїв очікують вашого схвалення."
+}

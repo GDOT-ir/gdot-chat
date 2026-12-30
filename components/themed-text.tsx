@@ -1,7 +1,7 @@
 import { StyleSheet, Text, type TextProps } from "react-native";
 
 import { useThemeColor } from "@/hooks/use-theme-color";
-import { getVazirmatnFontFamily, useI18n } from "@/lib/i18n";
+import { getVazirmatnFontFamily, useI18n, usesVazirmatnFont } from "@/lib/i18n";
 
 export type ThemedTextProps = TextProps & {
   lightColor?: string;
@@ -41,15 +41,15 @@ export function ThemedText({
   const color = useThemeColor({ light: lightColor, dark: darkColor }, "text");
   const linkTint = useThemeColor({}, "tint");
   const { locale } = useI18n();
-  const flat = locale === "fa" ? StyleSheet.flatten(style) : undefined;
-  const faFont =
-    locale === "fa"
-      ? {
-          fontFamily: getVazirmatnFontFamily(
-            (flat as { fontWeight?: string | number } | undefined)?.fontWeight ?? weightForType(type),
-          ),
-        }
-      : undefined;
+  const useVazir = usesVazirmatnFont(locale);
+  const flat = useVazir ? StyleSheet.flatten(style) : undefined;
+  const faFont = useVazir
+    ? {
+        fontFamily: getVazirmatnFontFamily(
+          (flat as { fontWeight?: string | number } | undefined)?.fontWeight ?? weightForType(type),
+        ),
+      }
+    : undefined;
 
   return (
     <Text
@@ -80,13 +80,11 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontWeight: "600",
   },
-  /** Screen titles */
   title: {
     fontSize: 32,
     fontWeight: "bold",
     lineHeight: 40,
   },
-  /** Section headers (smaller than title) */
   section: {
     fontSize: 20,
     fontWeight: "700",

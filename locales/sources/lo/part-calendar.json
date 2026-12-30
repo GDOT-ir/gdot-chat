@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ປະຕິທິນ ແລະ ຕົວເລກ",
+  "settings.calendarDigits": "ປະຕິທິນ ແລະ ຕົວເລກ",
+  "settings.calendarDigitsSub": "ເລືອກປະຕິທິນສາກົນ ຫຼື ທ້ອງຖິ່ນ ແລະ ຕົວເລກ 0–9 ຫຼື ທ້ອງຖິ່ນ",
+  "calendarDigits.intro": "ເລືອກວິທີສະແດງວັນທີ, ເວລາ ແລະ ຕົວເລກໃນ GDOT Chat.",
+  "calendarDigits.calendarSection": "ປະຕິທິນ",
+  "calendarDigits.calendarDefault": "ຄ່າເລີ່ມຕົ້ນຂອງພາສາ",
+  "calendarDigits.calendarGregorian": "ສາກົນ (Gregorian)",
+  "calendarDigits.calendarLocal": "ປະຕິທິນທ້ອງຖິ່ນ ({name})",
+  "calendarDigits.calendarLocalGeneric": "ປະຕິທິນທ້ອງຖິ່ນ",
+  "calendarDigits.digitsSection": "ຕົວເລກ",
+  "calendarDigits.digitsDefault": "ຄ່າເລີ່ມຕົ້ນຂອງພາສາ",
+  "calendarDigits.digitsLatin": "ຕົວເລກສາກົນ (0–9)",
+  "calendarDigits.digitsLocal": "ຕົວເລກທ້ອງຖິ່ນ ({sample})",
+  "calendarDigits.previewLabel": "ຕົວຢ່າງ"
+}

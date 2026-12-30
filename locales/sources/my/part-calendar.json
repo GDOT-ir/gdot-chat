@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ပြက္ခဒိန်နှင့် ဂဏန်းများ",
+  "settings.calendarDigits": "ပြက္ခဒိန်နှင့် ဂဏန်းများ",
+  "settings.calendarDigitsSub": "ဂရီဂိုရီယန် သို့မဟုတ် ဒေသခံပြက္ခဒိန်နှင့် 0–9 သို့မဟုတ် ဒေသခံဂဏန်းများကို ရွေးပါ",
+  "calendarDigits.intro": "GDOT Chat တွင် ရက်စွဲ၊ အချိန်နှင့် ဂဏန်းများ ပြသပုံကို ရွေးချယ်ပါ။",
+  "calendarDigits.calendarSection": "ပြက္ခဒိန်",
+  "calendarDigits.calendarDefault": "ဘာသာစကား ပုံသေ",
+  "calendarDigits.calendarGregorian": "ဂရီဂိုရီယန်",
+  "calendarDigits.calendarLocal": "ဒေသခံပြက္ခဒိန် ({name})",
+  "calendarDigits.calendarLocalGeneric": "ဒေသခံပြက္ခဒိန်",
+  "calendarDigits.digitsSection": "ဂဏန်းများ",
+  "calendarDigits.digitsDefault": "ဘာသာစကား ပုံသေ",
+  "calendarDigits.digitsLatin": "အနောက်တိုင်းဂဏန်း (0–9)",
+  "calendarDigits.digitsLocal": "ဒေသခံဂဏန်း ({sample})",
+  "calendarDigits.previewLabel": "အကြိုကြည့်ရန်"
+}

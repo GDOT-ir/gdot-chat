@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "நாட்காட்டி & எண்கள்",
+  "settings.calendarDigits": "நாட்காட்டி & எண்கள்",
+  "settings.calendarDigitsSub": "கிரிகோரியன் அல்லது உள்ளூர் நாட்காட்டி மற்றும் 0–9 அல்லது உள்ளூர் எண்களைத் தேர்ந்தெடுக்கவும்",
+  "calendarDigits.intro": "GDOT Chat இல் தேதிகள், நேரங்கள் மற்றும் எண்கள் எவ்வாறு தோன்றும் என்பதைத் தேர்ந்தெடுக்கவும்.",
+  "calendarDigits.calendarSection": "நாட்காட்டி",
+  "calendarDigits.calendarDefault": "மொழி இயல்புநிலை",
+  "calendarDigits.calendarGregorian": "கிரிகோரியன்",
+  "calendarDigits.calendarLocal": "உள்ளூர் நாட்காட்டி ({name})",
+  "calendarDigits.calendarLocalGeneric": "உள்ளூர் நாட்காட்டி",
+  "calendarDigits.digitsSection": "எண்கள்",
+  "calendarDigits.digitsDefault": "மொழி இயல்புநிலை",
+  "calendarDigits.digitsLatin": "மேற்கத்திய எண்கள் (0–9)",
+  "calendarDigits.digitsLocal": "உள்ளூர் எண்கள் ({sample})",
+  "calendarDigits.previewLabel": "முன்னோட்டம்"
+}

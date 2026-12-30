@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "تقویم وە رقم‌لر",
+  "settings.calendarDigits": "تقویم وە رقم‌لر",
+  "settings.calendarDigitsSub": "میلادی یا یئرلی تقویم وە 0–9 یا یئرلی رقم‌لر سئچین",
+  "calendarDigits.intro": "GDOT Chat-دا تاریخ‌لر، ساعات‌لار وە رقم‌لر نئجه گؤستریلسین سئچین.",
+  "calendarDigits.calendarSection": "تقویم",
+  "calendarDigits.calendarDefault": "دیلین سوسمایانی",
+  "calendarDigits.calendarGregorian": "میلادی",
+  "calendarDigits.calendarLocal": "یئرلی تقویم ({name})",
+  "calendarDigits.calendarLocalGeneric": "یئرلی تقویم",
+  "calendarDigits.digitsSection": "رقم‌لر",
+  "calendarDigits.digitsDefault": "دیلین سوسمایانی",
+  "calendarDigits.digitsLatin": "لاتین رقم‌لری (0–9)",
+  "calendarDigits.digitsLocal": "یئرلی رقم‌لر ({sample})",
+  "calendarDigits.previewLabel": "اؤنجه‌دن باخیش"
+}

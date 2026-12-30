@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Календарь и цифры",
+  "settings.calendarDigits": "Календарь и цифры",
+  "settings.calendarDigitsSub": "Выберите григорианский или местный календарь и цифры 0–9 или местные",
+  "calendarDigits.intro": "Выберите, как даты, время и числа отображаются в GDOT Chat.",
+  "calendarDigits.calendarSection": "Календарь",
+  "calendarDigits.calendarDefault": "По умолчанию для языка",
+  "calendarDigits.calendarGregorian": "Григорианский",
+  "calendarDigits.calendarLocal": "Местный календарь ({name})",
+  "calendarDigits.calendarLocalGeneric": "Местный календарь",
+  "calendarDigits.digitsSection": "Цифры",
+  "calendarDigits.digitsDefault": "По умолчанию для языка",
+  "calendarDigits.digitsLatin": "Западные цифры (0–9)",
+  "calendarDigits.digitsLocal": "Местные цифры ({sample})",
+  "calendarDigits.previewLabel": "Предпросмотр"
+}

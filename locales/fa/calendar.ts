@@ -1,0 +1,16 @@
+export const FA_CALENDAR = {
+  "nav.calendarDigits": "تقویم و ارقام",
+  "settings.calendarDigits": "تقویم و ارقام",
+  "settings.calendarDigitsSub": "انتخاب تقویم میلادی یا محلی و ارقام ۰–۹ یا فارسی",
+  "calendarDigits.intro": "انتخاب کنید تاریخ، ساعت و اعداد در سراسر جی‌دات چت چگونه نمایش داده شوند.",
+  "calendarDigits.calendarSection": "تقویم",
+  "calendarDigits.calendarDefault": "پیش‌فرض زبان",
+  "calendarDigits.calendarGregorian": "میلادی",
+  "calendarDigits.calendarLocal": "تقویم محلی ({name})",
+  "calendarDigits.calendarLocalGeneric": "تقویم محلی",
+  "calendarDigits.digitsSection": "ارقام",
+  "calendarDigits.digitsDefault": "پیش‌فرض زبان",
+  "calendarDigits.digitsLatin": "ارقام لاتین (0–9)",
+  "calendarDigits.digitsLocal": "ارقام محلی ({sample})",
+  "calendarDigits.previewLabel": "پیش‌نمایش",
+} as const;

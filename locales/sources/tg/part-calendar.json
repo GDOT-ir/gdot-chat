@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Тақвим ва рақамҳо",
+  "settings.calendarDigits": "Тақвим ва рақамҳо",
+  "settings.calendarDigitsSub": "Тақвими григорианӣ ё маҳаллӣ ва рақамҳои 0–9 ё маҳаллиро интихоб кунед",
+  "calendarDigits.intro": "Интихоб кунед, ки сана, вақт ва рақамҳо дар GDOT Chat чӣ гуна нишон дода шаванд.",
+  "calendarDigits.calendarSection": "Тақвим",
+  "calendarDigits.calendarDefault": "Пешфарзи забон",
+  "calendarDigits.calendarGregorian": "Григорианӣ",
+  "calendarDigits.calendarLocal": "Тақвими маҳаллӣ ({name})",
+  "calendarDigits.calendarLocalGeneric": "Тақвими маҳаллӣ",
+  "calendarDigits.digitsSection": "Рақамҳо",
+  "calendarDigits.digitsDefault": "Пешфарзи забон",
+  "calendarDigits.digitsLatin": "Рақамҳои ғарбӣ (0–9)",
+  "calendarDigits.digitsLocal": "Рақамҳои маҳаллӣ ({sample})",
+  "calendarDigits.previewLabel": "Пешнамоиш"
+}

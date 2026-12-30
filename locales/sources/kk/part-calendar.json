@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Күнтізбе және цифрлар",
+  "settings.calendarDigits": "Күнтізбе және цифрлар",
+  "settings.calendarDigitsSub": "Григориан немесе жергілікті күнтізбені және 0–9 немесе жергілікті цифрларды таңдаңыз",
+  "calendarDigits.intro": "GDOT Chat қолданбасында күндер, уақыт және сандар қалай көрсетілетінін таңдаңыз.",
+  "calendarDigits.calendarSection": "Күнтізбе",
+  "calendarDigits.calendarDefault": "Тіл бойынша әдепкі",
+  "calendarDigits.calendarGregorian": "Григориан",
+  "calendarDigits.calendarLocal": "Жергілікті күнтізбе ({name})",
+  "calendarDigits.calendarLocalGeneric": "Жергілікті күнтізбе",
+  "calendarDigits.digitsSection": "Цифрлар",
+  "calendarDigits.digitsDefault": "Тіл бойынша әдепкі",
+  "calendarDigits.digitsLatin": "Батыс цифрлары (0–9)",
+  "calendarDigits.digitsLocal": "Жергілікті цифрлар ({sample})",
+  "calendarDigits.previewLabel": "Алдын ала қарау"
+}

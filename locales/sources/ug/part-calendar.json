@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "كالېندار ۋە رەقەملەر",
+  "settings.calendarDigits": "كالېندار ۋە رەقەملەر",
+  "settings.calendarDigitsSub": "مىلادىيە ياكى يەرلىك كالېندار ۋە 0–9 ياكى يەرلىك رەقەملەرنى تاللاڭ",
+  "calendarDigits.intro": "GDOT Chat دا چېسلا، ۋاقىت ۋە سانلارنىڭ قانداق كۆرسىتىلىشىنى تاللاڭ.",
+  "calendarDigits.calendarSection": "كالېندار",
+  "calendarDigits.calendarDefault": "تىلنىڭ سۈكۈتتىكىسى",
+  "calendarDigits.calendarGregorian": "مىلادىيە",
+  "calendarDigits.calendarLocal": "يەرلىك كالېندار ({name})",
+  "calendarDigits.calendarLocalGeneric": "يەرلىك كالېندار",
+  "calendarDigits.digitsSection": "رەقەملەر",
+  "calendarDigits.digitsDefault": "تىلنىڭ سۈكۈتتىكىسى",
+  "calendarDigits.digitsLatin": "غەرب رەقەملىرى (0–9)",
+  "calendarDigits.digitsLocal": "يەرلىك رەقەملەر ({sample})",
+  "calendarDigits.previewLabel": "ئالدىن كۆرۈش"
+}

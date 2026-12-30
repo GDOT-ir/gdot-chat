@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalendář a číslice",
+  "settings.calendarDigits": "Kalendář a číslice",
+  "settings.calendarDigitsSub": "Vyberte gregoriánský nebo místní kalendář a číslice 0–9 nebo místní",
+  "calendarDigits.intro": "Vyberte, jak se v GDOT Chat zobrazují data, časy a čísla.",
+  "calendarDigits.calendarSection": "Kalendář",
+  "calendarDigits.calendarDefault": "Výchozí pro jazyk",
+  "calendarDigits.calendarGregorian": "Gregoriánský",
+  "calendarDigits.calendarLocal": "Místní kalendář ({name})",
+  "calendarDigits.calendarLocalGeneric": "Místní kalendář",
+  "calendarDigits.digitsSection": "Číslice",
+  "calendarDigits.digitsDefault": "Výchozí pro jazyk",
+  "calendarDigits.digitsLatin": "Západní číslice (0–9)",
+  "calendarDigits.digitsLocal": "Místní číslice ({sample})",
+  "calendarDigits.previewLabel": "Náhled"
+}

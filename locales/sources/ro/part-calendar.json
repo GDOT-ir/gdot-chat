@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Calendar și cifre",
+  "settings.calendarDigits": "Calendar și cifre",
+  "settings.calendarDigitsSub": "Alege calendarul gregorian sau local și cifrele 0–9 sau locale",
+  "calendarDigits.intro": "Alege cum sunt afișate datele, orele și numerele în GDOT Chat.",
+  "calendarDigits.calendarSection": "Calendar",
+  "calendarDigits.calendarDefault": "Implicit pentru limbă",
+  "calendarDigits.calendarGregorian": "Gregorian",
+  "calendarDigits.calendarLocal": "Calendar local ({name})",
+  "calendarDigits.calendarLocalGeneric": "Calendar local",
+  "calendarDigits.digitsSection": "Cifre",
+  "calendarDigits.digitsDefault": "Implicit pentru limbă",
+  "calendarDigits.digitsLatin": "Cifre vestice (0–9)",
+  "calendarDigits.digitsLocal": "Cifre locale ({sample})",
+  "calendarDigits.previewLabel": "Previzualizare"
+}

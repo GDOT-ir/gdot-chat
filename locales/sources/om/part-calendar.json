@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "Kalaandarii fi lakkoofsota",
+  "settings.calendarDigits": "Kalaandarii fi lakkoofsota",
+  "settings.calendarDigitsSub": "Kalaandarii Girigooriyaan ykn naannoo fi lakkoofsota 0–9 ykn naannoo filadhu",
+  "calendarDigits.intro": "Akkaataa guyyaa, sa'aatii fi lakkoofsotni GDOT Chat keessatti mul'atan filadhu.",
+  "calendarDigits.calendarSection": "Kalaandarii",
+  "calendarDigits.calendarDefault": "Durtii afaanii",
+  "calendarDigits.calendarGregorian": "Girigooriyaan",
+  "calendarDigits.calendarLocal": "Kalaandarii naannoo ({name})",
+  "calendarDigits.calendarLocalGeneric": "Kalaandarii naannoo",
+  "calendarDigits.digitsSection": "Lakkoofsota",
+  "calendarDigits.digitsDefault": "Durtii afaanii",
+  "calendarDigits.digitsLatin": "Lakkoofsota dhihaa (0–9)",
+  "calendarDigits.digitsLocal": "Lakkoofsota naannoo ({sample})",
+  "calendarDigits.previewLabel": "Dursii ilaali"
+}

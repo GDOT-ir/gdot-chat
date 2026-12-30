@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "දින දර්ශනය සහ ඉලක්කම්",
+  "settings.calendarDigits": "දින දර්ශනය සහ ඉලක්කම්",
+  "settings.calendarDigitsSub": "ග්‍රෙගෝරියානු හෝ දේශීය දින දර්ශනය සහ 0–9 හෝ දේශීය ඉලක්කම් තෝරන්න",
+  "calendarDigits.intro": "GDOT Chat තුළ දින, වේලාවන් සහ අංක පෙන්වන ආකාරය තෝරන්න.",
+  "calendarDigits.calendarSection": "දින දර්ශනය",
+  "calendarDigits.calendarDefault": "භාෂාවේ පෙරනිමිය",
+  "calendarDigits.calendarGregorian": "ග්‍රෙගෝරියානු",
+  "calendarDigits.calendarLocal": "දේශීය දින දර්ශනය ({name})",
+  "calendarDigits.calendarLocalGeneric": "දේශීය දින දර්ශනය",
+  "calendarDigits.digitsSection": "ඉලක්කම්",
+  "calendarDigits.digitsDefault": "භාෂාවේ පෙරනිමිය",
+  "calendarDigits.digitsLatin": "බටහිර ඉලක්කම් (0–9)",
+  "calendarDigits.digitsLocal": "දේශීය ඉලක්කම් ({sample})",
+  "calendarDigits.previewLabel": "පෙරදසුන"
+}

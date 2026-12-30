@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "ক্যালেন্ডার ও সংখ্যা",
+  "settings.calendarDigits": "ক্যালেন্ডার ও সংখ্যা",
+  "settings.calendarDigitsSub": "গ্রেগরিয়ান বা স্থানীয় ক্যালেন্ডার এবং 0–9 বা স্থানীয় সংখ্যা বেছে নিন",
+  "calendarDigits.intro": "GDOT Chat-এ তারিখ, সময় এবং সংখ্যা কীভাবে দেখাবে তা বেছে নিন।",
+  "calendarDigits.calendarSection": "ক্যালেন্ডার",
+  "calendarDigits.calendarDefault": "ভাষার ডিফল্ট",
+  "calendarDigits.calendarGregorian": "গ্রেগরিয়ান",
+  "calendarDigits.calendarLocal": "স্থানীয় ক্যালেন্ডার ({name})",
+  "calendarDigits.calendarLocalGeneric": "স্থানীয় ক্যালেন্ডার",
+  "calendarDigits.digitsSection": "সংখ্যা",
+  "calendarDigits.digitsDefault": "ভাষার ডিফল্ট",
+  "calendarDigits.digitsLatin": "পশ্চিমা সংখ্যা (0–9)",
+  "calendarDigits.digitsLocal": "স্থানীয় সংখ্যা ({sample})",
+  "calendarDigits.previewLabel": "পূর্বরূপ"
+}

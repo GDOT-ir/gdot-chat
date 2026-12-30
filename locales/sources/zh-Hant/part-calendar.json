@@ -1,0 +1,16 @@
+{
+  "nav.calendarDigits": "曆法與數字",
+  "settings.calendarDigits": "曆法與數字",
+  "settings.calendarDigitsSub": "選擇西曆或在地曆法，以及 0–9 或在地數字",
+  "calendarDigits.intro": "選擇 GDOT Chat 中日期、時間與數字的顯示方式。",
+  "calendarDigits.calendarSection": "曆法",
+  "calendarDigits.calendarDefault": "語言預設",
+  "calendarDigits.calendarGregorian": "西曆",
+  "calendarDigits.calendarLocal": "在地曆法（{name}）",
+  "calendarDigits.calendarLocalGeneric": "在地曆法",
+  "calendarDigits.digitsSection": "數字",
+  "calendarDigits.digitsDefault": "語言預設",
+  "calendarDigits.digitsLatin": "西文數字（0–9）",
+  "calendarDigits.digitsLocal": "在地數字（{sample}）",
+  "calendarDigits.previewLabel": "預覽"
+}
