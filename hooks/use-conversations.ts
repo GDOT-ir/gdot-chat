@@ -7,6 +7,30 @@ import {
 } from "@/lib/db/conversation-store";
 import type { Conversation } from "@/lib/db/types";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { getListSessionGeneration, useListSessionReset } from "@/lib/chat/list-session";
+
+function sameConversations(a: readonly Conversation[], b: readonly Conversation[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.peerUserId !== y.peerUserId ||
+      x.peerUsername !== y.peerUsername ||
+      x.peerDeviceId !== y.peerDeviceId ||
+      x.lastMessagePreview !== y.lastMessagePreview ||
+      x.lastMessageAt !== y.lastMessageAt ||
+      x.unreadCount !== y.unreadCount ||
+      (x.peerServerDomain ?? null) !== (y.peerServerDomain ?? null) ||
+      Boolean(x.allowIdentifiedDelivery) !== Boolean(y.allowIdentifiedDelivery)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function useConversations(pageSize: number = DEFAULT_CONVERSATION_LIST_LIMIT) {
   const { conversationStore, syncService } = useAppServices();
@@ -42,14 +66,18 @@ export function useConversations(pageSize: number = DEFAULT_CONVERSATION_LIST_LI
   );
 
   const reload = useCallback(async () => {
+    const generation = getListSessionGeneration();
     try {
       const target = Math.max(pageSize, loadedCountRef.current || pageSize);
       const page = await fetchPage(target, 0);
+      if (generation !== getListSessionGeneration()) return;
       loadedCountRef.current = page.items.length;
-      setConversations(page.items);
-      setHasMore(page.hasMore);
+      setConversations((prev) => (sameConversations(prev, page.items) ? prev : page.items));
+      setHasMore((prev) => (prev === page.hasMore ? prev : page.hasMore));
+    } catch {
+      // Keep the previous list on transient lock/DB errors.
     } finally {
-      setLoading(false);
+      if (generation === getListSessionGeneration()) setLoading(false);
     }
   }, [fetchPage, pageSize]);
 
@@ -98,6 +126,15 @@ export function useConversations(pageSize: number = DEFAULT_CONVERSATION_LIST_LI
       off();
     };
   }, [syncService, reload]);
+
+  useListSessionReset(
+    useCallback(() => {
+      loadedCountRef.current = 0;
+      setConversations([]);
+      setHasMore(false);
+      setLoading(true);
+    }, []),
+  );
 
   return { conversations, loading, loadingMore, hasMore, reload, loadMore };
 }

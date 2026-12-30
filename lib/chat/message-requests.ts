@@ -1,5 +1,8 @@
 import { normalizeBlockedSenderKey } from "@/lib/db/blocked-sender-store";
-import type { QuarantinedEnvelope } from "@/lib/db/envelope-quarantine-store";
+import type {
+  QuarantinedEnvelope,
+  QuarantinedEnvelopeMetadata,
+} from "@/lib/db/envelope-quarantine-store";
 
 export type GroupedMessageRequest = {
   senderKey: string;
@@ -12,7 +15,7 @@ export type GroupedMessageRequest = {
   oldestAt: number;
   /** Quarantine row IDs sorted chronologically (oldest -> newest) for deterministic acceptance. */
   quarantineIds: string[];
-  envelopes: QuarantinedEnvelope[];
+  envelopes: QuarantinedEnvelopeMetadata[];
 };
 
 export function getMessageRequestSenderKey(
@@ -25,9 +28,9 @@ export function getMessageRequestSenderKey(
 }
 
 export function groupMessageRequestsBySender(
-  requests: readonly QuarantinedEnvelope[],
+  requests: readonly QuarantinedEnvelopeMetadata[],
 ): GroupedMessageRequest[] {
-  const byKey = new Map<string, QuarantinedEnvelope[]>();
+  const byKey = new Map<string, QuarantinedEnvelopeMetadata[]>();
   for (const req of requests) {
     const key = getMessageRequestSenderKey(req);
     const list = byKey.get(key);

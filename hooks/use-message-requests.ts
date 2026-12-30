@@ -5,13 +5,39 @@ import {
   groupMessageRequestsBySender,
   type GroupedMessageRequest,
 } from "@/lib/chat/message-requests";
-import type { QuarantinedEnvelope } from "@/lib/db/envelope-quarantine-store";
+import type { QuarantinedEnvelopeMetadata } from "@/lib/db/envelope-quarantine-store";
+import { getListSessionGeneration, useListSessionReset } from "@/lib/chat/list-session";
 import type { Conversation } from "@/lib/db/types";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+function sameRequests(
+  a: readonly QuarantinedEnvelopeMetadata[],
+  b: readonly QuarantinedEnvelopeMetadata[],
+): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.senderUserId !== y.senderUserId ||
+      x.senderDeviceId !== y.senderDeviceId ||
+      x.senderUsername !== y.senderUsername ||
+      x.status !== y.status ||
+      x.createdAt !== y.createdAt ||
+      x.updatedAt !== y.updatedAt ||
+      x.expiresAt !== y.expiresAt
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useMessageRequests() {
   const { syncService } = useAppServices();
-  const [requests, setRequests] = useState<QuarantinedEnvelope[]>([]);
+  const [requests, setRequests] = useState<QuarantinedEnvelopeMetadata[]>([]);
   const [loading, setLoading] = useState(true);
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
@@ -25,22 +51,29 @@ export function useMessageRequests() {
 
   const refresh = useCallback(async () => {
     const seq = ++seqRef.current;
-    if (!syncService?.listMessageRequests) {
+    const generation = getListSessionGeneration();
+    const fresh = () =>
+      mountedRef.current && seq === seqRef.current && generation === getListSessionGeneration();
+    const listMetadata = syncService?.listMessageRequestMetadata;
+    if (!listMetadata && !syncService?.listMessageRequests) {
       if (mountedRef.current) {
-        setRequests([]);
+        setRequests((prev) => (prev.length === 0 ? prev : []));
         setLoading(false);
       }
       return;
     }
     try {
-      const list = await syncService.listMessageRequests();
-      if (mountedRef.current && seq === seqRef.current) {
-        setRequests(list);
+      // Metadata-only scan: the list shows sender / count, never ciphertext.
+      const list = listMetadata
+        ? await listMetadata.call(syncService)
+        : await syncService.listMessageRequests();
+      if (fresh()) {
+        setRequests((prev) => (sameRequests(prev, list) ? prev : list));
       }
     } catch {
       // Keep previous list on transient lock/DB errors.
     } finally {
-      if (mountedRef.current && seq === seqRef.current) {
+      if (fresh()) {
         setLoading(false);
       }
     }
@@ -122,6 +155,14 @@ export function useMessageRequests() {
       await refresh();
     },
     [syncService, refresh],
+  );
+
+  useListSessionReset(
+    useCallback(() => {
+      seqRef.current += 1;
+      setRequests([]);
+      setLoading(true);
+    }, []),
   );
 
   return {

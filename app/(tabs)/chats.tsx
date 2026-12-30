@@ -45,6 +45,7 @@ export default function ChatsScreen() {
     groups,
     groupTitles,
     loading: groupsLoading,
+    loadedOnce: groupsLoadedOnce,
     loadingMore: groupsLoadingMore,
     hasMore: groupsHasMore,
     loadMore: loadMoreGroups,
@@ -198,8 +199,9 @@ export default function ChatsScreen() {
         <RemovalCosignBanner />
         <LibSignalUpgradeNotice />
 
-        {loading || groupsLoading ? (
-          <View style={styles.loadingWrap}>
+        {(loading && conversations.length === 0 && mergedRows.length === 0) ||
+        (groupsLoading && !groupsLoadedOnce) ? (
+          <View style={styles.loadingWrap} testID="chats-loading">
             <ActivityIndicator color={colors.tint} />
           </View>
         ) : (

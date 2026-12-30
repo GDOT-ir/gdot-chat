@@ -3,7 +3,7 @@ import { base64ToBytes } from "@/lib/crypto/encoding";
 import { SealedSenderError } from "@/lib/crypto/sealed-sender";
 import type { BlockedSender } from "@/lib/db/blocked-sender-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
-import type { QuarantinedEnvelope } from "@/lib/db/envelope-quarantine-store";
+import type { QuarantinedEnvelope, QuarantinedEnvelopeMetadata } from "@/lib/db/envelope-quarantine-store";
 import type { Conversation, LocalMessage } from "@/lib/db/types";
 import type { MediaTransferService } from "@/lib/media/media-transfer";
 import type { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
@@ -144,6 +144,12 @@ export class InboundEnvelopeProcessor {
 
   listMessageRequests(): Promise<QuarantinedEnvelope[]> {
     return this.deps.quarantineStore.listPendingMessageRequests();
+  }
+
+  listMessageRequestMetadata(): Promise<QuarantinedEnvelopeMetadata[]> {
+    const store = this.deps.quarantineStore;
+    if (store.listPendingMessageRequestMetadata) return store.listPendingMessageRequestMetadata();
+    return store.listPendingMessageRequests();
   }
 
   async retryIdentityQuarantine(peerUserId: string): Promise<void> {

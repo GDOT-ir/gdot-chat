@@ -44,6 +44,18 @@ describe("E2EE group title & member_profile UI (SEC-71 + Option 3 + kt_failed)",
             lastMessageAt: Date.now(),
             unreadCount: 0,
           },
+          {
+            // Synced locally, title not received yet: falls back to "Group <8hex>".
+            id: waitingId,
+            encryptedMetadata: null,
+            title: null,
+            createdByUserId: randomId("u"),
+            createdAt: Date.now(),
+            myRole: "member",
+            lastMessagePreview: "",
+            lastMessageAt: Date.now(),
+            unreadCount: 0,
+          },
         ]),
       } as never,
     });

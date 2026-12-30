@@ -24,6 +24,8 @@ import {
   type SignerKeyLookup,
 } from "@/lib/identity/group-membership-verify";
 import type { GroupMikGuard } from "@/lib/session/group-mik-guard";
+import { appLockStore } from "@/lib/session/app-lock-store";
+import { GroupListSyncMarkers } from "@/lib/session/group-list-sync-markers";
 import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 
@@ -119,6 +121,9 @@ export type GroupSyncResult = {
 const DEFAULT_PAGE_SIZE = 50;
 const DEFAULT_MAX_PAGES = 40;
 
+/** Sync runs whose result is incomplete: never record a list-sync marker for them. */
+const incompleteSyncs = new WeakSet<GroupSyncResult>();
+
 function parseTime(iso: string | null | undefined, fallback: number): number {
   if (!iso) return fallback;
   const t = Date.parse(iso);
@@ -168,9 +173,12 @@ export class GroupSyncService {
   private syncAllInFlight: Promise<GroupSyncResult[]> | null = null;
   /** groupId:epoch heads a peer reported that we already refetched for (no refetch loops). */
   private readonly headRefetched = new Set<string>();
+  /** 2A: per-session markers of the summary each group had at its last successful list sync. */
+  readonly listSyncMarkers = new GroupListSyncMarkers();
 
   constructor(private readonly deps: GroupSyncDeps) {
     this.clock = deps.clock ?? systemClock;
+    appLockStore.onLock(() => this.listSyncMarkers.clear());
   }
 
   /** Pull every group I'm in, then reconcile groups the server no longer lists. */
@@ -195,14 +203,39 @@ export class GroupSyncService {
    */
   async syncFromSummaries(
     summaries: GroupSummary[],
-    opts?: { reconcileMissing?: boolean },
+    opts?: { reconcileMissing?: boolean; skipUnchanged?: boolean },
   ): Promise<GroupSyncResult[]> {
     const results: GroupSyncResult[] = [];
     const seen = new Set<string>();
+    // 2A: a Chats-list refresh skips groups whose server summary is unchanged since their last
+    // successful sync, unless a full reconciliation is due (first run, reconnect, interval).
+    const markers = this.listSyncMarkers;
+    const selective = opts?.skipUnchanged === true && !opts?.reconcileMissing;
+    const now = this.clock();
+    const fullDue = selective ? markers.fullSyncDue(now) : true;
+    let allOk = true;
     for (const s of summaries) {
       seen.add(s.id);
-      results.push(await this.syncGroup(s.id, s));
+      if (selective && !markers.needsSync(s, fullDue)) continue;
+      try {
+        const revision = markers.revision(s.id);
+        const r = await this.syncGroup(s.id, s);
+        results.push(r);
+        if (r.status === "skipped" || incompleteSyncs.has(r)) {
+          allOk = false;
+          markers.invalidateGroup(s.id);
+        } else if (markers.revision(s.id) !== revision) {
+          // Invalidated while this run was in flight (membership event, lock, failed sync): retry later.
+          allOk = false;
+          markers.invalidateGroup(s.id);
+        } else markers.recordSynced(s);
+      } catch (e) {
+        allOk = false;
+        markers.invalidateGroup(s.id);
+        if (!selective) throw e;
+      }
     }
+    if (selective && allOk) markers.noteFullSync(now, fullDue);
     if (opts?.reconcileMissing) {
       const me = await this.deps.localUserId();
       for (const g of await this.deps.groupStore.listGroups()) {
@@ -219,7 +252,14 @@ export class GroupSyncService {
 
   /** SignalR GroupMembershipChanged (created/added/removed/left). */
   async handleMembershipEvent(payload: { groupId: string; change: string }): Promise<GroupSyncResult> {
-    return this.syncGroup(payload.groupId);
+    // Membership may have changed: the next list refresh must re-verify this group.
+    this.listSyncMarkers.invalidateGroup(payload.groupId);
+    try {
+      return await this.syncGroup(payload.groupId);
+    } catch (e) {
+      this.listSyncMarkers.invalidateGroup(payload.groupId);
+      throw e;
+    }
   }
 
   /** Serialized per group. */
@@ -227,7 +267,16 @@ export class GroupSyncService {
     const prev = this.chains.get(groupId) ?? Promise.resolve();
     const run = prev
       .catch(() => undefined)
-      .then(() => this.syncGroupInner(groupId, summary));
+      .then(async () => {
+        try {
+          const r = await this.syncGroupInner(groupId, summary);
+          if (r.status === "skipped" || incompleteSyncs.has(r)) this.listSyncMarkers.invalidateGroup(groupId);
+          return r;
+        } catch (e) {
+          this.listSyncMarkers.invalidateGroup(groupId);
+          throw e;
+        }
+      });
     this.chains.set(groupId, run);
     void run.finally(() => {
       if (this.chains.get(groupId) === run) this.chains.delete(groupId);
@@ -268,7 +317,7 @@ export class GroupSyncService {
   }
 
   /** Verified chain for the group, "unavailable" to keep the last local state, "denied" when not a member. */
-  private async loadVerifiedChain(groupId: string): Promise<ChainState | "unavailable" | "denied"> {
+  private async loadVerifiedChain(groupId: string, onRejected?: () => void): Promise<ChainState | "unavailable" | "denied"> {
     const stored = [...((await this.deps.groupStore.listMembershipOps?.(groupId)) ?? [])].sort(
       (a, b) => a.epoch - b.epoch,
     );
@@ -313,6 +362,7 @@ export class GroupSyncService {
       return "unavailable";
     }
     if (!v.ok) {
+      onRejected?.();
       await this.deps.onMembershipRejected?.(groupId, { reason: v.reason, epoch: v.epoch, detail: v.detail })?.catch(() => undefined);
       return v.state.epoch === 0 ? "unavailable" : v.state;
     }
@@ -349,7 +399,11 @@ export class GroupSyncService {
     );
     const existingGroup = await this.deps.groupStore.getGroup(groupId);
 
+    const incomplete = () => {
+      incompleteSyncs.add(result);
+    };
     const markSelfLeft = async () => {
+      incomplete();
       if (beforeActive.has(me)) await this.deps.groupStore.markMemberLeft(groupId, me, now);
       result.status = "not_member";
       return result;
@@ -367,10 +421,11 @@ export class GroupSyncService {
     const signed = !!(this.deps.groupsApi.listMembership && this.deps.membershipSignerKey);
     let chain: ChainState | null = null;
     if (signed) {
-      const loaded = await this.loadVerifiedChain(groupId);
+      const loaded = await this.loadVerifiedChain(groupId, incomplete);
       if (loaded === "denied") return markSelfLeft();
       if (loaded === "unavailable") {
         // Never fall back to the server's list: keep what this phone last verified.
+        incomplete();
         result.status = beforeActive.has(me) ? "synced" : "not_member";
         return result;
       }
@@ -396,6 +451,7 @@ export class GroupSyncService {
         }
       } catch {
         // Offline or transient S2S failure: keep server DTO / previously cached domains.
+        incomplete();
       }
     }
     const resolveMemberDomain = (
@@ -551,7 +607,12 @@ export class GroupSyncService {
       });
       const selfAdded = Boolean(adderUserId) && adderUserId.toLowerCase() === me.toLowerCase();
       if (!selfAdded && isPeerAcceptedFn) {
-        const isAccepted = adderUserId ? await isPeerAcceptedFn(adderUserId).catch(() => false) : false;
+        const isAccepted = adderUserId
+          ? await isPeerAcceptedFn(adderUserId).catch(() => {
+              incomplete();
+              return false;
+            })
+          : false;
         const policy: GroupAddPolicy = policyFn ? policyFn() : "everyone";
         const autoBlock = autoBlockFn ? autoBlockFn() : false;
         const shouldAutoLeave = policy === "nobody" || (policy === "contacts" && !isAccepted);
@@ -562,10 +623,11 @@ export class GroupSyncService {
             leftServer = true;
           } catch {
             leftServer = false;
+            incomplete();
           }
           if (leftServer) {
             if (autoBlock && adderUserId && onAutoBlockFn) {
-              await onAutoBlockFn(adderUserId).catch(() => undefined);
+              await onAutoBlockFn(adderUserId).catch(incomplete);
             }
             result.status = "auto_left";
             emitGroupInvitesChanged();
@@ -637,10 +699,13 @@ export class GroupSyncService {
         const op = epoch ? ops.find((o) => o.epoch === epoch) : undefined;
         if (op && decodeMembershipBody(op.body).op === "leave") departures.push({ userId: u, epoch: epoch! });
       }
-      if (departures.length > 0) await this.deps.onMembersLeft(groupId, departures).catch(() => undefined);
+      if (departures.length > 0) await this.deps.onMembersLeft(groupId, departures).catch(incomplete);
     }
     // Round 2b: a member whose current identity key is not the one the chain pinned gets no key.
-    const newlyMismatched = (await this.deps.mikGuard?.checkGroup(groupId).catch(() => [] as string[])) ?? [];
+    const newlyMismatched = (await this.deps.mikGuard?.checkGroup(groupId).catch(() => {
+      incomplete();
+      return [] as string[];
+    })) ?? [];
 
     result.inviteState = nextInviteState;
     if (nextInviteState === "pending") {

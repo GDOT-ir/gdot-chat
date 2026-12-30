@@ -493,7 +493,9 @@ export class SyncService {
       this.transport.schedulePullPending();
     });
     this.signalr.setConnectionHandler((connected) => {
+      const wasConnected = this.signalRConnected;
       this.signalRConnected = connected;
+      if (!connected || !wasConnected) this.groupSyncService?.listSyncMarkers.noteConnection(connected); // 2A reconnect
       if (!this.started || !this.appInForeground) return;
       if (connected) {
         this.transport.stopPolling();
@@ -600,6 +602,10 @@ export class SyncService {
 
   listMessageRequests() {
     return this.inbound.listMessageRequests();
+  }
+
+  listMessageRequestMetadata() {
+    return this.inbound.listMessageRequestMetadata();
   }
 
   acceptMessageRequest(quarantineId: string) {
