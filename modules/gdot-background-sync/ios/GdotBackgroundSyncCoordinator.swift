@@ -468,13 +468,20 @@ public final class GdotBackgroundSyncCoordinator {
   }
 
   private static func reapConfiguredManifest(nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) -> [String: Any] {
-    let empty: [String: Any] = ["shreddedBuckets": 0, "deletedFiles": 0, "clearedNotifications": false]
+    let empty: [String: Any] = ["shreddedBuckets": 0, "deletedFiles": 0, "clearedNotifications": false, "deferredDueToLock": false]
     guard let rawPath = UserDefaults.standard.string(forKey: expiryManifestDefaultsKey), !rawPath.isEmpty else {
       return empty
     }
     let manifestUrl = normalizeFileUrl(rawPath)
-    guard let data = try? Data(contentsOf: manifestUrl),
-          var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+    let data: Data
+    do {
+      data = try Data(contentsOf: manifestUrl)
+    } catch {
+      // Under NSFileProtectionComplete, background wake while locked cannot read Documents/.
+      // Return gracefully and preserve the manifest so catch-up runs on next unlock.
+      return ["shreddedBuckets": 0, "deletedFiles": 0, "clearedNotifications": false, "deferredDueToLock": true]
+    }
+    guard var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
       return empty
     }
 
@@ -491,8 +498,10 @@ public final class GdotBackgroundSyncCoordinator {
 
     var deletedFiles = 0
     var filesChanged = false
+    var deferredDueToLock = false
     if let files = root["files"] as? [[String: Any]] {
       let allowedRoots = sandboxRoots()
+      let fm = FileManager.default
       var kept: [[String: Any]] = []
       for entry in files {
         guard let path = entry["path"] as? String,
@@ -500,10 +509,19 @@ public final class GdotBackgroundSyncCoordinator {
           continue
         }
         if exp <= nowMs {
-          filesChanged = true
           let targetUrl = normalizeFileUrl(path).standardizedFileURL
-          if isInsideSandbox(targetUrl, roots: allowedRoots) && zeroAndDelete(targetUrl) {
+          if !isInsideSandbox(targetUrl, roots: allowedRoots) {
+            filesChanged = true
+          } else if zeroAndDelete(targetUrl) {
             deletedFiles += 1
+            filesChanged = true
+          } else if fm.fileExists(atPath: targetUrl.path) {
+            // File is still on disk (e.g. locked under NSFileProtectionComplete):
+            // keep the entry in the manifest so next unlock catches up cleanly.
+            kept.append(entry)
+            deferredDueToLock = true
+          } else {
+            filesChanged = true
           }
         } else {
           kept.append(entry)
@@ -534,6 +552,7 @@ public final class GdotBackgroundSyncCoordinator {
       "shreddedBuckets": shreddedBuckets,
       "deletedFiles": deletedFiles,
       "clearedNotifications": changed,
+      "deferredDueToLock": deferredDueToLock,
     ]
   }
 

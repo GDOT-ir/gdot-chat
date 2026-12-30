@@ -67,6 +67,7 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/no-sealed-identified-fallback-guard.test.ts",
   "lib/security/no-console-guard.test.ts",
   "lib/security/keyboard-privacy-guard.test.ts",
+  "lib/security/ios-file-protection-guard.test.ts",
   "lib/security/profile-prefs-isolation-guard.test.ts",
   "lib/security/no-auth-header-anonymous-flows-guard.test.ts",
   "lib/security/media-nonce-uniqueness-guard.test.ts",

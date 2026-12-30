@@ -227,6 +227,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         setIsUnlocked(true);
         void profilePhotoService?.flushPending?.().catch(() => undefined);
         void pirStatusService?.flushPending?.().catch(() => undefined);
+        void disappearing?.sweep?.().catch(() => undefined);
         controller.onUnlocked();
         if (!appLockStore.isUnlocked) return { ok: false, code: "USER_CANCEL" };
         return { ok: true };
@@ -246,7 +247,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         if (suppress) appLockStore.endSuppressBackgroundLock();
       }
     },
-    [openDatabase, appLockStore, authStore, controller, kekManager, db, profilePhotoService, pirStatusService],
+    [openDatabase, appLockStore, authStore, controller, kekManager, db, profilePhotoService, pirStatusService, disappearing],
   );
 
   useEffect(() => {

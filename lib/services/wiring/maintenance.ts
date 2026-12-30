@@ -44,6 +44,7 @@ import { appLockStore } from "@/lib/session/app-lock-store";
 import { DisappearingService } from "@/lib/session/disappearing/disappearing-service";
 import { SqlDisappearingStore } from "@/lib/session/disappearing/disappearing-store";
 import { ExpiryReaperManifest } from "@/lib/session/disappearing/expiry-reaper-manifest";
+import { catchUpExpiryReaperOnUnlock } from "@/lib/session/disappearing/expiry-reaper-catchup";
 import { createExpiryManifestStorage } from "@/lib/session/disappearing/expiry-reaper-manifest-fs";
 import type { GroupSenderKeyService } from "@/lib/session/group-sender-key-service";
 import type { GroupSyncService } from "@/lib/session/group-sync-service";
@@ -66,7 +67,10 @@ export function wireExpiryReaper() {
     void nativeBgSync?.configureExpiryReaper?.(expiryManifestPath).catch(() => undefined);
   }
   appLockStore.onUnlock(() => {
-    void expiryReaperManifest.reload().catch(() => undefined);
+    void catchUpExpiryReaperOnUnlock({
+      runNativeReaper: () => nativeBgSync?.runExpiryReaperNow?.(),
+      reloadManifest: () => expiryReaperManifest.reload(),
+    });
   });
 
   return { expiryReaperManifest };

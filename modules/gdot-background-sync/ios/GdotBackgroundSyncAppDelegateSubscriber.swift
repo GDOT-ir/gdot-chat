@@ -2,7 +2,9 @@ import ExpoModulesCore
 import UIKit
 
 /// Registers the BGAppRefreshTask handler before didFinishLaunchingWithOptions returns
-/// (required by Apple on real iOS hardware to avoid NSInternalInconsistencyException).
+/// (required by Apple on real iOS hardware to avoid NSInternalInconsistencyException),
+/// and catches up on any expired-media reaping deferred while files were locked under
+/// NSFileProtectionComplete as soon as protected data becomes available.
 public final class GdotBackgroundSyncAppDelegateSubscriber: ExpoAppDelegateSubscriber {
   public func application(
     _ application: UIApplication,
@@ -13,5 +15,9 @@ public final class GdotBackgroundSyncAppDelegateSubscriber: ExpoAppDelegateSubsc
     }
     GdotBackgroundSyncCoordinator.shared.installNotificationDelegateIfNeeded()
     return true
+  }
+
+  public func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
+    _ = GdotBackgroundSyncCoordinator.shared.runExpiryReaperNow()
   }
 }
