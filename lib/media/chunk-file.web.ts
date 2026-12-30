@@ -71,3 +71,5 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
   };
 }
+
+export async function deleteMediaFilesByPrefix(_prefix: string): Promise<void> {}

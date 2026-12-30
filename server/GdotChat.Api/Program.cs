@@ -50,6 +50,7 @@ builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptio
 builder.Services.Configure<RelayOptions>(builder.Configuration.GetSection(RelayOptions.SectionName));
 builder.Services.Configure<AttachmentOptions>(builder.Configuration.GetSection(AttachmentOptions.SectionName));
 builder.Services.Configure<HistoryBlobOptions>(builder.Configuration.GetSection(HistoryBlobOptions.SectionName));
+builder.Services.Configure<ProfilePhotoOptions>(builder.Configuration.GetSection(ProfilePhotoOptions.SectionName));
 builder.Services.Configure<MinioOptions>(builder.Configuration.GetSection(MinioOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 builder.Services.Configure<GroupOptions>(builder.Configuration.GetSection(GroupOptions.SectionName));
@@ -126,6 +127,8 @@ var attachmentOptions = builder.Configuration.GetSection(AttachmentOptions.Secti
     ?? new AttachmentOptions();
 var historyBlobOptions = builder.Configuration.GetSection(HistoryBlobOptions.SectionName).Get<HistoryBlobOptions>()
     ?? new HistoryBlobOptions();
+var profilePhotoOptions = builder.Configuration.GetSection(ProfilePhotoOptions.SectionName).Get<ProfilePhotoOptions>()
+    ?? new ProfilePhotoOptions();
 // SEC-05: HSTS settings (UseHsts itself runs only outside Development/Testing).
 var securityHeadersOptions = builder.Configuration.GetSection(SecurityHeadersOptions.SectionName).Get<SecurityHeadersOptions>()
     ?? new SecurityHeadersOptions();
@@ -574,6 +577,36 @@ builder.Services.AddRateLimiter(options =>
             {
                 PermitLimit = attachmentOptions.ChunkPermitLimit,
                 Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("profile-photo-upload", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = profilePhotoOptions.UploadPermitLimit,
+                Window = TimeSpan.FromHours(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("profile-photo-download", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = profilePhotoOptions.DownloadPermitLimit,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            }));
+
+    options.AddPolicy("profile-photo-delete", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            DevicePartition(httpContext),
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = profilePhotoOptions.DeletePermitLimit,
+                Window = TimeSpan.FromHours(1),
                 QueueLimit = 0,
             }));
 

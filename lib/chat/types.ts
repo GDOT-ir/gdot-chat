@@ -6,6 +6,7 @@ export type Message = {
   id: string;
   chatId: string;
   sender: string;
+  senderUserId?: string;
   time: string;
   kind: MessageKind;
   text?: string;

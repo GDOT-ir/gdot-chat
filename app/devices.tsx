@@ -142,6 +142,7 @@ export default function DevicesScreen() {
     const ok = await run(async () => {
       try {
         await revokeDeviceFromServices(services, removeTarget.deviceId, { entropy, passphrase });
+        await services.profilePhotoService?.onOwnDeviceRemoved?.(removeTarget.deviceId).catch(() => undefined);
       } finally {
         entropy.fill(0);
       }

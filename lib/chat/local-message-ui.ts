@@ -27,6 +27,7 @@ export function localMessageToUi(
     id: m.id,
     chatId: m.conversationId,
     sender: isMine ? "me" : peerDisplayName,
+    senderUserId: (m as { senderUserId?: string }).senderUserId,
     time: formatConversationTime(m.createdAt),
     kind,
     text: kind === "text" ? m.plaintext : undefined,

@@ -30,16 +30,19 @@ public sealed class PendingObjectDeletionProcessor : IPendingObjectDeletionProce
 
     private readonly DbContext _db;
     private readonly IAttachmentStorage _storage;
+    private readonly IProfilePhotoStorage? _profilePhotoStorage;
     private readonly ILogger<PendingObjectDeletionProcessor> _logger;
 
     public PendingObjectDeletionProcessor(
         DbContext db,
         IAttachmentStorage storage,
-        ILogger<PendingObjectDeletionProcessor> logger)
+        ILogger<PendingObjectDeletionProcessor> logger,
+        IProfilePhotoStorage? profilePhotoStorage = null)
     {
         _db = db;
         _storage = storage;
         _logger = logger;
+        _profilePhotoStorage = profilePhotoStorage ?? (storage as IProfilePhotoStorage);
     }
 
     public async Task<PendingObjectDeletionResult> ProcessDueBatchAsync(
@@ -119,7 +122,12 @@ public sealed class PendingObjectDeletionProcessor : IPendingObjectDeletionProce
             ct.ThrowIfCancellationRequested();
             try
             {
-                if (row.ChunkCount > 0)
+                if (row.Reason.Contains("profile_photo", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (_profilePhotoStorage is not null)
+                        await _profilePhotoStorage.DeleteAsync(row.ObjectId, ct);
+                }
+                else if (row.ChunkCount > 0)
                 {
                     await _storage.DeleteAttachmentAsync(row.ObjectId, row.ChunkCount, ct);
                 }

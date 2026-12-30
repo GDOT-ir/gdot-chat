@@ -251,3 +251,22 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
   };
 }
+
+/** Deletes all files in the profile's media directory whose name starts with prefix. */
+export async function deleteMediaFilesByPrefix(prefix: string): Promise<void> {
+  try {
+    const dir = mediaDir();
+    if (!dir.exists) return;
+    for (const entry of dir.list()) {
+      if (entry instanceof File && entry.name.startsWith(prefix)) {
+        try {
+          entry.delete();
+        } catch {
+          // Best-effort cleanup.
+        }
+      }
+    }
+  } catch {
+    // Best-effort cleanup.
+  }
+}

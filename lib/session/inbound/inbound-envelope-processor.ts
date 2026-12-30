@@ -75,10 +75,21 @@ export class InboundEnvelopeProcessor {
 
   /** Expire stale message requests; wipe ciphertext. */
   async expireStaleMessageRequests(): Promise<void> {
-    const expired = await this.deps.quarantineStore.expireBefore(this.clock());
+    const now = this.clock();
+    // R3-2: remember which requesters are about to expire so profile access can be re-checked.
+    const expiringSenders = new Set<string>();
+    if (this.deps.onMessageRequestRejected) {
+      const qs = this.deps.quarantineStore;
+      const rows = qs.listPendingMessageRequestMetadata ? await qs.listPendingMessageRequestMetadata() : await qs.listPendingMessageRequests();
+      for (const r of rows) {
+        if (r.kind === "message_request" && r.expiresAt != null && r.expiresAt < now && r.senderUserId) expiringSenders.add(r.senderUserId);
+      }
+    }
+    const expired = await this.deps.quarantineStore.expireBefore(now);
     if (expired > 0) {
       emitMessageRequestsChanged(this.runtime);
     }
+    for (const uid of expiringSenders) await this.deps.onMessageRequestRejected!(uid).catch(() => undefined);
   }
 
   async processEnvelope(env: MessageEnvelopeDto): Promise<void> {
@@ -128,7 +139,11 @@ export class InboundEnvelopeProcessor {
     senderUsername?: string;
     quarantineIds?: string[];
   }): Promise<BlockedSender> {
-    return blockSenderImpl(this.runtime, input);
+    const res = await blockSenderImpl(this.runtime, input);
+    if (res.senderUserId && this.deps.onSenderBlocked) {
+      await this.deps.onSenderBlocked(res.senderUserId).catch(() => undefined);
+    }
+    return res;
   }
 
   listBlockedSenders(): Promise<BlockedSender[]> {
@@ -140,6 +155,10 @@ export class InboundEnvelopeProcessor {
     if (!this.deps.blockedSenderStore) return;
     await this.deps.blockedSenderStore.unblock(senderKey);
     emitMessageRequestsChanged(this.runtime);
+    if (this.deps.onSenderUnblocked && senderKey.startsWith("user:")) {
+      const uid = senderKey.slice("user:".length);
+      if (uid) await this.deps.onSenderUnblocked(uid).catch(() => undefined);
+    }
   }
 
   listMessageRequests(): Promise<QuarantinedEnvelope[]> {
@@ -245,7 +264,41 @@ export class InboundEnvelopeProcessor {
         await processGroupPeerDirectEnvelope(this.runtime, env, preDecryptedPlaintext);
         return;
       }
-      await quarantineMessageRequest(this.runtime, env, preDecryptedPlaintext);
+      let plaintextForQuarantine = preDecryptedPlaintext;
+      if (env.senderUserId && this.deps.ingestStrangerProfileRevocation) {
+        let candidate = preDecryptedPlaintext;
+        if (
+          candidate === undefined &&
+          (env.messageType === 2 || env.messageType === 3) &&
+          this.deps.hasCachedPeerProfile &&
+          (await this.deps.hasCachedPeerProfile(env.senderUserId).catch(() => false))
+        ) {
+          try {
+            const ct = base64ToBytes(env.ciphertextBase64);
+            candidate = await this.deps.signalService.decryptIncoming(
+              env.senderUserId,
+              env.senderDeviceId,
+              env.messageType,
+              ct,
+            );
+            plaintextForQuarantine = candidate;
+          } catch {
+            // Leave candidate undefined; fall through to normal quarantine without mutating cache.
+          }
+        }
+        if (
+          candidate !== undefined &&
+          (await this.deps.ingestStrangerProfileRevocation(candidate, {
+            senderUserId: env.senderUserId,
+            senderDeviceId: env.senderDeviceId,
+          }))
+        ) {
+          await this.deps.attemptStore.clear(env.id);
+          await this.deps.messagesApi.ack(env.id);
+          return;
+        }
+      }
+      await quarantineMessageRequest(this.runtime, env, plaintextForQuarantine);
       await this.deps.messagesApi.ack(env.id);
       return;
     }

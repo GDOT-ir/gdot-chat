@@ -22,6 +22,7 @@ import {
   type RoomVideoOverlayHandle,
 } from "@/components/chat/room-composer";
 import { RoomHeaderOptions } from "@/components/chat/room-header";
+import { usePeerProfile } from "@/hooks/use-profile-photo";
 import { RoomLayout } from "@/components/chat/room-layout";
 import {
   ROOM_MESSAGE_LIST_PROPS,
@@ -515,6 +516,7 @@ export default function ChatRoomScreen() {
   const onRejectPress = useCallback(() => {
     void handleRejectRequest();
   }, [handleRejectRequest]);
+  const peerProfile = usePeerProfile(peerUserId, { previewOnly: isRequestMode });
   const onBlockPress = useCallback(() => {
     void handleBlockRequest();
   }, [handleBlockRequest]);
@@ -526,7 +528,14 @@ export default function ChatRoomScreen() {
       conversationId={chatId}
       initialLoading={initialLoading}
     >
-              <RoomHeaderOptions title={contactName} />
+              <RoomHeaderOptions
+                title={peerProfile.displayName || contactName}
+                avatarUserId={peerUserId}
+                avatarPreviewOnly={isRequestMode}
+                infoButtonLabel={t("room.info")}
+                infoButtonTestID="chat-room-info-button"
+                onPressInfo={peerUserId && !isRequestMode ? openSafetyNumber : undefined}
+              />
 
               <RoomVideoOverlay ref={videoOverlayRef} />
 
@@ -540,7 +549,8 @@ export default function ChatRoomScreen() {
 
               {isRequestMode ? (
                 <MessageRequestView
-                  contactName={contactName}
+                  senderUserId={peerUserId}
+                  contactName={peerProfile.displayName || contactName}
                   pendingCount={matchingRequest ? matchingRequest.count : null}
                   error={requestActionError}
                   busy={requestActionBusy}

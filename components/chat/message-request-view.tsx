@@ -1,6 +1,7 @@
 import React, { memo } from "react";
 import { StyleSheet, View } from "react-native";
 
+import { PeerAvatar } from "@/components/peer-avatar";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
@@ -8,6 +9,7 @@ import { RoomBottomBar } from "./room-layout";
 
 import { t, tPlural } from "@/lib/i18n";
 export type MessageRequestViewProps = {
+  senderUserId?: string | null;
   contactName: string;
   pendingCount: number | null;
   error: string | null;
@@ -22,6 +24,7 @@ export type MessageRequestViewProps = {
  * Isolated quarantine/request mode view for unaccepted 1:1 chats.
  */
 export const MessageRequestView = memo(function MessageRequestView({
+  senderUserId,
   contactName,
   pendingCount,
   error,
@@ -46,6 +49,17 @@ export const MessageRequestView = memo(function MessageRequestView({
             },
           ]}
         >
+          {senderUserId ? (
+            <View style={{ alignItems: "center", marginBottom: 4 }}>
+              <PeerAvatar
+                testID="message-request-view-avatar"
+                userId={senderUserId}
+                fallbackLabel={contactName}
+                size={56}
+                previewOnly
+              />
+            </View>
+          ) : null}
           <ThemedText
             type="defaultSemiBold"
             style={[styles.requestCardTitle, { color: colors.text }]}

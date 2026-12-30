@@ -181,10 +181,12 @@ export function wireIdentityAndGroups(deps: {
   getDeviceLinkService: () => DeviceLinkService;
   getConversationStore?: () => ConversationStore | null;
   getLocalServerDomain?: () => Promise<string | null>;
+  getProfilePhotoService?: () => { onAccessPossiblyLost(userId: string): Promise<void> } | null;
 }) {
   const {
     getConversationStore,
     getLocalServerDomain,
+    getProfilePhotoService,
     core: {
       apiClient,
       identityStore,
@@ -464,6 +466,10 @@ export function wireIdentityAndGroups(deps: {
     void removalCosignService.hydrate().catch(() => undefined);
   });
   const groupSyncService = new GroupSyncService({
+    onMemberLeft: async (userId) => {
+      const svc = getProfilePhotoService?.();
+      if (svc) await svc.onAccessPossiblyLost(userId);
+    },
     groupsApi,
     groupStore,
     senderKeys: groupSenderKeyService,

@@ -141,6 +141,7 @@ public sealed class CrossUserAccessMatrixTests
             ["FederationProxyController.GetPreKeysAsync"] = new(AccessClass.PublicByDesign, "Federated Signal public prekey bundle lookup required to establish E2EE sessions."),
             ["FederationProxyController.SendMessageAsync"] = new(AccessClass.OwnerOnly, "Authenticated active device relays an encrypted 1:1 message to a remote peer."),
             ["FederationProxyController.DownloadAttachmentAsync"] = new(AccessClass.RecipientOnly, "Requires authenticated active device AND signed capability token X-Gdot-Download-Token."),
+            ["FederationProxyController.DownloadProfilePhotoAsync"] = new(AccessClass.RecipientOnly, "Requires authenticated active device AND signed capability token X-Gdot-Download-Token issued with the photo upload."),
             ["FederationProxyController.SyncGroupAsync"] = new(AccessClass.GroupMemberOnly, "Must restrict modifications to existing federated groups to authorized members/admins."),
             ["FederationProxyController.GetGroupOpsAsync"] = new(AccessClass.GroupMemberOnly, "Must restrict federated group routes/ops reads to group members."),
             ["FederationProxyController.SendGroupMessagesAsync"] = new(AccessClass.GroupMemberOnly, "Must restrict federated group envelope fan-out to group members."),
@@ -183,6 +184,7 @@ public sealed class CrossUserAccessMatrixTests
             ["S2SFederationController.GetPreKeysAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint behind S2SAuthFilter."),
             ["S2SFederationController.GetUserDeviceListsAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint behind S2SAuthFilter."),
             ["S2SFederationController.DeliverMessageAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint with origin anti-spoofing behind S2SAuthFilter."),
+            ["S2SFederationController.GetProfilePhotoAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint plus signed X-Gdot-Download-Token capability."),
             ["S2SFederationController.GetAttachmentAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint plus signed X-Gdot-Download-Token capability."),
             ["S2SFederationController.SyncGroupAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint restricting sync to home server."),
             ["S2SFederationController.GetGroupOpsAsync"] = new(AccessClass.S2SOnly, "Ed25519 peer-signed S2S endpoint restricting reads to participating peers."),
@@ -200,6 +202,10 @@ public sealed class CrossUserAccessMatrixTests
             ["SealedSenderController.PutAnonymousChunkAsync"] = new(AccessClass.PublicByDesign, "Anonymous upload gated by short-lived upload capability token."),
             ["SealedSenderController.CompleteAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous finalize gated by short-lived upload capability token."),
             ["SealedSenderController.DeleteAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous delete gated by short-lived upload capability token."),
+
+            // ProfilePhotosController
+            ["ProfilePhotosController.GetAsync"] = new(AccessClass.PublicByDesign, "Encrypted profile-photo ciphertext readable by any authenticated active device that knows the random client-chosen blobId (a capability distributed E2EE to contacts); anonymous callers are rejected."),
+            ["ProfilePhotosController.PutAsync"] = new(AccessClass.OwnerOnly, "Upload is bound to the caller's UserId; another user's existing blobId is rejected with 409 and left intact."),
 
             // SessionResetsController
             ["SessionResetsController.RequestAsync"] = new(AccessClass.OwnerOnly, "Authenticated active device requests a Signal session reset notification to target device."),

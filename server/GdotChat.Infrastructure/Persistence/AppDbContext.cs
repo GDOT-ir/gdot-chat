@@ -33,6 +33,7 @@ public class AppDbContext : DbContext
     public DbSet<FederatedGroupRoute> FederatedGroupRoutes => Set<FederatedGroupRoute>();
     public DbSet<RelaySeenEntry> RelaySeenEntries => Set<RelaySeenEntry>();
     public DbSet<PendingObjectDeletion> PendingObjectDeletions => Set<PendingObjectDeletion>();
+    public DbSet<ProfilePhoto> ProfilePhotos => Set<ProfilePhoto>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

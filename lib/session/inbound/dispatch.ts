@@ -56,6 +56,18 @@ export async function dispatchPlaintext(
     if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
     return;
   }
+  if (
+    rt.deps.ingestProfileControl &&
+    (await rt.deps.ingestProfileControl(plaintext, {
+      senderUserId: env.senderUserId,
+      senderDeviceId: env.senderDeviceId,
+      channel: opts?.channel === "group" ? "group" : "direct",
+      groupId: env.groupId ?? undefined,
+    }))
+  ) {
+    if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);
+    return;
+  }
   // P2-07: unknown / future gdot.* control envelopes are consumed silently (never a chat bubble).
   if (isUnknownGdotControlPlaintext(plaintext)) {
     if (!opts?.skipAck) await rt.deps.messagesApi.ack(env.id);

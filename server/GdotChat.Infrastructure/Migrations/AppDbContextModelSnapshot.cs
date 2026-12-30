@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225190558_HardenRefreshTokenIndexes";
+    public override string LastMigrationId => "20261230180000_AddProfilePhotos";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -966,6 +966,35 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("pending_object_deletions");
             });
 
+        modelBuilder.Entity("GdotChat.Domain.Entities.ProfilePhoto", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<long>("SizeBytes")
+                    .HasColumnType("bigint");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("UploadedByDeviceId")
+                    .HasColumnType("uuid");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId")
+                    .IsUnique();
+
+                b.ToTable("profile_photos");
+            });
+
         modelBuilder.Entity("GdotChat.Domain.Entities.RefreshToken", b =>
             {
                 b.Property<Guid>("Id")
@@ -1316,6 +1345,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("Device");
+            });
+
+        modelBuilder.Entity("GdotChat.Domain.Entities.ProfilePhoto", b =>
+            {
+                b.HasOne("GdotChat.Domain.Entities.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("GdotChat.Domain.Entities.RefreshToken", b =>

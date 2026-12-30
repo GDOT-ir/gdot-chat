@@ -68,6 +68,9 @@ export async function acceptMessageRequestsFromSender(
   }
 
   emitMessageRequestsChanged(rt);
+  if (senderUserId && rt.deps.onMessageRequestAccepted) {
+    await rt.deps.onMessageRequestAccepted(senderUserId).catch(() => undefined);
+  }
   return conversation;
 }
 
@@ -88,6 +91,11 @@ export async function rejectMessageRequestsFromSender(
     await rt.deps.quarantineStore.updateStatus(row.id, "rejected", now);
   }
   emitMessageRequestsChanged(rt);
+  // R3-2: rejected requesters may lose profile access → let profile photos rotate.
+  if (rt.deps.onMessageRequestRejected) {
+    const senders = new Set(rows.map((r) => r.senderUserId).filter((u): u is string => !!u));
+    for (const uid of senders) await rt.deps.onMessageRequestRejected(uid).catch(() => undefined);
+  }
 }
 
 export async function blockSender(

@@ -10,6 +10,7 @@ import { RemovalCosignBanner } from "@/components/identity/removal-cosign-banner
 import { LibSignalUpgradeNotice } from "@/components/privacy/libsignal-upgrade-notice";
 import { ChatSearchBar } from "@/components/chat-search-bar";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
+import { PeerAvatar } from "@/components/peer-avatar";
 import { ThemedText } from "@/components/themed-text";
 import { IconSymbol } from "@/components/ui/icon-symbol";
 import { ScalePressable } from "@/components/ui/scale-pressable";
@@ -28,11 +29,32 @@ import { t } from "@/lib/i18n";
 const ROW_HEIGHT = 56;
 const AVATAR = 46;
 
+function chatRowAvatarInitials(label: string): string {
+  return label[0]?.toUpperCase() ?? "?";
+}
+
 export default function ChatsScreen() {
   const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const mode = useThemeStore((state) => state.mode);
   const isDark = mode === "dark";
+  const avatarFallbackAppearance = useMemo(
+    () => ({
+      style: [
+        styles.avatar,
+        {
+          backgroundColor: isDark
+            ? colors.surfaceElevated
+            : colors.backgroundSecondary,
+          borderWidth: 1,
+          borderColor: colors.surfaceBorder,
+        },
+      ],
+      textStyle: [styles.avatarText, { color: colors.primary }],
+      textColor: colors.primary,
+    }),
+    [colors.backgroundSecondary, colors.primary, colors.surfaceBorder, colors.surfaceElevated, isDark],
+  );
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState("");
   const {
@@ -84,6 +106,7 @@ export default function ChatsScreen() {
       at: c.lastMessageAt,
       unreadCount: c.unreadCount,
       peerUsername: c.peerUsername,
+      peerUserId: c.peerUserId,
     }));
     const requestRows = groupedRequests
       .filter((r) => {
@@ -273,27 +296,29 @@ export default function ChatsScreen() {
                         })
                 }
               >
-                <View
-                  testID={`chat-row-${index}-avatar`}
-                  style={[
-                    styles.avatar,
-                    {
-                      backgroundColor: isDark
-                        ? colors.surfaceElevated
-                        : colors.backgroundSecondary,
-                      borderWidth: 1,
-                      borderColor: colors.surfaceBorder,
-                    },
-                  ]}
-                >
-                  <ThemedText
-                    style={[styles.avatarText, { color: colors.primary }]}
-                    lightColor={colors.primary}
-                    darkColor={colors.primary}
+                {item.kind === "dm" ? (
+                  <PeerAvatar
+                    testID={`chat-row-${index}-avatar`}
+                    userId={item.peerUserId}
+                    fallbackLabel={item.title}
+                    size={AVATAR}
+                    fallbackAppearance={avatarFallbackAppearance}
+                    getInitials={chatRowAvatarInitials}
+                  />
+                ) : (
+                  <View
+                    testID={`chat-row-${index}-avatar`}
+                    style={avatarFallbackAppearance.style}
                   >
-                    {item.title[0]?.toUpperCase() ?? "?"}
-                  </ThemedText>
-                </View>
+                    <ThemedText
+                      style={avatarFallbackAppearance.textStyle}
+                      lightColor={avatarFallbackAppearance.textColor}
+                      darkColor={avatarFallbackAppearance.textColor}
+                    >
+                      {chatRowAvatarInitials(item.title)}
+                    </ThemedText>
+                  </View>
+                )}
 
                 <View style={styles.chatBody}>
                   <View style={styles.topLine}>

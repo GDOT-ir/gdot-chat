@@ -7,8 +7,9 @@ namespace GdotChat.Infrastructure.Storage;
 /// Test/dev in-memory blob store. Must use async stream IO — ASP.NET TestHost/Kestrel
 /// disallow synchronous reads/writes on request/response bodies by default.
 /// </summary>
-public sealed class InMemoryAttachmentStorage : IAttachmentStorage
+public sealed class InMemoryAttachmentStorage : IAttachmentStorage, IProfilePhotoStorage
 {
+    private readonly ConcurrentDictionary<Guid, byte[]> _profilePhotos = new();
     private readonly ConcurrentDictionary<string, byte[]> _objects = new();
 
     public async Task PutChunkAsync(
@@ -79,4 +80,28 @@ public sealed class InMemoryAttachmentStorage : IAttachmentStorage
 
     private static string Key(Guid attachmentId, int chunkIndex) =>
         $"attachments/{attachmentId:D}/{chunkIndex:D6}";
+    public async Task PutAsync(Guid blobId, Stream ciphertext, long sizeBytes, CancellationToken ct = default)
+    {
+        using var ms = new MemoryStream((int)Math.Min(sizeBytes, int.MaxValue));
+        await ciphertext.CopyToAsync(ms, ct);
+        _profilePhotos[blobId] = ms.ToArray();
+    }
+
+    public async Task GetAsync(Guid blobId, Stream destination, CancellationToken ct = default)
+    {
+        if (!_profilePhotos.TryGetValue(blobId, out var bytes))
+            throw new FileNotFoundException($"Profile photo {blobId} not found.");
+        await destination.WriteAsync(bytes, ct);
+    }
+
+    public Task<long?> GetSizeAsync(Guid blobId, CancellationToken ct = default)
+    {
+        return Task.FromResult(_profilePhotos.TryGetValue(blobId, out var bytes) ? (long?)bytes.Length : null);
+    }
+
+    public Task DeleteAsync(Guid blobId, CancellationToken ct = default)
+    {
+        _profilePhotos.TryRemove(blobId, out _);
+        return Task.CompletedTask;
+    }
 }

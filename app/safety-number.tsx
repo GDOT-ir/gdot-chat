@@ -9,11 +9,13 @@ import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { ScrollView, StyleSheet, Switch, View } from "react-native";
+import { Alert, ScrollView, StyleSheet, Switch, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { IDENTIFIED_DELIVERY_WARNING } from "@/components/chat/identified-delivery-banner";
 import { PolicyHistoryList } from "@/components/identity/policy-history-list";
+import { ProfileAvatar } from "@/components/profile-avatar";
+import { usePeerProfile } from "@/hooks/use-profile-photo";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useContactTrust } from "@/hooks/use-contact-trust";
@@ -28,7 +30,14 @@ export default function SafetyNumberScreen() {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
   const { peerUserId } = useLocalSearchParams<{ peerUserId: string; peerDeviceId?: string }>();
-  const { contactTrust, conversationStore, syncService, deviceLinkService, peerDirectory } = useAppServices();
+  const { contactTrust, conversationStore, syncService, deviceLinkService, peerDirectory, authStore } = useAppServices();
+  const [localUserId, setLocalUserId] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void authStore?.getUserId?.().then((uid) => { if (alive) setLocalUserId(uid); }, () => undefined);
+    return () => { alive = false; };
+  }, [authStore]);
+  const isSelf = Boolean(peerUserId && localUserId && peerUserId.toLowerCase() === localUserId.toLowerCase());
   const { status, reload } = useContactTrust(peerUserId);
   const uskStale = useSyncExternalStore(
     useCallback(
@@ -45,7 +54,23 @@ export default function SafetyNumberScreen() {
   const policyHistory = peerUserId && peerDirectory?.policyHistoryFor !== undefined ? fetchedPolicyHistory : [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loadedConv, setLoadedConv] = useState<{ peerUserId: string; id: string; allowed: boolean } | null>(null);
+  const [loadedConv, setLoadedConv] = useState<{ peerUserId: string; id: string; allowed: boolean; username?: string } | null>(null);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const peerProfile = usePeerProfile(peerUserId);
+
+  useEffect(() => {
+    if (!peerUserId || !syncService?.listBlockedSenders) return;
+    let alive = true;
+    void syncService.listBlockedSenders().then(
+      (list) => {
+        if (alive) setIsBlocked(list.some((b) => b.senderUserId === peerUserId));
+      },
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [peerUserId, syncService]);
 
   useEffect(() => {
     if (!peerUserId || !peerDirectory?.policyHistoryFor) {
@@ -97,7 +122,7 @@ export default function SafetyNumberScreen() {
         if (cancelled) return;
         setLoadedConv(
           conv
-            ? { peerUserId, id: conv.id, allowed: conv.allowIdentifiedDelivery === true }
+            ? { peerUserId, id: conv.id, allowed: conv.allowIdentifiedDelivery === true, username: conv.peerUsername }
             : null,
         );
       },
@@ -262,6 +287,72 @@ export default function SafetyNumberScreen() {
           />
         ) : null}
 
+        {peerUserId && !isSelf ? (
+          <View style={styles.blockSection}>
+            <View style={styles.peerRow}>
+              <ProfileAvatar
+                testID="contact-info-avatar"
+                size={52}
+                initials={(peerProfile.displayName || loadedConv?.username || "?").slice(0, 2).toUpperCase()}
+                photoUri={peerProfile.fullPhotoUri}
+                previewUri={peerProfile.previewUri}
+              />
+              <View style={styles.strictText}>
+                <ThemedText type="defaultSemiBold" testID="contact-info-display-name">
+                  {peerProfile.displayName || loadedConv?.username || peerUserId}
+                </ThemedText>
+                {isBlocked ? (
+                  <ThemedText testID="contact-blocked-badge" style={styles.warn}>
+                    {t("contact.blockedBadge")}
+                  </ThemedText>
+                ) : null}
+              </View>
+            </View>
+            <ScalePressable
+              testID="contact-block-button"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => {
+                if (isBlocked) {
+                  void run(
+                    async () => {
+                      await syncService.unblockSender(`user:${peerUserId.toLowerCase()}`);
+                      setIsBlocked(false);
+                    },
+                  );
+                  return;
+                }
+                const label = peerProfile.displayName || loadedConv?.username || peerUserId;
+                Alert.alert(
+                  t("contact.blockConfirmTitle", { name: label }),
+                  t("contact.blockConfirmBody"),
+                  [
+                    { text: t("common.cancel"), style: "cancel" },
+                    {
+                      text: t("contact.blockConfirmButton"),
+                      style: "destructive",
+                      onPress: () =>
+                        void run(async () => {
+                          await syncService.blockSender({
+                            senderUserId: peerUserId,
+                            senderUsername: loadedConv?.username,
+                          });
+                          setIsBlocked(true);
+                        }),
+                    },
+                  ],
+                );
+              }}
+              style={[styles.button, isBlocked ? styles.neutral : styles.blockBtn]}
+              contentStyle={styles.blockBtnContent}
+            >
+              <ThemedText style={styles.buttonText}>
+                {isBlocked ? t("contact.unblockAction") : t("contact.blockAction")}
+              </ThemedText>
+            </ScalePressable>
+          </View>
+        ) : null}
+
         {error ? (
           <ThemedText style={styles.error} testID="safety-error">
             {error}
@@ -293,5 +384,9 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
   strictRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   strictText: { flex: 1, gap: 4 },
   strictTitle: { fontWeight: "600" },
+  blockSection: { gap: 12, paddingTop: 4 },
+  peerRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  blockBtn: { backgroundColor: colors.error },
+  blockBtnContent: { alignItems: "center", justifyContent: "center" },
   error: { color: colors.error },
 });

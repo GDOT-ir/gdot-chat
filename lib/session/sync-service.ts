@@ -90,6 +90,7 @@ export class SyncService {
   private readonly messageChanges: MessageChangeBus;
   private readonly messageRequestListeners = new Set<() => void>();
   private signalRConnected = false;
+  private readonly onSyncConnected?: () => void | Promise<void>;
   private peerSealedRetryTimer: ReturnType<typeof setInterval> | null = null;
   private appInForeground = true;
   private readonly inbound: InboundEnvelopeProcessor;
@@ -161,6 +162,7 @@ export class SyncService {
         new MemoryOwnSyncStore(mem.messages instanceof Map ? () => mem.messages!.values() : undefined);
     }
 
+    this.onSyncConnected = inboundDeps.onSyncConnected;
     this.transport = new SyncTransportController({
       signalr,
       signalService,
@@ -169,9 +171,7 @@ export class SyncService {
       isStarted: () => this.started,
       isStopped: () => this.stopped,
       isAppInForeground: () => this.appInForeground,
-      setSignalRConnected: (connected) => {
-        this.signalRConnected = connected;
-      },
+      setSignalRConnected: (connected) => { this.signalRConnected = connected; },
       pullPending: () => this.pullPending(),
     });
 
@@ -477,12 +477,7 @@ export class SyncService {
     this.signalr.setGroupMembershipChangedHandler((payload) => {
       void this.handleGroupMembershipChanged(payload).catch((e) => {
         if (isQuietDbCancel(e)) return;
-        if (__DEV__) {
-          console.warn(
-            "[SyncService] group membership handler failed",
-            e instanceof Error ? e.message : e,
-          );
-        }
+        if (__DEV__) console.warn("[SyncService] group membership handler failed", e instanceof Error ? e.message : e);
       });
     });
     this.signalr.setSessionResetHandler((fromDeviceId) => {
@@ -502,10 +497,8 @@ export class SyncService {
         this.transport.schedulePullPending();
         void this.receiptRetry?.flushDue();
         void this.sendRetry?.flushDue();
-        void this.flushWaitingForPeerKey().catch(() => undefined);
-        void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
-        void this.controlOutboxFlusher?.().catch(() => undefined);
+        this.flushConnectedQueues();
+        void this.onSyncConnected?.();
       } else {
         this.transport.startPolling();
       }
@@ -518,19 +511,20 @@ export class SyncService {
     void this.pullPending();
     void this.receiptRetry?.flushDue();
     void this.sendRetry?.flushDue();
-    void this.flushWaitingForPeerKey().catch(() => undefined);
-        void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
-        void this.controlOutboxFlusher?.().catch(() => undefined);
+    this.flushConnectedQueues();
     if (!this.peerSealedRetryTimer) {
       this.peerSealedRetryTimer = setInterval(() => {
         if (!this.started || !this.appInForeground) return;
-        void this.flushWaitingForPeerKey().catch(() => undefined);
-        void this.flushWaitingForGroupKey().catch(() => undefined);
-        void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
-        void this.controlOutboxFlusher?.().catch(() => undefined);
+        this.flushConnectedQueues();
       }, 30_000);
     }
+  }
+
+  private flushConnectedQueues(): void {
+    void this.flushWaitingForPeerKey().catch(() => undefined);
+    void this.flushWaitingForGroupKey().catch(() => undefined);
+    void this.mediaTransfer?.flushWaitingAnonymousUploads?.().catch(() => undefined);
+    void this.controlOutboxFlusher?.().catch(() => undefined);
   }
 
   whenStartupIdle(): Promise<void> {

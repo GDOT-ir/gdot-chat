@@ -22,7 +22,7 @@ import { t } from "@/lib/i18n";
 export default function EditProfileScreen() {
   const router = useRouter();
   const colors = useColors();
-  const { identityStore } = useAppServices();
+  const { identityStore, profilePhotoService } = useAppServices();
   const prefs = useProfilePrefs();
 
   const [username, setUsername] = useState("");
@@ -50,12 +50,15 @@ export default function EditProfileScreen() {
   }, [identityStore]);
 
   const onSave = () => {
-    void prefs.updatePrefs({
-      displayName: displayName.trim(),
-      bio: bio.trim(),
-      phoneE164: phoneE164.trim(),
-      birthday: birthday.trim(),
-    });
+    void prefs
+      .updatePrefs({
+        displayName: displayName.trim(),
+        bio: bio.trim(),
+        phoneE164: phoneE164.trim(),
+        birthday: birthday.trim(),
+      })
+      .then(() => profilePhotoService?.onDisplayNameChanged?.())
+      .catch(() => undefined);
     router.back();
   };
 

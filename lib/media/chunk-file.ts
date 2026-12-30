@@ -8,6 +8,7 @@ export {
   createOutputFile,
   createPlainOutputFile,
   deleteLocalFile,
+  deleteMediaFilesByPrefix,
   wipeMediaPlaybackTemp,
   createNativeVaultFileAccess,
 } from "./chunk-file.web";

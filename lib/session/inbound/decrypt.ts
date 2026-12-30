@@ -203,6 +203,10 @@ export async function processGroupPeerDirectEnvelope(
     await rt.deps.messagesApi.ack(env.id);
     return;
   }
+  if (rt.deps.ingestProfileControl && (await rt.deps.ingestProfileControl(plaintext, ctx))) {
+    await rt.deps.messagesApi.ack(env.id);
+    return;
+  }
   // Phase 3 round 1: sent transcripts and read notices. Accepted only on this direct channel,
   // only from OUR OWN account (the Signal session address we decrypted with — the device gate
   // already refused anything not ACTIVE in our verified, MIK-pinned list) and never from this

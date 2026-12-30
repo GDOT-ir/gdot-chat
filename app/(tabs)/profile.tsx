@@ -1,5 +1,5 @@
 import { type Href, useRouter } from "expo-router";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +11,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { ProfileAvatar } from "@/components/profile-avatar";
+import { ProfilePhotoPreviewModal } from "@/components/profile-photo-preview-modal";
+import { useOwnProfilePhoto } from "@/hooks/use-profile-photo";
 import { ProfileInfoPanel } from "@/components/profile-info-panel";
 import { ProfilePrimaryActions } from "@/components/profile-primary-actions";
 import { ThemedText } from "@/components/themed-text";
@@ -22,6 +24,36 @@ export default function ProfileScreen() {
   const colors = useColors();
   const router = useRouter();
   const profile = useLocalProfile();
+  const ownPhoto = useOwnProfilePhoto();
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  const openPhotoActions = () => {
+    const buttons: { text: string; style?: "cancel" | "destructive" | "default"; onPress?: () => void }[] = [
+      { text: t("profilePhoto.chooseFromLibrary"), onPress: () => void ownPhoto.pickFromGallery() },
+      { text: t("profilePhoto.takePhoto"), onPress: () => void ownPhoto.takePhoto() },
+    ];
+    if (ownPhoto.photoUri) {
+      buttons.push({
+        text: t("profilePhoto.remove"),
+        style: "destructive",
+        onPress: () =>
+          Alert.alert(
+            t("profilePhoto.removeConfirmTitle"),
+            t("profilePhoto.removeConfirmBody"),
+            [
+              { text: t("common.cancel"), style: "cancel" },
+              {
+                text: t("profilePhoto.remove"),
+                style: "destructive",
+                onPress: () => void ownPhoto.removePhoto(),
+              },
+            ],
+          ),
+      });
+    }
+    buttons.push({ text: t("common.cancel"), style: "cancel" });
+    Alert.alert(t("profilePhoto.change"), undefined, buttons);
+  };
 
   const infoRows = useMemo(() => {
     const rows = [
@@ -49,7 +81,7 @@ export default function ProfileScreen() {
         <View style={styles.loading}>
           <ActivityIndicator color={colors.tint} />
         </View>
-      </SafeAreaView>
+    </SafeAreaView>
     );
   }
 
@@ -81,7 +113,24 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.hero}>
-          <ProfileAvatar size={120} initials={profile.initials} />
+          <ProfileAvatar
+            testID="own-profile-avatar"
+            size={120}
+            initials={profile.initials}
+            photoUri={ownPhoto.photoUri}
+            accessibilityLabel={t("profilePhoto.change")}
+            onPress={() => (ownPhoto.photoUri ? setPreviewOpen(true) : openPhotoActions())}
+          />
+          {ownPhoto.busy ? (
+            <ThemedText style={{ color: colors.textMuted, fontSize: 13 }}>
+              {t("profilePhoto.preparing")}
+            </ThemedText>
+          ) : null}
+          {ownPhoto.error ? (
+            <ThemedText testID="own-profile-photo-error" style={{ color: colors.error, fontSize: 13, textAlign: "center" }}>
+              {ownPhoto.error}
+            </ThemedText>
+          ) : null}
           <ThemedText
             type="title"
             style={[styles.displayName, { color: colors.text }]}
@@ -100,12 +149,7 @@ export default function ProfileScreen() {
         </View>
 
         <ProfilePrimaryActions
-          onSetPhoto={() =>
-            Alert.alert(
-              t("profile.setPhotoTitle"),
-              t("profile.setPhotoBody"),
-            )
-          }
+          onSetPhoto={openPhotoActions}
           onEditInfo={() => router.push("/edit-profile")}
           onSettings={() => router.push("/(tabs)/settings")}
         />
@@ -140,6 +184,11 @@ export default function ProfileScreen() {
 
         <ProfileInfoPanel rows={infoRows} />
       </ScrollView>
+          <ProfilePhotoPreviewModal
+        visible={previewOpen}
+        photoUri={ownPhoto.photoUri}
+        onClose={() => setPreviewOpen(false)}
+      />
     </SafeAreaView>
   );
 }

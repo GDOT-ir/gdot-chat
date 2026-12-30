@@ -343,9 +343,25 @@ export class ApiClient {
     path: string,
     timeoutMs: number,
     signal?: AbortSignal,
+    extraHeaders?: Record<string, string>,
   ): Promise<Uint8Array> {
-    const res = await this.requestBinary("GET", path, undefined, timeoutMs, "bytes", signal);
+    const res = await this.requestBinary("GET", path, undefined, timeoutMs, "bytes", signal, extraHeaders);
     return res;
+  }
+
+  async putOctetStreamJson<T>(
+    path: string,
+    body: Uint8Array,
+    timeoutMs: number,
+    extraHeaders?: Record<string, string>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const bytes = await this.requestBinary("PUT", path, body, timeoutMs, "bytes", signal, {
+      Accept: "application/json",
+      ...extraHeaders,
+    });
+    const text = new TextDecoder().decode(bytes);
+    return text ? (JSON.parse(text) as T) : (undefined as T);
   }
 
   private async requestBinary(
@@ -355,6 +371,7 @@ export class ApiClient {
     timeoutMs: number,
     _responseType: "bytes",
     signal?: AbortSignal,
+    extraHeaders?: Record<string, string>,
   ): Promise<Uint8Array> {
     if (!path.startsWith("/auth/")) {
       await this.ensureAccessTokenFresh();
@@ -364,6 +381,7 @@ export class ApiClient {
     const headers: Record<string, string> = {
       Accept: "application/octet-stream",
       Connection: "close",
+      ...extraHeaders,
     };
     if (body !== undefined) {
       headers["Content-Type"] = "application/octet-stream";

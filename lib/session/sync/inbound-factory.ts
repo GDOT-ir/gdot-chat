@@ -187,6 +187,19 @@ export function createInboundProcessor(
           ? host.getGroupSenderKeyService()!.ingestControlPlaintext(plaintext, ctx)
           : Promise.resolve(false),
     ingestOwnDeviceControl: inboundDeps.ingestOwnDeviceControl,
+    ingestProfileControl: inboundDeps.ingestProfileControl
+      ? (plaintext, ctx) =>
+          inboundDeps.ingestProfileControl!(plaintext, {
+            ...ctx,
+            senderUserId: ctx.senderUserId ?? "",
+          })
+      : undefined,
+    onSenderBlocked: inboundDeps.onSenderBlocked,
+    onSenderUnblocked: inboundDeps.onSenderUnblocked,
+    onMessageRequestAccepted: inboundDeps.onMessageRequestAccepted,
+    onMessageRequestRejected: inboundDeps.onMessageRequestRejected,
+    hasCachedPeerProfile: inboundDeps.hasCachedPeerProfile,
+    ingestStrangerProfileRevocation: inboundDeps.ingestStrangerProfileRevocation,
     groupStore: host.groupStore,
     groupReceiptStore: host.groupReceiptStore,
     ktGossip: host.ktGossip,

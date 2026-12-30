@@ -55,6 +55,7 @@ public sealed class AccountDeletionCoverageTests
         "FederatedGroupRoute.RemoteUserId",
         "GroupMember.UserId",
         "HistoryBlob.UserId",
+        "ProfilePhoto.UserId",
         "LinkSession.CosignUserId",
         "LinkSession.ApprovedUserId",
 
@@ -63,6 +64,7 @@ public sealed class AccountDeletionCoverageTests
         "AuthChallenge.DeviceId",           // No FK by design (prevents device enumeration)
         "HistoryBlob.SenderDeviceId",
         "HistoryBlob.RecipientDeviceId",
+        "ProfilePhoto.UploadedByDeviceId",
         "LinkSession.NewDeviceId",          // No FK (device may not exist yet)
         "LinkSession.CosignFirstDeviceId",  // No FK
         "MessageEnvelope.RecipientDeviceId",

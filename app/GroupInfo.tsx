@@ -6,6 +6,7 @@ import { StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { FederatedDomainBadge } from "@/components/federation/federated-domain-badge";
+import { PeerAvatar } from "@/components/peer-avatar";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useGroupFederation } from "@/hooks/use-group-federation";
@@ -28,7 +29,7 @@ function verificationLabel(status: ContactTrustStatus | undefined): string {
 export default function GroupInfoScreen() {
   const { lighterInterface } = useLighterMode();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
-  const { syncService, groupsApi, groupSyncService, contactTrust, groupStore, conversationStore, federatedTrustStore, groupMemberKtVerifier } = useAppServices();
+  const { authStore, syncService, groupsApi, groupSyncService, contactTrust, groupStore, conversationStore, federatedTrustStore, groupMemberKtVerifier } = useAppServices();
   const groupFederation = useGroupFederation(id ?? "", groupStore, federatedTrustStore);
   const colors = useColors();
   const router = useRouter();
@@ -181,9 +182,20 @@ export default function GroupInfoScreen() {
             >
               <ScalePressable
                 testID={`member-safety-${item.username}`}
-                onPress={() => router.push({ pathname: "/safety-number", params: { peerUserId: item.userId } })}
+                onPress={() => {
+                  void Promise.resolve(authStore?.getUserId?.()).then((me) => {
+                    if (me && item.userId.toLowerCase() === me.toLowerCase()) return;
+                    router.push({ pathname: "/safety-number", params: { peerUserId: item.userId } });
+                  });
+                }}
               >
                 <View style={styles.memberHeader}>
+                  <PeerAvatar
+                    testID={`group-member-avatar-${item.userId}`}
+                    userId={item.userId}
+                    fallbackLabel={memberDisplays[item.userId]?.label ?? item.username}
+                    size={32}
+                  />
                   <ThemedText testID={`member-label-${item.userId}`}>
                     {memberDisplays[item.userId]?.label ?? item.username} · {item.role}
                   </ThemedText>

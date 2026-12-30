@@ -137,6 +137,18 @@ export function wireSyncAndLinking(deps: {
   mediaBlobCache: MediaBlobCacheStore;
   getHistoryTransfer: () => HistoryTransferService;
   getSealedSenderService?: () => SealedSenderService | null;
+  getProfilePhotoService?: () => {
+    handleIncomingControl: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string; channel: "direct" | "group"; groupId?: string }) => Promise<boolean>;
+    handleOwnDeviceControl: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string; channel: "direct" | "group" }) => Promise<boolean>;
+    onContactBlocked: (userId: string) => Promise<void>;
+    onContactUnblocked: (userId: string) => Promise<void>;
+    onPeerBecameEligible: (userId: string) => Promise<void>;
+    fetchPeerPhoto: (userId: string) => Promise<Uint8Array | null>;
+    onAccessPossiblyLost: (userId: string) => Promise<void>;
+    flushPending: () => Promise<void>;
+    hasCachedPeerProfile?: (userId: string) => Promise<boolean>;
+    handleStrangerRevocation?: (plaintext: string, ctx: { senderUserId?: string; senderDeviceId: string }) => Promise<boolean>;
+  } | null;
 }) {
   const {
     core: {
@@ -178,6 +190,7 @@ export function wireSyncAndLinking(deps: {
     mediaBlobCache,
     getHistoryTransfer,
     getSealedSenderService,
+    getProfilePhotoService,
   } = deps;
 
   // FEAT-29 Option 3: wire group invite request policy using 1:1 acceptance (conversationStore.getByPeer).
@@ -262,7 +275,37 @@ export function wireSyncAndLinking(deps: {
       ingestOwnDeviceControl: async (plaintext, ctx) =>
         (await ownDeviceControl.handle(plaintext, ctx)) ||
         (await getHistoryTransfer().handleControl(plaintext, ctx)) ||
-        (await contactTrust.handleControl(plaintext, ctx)),
+        (await contactTrust.handleControl(plaintext, ctx)) ||
+        (await getProfilePhotoService?.()?.handleOwnDeviceControl(plaintext, ctx) ?? false),
+      ingestProfileControl: async (plaintext, ctx) => {
+        const photoHandled = (await getProfilePhotoService?.()?.handleIncomingControl(plaintext, ctx)) ?? false;
+        return photoHandled;
+      },
+      onSenderBlocked: async (userId) => {
+        await getProfilePhotoService?.()?.onContactBlocked(userId);
+      },
+      onSenderUnblocked: async (userId) => {
+        await getProfilePhotoService?.()?.onContactUnblocked(userId);
+      },
+      onMessageRequestAccepted: async (userId) => {
+        const svc = getProfilePhotoService?.();
+        if (svc) {
+          await svc.onPeerBecameEligible(userId);
+          await svc.fetchPeerPhoto(userId);
+        }
+      },
+      onMessageRequestRejected: async (userId) => {
+        await getProfilePhotoService?.()?.onAccessPossiblyLost(userId);
+      },
+      onSyncConnected: () => {
+        void getProfilePhotoService?.()?.flushPending().catch(() => undefined);
+      },
+      hasCachedPeerProfile: async (userId) =>
+        ((await getProfilePhotoService?.()?.hasCachedPeerProfile?.(userId)) ?? false),
+      ingestStrangerProfileRevocation: async (plaintext, ctx) => {
+        const photoHandled = (await getProfilePhotoService?.()?.handleStrangerRevocation?.(plaintext, ctx)) ?? false;
+        return photoHandled;
+      },
     },
   );
   const deviceLinkService = new DeviceLinkService({

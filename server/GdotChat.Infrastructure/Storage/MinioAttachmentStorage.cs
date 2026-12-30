@@ -11,7 +11,7 @@ using System.Text.Json;
 
 namespace GdotChat.Infrastructure.Storage;
 
-public sealed class MinioAttachmentStorage : IAttachmentStorage
+public sealed class MinioAttachmentStorage : IAttachmentStorage, IProfilePhotoStorage
 {
     private readonly IMinioClient _client;
     private readonly MinioOptions _options;
@@ -337,4 +337,71 @@ public sealed class MinioAttachmentStorage : IAttachmentStorage
 
     private static string ObjectName(Guid attachmentId, int chunkIndex) =>
         $"{Prefix(attachmentId)}{chunkIndex:D6}";
+
+    private static string ProfilePhotoObjectName(Guid blobId) => $"profile-photos/{blobId:D}";
+
+    public async Task PutAsync(Guid blobId, Stream ciphertext, long sizeBytes, CancellationToken ct = default)
+    {
+        await EnsureBucketAsync(ct);
+        var args = new PutObjectArgs()
+            .WithBucket(_options.Bucket)
+            .WithObject(ProfilePhotoObjectName(blobId))
+            .WithStreamData(ciphertext)
+            .WithObjectSize(sizeBytes)
+            .WithContentType("application/octet-stream");
+        ApplySse(args);
+        await _client.PutObjectAsync(args, ct);
+    }
+
+    public async Task GetAsync(Guid blobId, Stream destination, CancellationToken ct = default)
+    {
+        await EnsureBucketAsync(ct);
+        try
+        {
+            var args = new GetObjectArgs()
+                .WithBucket(_options.Bucket)
+                .WithObject(ProfilePhotoObjectName(blobId))
+                .WithCallbackStream(async (stream, token) => await stream.CopyToAsync(destination, token));
+            await _client.GetObjectAsync(args, ct);
+        }
+        catch (ObjectNotFoundException)
+        {
+            throw new FileNotFoundException($"Profile photo {blobId} not found in storage.");
+        }
+    }
+
+    public async Task<long?> GetSizeAsync(Guid blobId, CancellationToken ct = default)
+    {
+        await EnsureBucketAsync(ct);
+        try
+        {
+            var stat = await _client.StatObjectAsync(
+                new StatObjectArgs()
+                    .WithBucket(_options.Bucket)
+                    .WithObject(ProfilePhotoObjectName(blobId)),
+                ct);
+            return stat.Size;
+        }
+        catch (ObjectNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    public async Task DeleteAsync(Guid blobId, CancellationToken ct = default)
+    {
+        await EnsureBucketAsync(ct);
+        try
+        {
+            await _client.RemoveObjectAsync(
+                new RemoveObjectArgs()
+                    .WithBucket(_options.Bucket)
+                    .WithObject(ProfilePhotoObjectName(blobId)),
+                ct);
+        }
+        catch (ObjectNotFoundException)
+        {
+            // Idempotent delete.
+        }
+    }
 }

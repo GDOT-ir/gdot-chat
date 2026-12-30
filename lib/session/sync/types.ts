@@ -102,6 +102,21 @@ export type SyncServiceInboundDeps = {
     plaintext: string,
     ctx: ControlPlaintextContext,
   ) => Promise<boolean>;
+  ingestProfileControl?: (
+    plaintext: string,
+    ctx: ControlPlaintextContext,
+  ) => Promise<boolean>;
+  onSenderBlocked?: (userId: string) => Promise<void>;
+  onSenderUnblocked?: (userId: string) => Promise<void>;
+  onMessageRequestAccepted?: (userId: string) => Promise<void>;
+  /** R3-2: a message request was rejected or expired (sender may lose profile access). */
+  onMessageRequestRejected?: (userId: string) => Promise<void>;
+  onSyncConnected?: () => void | Promise<void>;
+  hasCachedPeerProfile?: (userId: string) => Promise<boolean>;
+  ingestStrangerProfileRevocation?: (
+    plaintext: string,
+    ctx: { senderUserId?: string; senderDeviceId: string },
+  ) => Promise<boolean>;
   groupSenderKeyService?: GroupSenderKeyService | null;
   /** Server-truth group membership sync (BUG-01). */
   groupSyncService?: GroupSyncService | null;

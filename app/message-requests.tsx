@@ -5,6 +5,7 @@ import { FlashList } from "@shopify/flash-list";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+import { PeerAvatar } from "@/components/peer-avatar";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { AppColorScheme } from "@/constants/theme";
@@ -163,6 +164,13 @@ export default function MessageRequestsScreen() {
                 style={styles.row}
               >
                 <View style={styles.rowHeader}>
+                  <PeerAvatar
+                    testID={`message-request-avatar-${item.senderKey}`}
+                    userId={item.senderUserId}
+                    fallbackLabel={item.displayName}
+                    size={36}
+                    previewOnly
+                  />
                   <ThemedText
                     type="defaultSemiBold"
                     numberOfLines={1}

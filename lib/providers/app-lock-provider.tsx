@@ -53,7 +53,7 @@ const AppLockContext = createContext<AppLockContextValue | null>(null);
 
 const LOCK_ROUTE = "/lock";
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
-  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, mediaTransfer, ownIdentityStore, disappearing, messageNotificationCoordinator } = useAppServices();
+  const { appLockStore, authStore, kekManager, db, syncService, mediaVault, mediaTransfer, ownIdentityStore, disappearing, messageNotificationCoordinator, profilePhotoService } = useAppServices();
   const router = useRouter();
   const pathname = usePathname();
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -223,6 +223,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         }
         appLockStore.unlock();
         setIsUnlocked(true);
+        void profilePhotoService?.flushPending?.().catch(() => undefined);
         controller.onUnlocked();
         if (!appLockStore.isUnlocked) return { ok: false, code: "USER_CANCEL" };
         return { ok: true };
@@ -242,7 +243,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         if (suppress) appLockStore.endSuppressBackgroundLock();
       }
     },
-    [openDatabase, appLockStore, authStore, controller, kekManager, db],
+    [openDatabase, appLockStore, authStore, controller, kekManager, db, profilePhotoService],
   );
 
   useEffect(() => {
@@ -255,6 +256,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       kekManager.clearCachedPassphrase();
       // Clear native streaming media keys and wipe any leftover gdot-media-tmp (Documents stay ciphertext-only).
       void mediaVault.clearOnLock();
+      profilePhotoService?.clearOnLock?.();
       // Drop single-flight markers so a transfer interrupted by the lock never blocks a later one.
       mediaTransferRef.current?.clearTransferFlights?.();
       setIsUnlocked(false);
@@ -272,7 +274,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
         closeDb: () => db.close(),
       });
     });
-  }, [appLockStore, authStore, kekManager, db, syncService, mediaVault, controller, disappearing]);
+  }, [appLockStore, authStore, kekManager, db, syncService, mediaVault, controller, disappearing, profilePhotoService]);
 
   // GC-16: a dead native DB handle cannot recover in place — lock, so the next unlock reopens it.
   useEffect(() => {

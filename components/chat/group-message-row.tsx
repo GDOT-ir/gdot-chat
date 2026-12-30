@@ -2,6 +2,8 @@ import React, { memo, useCallback, useMemo } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ChatMessageRow } from "@/components/chat/chat-message-row";
+import { PeerAvatar } from "@/components/peer-avatar";
+import { usePeerProfile } from "@/hooks/use-profile-photo";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { Message } from "@/lib/chat/types";
@@ -43,6 +45,7 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   onDownloadMedia,
   onMediaError,
 }: GroupMessageRowProps) {
+  const senderProfile = usePeerProfile(item.senderUserId);
   const handleToggleReceipt = useCallback(() => {
     onToggleReceipt(item.id);
   }, [item.id, onToggleReceipt]);
@@ -53,8 +56,19 @@ export const GroupMessageRow = memo(function GroupMessageRow({
       item.sender !== "me" &&
       item.sender !== "System";
     if (!showSender) return null;
-    return <ThemedText style={styles.senderLabel}>{item.sender}</ThemedText>;
-  }, [item.isMine, item.sender]);
+    const displaySender = senderProfile.displayName || item.sender;
+    return (
+      <View style={styles.senderRow}>
+        <PeerAvatar
+          testID={`group-msg-avatar-${item.id}`}
+          userId={item.senderUserId}
+          fallbackLabel={displaySender}
+          size={20}
+        />
+        <ThemedText style={styles.senderLabel}>{displaySender}</ThemedText>
+      </View>
+    );
+  }, [item.id, item.isMine, item.sender, item.senderUserId, senderProfile.displayName]);
 
   const footer = useMemo(() => {
     if (!receipt) return null;
@@ -108,6 +122,12 @@ export const GroupMessageRow = memo(function GroupMessageRow({
 });
 
 const styles = StyleSheet.create({
+  senderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 2,
+  },
   senderLabel: {
     fontWeight: "700",
     marginBottom: 4,

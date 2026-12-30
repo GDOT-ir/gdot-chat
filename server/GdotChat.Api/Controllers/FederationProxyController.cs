@@ -315,6 +315,63 @@ public sealed class FederationProxyController : ControllerBase
     /// the capability token carried inside the E2EE message (<c>X-Gdot-Download-Token</c>).
     /// The client never connects directly to the remote server.
     /// </summary>
+    [Authorize(Policy = ScopePolicies.Attachments)]
+    [RequireActiveDevice]
+    [EnableRateLimiting("federation-media")]
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "ProfilePhoto_FederatedS2S_RequiresValidTokenAndStreamsBytes")]
+    [HttpGet("profile-photos/{serverDomain}/{blobId:guid}")]
+    public async Task<IActionResult> DownloadProfilePhotoAsync(
+        string serverDomain,
+        Guid blobId,
+        [FromServices] IOptions<ProfilePhotoOptions> profilePhotoOptions,
+        CancellationToken ct = default)
+    {
+        var opts = _options.CurrentValue;
+        if (!opts.Enabled)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "FEDERATION_DISABLED" });
+
+        if (!FederationDomain.TryNormalize(serverDomain, out var targetDomain))
+            return BadRequest(new { error = "INVALID_SERVER_DOMAIN" });
+
+        var token = Request.Headers[FederationAttachmentToken.HeaderName].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(token))
+            return BadRequest(new { error = "MISSING_DOWNLOAD_TOKEN" });
+
+        var limitDecision = _devicePeerLimiter.TryAcquire(User.GetDeviceId(), targetDomain, FederationRateLimitCategory.Media);
+        if (!limitDecision.Allowed)
+            return BuildPeerRateLimitedResult(targetDomain, limitDecision);
+
+        var path = $"/v1/s2s/profile-photos/{blobId}";
+        await using var res = await _httpClient.SendSignedStreamAsync(
+            targetDomain,
+            HttpMethod.Get,
+            path,
+            extraHeaders: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                [FederationAttachmentToken.HeaderName] = token.Trim(),
+            },
+            maxBytes: profilePhotoOptions.Value.MaxBlobBytes > 0 ? profilePhotoOptions.Value.MaxBlobBytes : ProfilePhotoOptions.DefaultMaxBlobBytes,
+            ct: ct);
+
+        if (!res.IsSuccess || res.Body is null)
+            return StatusCode(res.StatusCode, new { error = res.ErrorMessage ?? "S2S_PROFILE_PHOTO_PROXY_FAILED" });
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = res.ContentType ?? "application/octet-stream";
+        if (res.ContentLength is long cl)
+            Response.ContentLength = cl;
+
+        try
+        {
+            await res.Body.CopyToAsync(Response.Body, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new EmptyResult();
+        }
+        return new EmptyResult();
+    }
+
     [Authorize(Policy = ScopePolicies.Messages)]
     [RequireActiveDevice]
     [EnableRateLimiting("federation-media")]

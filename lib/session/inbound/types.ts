@@ -97,6 +97,21 @@ export type InboundProcessorDeps = {
     plaintext: string,
     ctx: ControlPlaintextContext,
   ) => Promise<boolean>;
+  /** Encrypted profile photo / shared display name control message (gdot.profile.v1). */
+  ingestProfileControl?: (
+    plaintext: string,
+    ctx: { senderUserId?: string; senderDeviceId: string; channel: "direct" | "group"; groupId?: string },
+  ) => Promise<boolean>;
+  onSenderBlocked?: (userId: string) => Promise<void>;
+  onSenderUnblocked?: (userId: string) => Promise<void>;
+  onMessageRequestAccepted?: (userId: string) => Promise<void>;
+  /** R3-2: a message request was rejected or expired (sender may lose profile access). */
+  onMessageRequestRejected?: (userId: string) => Promise<void>;
+  hasCachedPeerProfile?: (userId: string) => Promise<boolean>;
+  ingestStrangerProfileRevocation?: (
+    plaintext: string,
+    ctx: { senderUserId?: string; senderDeviceId: string },
+  ) => Promise<boolean>;
   groupStore?: IGroupStore | null;
   groupReceiptStore?: IGroupReceiptStore | null;
   /** KT gossip (Phase 1 step 5): heads in incoming text/media payloads go to the KtVerifier. */

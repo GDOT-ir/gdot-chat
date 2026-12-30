@@ -3,7 +3,12 @@ import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID, makeDynamicDestinationPolicy } fr
 import { sqlCipherDatabase } from "@/lib/db/database";
 import { DraftStore } from "@/lib/db/draft-store";
 import { kekManager } from "@/lib/db/kek-manager";
+import { ProfilePhotoApi } from "@/lib/api/profile-photo-api";
+import { SqlProfilePhotoStore } from "@/lib/db/profile-photo-store";
 import { ProfileStore } from "@/lib/db/profile-store";
+import { DiskProfilePhotoFileStore } from "@/lib/profile/profile-photo-file-store";
+import { ProfilePhotoService } from "@/lib/profile/profile-photo-service";
+import { sendDirectProfileControl } from "@/lib/profile/profile-photo-transport";
 import type { FederationClient } from "@/lib/federation/federation-client";
 import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { HistoryTransferService } from "@/lib/history/history-transfer-service";
@@ -55,6 +60,7 @@ const historyTransferRef: { current: HistoryTransferService | null } = { current
 const profilesRef: { current: ReturnType<typeof createAppProfiles> | null } = { current: null };
 const federationClientRef: { current: FederationClient | null } = { current: null };
 const sealedSenderRef: { current: SealedSenderService | null } = { current: null };
+const profilePhotoServiceRef: { current: ProfilePhotoService | null } = { current: null };
 
 const localServerDomainCache = new Map<string, string | null>();
 const getLocalServerDomain = async (): Promise<string | null> => {
@@ -87,6 +93,7 @@ const identity = wireIdentityAndGroups({
   getDeviceLinkService: () => deviceLinkRef.current!,
   getConversationStore: () => postVault.conversationStore,
   getLocalServerDomain,
+  getProfilePhotoService: () => profilePhotoServiceRef.current,
 });
 
 const { syncService, deviceLinkService } = wireSyncAndLinking({
@@ -98,6 +105,7 @@ const { syncService, deviceLinkService } = wireSyncAndLinking({
   mediaBlobCache,
   getHistoryTransfer: () => historyTransferRef.current!,
   getSealedSenderService: () => sealedSenderRef.current,
+  getProfilePhotoService: () => profilePhotoServiceRef.current,
 });
 deviceLinkRef.current = deviceLinkService;
 
@@ -204,6 +212,71 @@ const groupMemberKtVerifier = new GroupMemberKtVerifier({
   groupStore: stores.groupStore,
 });
 
+const profileStore = new ProfileStore(sqlCipherDatabase);
+const profilePhotoStore = new SqlProfilePhotoStore(sqlCipherDatabase);
+const profilePhotoApi = new ProfilePhotoApi(core.apiClient);
+const profilePhotoFileStore = new DiskProfilePhotoFileStore();
+const profilePhotoService: ProfilePhotoService = new ProfilePhotoService({
+  store: profilePhotoStore,
+  profileStore,
+  api: profilePhotoApi,
+  files: profilePhotoFileStore,
+  blockedSenderStore: stores.blockedSenderStore,
+  audience: {
+    listAcceptedPeerUserIds: async () => (await postVault.conversationStore.listAll()).map((c) => c.peerUserId),
+    listActiveGroups: async () => {
+      const groups = await stores.groupStore.listGroups();
+      const out: { groupId: string; memberUserIds: string[] }[] = [];
+      for (const g of groups) {
+        if (g.inviteState === "pending") continue;
+        const members = await stores.groupStore.listMembers(g.id, true);
+        out.push({ groupId: g.id, memberUserIds: members.map((m) => m.userId) });
+      }
+      return out;
+    },
+    listPendingMessageRequestUserIds: async () => {
+      const rows = await stores.envelopeQuarantineStore.listPendingMessageRequests();
+      const ids = new Set<string>();
+      for (const r of rows) {
+        if (r.senderUserId) ids.add(r.senderUserId);
+      }
+      return Array.from(ids);
+    },
+    listActiveOwnDeviceIds: async () => {
+      const devices = await core.devicesApi.listMyDevices().catch(() => []);
+      return devices.map((d) => d.deviceId);
+    },
+    getLocalIdentity: async () => {
+      const id = await core.identityStore.getLocalIdentity();
+      return id ? { userId: id.userId, deviceId: id.deviceId } : null;
+    },
+  },
+  transport: {
+    sendDirectControl: (peerUserId, plaintext) =>
+      sendDirectProfileControl(
+        {
+          getConversationByPeer: (uid) => postVault.conversationStore.getByPeer(uid),
+          encryptAndPost: (conv, pt) => syncService.encryptAndPost(conv, pt),
+          sendableDevices: (uid) => identity.peerDirectory.sendableDevices(uid),
+          encryptOutgoing: (uid, did, pt) => postVault.signalService.encryptOutgoing(uid, did, pt),
+          sendMessage: (payload) => core.messagesApi.send(payload),
+        },
+        peerUserId,
+        plaintext,
+      ),
+    sendGroupControl: async (groupId, plaintext) => {
+      await identity.groupSenderKeyService.encryptAndSendGroupPlaintext(groupId, plaintext);
+    },
+    sendOwnDeviceControl: async (deviceId, plaintext) => {
+      const local = await core.identityStore.getLocalIdentity();
+      if (!local) return;
+      const payload = await postVault.signalService.encryptOutgoing(local.userId, deviceId, plaintext);
+      await core.messagesApi.send(payload);
+    },
+  },
+});
+profilePhotoServiceRef.current = profilePhotoService;
+
 export const appServices = {
   authStore,
   profiles,
@@ -255,7 +328,10 @@ export const appServices = {
   signalr: core.signalr,
   identityStore: core.identityStore,
   cryptoKeyStore: core.cryptoKeyStore,
-  profileStore: new ProfileStore(sqlCipherDatabase),
+  profileStore,
+  profilePhotoStore,
+  profilePhotoApi,
+  profilePhotoService,
   draftStore: new DraftStore(sqlCipherDatabase),
   sessionStore: core.sessionStore,
   messageStore: stores.messageStore,

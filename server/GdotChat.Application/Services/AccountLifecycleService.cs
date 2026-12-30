@@ -563,6 +563,12 @@ public class AccountLifecycleService : IAccountLifecycleService
                     .Select(a => (a.Id, a.ChunkCount))
                     .ToList();
 
+            var profilePhotosToDelete = await _db.Set<ProfilePhoto>()
+                .AsNoTracking()
+                .Where(p => p.UserId == userId || (deviceIds.Length > 0 && deviceIds.Contains(p.UploadedByDeviceId)))
+                .Select(p => p.Id)
+                .ToListAsync(ct);
+
             if (deviceIds.Length > 0)
             {
                 // 1. Delete pending incoming envelopes addressed to this user's devices.
@@ -704,12 +710,18 @@ public class AccountLifecycleService : IAccountLifecycleService
                     .ExecuteDeleteAsync(ct);
             }
 
-            // 7. Delete owned attachment rows (AttachmentDownloads cascade).
+            // 7. Delete owned attachment rows (AttachmentDownloads cascade) and profile photos.
             if (attachmentsToDelete.Count > 0)
             {
                 var attachmentIds = attachmentsToDelete.Select(a => a.Id).ToArray();
                 await _db.Set<Attachment>()
                     .Where(a => attachmentIds.Contains(a.Id))
+                    .ExecuteDeleteAsync(ct);
+            }
+            if (profilePhotosToDelete.Count > 0)
+            {
+                await _db.Set<ProfilePhoto>()
+                    .Where(p => profilePhotosToDelete.Contains(p.Id))
                     .ExecuteDeleteAsync(ct);
             }
 
@@ -729,6 +741,11 @@ public class AccountLifecycleService : IAccountLifecycleService
                 objectsToQueue[id] = objectsToQueue.TryGetValue(id, out var existing)
                     ? (Math.Max(existing.ChunkCount, chunkCount), existing.Reason)
                     : (chunkCount, "account_delete_attachment");
+            }
+            foreach (var id in profilePhotosToDelete)
+            {
+                if (id == Guid.Empty) continue;
+                objectsToQueue[id] = (1, "account_delete_profile_photo");
             }
             if (objectsToQueue.Count > 0)
             {

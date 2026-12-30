@@ -81,6 +81,7 @@ public static class DependencyInjection
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();
         services.AddScoped<IHistoryBlobService, HistoryBlobService>();
+        services.AddScoped<IProfilePhotoService, ProfilePhotoService>();
         // Phase 1 identity (IKtSigner is registered by the API host).
         services.AddScoped<GdotChat.Application.Identity.IDeviceListService, GdotChat.Application.Identity.DeviceListService>();
         services.AddScoped<GdotChat.Application.Transparency.IKtService, GdotChat.Application.Transparency.KtService>();
@@ -273,7 +274,9 @@ public static class DependencyInjection
 
         if (isTesting)
         {
-            services.AddSingleton<IAttachmentStorage, InMemoryAttachmentStorage>();
+            services.AddSingleton<InMemoryAttachmentStorage>();
+            services.AddSingleton<IAttachmentStorage>(sp => sp.GetRequiredService<InMemoryAttachmentStorage>());
+            services.AddSingleton<IProfilePhotoStorage>(sp => sp.GetRequiredService<InMemoryAttachmentStorage>());
             return;
         }
 
@@ -291,6 +294,8 @@ public static class DependencyInjection
                 .WithSSL(minio.UseSsl)
                 .WithRegion(minio.Region)
                 .Build());
-        services.AddSingleton<IAttachmentStorage, MinioAttachmentStorage>();
+        services.AddSingleton<MinioAttachmentStorage>();
+        services.AddSingleton<IAttachmentStorage>(sp => sp.GetRequiredService<MinioAttachmentStorage>());
+        services.AddSingleton<IProfilePhotoStorage>(sp => sp.GetRequiredService<MinioAttachmentStorage>());
     }
 }

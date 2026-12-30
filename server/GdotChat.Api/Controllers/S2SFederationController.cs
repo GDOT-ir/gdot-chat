@@ -19,6 +19,7 @@ using GdotChat.Infrastructure.Federation;
 using GdotChat.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -394,6 +395,50 @@ public sealed class S2SFederationController : ControllerBase
     /// capability token (<c>X-Gdot-Download-Token</c>) carried inside the E2EE message.
     /// Does not expose MinIO or require recipient identity.
     /// </summary>
+    [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "ProfilePhoto_FederatedS2S_RequiresValidTokenAndStreamsBytes")]
+    [HttpGet("profile-photos/{blobId:guid}")]
+    public async Task<IActionResult> GetProfilePhotoAsync(
+        Guid blobId,
+        [FromServices] IProfilePhotoStorage profilePhotoStorage,
+        [FromServices] IOptions<ProfilePhotoOptions> profilePhotoOptions,
+        CancellationToken ct = default)
+    {
+        var token = Request.Headers[FederationAttachmentToken.HeaderName].FirstOrDefault();
+        if (!FederationAttachmentToken.Verify(_federationSigner, blobId, token))
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "INVALID_DOWNLOAD_TOKEN" });
+
+        var photo = await _db.ProfilePhotos
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.Id == blobId, ct);
+        if (photo is null)
+            return NotFound(new { error = "PROFILE_PHOTO_NOT_FOUND" });
+
+        var size = await profilePhotoStorage.GetSizeAsync(blobId, ct);
+        if (size is null)
+            return NotFound(new { error = "PROFILE_PHOTO_BLOB_NOT_FOUND" });
+
+        var maxBytes = profilePhotoOptions.Value.MaxBlobBytes > 0
+            ? profilePhotoOptions.Value.MaxBlobBytes
+            : ProfilePhotoOptions.DefaultMaxBlobBytes;
+        if (size.Value > maxBytes)
+            return StatusCode(StatusCodes.Status413PayloadTooLarge, new { error = "PROFILE_PHOTO_TOO_LARGE" });
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "application/octet-stream";
+        Response.ContentLength = size.Value;
+        try
+        {
+            await profilePhotoStorage.GetAsync(blobId, Response.Body, ct);
+        }
+        catch (FileNotFoundException)
+        {
+            if (!Response.HasStarted)
+                return NotFound(new { error = "PROFILE_PHOTO_BLOB_NOT_FOUND" });
+            HttpContext.Abort();
+        }
+        return new EmptyResult();
+    }
+
     [TrustBoundaryContract(CallerAuthn = BoundaryCheck.Enforced, SignatureVerification = BoundaryCheck.Enforced, GuardTest = "S2SAttachment_RequiresValidCapabilityToken_AndStreamsEncryptedBytes")]
     [HttpGet("attachments/{attachmentId:guid}")]
     public async Task<IActionResult> GetAttachmentAsync(

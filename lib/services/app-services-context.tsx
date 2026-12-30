@@ -22,3 +22,7 @@ export function AppServicesProvider({
 export function useAppServices(): AppServices {
   return useContext(AppServicesContext);
 }
+
+export function useOptionalAppServices(): AppServices | null {
+  return useContext(AppServicesContext);
+}

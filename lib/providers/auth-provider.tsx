@@ -100,6 +100,7 @@ function signOutDeps(services: AppServices, scope: WipeScope = "all"): Destructi
     hardwareKeys: profileOnly ? { deleteAll: () => services.hardwareKeys.deleteAll(PROFILE_KEY_ALIASES) } : services.hardwareKeys,
     wipeMedia: async () => {
       await services.mediaVault.wipeAll();
+      await services.profilePhotoService?.wipeAll?.();
       await wipeMediaPlaybackTemp();
     },
     resetStores: async () => {

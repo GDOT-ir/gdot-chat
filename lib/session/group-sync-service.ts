@@ -85,6 +85,7 @@ export type GroupSyncDeps = {
   autoBlockDisallowedGroupAdder?: () => boolean;
   /** FEAT-29 Option 3: leave hook used when auto-leaving disallowed group adds. */
   leaveGroup?: (groupId: string) => Promise<void>;
+  onMemberLeft?: (userId: string) => Promise<void>;
   /** FEAT-29 Option 3: optional block hook when auto-leaving with auto-block enabled. */
   onAutoBlockAdder?: (adderUserId: string) => Promise<void>;
   /** FEAT-29 Option 3: notified whenever invite request state changes. */
@@ -405,7 +406,14 @@ export class GroupSyncService {
     };
     const markSelfLeft = async () => {
       incomplete();
-      if (beforeActive.has(me)) await this.deps.groupStore.markMemberLeft(groupId, me, now);
+      if (beforeActive.has(me)) {
+        await this.deps.groupStore.markMemberLeft(groupId, me, now);
+        if (this.deps.onMemberLeft) {
+          for (const other of beforeActive) {
+            if (other !== me) void this.deps.onMemberLeft(other).catch(() => undefined);
+          }
+        }
+      }
       result.status = "not_member";
       return result;
     };
@@ -679,6 +687,9 @@ export class GroupSyncService {
     for (const m of before) {
       if (m.leftAt == null && (!written.has(m.userId) || (m.userId === me && !meActive))) {
         await this.deps.groupStore.markMemberLeft(groupId, m.userId, now);
+        if (m.userId !== me && this.deps.onMemberLeft) {
+          void this.deps.onMemberLeft(m.userId).catch(() => undefined);
+        }
       }
     }
 
