@@ -15,7 +15,7 @@ import SetUpAgainScreen from "@/app/setup-again";
 import { registerUser } from "@/lib/auth/registration";
 import { SqlCipherDatabase } from "@/lib/db/database.native";
 import { signOutApp, wipeAppAfterFailedPins } from "@/lib/providers/auth-provider";
-import { AppLockStore } from "@/lib/session/app-lock-store";
+import { AppLockStore, appLockStore } from "@/lib/session/app-lock-store";
 import { fakeExpoSqlite as fake } from "@/lib/test/fake-expo-sqlite";
 import { mockAppServices, randomId, renderWithServices } from "./helpers";
 
@@ -42,7 +42,20 @@ jest.mock("@/lib/providers/auth-provider", () => {
 // registration.ts imports libsignal (WASM, not loadable under jest-expo); only its local-database
 // step matters here, so the step after it is a sentinel that stops registration.
 jest.mock("@/lib/identity/account-setup", () => ({
-  prepareDevice: jest.fn(async () => {
+  DEFAULT_OTK_COUNT: 50,
+  generateDeviceSignalKeys: jest.fn(async () => ({
+    identity: { publicKey: new Uint8Array(), privateKey: new Uint8Array([1, 2, 3]) },
+    registrationId: 1,
+    signedPreKey: undefined,
+    oneTimePreKeys: [],
+    kyberPreKeys: [],
+  })),
+  prepareDeviceSigningKey: jest.fn(async () => ({
+    dsk: {},
+    dskAlias: "test-device-signing-key",
+  })),
+  // Device assembly happens only after the local database and all key generation finish.
+  assemblePreparedDevice: jest.fn(() => {
     throw new Error("STOP_AFTER_LOCAL_DB");
   }),
   createMikAccount: jest.fn(),
@@ -75,11 +88,12 @@ function phone() {
     groupSenderKeyService: { resetLocalState: jest.fn() } as never,
   } as never);
   mockCurrent.services = services;
-  return { db, store, kek, services };
+  const deleteSigningKey = jest.fn(async () => undefined);
+  return { db, store, kek, services, deleteSigningKey };
 }
 
 /** The app's registration entry up to (and including) its local-database step. */
-function registerNew(p: ReturnType<typeof phone>) {
+function registerNew(p: ReturnType<typeof phone>, signal?: AbortSignal) {
   return registerUser({
     username: `user_${randomId("u")}`.slice(0, 20),
     recoveryEntropy: new Uint8Array(32),
@@ -87,7 +101,7 @@ function registerNew(p: ReturnType<typeof phone>) {
     authApi: {} as never,
     accountsApi: {} as never,
     crypto: {} as never,
-    hardwareKeys: {} as never,
+    hardwareKeys: { deleteKey: p.deleteSigningKey } as never,
     authStore: {} as never,
     kekManager: p.kek as never,
     db: p.db,
@@ -97,6 +111,7 @@ function registerNew(p: ReturnType<typeof phone>) {
     deviceListStore: {} as never,
     loginOrigin: "gdot-chat",
     appPin: `pin-${randomId("p")}!!`,
+    signal,
   });
 }
 
@@ -225,5 +240,70 @@ describe("wrong-PIN wipe (wipeAppAfterFailedPins) → register", () => {
     expect(result.failures).toEqual([]);
     expect(fake.cache).toHaveLength(0);
     await expectRegistrationReachedFreshDb(p);
+  });
+});
+
+describe("registration errors and cancellation after sign-out", () => {
+  async function freshPhone() {
+    const p = phone();
+    await openAndUnlock(p);
+    const result = await signOutApp(p.services);
+    expect(result.failures).toEqual([]);
+    return p;
+  }
+
+  it("preserves an immediate database error and cleans up prepared keys", async () => {
+    const p = await freshPhone();
+    const failure = new Error("database failure " + randomId("db"));
+    p.kek.getPassphraseForDb.mockImplementationOnce(() => {
+      throw failure;
+    });
+    const setup = jest.requireMock("@/lib/identity/account-setup") as typeof import("@/lib/identity/account-setup");
+    const generate = jest.mocked(setup.generateDeviceSignalKeys);
+    generate.mockClear();
+
+    await expect(registerNew(p)).rejects.toBe(failure);
+    expect(p.deleteSigningKey).toHaveBeenCalledWith("test-device-signing-key");
+    const bundle = await generate.mock.results[0]!.value;
+    expect(Array.from(bundle.identity.privateKey)).toEqual([0, 0, 0]);
+    await expectRegistrationReachedFreshDb(p);
+  });
+
+  it("preserves an immediate key generation error", async () => {
+    const p = await freshPhone();
+    const failure = new Error("key failure " + randomId("key"));
+    const setup = jest.requireMock("@/lib/identity/account-setup") as typeof import("@/lib/identity/account-setup");
+    jest.mocked(setup.generateDeviceSignalKeys).mockImplementationOnce(() => {
+      throw failure;
+    });
+
+    await expect(registerNew(p)).rejects.toBe(failure);
+    await expectRegistrationReachedFreshDb(p);
+  });
+
+  it.each(["abort", "lock"] as const)("reports cancellation and cleans up when %s interrupts database setup", async (mode) => {
+    const p = await freshPhone();
+    const controller = new AbortController();
+    const original = p.kek.getPassphraseForDb.getMockImplementation()!;
+    p.kek.getPassphraseForDb.mockImplementationOnce(async () => {
+      if (mode === "abort") controller.abort();
+      else appLockStore.lock();
+      return original();
+    });
+
+    const setup = jest.requireMock("@/lib/identity/account-setup") as typeof import("@/lib/identity/account-setup");
+    const generate = jest.mocked(setup.generateDeviceSignalKeys);
+    const assemble = jest.mocked(setup.assemblePreparedDevice);
+    generate.mockClear();
+    assemble.mockClear();
+
+    await expect(registerNew(p, controller.signal)).rejects.toMatchObject({
+      name: "AbortError",
+      message: "Registration was canceled",
+    });
+    expect(assemble).not.toHaveBeenCalled();
+    expect(p.deleteSigningKey).toHaveBeenCalledWith("test-device-signing-key");
+    const bundle = await generate.mock.results[0]!.value;
+    expect(Array.from(bundle.identity.privateKey)).toEqual([0, 0, 0]);
   });
 });

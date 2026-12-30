@@ -42,7 +42,27 @@ export interface NativePreKeyBundleInput {
   kyberPreKeySignatureBase64: string;
 }
 
+export interface NativeRegistrationKeyBundle {
+  identity: { publicKeyBase64: string; privateKeyBase64: string };
+  registrationId: number;
+  signedPreKey: { keyId: number; publicKeyBase64: string; privateKeyBase64: string; signatureBase64: string };
+  oneTimePreKeys: { keyId: number; publicKeyBase64: string; privateKeyBase64: string }[];
+  kyberPreKeys: {
+    keyId: number;
+    isLastResort: boolean;
+    recordBase64: string;
+    publicKeyBase64: string;
+    signatureBase64: string;
+  }[];
+}
+
 export interface GdotLibSignalNativeModule {
+  /** Optional for older native builds and mocks; callers fall back to per-key generation. */
+  generateRegistrationKeyBundle?(
+    oneTimeCount: number,
+    kyberCount: number,
+    timestamp: number
+  ): Promise<NativeRegistrationKeyBundle>;
   isAvailable(): boolean;
   generateIdentityKeyPair(): Promise<{ publicKeyBase64: string; privateKeyBase64: string }>;
   generateRegistrationId(): Promise<number>;

@@ -465,7 +465,11 @@ export class SyncService {
     this.transport.scheduleDeferredStartup();
 
     this.signalr.setPreKeysLowHandler(() => {
-      void this.signalService.replenishLocalPreKeysIfNeeded().catch((e) => {
+      const replenish =
+        typeof this.signalService.handlePreKeysLow === "function"
+          ? this.signalService.handlePreKeysLow()
+          : this.signalService.replenishLocalPreKeysIfNeeded();
+      void replenish.catch((e) => {
         if (isQuietDbCancel(e) || isDevicePendingError(e)) return;
         console.warn("[SyncService] PreKeysLow replenish failed", e instanceof Error ? e.message : e);
       });
@@ -782,5 +786,8 @@ export class SyncService {
 
   getGroupReceiptAggregate(groupId: string, clientMessageId: string) {
     return this.receipts.getGroupReceiptAggregate(groupId, clientMessageId);
+  }
+  getGroupReceiptAggregates(groupId: string, clientMessageIds: readonly string[]) {
+    return this.receipts.getGroupReceiptAggregates(groupId, clientMessageIds);
   }
 }

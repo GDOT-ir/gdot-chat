@@ -17,22 +17,32 @@ export type RegistrationStep =
   | "create-account"
   | "server-call"
   | "persist-account"
-  | "login";
+  | "login"
+  | "refresh-auth"
+  | "unlock"
+  | "check-biometrics"
+  | "navigate"
+  | "total";
 
 export type RegistrationProgress = {
   stage(stage: RegistrationStage): void;
   time<T>(step: RegistrationStep, fn: () => Promise<T>): Promise<T>;
+  finish(outcome?: "ok" | "failed"): void;
 };
 
-function devLogging(): boolean {
-  return typeof __DEV__ !== "undefined" && __DEV__;
+function timingLoggingEnabled(): boolean {
+  if (typeof __DEV__ !== "undefined" && __DEV__) return true;
+  // Static access so Expo inlines this build-time flag into release bundles.
+  return process.env.EXPO_PUBLIC_SIGNUP_TIMING === "1";
 }
 
 export function createRegistrationProgress(
   onStage?: RegistrationStageListener,
-  logTimings: boolean = devLogging(),
+  logTimings: boolean = timingLoggingEnabled(),
 ): RegistrationProgress {
   let current: RegistrationStage | null = null;
+  const totalStarted = logTimings ? Date.now() : 0;
+  let finished = false;
   return {
     stage(stage) {
       if (stage === current) return;
@@ -54,6 +64,11 @@ export function createRegistrationProgress(
       } finally {
         console.log(`[signup-timing] ${step} ${outcome} ${Date.now() - started}ms`);
       }
+    },
+    finish(outcome = "ok") {
+      if (!logTimings || finished) return;
+      finished = true;
+      console.log(`[signup-timing] total ${outcome} ${Date.now() - totalStarted}ms`);
     },
   };
 }

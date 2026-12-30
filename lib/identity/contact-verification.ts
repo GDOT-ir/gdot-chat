@@ -15,7 +15,10 @@
  */
 import { sha512 } from "@noble/hashes/sha2.js";
 
-import { concatBytes, utf8 } from "./bytes";
+import { appLockStore } from "@/lib/session/app-lock-store";
+
+import { bytesToHex, concatBytes, utf8 } from "./bytes";
+import { cachedSafetyDigits } from "./safety-number-cache";
 import { signEd25519, verifyEd25519 } from "./signatures";
 
 const SN_VERSION = 2;
@@ -24,6 +27,15 @@ const SN_LABEL = utf8("gdot-sn-v2");
 const CROSS_SIG_LABEL = utf8("gdot/contact-verify/v1");
 
 function halfDigits(mik: Uint8Array, userId: string): string {
+  const key = JSON.stringify([bytesToHex(mik), userId]);
+  return cachedSafetyDigits(
+    key,
+    () => computeHalfDigits(mik, userId),
+    appLockStore.isUnlocked,
+  );
+}
+
+function computeHalfDigits(mik: Uint8Array, userId: string): string {
   let h: Uint8Array = sha512(concatBytes(new Uint8Array([0, SN_VERSION]), SN_LABEL, mik, utf8(userId)));
   for (let i = 1; i < SN_ITERATIONS; i++) h = sha512(concatBytes(h, mik));
   let out = "";
@@ -85,3 +97,5 @@ export function checkContactSig(
   if (sig.length !== 64) return false;
   return verifyEd25519(uskPublic, crossSigMessage(ownUserId, peerUserId, peerMik, at), sig);
 }
+
+export { clearSafetyNumberCache } from "./safety-number-cache";

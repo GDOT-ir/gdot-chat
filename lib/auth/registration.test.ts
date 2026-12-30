@@ -319,14 +319,16 @@ describe("registerUser (MIK + DSK + signed device list + challenge login, no pas
     expect((err as ApiError).status).toBe(409);
     expect(await p.phone.stores.identityStore.getLocalIdentity()).toBeNull();
     expect(await p.phone.stores.ownIdentityStore.get()).toBeNull();
-    const staleDsk = await p.hardwareKeys.signingPublicKey(DSK_ALIAS);
+    // The abandoned attempt's hardware key is removed immediately.
+    expect(await p.hardwareKeys.signingPublicKey(DSK_ALIAS)).toBeNull();
 
-    // Retry (same KEK / PIN, same recovery code): works; the stale DSK was replaced.
+    // Retry (same KEK / PIN, same recovery code): works with a fresh DSK.
     const auth = await registerUser({ ...p.deps, username: usernameFor("free"), recoveryEntropy: entropy, deviceName: "b", appPin: pin });
     const mik = await deriveMik(entropy);
     expect(bytesEqual(server.chain(auth.userId)[0]!.list.mikPublic, mik.publicKey)).toBe(true);
     mik.destroy();
-    expect(bytesEqual((await p.hardwareKeys.signingPublicKey(DSK_ALIAS))!, staleDsk!)).toBe(false);
+    expect((await p.hardwareKeys.signingPublicKey(DSK_ALIAS))!).not.toBeNull();
+    expect(bytesEqual((await p.hardwareKeys.signingPublicKey(DSK_ALIAS))!, (await p.deps.ownIdentityStore.get())!.dskPublic)).toBe(true);
   });
 
   it("refuses to register over an account that is already on this phone", async () => {

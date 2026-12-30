@@ -147,6 +147,16 @@ export class MemoryCryptoKeyStore implements ICryptoKeyStore {
     this.nextOtk = nextId;
   }
 
+  async getPreKeyInventory() {
+    const kyber = [...this.kyber.values()].filter((k) => k.record.length > 0);
+    return {
+      signed: [...this.signed.values()].filter((k) => k.privateKey.length > 0).length,
+      oneTime: [...this.oneTime.values()].filter((k) => !k.consumed && k.privateKey.length > 0).length,
+      kyberOneTime: kyber.filter((k) => !k.isLastResort && !k.used).length,
+      kyberLastResort: kyber.filter((k) => k.isLastResort).length,
+    };
+  }
+
   async getNextSignedPreKeyId(): Promise<number> {
     let max = 0;
     for (const id of this.signed.keys()) max = Math.max(max, id);

@@ -49,6 +49,66 @@ function sameStoredRecord(a: LocalAttachment, b: LocalAttachment): boolean {
  * When nothing changed, `base` itself is returned (same object), so a refresh that found nothing
  * new does not re-render the chat.
  */
+export const ATTACHMENT_LOAD_CONCURRENCY = 5;
+
+type AttachmentChange =
+  | { kind: "unchanged" }
+  | { kind: "delete" }
+  | { kind: "set"; value: LocalAttachment; changed: boolean };
+
+async function loadOne(
+  id: string,
+  cached: LocalAttachment | undefined,
+  exists: boolean,
+  attachmentStore: AttachmentReader,
+  mediaVault?: PlaybackRegistrar,
+): Promise<AttachmentChange> {
+  if (cached && isSettledAttachment(cached)) {
+    if (mediaVault) {
+      let ok = false;
+      try {
+        ok = await mediaVault.registerForPlayback(cached);
+      } catch {
+        ok = false;
+      }
+      if (!ok) {
+        return {
+          kind: "set",
+          value: { ...cached, nativePlaybackReady: false },
+          changed: true,
+        };
+      }
+    }
+    return { kind: "unchanged" };
+  }
+
+  const att = await attachmentStore.get(id);
+  if (!att) return exists ? { kind: "delete" } : { kind: "unchanged" };
+
+  let fresh: LocalAttachment = att;
+  if (
+    mediaVault &&
+    att.transferState === "available" &&
+    (att.atRestEncrypted || (att.localUri && att.localUri.endsWith(".genc")))
+  ) {
+    try {
+      const ok = await mediaVault.registerForPlayback(att);
+      fresh = { ...att, atRestEncrypted: true, nativePlaybackReady: ok };
+    } catch {
+      /* native registration best-effort */
+    }
+  }
+
+  // Keep the object identity when nothing changed so React does not re-render for nothing.
+  const keep =
+    cached &&
+    sameStoredRecord(cached, fresh) &&
+    cached.nativePlaybackReady === fresh.nativePlaybackReady;
+  return keep
+    ? { kind: "set", value: cached, changed: false }
+    : { kind: "set", value: fresh, changed: true };
+}
+
 export async function loadAttachmentsFor(
   list: LocalMessage[],
   attachmentStore: AttachmentReader,
@@ -56,63 +116,53 @@ export async function loadAttachmentsFor(
   mediaVault?: PlaybackRegistrar,
 ): Promise<Record<string, LocalAttachment>> {
   const next = { ...base };
-  let changed = false;
+  const ids: string[] = [];
   const seen = new Set<string>();
   for (const m of list) {
     const id = m.attachmentId;
     if (!id || seen.has(id)) continue;
     seen.add(id);
+    ids.push(id);
+  }
 
-    const cached = next[id];
-    if (cached && isSettledAttachment(cached)) {
-      if (mediaVault) {
-        try {
-          const ok = await mediaVault.registerForPlayback(cached);
-          if (!ok) {
-            next[id] = { ...cached, nativePlaybackReady: false };
-            changed = true;
-          }
-        } catch {
-          next[id] = { ...cached, nativePlaybackReady: false };
-          changed = true;
-        }
-      }
-      continue;
-    }
-
-    const att = await attachmentStore.get(id);
-    if (!att) {
-      if (id in next) {
-        delete next[id];
-        changed = true;
-      }
-      continue;
-    }
-
-    let fresh: LocalAttachment = att;
-    if (
-      mediaVault &&
-      att.transferState === "available" &&
-      (att.atRestEncrypted || (att.localUri && att.localUri.endsWith(".genc")))
-    ) {
+  const results: AttachmentChange[] = new Array(ids.length);
+  let cursor = 0;
+  let failure: { error: unknown } | null = null;
+  const worker = async () => {
+    while (!failure && cursor < ids.length) {
+      const index = cursor++;
+      const id = ids[index]!;
       try {
-        const ok = await mediaVault.registerForPlayback(att);
-        fresh = { ...att, atRestEncrypted: true, nativePlaybackReady: ok };
-      } catch {
-        /* native registration best-effort */
+        results[index] = await loadOne(
+          id,
+          next[id],
+          id in next,
+          attachmentStore,
+          mediaVault,
+        );
+      } catch (error) {
+        failure ??= { error };
       }
     }
+  };
+  await Promise.all(
+    Array.from(
+      { length: Math.min(ATTACHMENT_LOAD_CONCURRENCY, ids.length) },
+      () => worker(),
+    ),
+  );
+  if (failure) throw (failure as { error: unknown }).error;
 
-    // Keep the object identity when nothing changed so React does not re-render for nothing.
-    const keep =
-      cached &&
-      sameStoredRecord(cached, fresh) &&
-      cached.nativePlaybackReady === fresh.nativePlaybackReady;
-    if (keep) {
-      next[id] = cached;
-    } else {
-      next[id] = fresh;
+  let changed = false;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!;
+    const result = results[i]!;
+    if (result.kind === "delete") {
+      delete next[id];
       changed = true;
+    } else if (result.kind === "set") {
+      next[id] = result.value;
+      if (result.changed) changed = true;
     }
   }
   return changed ? next : base;

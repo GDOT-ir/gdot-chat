@@ -185,6 +185,8 @@ jest.mock("react-native-keyboard-controller", () => {
     isVisible: boolean;
     height: number;
     progress?: number;
+    /** Exact signed value, as reported by keyboard-controller. */
+    rawHeight?: number;
   } = { isVisible: false, height: 0 };
   const shared = (get: () => number) => ({
     get value() {
@@ -202,6 +204,9 @@ jest.mock("react-native-keyboard-controller", () => {
         () => keyboardTestState.progress ?? (keyboardTestState.isVisible ? 1 : 0),
       ),
       height: shared(() => {
+        if (keyboardTestState.rawHeight !== undefined) {
+          return keyboardTestState.rawHeight;
+        }
         const p =
           keyboardTestState.progress ?? (keyboardTestState.isVisible ? 1 : 0);
         return p > 0 ? -(keyboardTestState.height || 300) * p : 0;

@@ -7,6 +7,12 @@ import type { ISessionStore } from "@/lib/db/session-store";
 
 import { base64ToBytes, bytesToBase64 } from "./encoding";
 import type { ICryptoEngine } from "./libsignal-adapter";
+import {
+  clearFreshRegistrationPreKeys,
+  getFreshRegistrationPreKeys,
+  hasFreshRegistrationPreKeys,
+  markFreshRegistrationServerLow,
+} from "./fresh-registration-prekeys";
 import { LocalIdentityUnusableError, type PreKeyManager } from "./pre-key-manager";
 import {
   protocolAddressId,
@@ -333,8 +339,33 @@ export class SignalService {
     }
   }
 
+  private preKeyLowSignals = 0;
+  private startupPreKeyCheck: Promise<void> | null = null;
+
   /** Call after login/unlock so this device can receive new sessions. */
   async replenishLocalPreKeysIfNeeded(): Promise<void> {
+    // A server notification or another mandatory upload: always publish fresh prekeys.
+    return this.runPreKeyReplenishment(false);
+  }
+
+  /** The server reported that this device's prekeys are low. */
+  async handlePreKeysLow(): Promise<void> {
+    this.preKeyLowSignals++;
+    markFreshRegistrationServerLow();
+    return this.runPreKeyReplenishment(false);
+  }
+
+  /** Startup: skip only the redundant upload right after a fresh registration with enough prekeys. */
+  async replenishLocalPreKeysOnStartup(): Promise<void> {
+    if (this.startupPreKeyCheck) return this.startupPreKeyCheck;
+    const task = this.runPreKeyReplenishment(true).finally(() => {
+      this.startupPreKeyCheck = null;
+    });
+    this.startupPreKeyCheck = task;
+    return task;
+  }
+
+  private async runPreKeyReplenishment(startup: boolean): Promise<void> {
     // SEC-26: pending devices cannot upload prekeys until activated; skip before generating keys.
     if (this.options?.isDevicePending) {
       try {
@@ -343,7 +374,41 @@ export class SignalService {
         if (isQuietDbCancel(e)) return;
       }
     }
-    const run = () => this.preKeyManager.replenishOneTimePreKeys();
+    const run = async () => {
+      const lowBefore = this.preKeyLowSignals;
+      let deviceId: string | undefined;
+      if (startup && typeof this.preKeyManager.getStartupPreKeyDecision === "function") {
+        const decision = await this.preKeyManager.getStartupPreKeyDecision();
+        deviceId = decision.deviceId;
+        if (decision.skip && lowBefore === this.preKeyLowSignals) {
+          if (deviceId) {
+            const fresh = getFreshRegistrationPreKeys(deviceId);
+            if (!fresh?.serverLow) {
+              clearFreshRegistrationPreKeys(deviceId);
+              return;
+            }
+          }
+        }
+      }
+      try {
+        await this.preKeyManager.replenishOneTimePreKeys();
+      } catch (e) {
+        if (deviceId) {
+          const fresh = getFreshRegistrationPreKeys(deviceId);
+          if (fresh) fresh.serverLow = true;
+        }
+        throw e;
+      }
+      if (deviceId) clearFreshRegistrationPreKeys(deviceId);
+      else if (hasFreshRegistrationPreKeys()) {
+        try {
+          const local = await this.identityStore.getLocalIdentity();
+          if (local) clearFreshRegistrationPreKeys(local.deviceId);
+        } catch {
+          // The upload succeeded. If the marker remains, the next startup only rechecks counts.
+        }
+      }
+    };
     try {
       await run();
     } catch (first) {

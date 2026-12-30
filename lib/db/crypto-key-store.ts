@@ -20,7 +20,16 @@ export interface InitialPreKeyBatch {
   nextKyberPreKeyId?: number;
 }
 
+/** Counts only: checking prekey availability does not load private key material. */
+export interface PreKeyInventory {
+  signed: number;
+  oneTime: number;
+  kyberOneTime: number;
+  kyberLastResort: number;
+}
+
 export interface ICryptoKeyStore {
+  getPreKeyInventory?(): Promise<PreKeyInventory | undefined>;
   /** Persist a new device's prekeys and id counters atomically (one transaction on SQLite). */
   saveInitialPreKeys?(batch: InitialPreKeyBatch): Promise<void>;
   getIdentityPrivateKey(): Promise<Uint8Array | null>;
@@ -109,6 +118,28 @@ export class CryptoKeyStore implements ICryptoKeyStore {
         if (batch.nextKyberPreKeyId !== undefined) await this.setNextKyberPreKeyId(batch.nextKyberPreKeyId);
       }
     });
+  }
+
+  async getPreKeyInventory(): Promise<PreKeyInventory> {
+    const row = await this.db.getFirst<{
+      signed: number;
+      one_time: number;
+      kyber_one_time: number;
+      kyber_last_resort: number;
+    }>(
+      `SELECT
+        (SELECT COUNT(*) FROM crypto_prekeys WHERE key_type = 'signed' AND length(private_key) > 0) AS signed,
+        (SELECT COUNT(*) FROM crypto_prekeys WHERE key_type = 'onetime' AND consumed = 0 AND length(private_key) > 0) AS one_time,
+        (SELECT COUNT(*) FROM crypto_kyber_prekeys WHERE is_last_resort = 0 AND used = 0 AND length(record) > 0) AS kyber_one_time,
+        (SELECT COUNT(*) FROM crypto_kyber_prekeys WHERE is_last_resort = 1 AND length(record) > 0) AS kyber_last_resort`,
+      [],
+    );
+    return {
+      signed: row?.signed ?? 0,
+      oneTime: row?.one_time ?? 0,
+      kyberOneTime: row?.kyber_one_time ?? 0,
+      kyberLastResort: row?.kyber_last_resort ?? 0,
+    };
   }
 
   private async insertRows(prefix: string, tuple: string, rows: SqlParams[]): Promise<void> {

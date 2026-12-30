@@ -15,6 +15,25 @@ const {
   scrollSettingsTo,
 } = require("./harness/helpers.cjs");
 
+const { execFileSync } = require("node:child_process");
+
+// Enable when the app was built with EXPO_PUBLIC_SIGNUP_TIMING=1.
+function readSignupTimingLogs() {
+  const id = device.id;
+  const args = id ? ["-s", id] : [];
+  const output = execFileSync("adb", [...args, "logcat", "-d", "-v", "brief"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  // Return only fixed timing records; never forward unrelated device logs.
+  const timings = [];
+  for (const line of output.split(/\r?\n/)) {
+    const match = line.match(/\[signup-timing\] ([a-z-]+) (ok|failed) (\d+)ms/);
+    if (match) timings.push({ step: match[1], outcome: match[2], ms: Number(match[3]) });
+  }
+  return timings;
+}
+
 // Generous ceiling for slow emulators; the logged value is the useful signal.
 const MAX_SETUP_MS = Number(process.env.GDOT_E2E_MAX_SETUP_MS || 60000);
 
@@ -55,6 +74,15 @@ describe("15 — Signup PIN performance, lock, unlock and change PIN", () => {
     await registerWithPin({ username, pin, onPinSubmit: () => { submittedAt = Date.now(); } });
     const ms = logTiming("signup-pin-setup", submittedAt);
     expect(ms).toBeLessThan(MAX_SETUP_MS);
+    if (device.getPlatform() === "android" && process.env.EXPO_PUBLIC_SIGNUP_TIMING === "1") {
+      const timings = readSignupTimingLogs();
+      for (const step of ["create-kek", "open-db", "prepare-device", "create-account", "persist-account", "login", "navigate", "total"]) {
+        const matches = timings.filter((t) => t.step === step);
+        expect(matches.length).toBeGreaterThan(0);
+        expect(matches[matches.length - 1].outcome).toBe("ok");
+        console.log("[e2e-timing] " + step + ": " + matches[matches.length - 1].ms + "ms");
+      }
+    }
     await expect(element(by.id("chats-screen"))).toBeVisible();
   }, 240000);
 

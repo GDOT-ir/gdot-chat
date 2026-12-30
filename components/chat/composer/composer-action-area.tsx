@@ -104,7 +104,7 @@ export const ComposerActionArea = memo(function ComposerActionArea({
       />
     );
     if (voiceControlsWrapperTestID) {
-      return <View testID={voiceControlsWrapperTestID}>{controls}</View>;
+      return <View pointerEvents="box-none" testID={voiceControlsWrapperTestID}>{controls}</View>;
     }
     return controls;
   }, [
@@ -141,7 +141,7 @@ export const ComposerActionArea = memo(function ComposerActionArea({
       />
     );
     if (sendWrapperTestID) {
-      return <View testID={sendWrapperTestID}>{button}</View>;
+      return <View pointerEvents="box-none" testID={sendWrapperTestID}>{button}</View>;
     }
     return button;
   }, [
@@ -154,7 +154,7 @@ export const ComposerActionArea = memo(function ComposerActionArea({
   ]);
 
   return (
-    <View style={styles.actionSlot} testID={actionsWrapperTestID}>
+    <View pointerEvents="box-none" style={styles.actionSlot} testID={actionsWrapperTestID ?? "chat-composer-actions"}>
       <ComposerActionSlot
         draft={draft}
         recordingLive={recordingLive}

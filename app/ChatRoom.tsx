@@ -166,7 +166,6 @@ export default function ChatRoomScreen() {
   const [peerUserId, setPeerUserId] = useState("");
   const [peerServerDomain, setPeerServerDomain] = useState<string | null>(null);
   const [peerUnwitnessedKt, setPeerUnwitnessedKt] = useState(false);
-  const [peerSettledChatId, setPeerSettledChatId] = useState<string | null>(null);
 
   // FEAT-26 follow-up: suppress alerts for this open chat and clear any existing notification.
   useEffect(() => {
@@ -227,8 +226,8 @@ export default function ChatRoomScreen() {
         } else {
           setPeerUnwitnessedKt(false);
         }
-      } finally {
-        setPeerSettledChatId(chatId);
+      } catch {
+        /* locked or unavailable: secondary peer metadata loads independently */
       }
     })();
   }, [chatId, conversationStore, federatedTrustStore, isRequestMode]);
@@ -244,7 +243,7 @@ export default function ChatRoomScreen() {
 
   // Step 9: the contact's verified identity (MIK). A changed identity blocks sending; device
   // changes show a banner (alerts are always on).
-  const { status: trustStatus, reload: reloadTrust, loading: trustLoading } = useContactTrust(
+  const { status: trustStatus, reload: reloadTrust } = useContactTrust(
     peerUserId || null,
   );
   // Phase 2 round 0: one combined block (app gate, software-key fallback, contact identity changed /
@@ -254,9 +253,7 @@ export default function ChatRoomScreen() {
     : (trustStatus?.sendBlocked ?? null);
   const composerBlocked = useComposerBlock(hardwareKeys, peerSendBlock);
   const sendBlockMessage = composerBlocked?.message ?? null;
-  const initialLoading =
-    !isRequestMode &&
-    (messagesLoading || peerSettledChatId !== chatId || trustLoading);
+  const initialLoading = !isRequestMode && messagesLoading;
 
   const identityBanner = useMemo(
     () =>

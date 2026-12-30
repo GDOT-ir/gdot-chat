@@ -170,7 +170,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
       ) : (
         <>
           {inputFocused ? (
-            <View pointerEvents="auto" style={styles.neonClip}>
+            <View pointerEvents="none" style={styles.neonClip} testID="composer-neon-overlay">
               <Animated.View style={neonBarStyle} />
             </View>
           ) : null}
@@ -212,7 +212,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     overflow: "hidden",
     zIndex: 1,
-    pointerEvents: "box-none",
+    pointerEvents: "none",
   },
   input: {
     borderRadius: 20,

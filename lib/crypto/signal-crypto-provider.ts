@@ -157,7 +157,11 @@ export interface SignalCryptoProvider {
     remoteIdentityKey: Uint8Array;
   }): Promise<SignalSafetyNumber>;
 
-  // PreKey / SignedPreKey / Kyber-1024 PreKey record creation
+  /** Optional single-call generation of all registration keys. */
+  supportsRegistrationKeyBundle?(): boolean;
+  generateRegistrationKeyBundle?(oneTimeCount: number, kyberCount: number): Promise<import("./types").RegistrationKeyBundle | undefined>;
+
+  // PreKey / SignedPreKey / Kyber-1024 PreKey record creation  // PreKey / SignedPreKey / Kyber-1024 PreKey record creation
   createPreKeyRecord(keyId: number, keyPair: SignalKeyPair): Promise<Uint8Array>;
   createSignedPreKeyRecord(
     keyId: number,

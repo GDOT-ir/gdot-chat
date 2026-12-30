@@ -2,7 +2,6 @@ import React, {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -43,9 +42,7 @@ type Registry = {
 };
 
 const InitialContentContext = createContext<Registry | null>(null);
-const INITIAL_CONTENT_TIMEOUT_MS = 1000;
-
-/** Registers an initial asynchronous source; later updates never hide the conversation again. */
+/** Registers initial local message loading; later updates never hide the conversation again. */
 export function useRoomInitialLoading(loading: boolean) {
   const registry = useContext(InitialContentContext);
   const id = useId();
@@ -92,15 +89,6 @@ export function RoomInitialContentProvider({
     }
   }, [visible, resetKey, revision]);
 
-  useEffect(() => {
-    if (visible) return;
-    const timer = setTimeout(
-      () => setRevealedKey(keyRef.current),
-      INITIAL_CONTENT_TIMEOUT_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [resetKey, visible]);
-
   const value = useMemo(() => ({ update, visible }), [update, visible]);
   return (
     <InitialContentContext.Provider value={value}>
@@ -109,7 +97,7 @@ export function RoomInitialContentProvider({
   );
 }
 
-/** Keeps the message list laid out but invisible until initial messages and banners settle. */
+/** Keeps the message list laid out but invisible until local messages and attachments are ready. */
 export function RoomMessageListArea({
   children,
   hold = false,
@@ -129,14 +117,6 @@ export function RoomMessageListArea({
       {children}
     </View>
   );
-}
-
-/** Tracks completion of one asynchronous banner source per conversation. */
-export function useRoomSourceLoading(enabled: boolean, key: string) {
-  const [settled, setSettled] = useState<string | null>(null);
-  const markSettled = useCallback(() => setSettled(key), [key]);
-  useRoomInitialLoading(enabled && settled !== key);
-  return markSettled;
 }
 
 const styles = StyleSheet.create({

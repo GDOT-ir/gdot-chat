@@ -5,6 +5,10 @@ import type { AuthApi } from "@/lib/api/auth-api";
 import { AppAuthError } from "@/lib/auth/app-auth-error";
 import { challengeLogin, type ChallengeSigner } from "@/lib/auth/challenge-login";
 import { createRegistrationProgress, type RegistrationStageListener } from "@/lib/auth/registration-progress";
+import { createRegistrationSetupSession } from "@/lib/auth/parallel-registration-setup";
+import { markFreshRegistrationPreKeys } from "@/lib/crypto/fresh-registration-prekeys";
+import { appLockStore } from "@/lib/session/app-lock-store";
+import { zeroize } from "@/lib/identity/bytes";
 import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
 import { clearLegacyAsyncStorage } from "@/lib/db/clear-legacy-storage";
 import type { IDatabase } from "@/lib/db/database-types";
@@ -14,6 +18,7 @@ import {
   createMikAccount,
   persistNewAccount,
   prepareDevice,
+  type PreparedDevice,
   type SignalKeyGenerator,
 } from "@/lib/identity/account-setup";
 import { recoverMikAccount } from "@/lib/identity/account-recovery";
@@ -131,6 +136,8 @@ export type RegisterUserParams = {
   /** Also add the fingerprint shortcut (Strong biometric only; PIN keeps working). */
   enableBiometric?: boolean;
   now?: () => number;
+  /** Cancels registration before the account is sent to the server. */
+  signal?: AbortSignal;
   /** Optional progress callback for the setup screen. */
   onStage?: RegistrationStageListener;
 };
@@ -146,47 +153,92 @@ export async function registerUser(params: RegisterUserParams): Promise<AuthResu
   const progress = createRegistrationProgress(params.onStage);
   progress.stage("securing-pin");
   const hadKek = await params.kekManager.hasKek();
-  await progress.time("create-kek", () => ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric }));
-  await progress.time("open-db", () => openLocalDb(params, hadKek));
-  if (await params.identityStore.getLocalIdentity()) throw new AccountFlowError("PHONE_HAS_ACCOUNT");
-  progress.stage("creating-keys");
-  const serverCall = <T>(fn: () => Promise<T>) => {
-    progress.stage("registering-account");
-    return progress.time("server-call", fn);
-  };
-
   const username = params.username.trim().toLowerCase();
-  const device = await progress.time("prepare-device", () => prepareDevice({ engine: params.crypto, hardwareKeys: params.hardwareKeys }));
-  const account = await progress.time("create-account", () => createMikAccount({
-    username,
-    recoveryEntropy: params.recoveryEntropy,
-    passphrase: params.passphrase,
-    deviceName: params.deviceName,
-    device,
-    accountsApi: { createAccount: (...args) => serverCall(() => params.accountsApi.createAccount(...args)) },
-    now: params.now,
-  }));
-  progress.stage("registering-account");
-  await progress.time("persist-account", () => persistNewAccount({
-    username,
-    device,
-    account,
+
+  // Preserve the original refusal: without a PIN and without a KEK, generate nothing.
+  if (!hadKek && !params.appPin) {
+    await progress.time("create-kek", () => ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric }));
+  }
+
+  const setup = createRegistrationSetupSession({
+    engine: params.crypto,
     hardwareKeys: params.hardwareKeys,
-    identityStore: params.identityStore,
-    cryptoKeyStore: params.cryptoKeyStore,
-    ownIdentityStore: params.ownIdentityStore,
-    deviceListStore: params.deviceListStore,
-    now: params.now,
-  }));
-  const auth = await progress.time("login", () => challengeLogin(params.authApi, {
-    deviceId: account.result.deviceId,
-    identityPrivateKey: () => params.cryptoKeyStore.getIdentityPrivateKey(),
-    hardwareKeys: params.hardwareKeys,
-    dskAlias: device.dskAlias,
-    expectedOrigin: params.loginOrigin,
-  }));
-  await params.authStore.setTokens(auth);
-  return auth;
+    signal: params.signal,
+    subscribeLock: (cancel) => appLockStore.onLock(cancel),
+    time: (step, fn) => progress.time(step, fn),
+  });
+  let device: PreparedDevice;
+  let persisting = false;
+  try {
+    const openLocal = async () => {
+      setup.check();
+      await progress.time("create-kek", () => ensureKek(params.kekManager, params.appPin, { biometric: params.enableBiometric }));
+      setup.check();
+      await progress.time("open-db", () => openLocalDb(params, hadKek));
+      setup.check();
+      if (await params.identityStore.getLocalIdentity()) throw new AccountFlowError("PHONE_HAS_ACCOUNT");
+      progress.stage("creating-keys");
+    };
+    device = await setup.prepare(openLocal);
+
+    const serverCall = <T>(fn: () => Promise<T>) => {
+      setup.beginServer();
+      progress.stage("registering-account");
+      return progress.time("server-call", fn);
+    };
+    setup.check();
+    const account = await progress.time("create-account", () => createMikAccount({
+      username,
+      recoveryEntropy: params.recoveryEntropy,
+      passphrase: params.passphrase,
+      deviceName: params.deviceName,
+      device,
+      accountsApi: { createAccount: (...args) => serverCall(() => params.accountsApi.createAccount(...args)) },
+      now: params.now,
+    }));
+    progress.stage("registering-account");
+    persisting = true;
+    try {
+      await progress.time("persist-account", () => persistNewAccount({
+        username,
+        device,
+        account,
+        hardwareKeys: params.hardwareKeys,
+        identityStore: params.identityStore,
+        cryptoKeyStore: params.cryptoKeyStore,
+        ownIdentityStore: params.ownIdentityStore,
+        deviceListStore: params.deviceListStore,
+        now: params.now,
+      }));
+      markFreshRegistrationPreKeys(account.result.deviceId);
+      const auth = await progress.time("login", () => challengeLogin(params.authApi, {
+        deviceId: account.result.deviceId,
+        identityPrivateKey: () => params.cryptoKeyStore.getIdentityPrivateKey(),
+        hardwareKeys: params.hardwareKeys,
+        dskAlias: device.dskAlias,
+        expectedOrigin: params.loginOrigin,
+      }));
+      await params.authStore.setTokens(auth);
+      return auth;
+    } catch (e) {
+      // The server accepted the account. Keep the hardware key if any local identity was saved.
+      let stored = true;
+      try {
+        stored = Boolean(await params.identityStore.getLocalIdentity());
+      } catch {
+        // Unknown DB state: do not destroy a hardware key that may still be needed.
+      }
+      if (!stored) await setup.discard();
+      zeroize(account.uskSeed);
+      throw e;
+    }
+  } catch (e) {
+    // Persistence and login failures are handled by the inner catch above.
+    if (!persisting) await setup.discard();
+    throw e;
+  } finally {
+    setup.finish();
+  }
 }
 
 export type RecoverOnThisPhoneParams = Omit<RegisterUserParams, "username" | "accountsApi"> & {

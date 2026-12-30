@@ -526,6 +526,85 @@ public final class GdotLibSignalModule: Module {
       #endif
     }
 
+    /** Generate and sign the whole registration bundle in one bridge call. */
+    AsyncFunction("generateRegistrationKeyBundle") { (oneTimeCount: Int, kyberCount: Int, timestamp: Double) throws -> [String: Any] in
+      #if canImport(LibSignalClient)
+      guard (1...200).contains(oneTimeCount), (0...200).contains(kyberCount),
+            timestamp.isFinite, timestamp >= 0, timestamp < Double(UInt64.max) else {
+        throw NSError(
+          domain: "GdotLibSignal",
+          code: 14,
+          userInfo: [NSLocalizedDescriptionKey: "Invalid registration key bundle parameters"]
+        )
+      }
+      var secrets: [Data] = []
+      defer {
+        for i in secrets.indices {
+          secrets[i].resetBytes(in: 0..<secrets[i].count)
+        }
+      }
+      func secretBase64(_ bytes: Data) -> String {
+        secrets.append(bytes)
+        return bytes.base64EncodedString()
+      }
+
+      let identity = IdentityKeyPair.generate()
+      let identityResult = [
+        "publicKeyBase64": Data(identity.publicKey.serialize()).base64EncodedString(),
+        "privateKeyBase64": secretBase64(Data(identity.privateKey.serialize())),
+      ]
+      let registrationId = Int.random(in: 1...16380)
+
+      let signed = PrivateKey.generate()
+      let signedPublic = Data(signed.publicKey.serialize())
+      let signedSignature = Data(identity.privateKey.generateSignature(message: signedPublic))
+      let signedPreKey: [String: Any] = [
+        "keyId": 1,
+        "publicKeyBase64": signedPublic.base64EncodedString(),
+        "privateKeyBase64": secretBase64(Data(signed.serialize())),
+        "signatureBase64": signedSignature.base64EncodedString(),
+      ]
+
+      var oneTime: [[String: Any]] = []
+      oneTime.reserveCapacity(oneTimeCount)
+      for i in 0..<oneTimeCount {
+        let key = PrivateKey.generate()
+        oneTime.append([
+          "keyId": i + 1,
+          "publicKeyBase64": Data(key.publicKey.serialize()).base64EncodedString(),
+          "privateKeyBase64": secretBase64(Data(key.serialize())),
+        ])
+      }
+
+      var kyber: [[String: Any]] = []
+      kyber.reserveCapacity(kyberCount)
+      for i in 0..<kyberCount {
+        let keyId = i + 1
+        let kemPair = KEMKeyPair.generate()
+        let pubBytes = Data(kemPair.publicKey.serialize())
+        let sig = Data(identity.privateKey.generateSignature(message: pubBytes))
+        let rec = try KyberPreKeyRecord(id: UInt32(keyId), timestamp: UInt64(timestamp), keyPair: kemPair, signature: sig)
+        kyber.append([
+          "keyId": keyId,
+          "isLastResort": i == 0,
+          "recordBase64": secretBase64(Data(rec.serialize())),
+          "publicKeyBase64": pubBytes.base64EncodedString(),
+          "signatureBase64": sig.base64EncodedString(),
+        ])
+      }
+
+      return [
+        "identity": identityResult,
+        "registrationId": registrationId,
+        "signedPreKey": signedPreKey,
+        "oneTimePreKeys": oneTime,
+        "kyberPreKeys": kyber,
+      ]
+      #else
+      throw gdotNotLinkedError()
+      #endif
+    }
+
     AsyncFunction("hasCurrentSessionState") { (recordBase64: String) -> Bool in
       #if canImport(LibSignalClient)
       guard !recordBase64.isEmpty, let data = Data(base64Encoded: recordBase64) else {

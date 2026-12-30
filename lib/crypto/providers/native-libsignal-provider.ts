@@ -5,6 +5,7 @@ import {
   type NativeStoreMutations,
   type NativeStoreSnapshot,
 } from "../../../modules/gdot-libsignal/src";
+import type { RegistrationKeyBundle } from "../types";
 import {
   SignalCiphertextType,
   type SignalAddress,
@@ -272,6 +273,68 @@ export class NativeLibSignalProvider implements SignalCryptoProvider {
       publicKey: base64ToBytes(res.publicKeyBase64),
       signature: base64ToBytes(res.signatureBase64),
     };
+  }
+
+  supportsRegistrationKeyBundle(): boolean {
+    return typeof this.native.generateRegistrationKeyBundle === "function";
+  }
+
+  /** One JS↔native round-trip for the whole registration bundle; undefined = use per-key fallback. */
+  async generateRegistrationKeyBundle(
+    oneTimeCount: number,
+    kyberCount: number,
+  ): Promise<RegistrationKeyBundle | undefined> {
+    if (typeof this.native.generateRegistrationKeyBundle !== "function") return undefined;
+    const res = await this.native.generateRegistrationKeyBundle(oneTimeCount, kyberCount, Date.now());
+    const decodedSecrets: Uint8Array[] = [];
+    const secret = (value: string): Uint8Array => {
+      const bytes = base64ToBytes(value);
+      decodedSecrets.push(bytes);
+      return bytes;
+    };
+    try {
+      if (
+        res.oneTimePreKeys.length !== oneTimeCount ||
+        res.kyberPreKeys.length !== kyberCount ||
+        res.signedPreKey.keyId !== 1
+      ) {
+        throw new Error("Native registration key bundle is incomplete");
+      }
+      const identity = {
+        publicKey: base64ToBytes(res.identity.publicKeyBase64),
+        privateKey: secret(res.identity.privateKeyBase64),
+      };
+      const signedPreKey = {
+        keyId: res.signedPreKey.keyId,
+        publicKey: base64ToBytes(res.signedPreKey.publicKeyBase64),
+        privateKey: secret(res.signedPreKey.privateKeyBase64),
+        signature: base64ToBytes(res.signedPreKey.signatureBase64),
+      };
+      const oneTimePreKeys = res.oneTimePreKeys.map((k, i) => {
+        if (k.keyId !== i + 1) throw new Error("Native registration prekey id is invalid");
+        return {
+          keyId: k.keyId,
+          publicKey: base64ToBytes(k.publicKeyBase64),
+          privateKey: secret(k.privateKeyBase64),
+        };
+      });
+      const kyberPreKeys = res.kyberPreKeys.map((k, i) => {
+        if (k.keyId !== i + 1 || k.isLastResort !== (i === 0)) {
+          throw new Error("Native registration Kyber prekey is invalid");
+        }
+        return {
+          keyId: k.keyId,
+          isLastResort: k.isLastResort,
+          record: secret(k.recordBase64),
+          publicKey: base64ToBytes(k.publicKeyBase64),
+          signature: base64ToBytes(k.signatureBase64),
+        };
+      });
+      return { identity, registrationId: res.registrationId, signedPreKey, oneTimePreKeys, kyberPreKeys };
+    } catch (e) {
+      for (const bytes of decodedSecrets) bytes.fill(0);
+      throw e;
+    }
   }
 
   async hasCurrentSessionState(record: Uint8Array): Promise<boolean> {

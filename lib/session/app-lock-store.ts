@@ -1,3 +1,5 @@
+import { clearSafetyNumberCache } from "@/lib/identity/safety-number-cache";
+
 export type AppStateLike = "active" | "background" | "inactive" | "unknown" | "extension";
 
 /** Immediate lock only on real background; ignore inactive + in-progress unlock/OS dialogs. */
@@ -26,6 +28,7 @@ export class AppLockStore {
 
   lock(): void {
     this.isUnlocked = false;
+    clearSafetyNumberCache();
     for (const cb of this.onLockCallbacks) {
       cb();
     }

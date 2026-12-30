@@ -5,14 +5,11 @@ import React, {
 } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
-import {
-  KeyboardAvoidingView,
-  useKeyboardContext,
-} from "react-native-keyboard-controller";
+import { useKeyboardContext } from "react-native-keyboard-controller";
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
-  type SharedValue,
+  type DerivedValue,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -24,7 +21,7 @@ import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { useColors } from "@/stores/theme-store";
 import type { useSwipeBackGesture } from "@/hooks/use-swipe-back";
 
-const RoomBottomInsetContext = createContext<SharedValue<number> | null>(null);
+const RoomBottomInsetContext = createContext<DerivedValue<number> | null>(null);
 
 type RoomLayoutProps = {
   mode: "chat" | "group";
@@ -56,31 +53,35 @@ export function RoomLayout({
   const colors = useColors();
   const insets = useSafeAreaInsets();
   const { reanimated } = useKeyboardContext();
+  // keyboard-controller reports an open keyboard as a negative height.
   const keyboardHeight = reanimated.height;
-  const progress = reanimated.progress;
   const safeBottom =
     Number.isFinite(insets.bottom) && insets.bottom > 0 ? insets.bottom : 0;
 
+  const liftStyle = useAnimatedStyle(() => ({
+    paddingBottom: Math.max(0, -keyboardHeight.value),
+  }));
+
   const bottomInset = useDerivedValue(() => {
-    const p = progress.value;
-    if (p <= 0) return safeBottom;
-    if (p >= 1) return 0;
-    return Math.max(0, safeBottom - Math.abs(keyboardHeight.value));
+    const lift = Math.max(0, -keyboardHeight.value);
+    return Math.max(0, safeBottom - lift);
   });
 
   return (
     <View
-      testID={`${mode}-bottom-inset`}
+      testID={mode === "chat" ? "chat-bottom-inset" : "group-bottom-inset"}
       style={[styles.fill, { backgroundColor: colors.background }]}
     >
       <GestureDetector gesture={gesture}>
-        <View style={styles.fill} testID={`${mode}-swipe-root`}>
+        <View style={styles.fill} testID={mode === "chat" ? "chat-swipe-root" : "group-swipe-root"}>
           <ScreenTopAccent />
-          <KeyboardAvoidingView
-            testID={`${mode}-keyboard-avoid`}
-            style={styles.fill}
-            behavior="padding"
-            automaticOffset
+          <Animated.View
+            testID={mode === "chat" ? "chat-keyboard-avoid" : "group-keyboard-avoid"}
+            style={[
+              styles.fill,
+              { paddingBottom: Math.max(0, -keyboardHeight.value) },
+              liftStyle,
+            ]}
           >
             <RoomBottomInsetContext.Provider value={bottomInset}>
               <RoomInitialContentProvider resetKey={conversationId}>
@@ -88,12 +89,12 @@ export function RoomLayout({
                 <View style={styles.fill}>
                   {children}
                   {fallbackBottomBar ? (
-                    <RoomBottomInsetBar testID={`${mode}-invite-bottom-bar`} />
+                    <RoomBottomInsetBar testID={mode === "chat" ? "chat-invite-bottom-bar" : "group-invite-bottom-bar"} />
                   ) : null}
                 </View>
               </RoomInitialContentProvider>
             </RoomBottomInsetContext.Provider>
-          </KeyboardAvoidingView>
+          </Animated.View>
         </View>
       </GestureDetector>
     </View>

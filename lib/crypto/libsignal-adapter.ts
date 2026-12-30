@@ -9,11 +9,12 @@ import type {
   GeneratePreKeysOptions,
   IdentityKeyPair,
   PreKey,
+  RegistrationKeyBundle,
   SessionRecord,
   SignedPreKey,
 } from "./types";
 import { LibSignalEngine } from "./libsignal-engine";
-import type { SignalCryptoProvider, SignalKyberPreKeyGenerated } from "./signal-crypto-provider";
+import type { SignalCryptoProvider } from "./signal-crypto-provider";
 import type { SqlSignalCryptoStores } from "./sql-signal-crypto-stores";
 import { bytesToBase64 } from "./encoding";
 
@@ -34,6 +35,7 @@ export interface ICryptoEngine {
     keyId: number,
     isLastResort?: boolean,
   ): Promise<StoredKyberPreKey>;
+  generateRegistrationKeyBundle?(oneTimeCount: number, signal?: AbortSignal): Promise<RegistrationKeyBundle>;
   encrypt(
     peerAddressId: string,
     plaintext: string,
@@ -116,6 +118,10 @@ export class LibSignalAdapter implements ICryptoEngine {
     isLastResort = false,
   ): Promise<StoredKyberPreKey> {
     return this.engine.generateKyberPreKey(identity, keyId, isLastResort);
+  }
+
+  generateRegistrationKeyBundle(oneTimeCount: number, signal?: AbortSignal): Promise<RegistrationKeyBundle> {
+    return this.engine.generateRegistrationKeyBundle(oneTimeCount, signal);
   }
 
   hasSession(peerAddressId: string): Promise<boolean> {

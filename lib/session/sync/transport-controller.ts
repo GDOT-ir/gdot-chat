@@ -157,7 +157,11 @@ export class SyncTransportController {
     const alive = () =>
       this.host.isStarted() && !this.host.isStopped() && appLockStore.isUnlocked;
     try {
-      await this.host.signalService.replenishLocalPreKeysIfNeeded();
+      if (typeof this.host.signalService.replenishLocalPreKeysOnStartup === "function") {
+        await this.host.signalService.replenishLocalPreKeysOnStartup();
+      } else {
+        await this.host.signalService.replenishLocalPreKeysIfNeeded();
+      }
     } catch (e) {
       if (!isQuietDbCancel(e) && !isDevicePendingError(e) && alive()) {
         console.warn(

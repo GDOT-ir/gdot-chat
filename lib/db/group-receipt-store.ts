@@ -30,6 +30,11 @@ export interface IGroupReceiptStore {
     groupId: string,
     clientMessageId: string,
   ): Promise<GroupReceiptAggregate>;
+  /** Receipt aggregates for many messages, loaded together. */
+  aggregateMany(
+    groupId: string,
+    clientMessageIds: readonly string[],
+  ): Promise<Map<string, GroupReceiptAggregate>>;
 }
 
 const GROUP_RECEIPT_COLUMNS =
@@ -43,6 +48,55 @@ type Row = {
   kind: string;
   at: number;
 };
+
+// SQLite's historical lower bound is 999 bound variables per statement.
+const MAX_RECEIPT_QUERY_IDS = 900;
+
+function toReceipt(r: Row): GroupReceipt {
+  return {
+    groupId: r.group_id,
+    clientMessageId: r.client_message_id,
+    fromUserId: r.from_user_id,
+    fromDeviceId: r.from_device_id,
+    kind: r.kind as GroupReceiptKind,
+    at: r.at,
+  };
+}
+
+function aggregateRows(rows: readonly GroupReceipt[]): GroupReceiptAggregate {
+  const deliveredUsers = new Set<string>();
+  const readUsers = new Set<string>();
+  let deliveredDeviceCount = 0;
+  let readDeviceCount = 0;
+  for (const r of rows) {
+    if (r.kind === "delivered") {
+      deliveredUsers.add(r.fromUserId);
+      deliveredDeviceCount += 1;
+    } else if (r.kind === "read") {
+      readUsers.add(r.fromUserId);
+      readDeviceCount += 1;
+      deliveredUsers.add(r.fromUserId);
+    }
+  }
+  return {
+    deliveredUserIds: [...deliveredUsers],
+    readUserIds: [...readUsers],
+    deliveredDeviceCount,
+    readDeviceCount,
+  };
+}
+
+function aggregateManyRows(
+  ids: readonly string[],
+  rows: readonly GroupReceipt[],
+): Map<string, GroupReceiptAggregate> {
+  const grouped = new Map<string, GroupReceipt[]>();
+  for (const id of ids) if (!grouped.has(id)) grouped.set(id, []);
+  for (const row of rows) grouped.get(row.clientMessageId)?.push(row);
+  const result = new Map<string, GroupReceiptAggregate>();
+  for (const [id, list] of grouped) result.set(id, aggregateRows(list));
+  return result;
+}
 
 export class GroupReceiptStore implements IGroupReceiptStore {
   constructor(private readonly db: IDatabase) {}
@@ -91,28 +145,29 @@ export class GroupReceiptStore implements IGroupReceiptStore {
     groupId: string,
     clientMessageId: string,
   ): Promise<GroupReceiptAggregate> {
-    const rows = await this.listForMessage(groupId, clientMessageId);
-    const deliveredUsers = new Set<string>();
-    const readUsers = new Set<string>();
-    let deliveredDeviceCount = 0;
-    let readDeviceCount = 0;
-    for (const r of rows) {
-      if (r.kind === "delivered") {
-        deliveredUsers.add(r.fromUserId);
-        deliveredDeviceCount += 1;
-      } else if (r.kind === "read") {
-        readUsers.add(r.fromUserId);
-        readDeviceCount += 1;
-        deliveredUsers.add(r.fromUserId);
-      }
-    }
-    return {
-      deliveredUserIds: [...deliveredUsers],
-      readUserIds: [...readUsers],
-      deliveredDeviceCount,
-      readDeviceCount,
-    };
+    return aggregateRows(await this.listForMessage(groupId, clientMessageId));
   }
+
+  async aggregateMany(
+    groupId: string,
+    clientMessageIds: readonly string[],
+  ): Promise<Map<string, GroupReceiptAggregate>> {
+    const ids = [...new Set(clientMessageIds)];
+    if (ids.length === 0) return new Map();
+    // Still one statement when a very long history exceeds SQLite's bind-variable limit.
+    const rows =
+      ids.length <= MAX_RECEIPT_QUERY_IDS
+        ? await this.db.getAll<Row>(
+            `SELECT ${GROUP_RECEIPT_COLUMNS} FROM group_receipts WHERE group_id=? AND client_message_id IN (${ids.map(() => "?").join(",")})`,
+            [groupId, ...ids],
+          )
+        : await this.db.getAll<Row>(
+            `SELECT ${GROUP_RECEIPT_COLUMNS} FROM group_receipts WHERE group_id=?`,
+            [groupId],
+          );
+    return aggregateManyRows(ids, rows.map(toReceipt));
+  }
+
 }
 
 
@@ -149,26 +204,21 @@ export class MemoryGroupReceiptStore implements IGroupReceiptStore {
     groupId: string,
     clientMessageId: string,
   ): Promise<GroupReceiptAggregate> {
-    const rows = await this.listForMessage(groupId, clientMessageId);
-    const deliveredUsers = new Set<string>();
-    const readUsers = new Set<string>();
-    let deliveredDeviceCount = 0;
-    let readDeviceCount = 0;
-    for (const r of rows) {
-      if (r.kind === "delivered") {
-        deliveredUsers.add(r.fromUserId);
-        deliveredDeviceCount += 1;
-      } else if (r.kind === "read") {
-        readUsers.add(r.fromUserId);
-        readDeviceCount += 1;
-        deliveredUsers.add(r.fromUserId);
-      }
-    }
-    return {
-      deliveredUserIds: [...deliveredUsers],
-      readUserIds: [...readUsers],
-      deliveredDeviceCount,
-      readDeviceCount,
-    };
+    return aggregateRows(await this.listForMessage(groupId, clientMessageId));
   }
+
+  async aggregateMany(
+    groupId: string,
+    clientMessageIds: readonly string[],
+  ): Promise<Map<string, GroupReceiptAggregate>> {
+    const ids = [...new Set(clientMessageIds)];
+    const wanted = new Set(ids);
+    return aggregateManyRows(
+      ids,
+      this.rows.filter(
+        (r) => r.groupId === groupId && wanted.has(r.clientMessageId),
+      ),
+    );
+  }
+
 }

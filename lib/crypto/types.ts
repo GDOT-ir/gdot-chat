@@ -16,6 +16,22 @@ export interface PreKey {
   privateKey: Uint8Array;
 }
 
+/** Fresh identity and prekeys for a new device. */
+export interface RegistrationKeyBundle {
+  identity: IdentityKeyPair;
+  registrationId: number;
+  signedPreKey: SignedPreKey;
+  oneTimePreKeys: PreKey[];
+  kyberPreKeys: {
+    keyId: number;
+    isLastResort: boolean;
+    record: Uint8Array;
+    publicKey: Uint8Array;
+    signature: Uint8Array;
+    used?: boolean;
+  }[];
+}
+
 export interface SessionRecord {
   peerDeviceId: string;
   serialized: Uint8Array;

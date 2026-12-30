@@ -11,7 +11,7 @@
  * hardware — HardwareKeys.auditSoftwareFallback flags such a phone ("set up again") instead.
  */
 import type { PreKey, SignedPreKey } from "@/lib/crypto/types";
-import { saveInitialPreKeys, type ICryptoKeyStore, type InitialPreKeyBatch, type StoredKyberPreKey } from "@/lib/db/crypto-key-store";
+import { saveInitialPreKeys, type PreKeyInventory, type ICryptoKeyStore, type InitialPreKeyBatch, type StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 
 import { concatBytes, utf8, zeroize } from "./bytes";
 import { HardwareKeys, IDENTITY_WRAP_ALIAS } from "./hardware-keys";
@@ -95,6 +95,10 @@ export class HardwareWrappedCryptoKeyStore implements ICryptoKeyStore {
   forgetCachedIdentityKey(): void {
     zeroize(this.cache);
     this.cache = null;
+  }
+
+  async getPreKeyInventory(): Promise<PreKeyInventory | undefined> {
+    return this.inner.getPreKeyInventory ? this.inner.getPreKeyInventory() : undefined;
   }
 
   saveInitialPreKeys(batch: InitialPreKeyBatch): Promise<void> {

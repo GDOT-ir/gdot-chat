@@ -47,6 +47,7 @@ import { useUnseenIdentityAlerts } from "@/hooks/use-contact-trust";
 import { useConversationMessages } from "@/hooks/use-conversation-messages";
 import { useReactions } from "@/hooks/use-reactions";
 import { useSwipeBackGesture } from "@/hooks/use-swipe-back";
+import { loadGroupReceipts } from "@/lib/chat/group-receipts";
 import { localMessageToUi } from "@/lib/chat/local-message-ui";
 import { createContextualStableMapper } from "@/lib/chat/stable-map";
 import type { Message } from "@/lib/chat/types";
@@ -127,10 +128,6 @@ export default function GroupRoomScreen() {
   const [receiptLabels, setReceiptLabels] = useState<
     Record<string, GroupReceiptLabel>
   >({});
-  const [resolvedReceipts, setResolvedReceipts] = useState<{
-    groupId: string;
-    ids: Set<string>;
-  }>(() => ({ groupId: "", ids: new Set() }));
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(
     null,
   );
@@ -196,8 +193,6 @@ export default function GroupRoomScreen() {
 
   // Step 9: members' identity alerts (device changes, changed identity -> not sent group messages).
   const [memberList, setMemberList] = useState<{ userId: string; username: string }[]>([]);
-  const [membersSettledFor, setMembersSettledFor] = useState<string | null>(null);
-  const [confirmSettledFor, setConfirmSettledFor] = useState<string | null>(null);
   useEffect(() => {
     if (!groupId) return;
     let cancelled = false;
@@ -208,7 +203,6 @@ export default function GroupRoomScreen() {
       const convs = await conversationStore?.listAll?.().catch(() => []) ?? [];
       const byPeer = new Map(convs.map((c) => [c.peerUserId, c.peerUsername]));
       if (!cancelled) {
-        setMembersSettledFor(groupId);
         setMemberList(list.map((m) => ({ userId: m.userId, username: resolveGroupMemberDisplay({ userId: m.userId, memberUsername: m.username, usernameSource: m.usernameSource, serverDomain: m.serverDomain, local1to1Username: byPeer.get(m.userId) }).label })));
       }
     })();
@@ -256,7 +250,6 @@ export default function GroupRoomScreen() {
       const mine =
         (await groupStore.listMembers(groupId, true).catch(() => [])) ?? [];
       if (cancelled) return;
-      setConfirmSettledFor(groupId);
       setNeedsConfirm(
         !!group &&
           group.membershipConfirmed === false &&
@@ -369,41 +362,25 @@ export default function GroupRoomScreen() {
   useEffect(() => {
     if (!groupId) return;
     let cancelled = false;
-    const markReceiptsResolved = () => {
-      setResolvedReceipts((prev) => {
-        const ids = prev.groupId === groupId ? prev.ids : new Set<string>();
-        if (
-          prev.groupId === groupId &&
-          localMessages.every((m) => ids.has(m.id))
-        ) {
-          return prev;
-        }
-        return {
-          groupId,
-          ids: new Set([...ids, ...localMessages.map((m) => m.id)]),
-        };
-      });
-    };
     void (async () => {
       const next: Record<string, GroupReceiptLabel> = {};
-      const members = (
-        (await groupStore.listMembers(groupId, true).catch((error: unknown) => {
-          if (!cancelled) markReceiptsResolved();
-          throw error;
-        })) ?? []
-      ).filter((m) => m.userId !== currentUserId);
+      const [allMembers, aggregates] = await Promise.all([
+        groupStore.listMembers(groupId, true),
+        loadGroupReceipts(
+          syncService,
+          groupId,
+          localMessages
+            .filter((m) => m.direction === "outgoing" && m.kind === "text")
+            .map((m) => m.clientId),
+        ),
+      ]);
+      if (cancelled) return;
+      const members = (allMembers ?? []).filter(
+        (m) => m.userId !== currentUserId,
+      );
       for (const m of localMessages) {
         if (m.direction !== "outgoing" || m.kind !== "text") continue;
-        let agg: Awaited<ReturnType<typeof syncService.getGroupReceiptAggregate>>;
-        try {
-          agg = await syncService.getGroupReceiptAggregate(
-            groupId,
-            m.clientId,
-          );
-        } catch (error) {
-          if (!cancelled) markReceiptsResolved();
-          throw error;
-        }
+        const agg = aggregates.get(m.clientId);
         if (!agg) continue;
         const deliveredAll =
           members.length > 0 &&
@@ -431,7 +408,6 @@ export default function GroupRoomScreen() {
         setReceiptLabels((prev) =>
           JSON.stringify(prev) === JSON.stringify(next) ? prev : next,
         );
-        markReceiptsResolved();
       }
 
       const marked = markedReadRef.current.ids;
@@ -620,31 +596,7 @@ export default function GroupRoomScreen() {
     [loadingOlder],
   );
 
-  const visibleMessages = useMemo(
-    () =>
-      messages.filter(
-        (m, index) => {
-          const local = localMessages[index];
-          return (
-            !groupId ||
-            !local ||
-            local.direction !== "outgoing" ||
-            local.kind !== "text" ||
-            (resolvedReceipts.groupId === groupId &&
-              resolvedReceipts.ids.has(local.id))
-          );
-        },
-      ),
-    [groupId, localMessages, messages, resolvedReceipts],
-  );
-  const initialLoading =
-    Boolean(groupId) &&
-    (!inviteResolved ||
-      messagesLoading ||
-      membersSettledFor !== groupId ||
-      confirmSettledFor !== groupId ||
-      Boolean(groupFederation.loading) ||
-      visibleMessages.length !== messages.length);
+  const initialLoading = Boolean(groupId) && messagesLoading;
 
   return (
     <RoomLayout
@@ -735,13 +687,13 @@ export default function GroupRoomScreen() {
                 <FlashList
                   {...ROOM_MESSAGE_LIST_PROPS}
                   testID="group-message-list"
-                  data={visibleMessages}
+                  data={messages}
                   keyExtractor={keyExtractor}
                   getItemType={getMessageItemType}
                   drawDistance={280}
                   onStartReached={onEndReachedOlder}
                   onStartReachedThreshold={0.4}
-                  ListEmptyComponent={messages.length > 0 ? null : listEmptyComponent}
+                  ListEmptyComponent={listEmptyComponent}
                   ListHeaderComponent={listHeaderComponent}
                   renderItem={renderItem}
                 />

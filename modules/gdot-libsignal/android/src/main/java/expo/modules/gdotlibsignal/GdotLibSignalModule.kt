@@ -370,6 +370,76 @@ class GdotLibSignalModule : Module() {
       )
     }
 
+    /** Generate and sign the whole registration bundle in one bridge call. */
+    AsyncFunction("generateRegistrationKeyBundle") { oneTimeCount: Int, kyberCount: Int, timestamp: Double ->
+      require(oneTimeCount in 1..200) { "Invalid one-time prekey count" }
+      require(kyberCount in 0..200) { "Invalid Kyber prekey count" }
+      val secrets = mutableListOf<ByteArray>()
+      fun secret(bytes: ByteArray): ByteArray {
+        secrets.add(bytes)
+        return bytes
+      }
+      try {
+        val identity = IdentityKeyPair.generate()
+        val identityPublic = b64Encode(identity.publicKey.serialize())
+        val identityPrivate = b64Encode(secret(identity.privateKey.serialize()))
+        val registrationId = rng.nextInt(16380) + 1
+
+        val signed = IdentityKeyPair.generate()
+        val signedPublic = signed.publicKey.serialize()
+        val signedSignature = identity.privateKey.calculateSignature(signedPublic)
+        val signedPreKey = mapOf<String, Any>(
+          "keyId" to 1,
+          "publicKeyBase64" to b64Encode(signedPublic),
+          "privateKeyBase64" to b64Encode(secret(signed.privateKey.serialize())),
+          "signatureBase64" to b64Encode(signedSignature),
+        )
+
+        val oneTime = ArrayList<Map<String, Any>>(oneTimeCount)
+        for (i in 0 until oneTimeCount) {
+          val pair = IdentityKeyPair.generate()
+          oneTime.add(
+            mapOf<String, Any>(
+              "keyId" to (i + 1),
+              "publicKeyBase64" to b64Encode(pair.publicKey.serialize()),
+              "privateKeyBase64" to b64Encode(secret(pair.privateKey.serialize())),
+            )
+          )
+        }
+
+        val kyber = ArrayList<Map<String, Any>>(kyberCount)
+        for (i in 0 until kyberCount) {
+          val keyId = i + 1
+          val kemPair = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+          val pubBytes = kemPair.publicKey.serialize()
+          val sig = identity.privateKey.calculateSignature(pubBytes)
+          val record = KyberPreKeyRecord(keyId, timestamp.toLong(), kemPair, sig)
+          kyber.add(
+            mapOf<String, Any>(
+              "keyId" to keyId,
+              "isLastResort" to (i == 0),
+              "recordBase64" to b64Encode(secret(record.serialize())),
+              "publicKeyBase64" to b64Encode(pubBytes),
+              "signatureBase64" to b64Encode(sig),
+            )
+          )
+        }
+
+        mapOf<String, Any>(
+          "identity" to mapOf(
+            "publicKeyBase64" to identityPublic,
+            "privateKeyBase64" to identityPrivate,
+          ),
+          "registrationId" to registrationId,
+          "signedPreKey" to signedPreKey,
+          "oneTimePreKeys" to oneTime,
+          "kyberPreKeys" to kyber,
+        )
+      } finally {
+        for (bytes in secrets) bytes.fill(0)
+      }
+    }
+
     AsyncFunction("hasCurrentSessionState") { recordBase64: String ->
       if (recordBase64.isEmpty()) return@AsyncFunction false
       try {

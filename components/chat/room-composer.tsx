@@ -19,7 +19,6 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useInputStore } from "@/stores/input-store";
 import { useColors } from "@/stores/theme-store";
 import { RoomBottomBar } from "./room-layout";
-import { useRoomInitialLoading } from "./room-message-list";
 import { ComposerActionArea } from "./composer/composer-action-area";
 import { ComposerAttachmentControls } from "./composer/composer-attachment-controls";
 import { ComposerInputShell } from "./composer/composer-input-shell";
@@ -73,16 +72,6 @@ export const RoomComposer = memo(
     const [needsFirstContactConsent, setNeedsFirstContactConsent] = useState(false);
     const [needsIdentifiedOptIn, setNeedsIdentifiedOptIn] = useState(false);
     const [consentBusy, setConsentBusy] = useState(false);
-    const [consentCheckedFor, setConsentCheckedFor] = useState<string | null>(null);
-    const [identifiedCheckedFor, setIdentifiedCheckedFor] = useState<string | null>(null);
-    useRoomInitialLoading(
-      mode === "direct" &&
-        Boolean(conversationId) &&
-        ((typeof syncService?.needsFirstContactConsent === "function" &&
-          consentCheckedFor !== conversationId) ||
-          (typeof syncService?.needsIdentifiedDeliveryOptIn === "function" &&
-            identifiedCheckedFor !== conversationId)),
-    );
     const colors = useColors();
     const [composerError, setComposerError] = useState<string | null>(null);
 
@@ -102,13 +91,11 @@ export const RoomComposer = memo(
           (v) => {
             if (active) {
               setNeedsFirstContactConsent(v);
-              setConsentCheckedFor(conversationId);
             }
           },
           () => {
             if (active) {
               setNeedsFirstContactConsent(false);
-              setConsentCheckedFor(conversationId);
             }
           },
         );
@@ -129,13 +116,11 @@ export const RoomComposer = memo(
           (v) => {
             if (active) {
               setNeedsIdentifiedOptIn(v);
-              setIdentifiedCheckedFor(conversationId);
             }
           },
           () => {
             if (active) {
               setNeedsIdentifiedOptIn(false);
-              setIdentifiedCheckedFor(conversationId);
             }
           },
         );

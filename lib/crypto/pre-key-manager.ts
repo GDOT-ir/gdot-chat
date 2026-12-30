@@ -1,7 +1,10 @@
 import type { KyberPreKeyDto, UploadPreKeysRequest } from "@/lib/api/api-types";
 import type { DevicesApi } from "@/lib/api/devices-api";
-import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, PreKeyInventory, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
+import { bytesToBase64 } from "./encoding";
+import { getFreshRegistrationPreKeys, hasFreshRegistrationPreKeys } from "./fresh-registration-prekeys";
+import type { ICryptoEngine } from "./libsignal-adapter";
 /**
  * Thrown when the local identity or its private key is missing/unreadable —
  * retrying won't help; the unlock self-check handles recovery.
@@ -13,13 +16,24 @@ export class LocalIdentityUnusableError extends Error {
   }
 }
 
-import { bytesToBase64 } from "./encoding";
-import type { ICryptoEngine } from "./libsignal-adapter";
 
 export const REPLENISH_COUNT = 50;
 export const KYBER_REPLENISH_COUNT = 20;
 /** Yield to the JS event loop after this many keys so the UI stays responsive. */
 export const PREKEY_YIELD_EVERY = 5;
+/** Matches the server's default PreKeyLowThreshold. */
+export const PREKEY_LOW_THRESHOLD = 10;
+/** Registration starts with 10 one-time Kyber prekeys. */
+export const KYBER_PREKEY_LOW_THRESHOLD = 5;
+
+export function isPreKeyInventorySufficient(inventory: PreKeyInventory): boolean {
+  return (
+    inventory.signed > 0 &&
+    inventory.oneTime >= PREKEY_LOW_THRESHOLD &&
+    inventory.kyberOneTime >= KYBER_PREKEY_LOW_THRESHOLD &&
+    inventory.kyberLastResort > 0
+  );
+}
 
 export class PreKeyManager {
   constructor(
@@ -30,6 +44,52 @@ export class PreKeyManager {
     /** False once the app locked / signed out: a running batch stops at its next yield. */
     private readonly isActive?: () => boolean,
   ) {}
+
+  /**
+   * Decide whether a startup upload is needed. Only the first startup after a fresh registration
+   * may skip the upload: later startups retain their previous behavior because the server reports
+   * its own consumption asynchronously through PreKeysLow.
+   */
+  async getStartupPreKeyDecision(): Promise<{ skip: boolean; deviceId?: string }> {
+    // Peek only when a fresh registration exists, preserving startup behavior for other devices.
+    if (!hasFreshRegistrationPreKeys()) return { skip: false };
+    const local = await this.identityStore.getLocalIdentity();
+    if (!local) return { skip: false };
+    const fresh = getFreshRegistrationPreKeys(local.deviceId);
+    if (!fresh) return { skip: false };
+    if (fresh.serverLow) return { skip: false, deviceId: local.deviceId };
+
+    const store = this.cryptoKeyStore;
+    let inventory = await store.getPreKeyInventory?.();
+    if (!inventory) {
+      if (!store.listOneTimePreKeys || !store.listSignedPreKeys) {
+        return { skip: false, deviceId: local.deviceId };
+      }
+      const [signed, oneTime, kyber] = await Promise.all([
+        store.listSignedPreKeys(),
+        store.listOneTimePreKeys(),
+        store.listKyberPreKeys ? store.listKyberPreKeys() : Promise.resolve([]),
+      ]);
+      inventory = {
+        signed: signed.filter((k) => k.privateKey.length > 0).length,
+        oneTime: oneTime.filter((k) => k.privateKey.length > 0).length,
+        kyberOneTime: kyber.filter((k) => !k.isLastResort && !k.used && k.record.length > 0).length,
+        kyberLastResort: kyber.filter((k) => k.isLastResort && k.record.length > 0).length,
+      };
+      for (const k of signed) k.privateKey.fill(0);
+      for (const k of oneTime) k.privateKey.fill(0);
+      for (const k of kyber) k.record.fill(0);
+    }
+
+    const identityPrivate = await store.getIdentityPrivateKey();
+    if (!identityPrivate) throw new LocalIdentityUnusableError("Identity private key missing");
+    identityPrivate.fill(0);
+
+    return {
+      skip: !fresh.serverLow && isPreKeyInventorySufficient(inventory),
+      deviceId: local.deviceId,
+    };
+  }
 
   /**
    * Upload a fresh signed pre-key (new keyId), a batch of EC one-time pre-keys,

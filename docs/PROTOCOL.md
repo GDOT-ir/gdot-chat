@@ -348,7 +348,7 @@ transfer never run at the same time (BUSY).
 - **MVP client crypto:** `@privacyresearch/libsignal-protocol-typescript` on Hermes via `lib/crypto/signal-engine.ts`
 - **Hermes polyfill:** `index.ts` → `lib/polyfills.ts` (`@borewit/text-codec`) — required on iOS/Android for `utf-16le` TextDecoder support
 - **Native libsignal** (`LibSignalClient` / Rust core): **deferred**; not required for T2 MVP
-- Pre-key upload: `PUT /v1/devices/{deviceId}/prekeys` on sync start and when replenishing
+- Pre-key upload: `PUT /v1/devices/{deviceId}/prekeys` on sync start and when replenishing. The first sync start after a fresh registration skips this upload if the registered device still has enough local prekeys and the server has not sent `PreKeysLow`.
 - Backup files (Round 3): temporary copies in `cache/gdot-backup-tmp` (wiped on start and when the screen closes); "kept in this app" copies in `document/gdot-backups`. Restore journal in `backup_state` / `backup_restore_items` (migration 024).
 
 ## SignalR security note

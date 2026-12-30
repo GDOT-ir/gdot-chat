@@ -1,6 +1,5 @@
-import type { StoredKyberPreKey } from "../db/crypto-key-store";
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
-import type { ICryptoKeyStore } from "@/lib/db/crypto-key-store";
+import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 import type { ILibSignalSenderKeyStore } from "@/lib/db/libsignal-sender-key-store";
 import type { ISessionStore } from "@/lib/db/session-store";
@@ -13,7 +12,6 @@ import {
   SignalCiphertextType,
   type SignalAddress,
   type SignalCryptoProvider,
-  type SignalKyberPreKeyGenerated,
   type SignalPreKeyBundle,
 } from "./signal-crypto-provider";
 import { SqlSignalCryptoStores, toSignalAddress } from "./sql-signal-crypto-stores";
@@ -21,9 +19,14 @@ import type {
   GeneratePreKeysOptions,
   IdentityKeyPair,
   PreKey,
+  RegistrationKeyBundle,
   SignedPreKey,
 } from "./types";
 import { yieldToEventLoop } from "./yield-to-event-loop";
+import {
+  DEFAULT_KYBER_PREKEY_COUNT,
+  generateRegistrationKeysIndividually,
+} from "./registration-key-bundle";
 
 const SAFETY_NUMBER_ITERATIONS = 5200;
 const SAFETY_NUMBER_VERSION = 0;
@@ -150,6 +153,21 @@ export class LibSignalEngine {
       publicKey: gen.publicKey,
       signature: gen.signature,
     };
+  }
+
+  async generateRegistrationKeyBundle(
+    oneTimeCount: number,
+    signal?: AbortSignal,
+  ): Promise<RegistrationKeyBundle> {
+    const provider = this.provider;
+    if (
+      typeof provider.generateRegistrationKeyBundle === "function" &&
+      (typeof provider.supportsRegistrationKeyBundle !== "function" || provider.supportsRegistrationKeyBundle())
+    ) {
+      const bundle = await provider.generateRegistrationKeyBundle(oneTimeCount, DEFAULT_KYBER_PREKEY_COUNT);
+      if (bundle) return bundle;
+    }
+    return generateRegistrationKeysIndividually(this, oneTimeCount, DEFAULT_KYBER_PREKEY_COUNT, signal);
   }
 
   private async isUsableSessionRecord(rec: Uint8Array | null): Promise<boolean> {

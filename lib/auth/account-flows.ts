@@ -18,9 +18,10 @@ export { MAX_USERNAME_LENGTH } from "./username";
 
 export function registerWithServices(
   services: AppServices,
-  p: { username: string; deviceName: string; recoveryEntropy: Uint8Array; appPin?: string; enableBiometric?: boolean; onStage?: RegistrationStageListener },
+  p: { username: string; deviceName: string; recoveryEntropy: Uint8Array; appPin?: string; enableBiometric?: boolean; onStage?: RegistrationStageListener; signal?: AbortSignal },
 ) {
   return registerUser({
+    signal: p.signal,
     username: p.username,
     recoveryEntropy: p.recoveryEntropy,
     deviceName: p.deviceName,

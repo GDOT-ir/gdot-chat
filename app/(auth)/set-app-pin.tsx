@@ -1,7 +1,7 @@
 import { type Href, useRouter } from "expo-router";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
-import React, { useEffect, useState , useMemo } from "react";
+import React, { useEffect, useRef, useState , useMemo } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -21,7 +21,7 @@ import {
   takePendingAppPinAuth,
 } from "@/lib/auth/pending-app-pin-auth";
 import { clearPendingRegistration } from "@/lib/auth/pending-registration";
-import { REGISTRATION_STAGE_LABELS, type RegistrationStage } from "@/lib/auth/registration-progress";
+import { createRegistrationProgress, REGISTRATION_STAGE_LABELS, type RegistrationStage } from "@/lib/auth/registration-progress";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
 import { zeroize } from "@/lib/identity/bytes";
@@ -57,6 +57,14 @@ export default function SetAppPinScreen() {
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState<RegistrationStage>("securing-pin");
   const stageLabel = REGISTRATION_STAGE_LABELS[stage];
+  const registrationController = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      registrationController.current?.abort();
+      registrationController.current = null;
+    },
+    [],
+  );
   const biometric = useBiometricLabel();
 
   // SEC-09: never leave the typed PIN / password in React state after leaving this screen.
@@ -112,11 +120,17 @@ export default function SetAppPinScreen() {
 
     setStage("securing-pin");
     setLoading(true);
+    const isRegistration = pendingAuth.kind === "register";
+    const timing = createRegistrationProgress(undefined, isRegistration ? undefined : false);
+    const controller = new AbortController();
+    if (isRegistration) registrationController.current = controller;
+    let completed = false;
     await yieldToUi();
     beginSuppressBackgroundLock();
     try {
       if (pendingAuth.kind === "register") {
         await registerWithServices(services, {
+          signal: controller.signal,
           username: pendingAuth.username,
           deviceName: pendingAuth.deviceName,
           recoveryEntropy: pendingAuth.recoveryEntropy,
@@ -147,22 +161,28 @@ export default function SetAppPinScreen() {
       // SEC-09: the secret leaves React state as soon as it has been used.
       setPin("");
       setConfirm("");
-      await refresh();
+      await timing.time("refresh-auth", () => refresh());
       // DB already open + KEK cached — mark unlocked so the next screen does not ask again.
-      await unlock();
+      await timing.time("unlock", () => unlock());
       // Round 3: after account recovery, offer to restore chats from a backup file (can be skipped).
       const afterSetup = pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/(tabs)/chats";
       if (!isCreate) {
         // Existing app lock on this phone: keep the previous behaviour (lock screen decides).
-        router.replace((pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/lock") as Href);
+        await timing.time("navigate", async () => {
+          router.replace((pendingAuth.kind === "recover" ? "/backup-restore?fresh=1" : "/lock") as Href);
+        });
+        completed = true;
         return;
       }
       // Fresh setup: straight into the app, after an optional biometrics step when the phone
       // supports strong hardware-backed biometrics. Never bounce through /lock.
-      const eligible = await services.kekManager.canUseBiometric().catch(() => false);
-      router.replace(
-        (eligible ? `/enable-biometrics?next=${encodeURIComponent(afterSetup)}` : afterSetup) as Href,
-      );
+      const eligible = await timing.time("check-biometrics", () => services.kekManager.canUseBiometric().catch(() => false));
+      await timing.time("navigate", async () => {
+        router.replace(
+          (eligible ? `/enable-biometrics?next=${encodeURIComponent(afterSetup)}` : afterSetup) as Href,
+        );
+      });
+      completed = true;
     } catch (e) {
       const status = (e as { status?: unknown })?.status;
       if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
@@ -184,6 +204,8 @@ export default function SetAppPinScreen() {
               : "Unknown error",
       );
     } finally {
+      if (registrationController.current === controller) registrationController.current = null;
+      timing.finish(completed ? "ok" : "failed");
       endSuppressBackgroundLock();
       setLoading(false);
     }

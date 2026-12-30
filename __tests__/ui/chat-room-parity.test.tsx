@@ -130,17 +130,18 @@ describe("Room keyboard and safe-area chrome (react-native-keyboard-controller)"
       paddingBottom?: number;
     }).paddingBottom;
 
-  describe("automatic keyboard offset", () => {
+  describe("keyboard offset", () => {
     it.each(rooms)(
-      "$name measures its position automatically with react-native-keyboard-controller",
+      "$name lifts directly by the shared keyboard height",
       async ({ Screen, testID, kind }) => {
         const id = randomId(kind);
-        expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "KAV" });
+        expoRouter.useLocalSearchParams.mockReturnValue({ id, name: "Keyboard" });
         await renderWithServices(<Screen />, servicesWithDraft(id, ""));
         await waitFor(() => {
-          expect(screen.getByTestId(testID).props.automaticOffset).toBe(true);
+          expect(bottomPadding(testID)).toBe(0);
         });
-        expect(screen.getByTestId(testID).props.behavior).toBe("padding");
+        expect(screen.getByTestId(testID).props.automaticOffset).toBeUndefined();
+        expect(screen.getByTestId(testID).props.behavior).toBeUndefined();
         expect(screen.getByTestId(testID).props.keyboardVerticalOffset).toBeUndefined();
       },
     );
@@ -216,7 +217,8 @@ describe("Room keyboard and safe-area chrome (react-native-keyboard-controller)"
       "utf8",
     );
     expect(layout).toContain('from "react-native-keyboard-controller"');
-    expect(layout).toContain("automaticOffset");
+    expect(layout).not.toContain("KeyboardAvoidingView");
+    expect(layout).toContain("<Animated.View");
     expect(layout).toContain("useKeyboardContext()");
     expect(layout).not.toContain("useHeaderHeight");
     expect(layout).not.toContain("<SafeAreaView");

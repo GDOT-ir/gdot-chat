@@ -220,4 +220,7 @@ export class SyncReceiptsHelper {
   getGroupReceiptAggregate(groupId: string, clientMessageId: string) {
     return this.host.groupReceiptStore?.aggregate(groupId, clientMessageId) ?? null;
   }
+  getGroupReceiptAggregates(groupId: string, clientMessageIds: readonly string[]) {
+    return this.host.groupReceiptStore?.aggregateMany(groupId, clientMessageIds) ?? null;
+  }
 }

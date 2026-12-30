@@ -12,8 +12,14 @@
  */
 import type { AccountsApi, CreateAccountResult, DeviceBundlePayload } from "@/lib/api/accounts-api";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
+import {
+  DEFAULT_KYBER_PREKEY_COUNT,
+  generateRegistrationKeysIndividually,
+  throwIfRegistrationCanceled,
+  wipeRegistrationKeyBundle,
+} from "@/lib/crypto/registration-key-bundle";
 import { randomUUID } from "@/lib/crypto/random-id";
-import type { IdentityKeyPair, PreKey, SignedPreKey } from "@/lib/crypto/types";
+import type { IdentityKeyPair, PreKey, RegistrationKeyBundle, SignedPreKey } from "@/lib/crypto/types";
 import { saveInitialPreKeys, type ICryptoKeyStore, type StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
 
@@ -36,6 +42,7 @@ export type SignalKeyGenerator = {
   generateSignedPreKey(identity: IdentityKeyPair, keyId: number): Promise<SignedPreKey>;
   generatePreKeys(startId: number, count: number): Promise<PreKey[]>;
   generateKyberPreKey?(identity: IdentityKeyPair, keyId: number, isLastResort: boolean): Promise<StoredKyberPreKey>;
+  generateRegistrationKeyBundle?(oneTimeCount: number, signal?: AbortSignal): Promise<RegistrationKeyBundle>;
   clearCache?(): void;
 };
 
@@ -52,6 +59,55 @@ export type PreparedDevice = {
   bundle: DeviceBundlePayload;
 };
 
+export type DeviceSigningKey = { dsk: CreatedSigningKey; dskAlias: string };
+
+/** Generate the in-memory Signal keys. Needs neither the PIN nor the local database. */
+export async function generateDeviceSignalKeys(
+  engine: SignalKeyGenerator,
+  otkCount: number = DEFAULT_OTK_COUNT,
+  signal?: AbortSignal,
+): Promise<RegistrationKeyBundle> {
+  throwIfRegistrationCanceled(signal);
+  const bundle =
+    typeof engine.generateRegistrationKeyBundle === "function"
+      ? await engine.generateRegistrationKeyBundle(otkCount, signal)
+      : await generateRegistrationKeysIndividually(engine, otkCount, DEFAULT_KYBER_PREKEY_COUNT, signal);
+  if (signal?.aborted) {
+    wipeRegistrationKeyBundle(bundle);
+    throwIfRegistrationCanceled(signal);
+  }
+  return bundle;
+}
+
+/**
+ * Create the hardware signing key. With deferExisting, an existing key is left untouched and null
+ * is returned: early parallel setup must not erase a key before the DB confirms no account exists.
+ */
+export async function prepareDeviceSigningKey(
+  hardwareKeys: HardwareKeys,
+  dskAlias: string = DSK_ALIAS,
+  opts?: { deferExisting?: boolean; signal?: AbortSignal },
+): Promise<DeviceSigningKey | null> {
+  throwIfRegistrationCanceled(opts?.signal);
+  if (await hardwareKeys.ownerOf(dskAlias)) {
+    if (opts?.deferExisting) return null;
+    throwIfRegistrationCanceled(opts?.signal);
+    await hardwareKeys.deleteKey(dskAlias);
+  }
+  throwIfRegistrationCanceled(opts?.signal);
+  const dsk = await hardwareKeys.createSigningKey(dskAlias);
+  return { dsk, dskAlias };
+}
+
+/** Wipe device private keys and, when requested, delete the hardware key of an abandoned setup. */
+export async function discardPreparedDevice(
+  device: Partial<RegistrationKeyBundle> | null | undefined,
+  hardware?: { hardwareKeys: HardwareKeys; dskAlias: string },
+): Promise<void> {
+  wipeRegistrationKeyBundle(device);
+  if (hardware) await hardware.hardwareKeys.deleteKey(hardware.dskAlias).catch(() => undefined);
+}
+
 /**
  * Fresh device keys for this phone. A DSK left behind by an aborted earlier attempt is replaced —
  * callers only prepare a device when this phone holds no signed-in account.
@@ -61,21 +117,52 @@ export async function prepareDevice(opts: {
   hardwareKeys: HardwareKeys;
   otkCount?: number;
   dskAlias?: string;
+  signal?: AbortSignal;
 }): Promise<PreparedDevice> {
   const dskAlias = opts.dskAlias ?? DSK_ALIAS;
-  if (await opts.hardwareKeys.ownerOf(dskAlias)) await opts.hardwareKeys.deleteKey(dskAlias);
-  const dsk = await opts.hardwareKeys.createSigningKey(dskAlias);
-  const identity = await opts.engine.generateIdentityKeyPair();
-  const registrationId = await opts.engine.generateRegistrationId();
-  const signedPreKey = await opts.engine.generateSignedPreKey(identity, 1);
-  const oneTimePreKeys = await opts.engine.generatePreKeys(1, opts.otkCount ?? DEFAULT_OTK_COUNT);
-  const kyberPreKeys: StoredKyberPreKey[] = [];
-  if (typeof opts.engine.generateKyberPreKey === "function") {
-    kyberPreKeys.push(await opts.engine.generateKyberPreKey(identity, 1, true));
-    for (let i = 0; i < 10; i++) {
-      kyberPreKeys.push(await opts.engine.generateKyberPreKey(identity, 2 + i, false));
+  let failed = false;
+  const ctrl = new AbortController();
+  const stop = () => {
+    failed = true;
+    ctrl.abort();
+  };
+  if (opts.signal?.aborted) stop();
+  else opts.signal?.addEventListener("abort", stop, { once: true });
+
+  const signing = prepareDeviceSigningKey(opts.hardwareKeys, dskAlias, { signal: ctrl.signal });
+  const signalKeys = generateDeviceSignalKeys(opts.engine, opts.otkCount ?? DEFAULT_OTK_COUNT, ctrl.signal);
+  // Record the first failure before aborting the sibling branch.
+  let firstError: { error: unknown } | undefined;
+  const fail = (error: unknown) => {
+    if (!firstError) firstError = { error };
+    stop();
+  };
+  try {
+    const [s, k] = await Promise.all([
+      signing.catch((e: unknown) => { fail(e); return null; }),
+      signalKeys.catch((e: unknown) => { fail(e); return null; }),
+    ]);
+    if (firstError || failed || !s || !k) {
+      wipeRegistrationKeyBundle(k);
+      if (s) await opts.hardwareKeys.deleteKey(s.dskAlias).catch(() => undefined);
+      if (firstError) throw firstError.error;
+      throwIfRegistrationCanceled(ctrl.signal);
+      throw new Error("Device key generation failed");
     }
+    try {
+      return assemblePreparedDevice(k, s);
+    } catch (e) {
+      await discardPreparedDevice(k, { hardwareKeys: opts.hardwareKeys, dskAlias });
+      throw e;
+    }
+  } finally {
+    opts.signal?.removeEventListener("abort", stop);
   }
+}
+
+export function assemblePreparedDevice(bundle: RegistrationKeyBundle, signing: DeviceSigningKey): PreparedDevice {
+  const { identity, registrationId, signedPreKey, oneTimePreKeys, kyberPreKeys } = bundle;
+  const { dsk, dskAlias } = signing;
   const deviceId = randomUUID();
   return {
     deviceId,

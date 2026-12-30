@@ -152,6 +152,99 @@ async function openRow(title) {
   await element(by.id(await findRow(title))).tap();
 }
 
+function densityScale() {
+  const text = adb(["shell", "wm", "density"]);
+  const values = [...text.matchAll(/(\d+)/g)].map((m) => Number(m[1]));
+  return (values.at(-1) || 160) / 160;
+}
+
+async function tapInputAt(room, position) {
+  const inputId = room + "-composer-input";
+  const input = await frameOf(inputId);
+  let x;
+  if (position === "left") {
+    x = input.x + input.width * 0.15;
+  } else if (position === "center") {
+    x = input.x + input.width * 0.5;
+  } else {
+    // The record button itself remains interactive; tap immediately to its left.
+    x = input.x + input.width * 0.85;
+    try {
+      const record = await frameOf("composer-record-voice");
+      if (record.x > input.x + input.width * 0.5) {
+        x = Math.min(x, record.x - 10);
+      }
+    } catch (error) {
+      try {
+        const record = await frameOf("composer-record-video");
+        if (record.x > input.x + input.width * 0.5) {
+          x = Math.min(x, record.x - 10);
+        }
+      } catch {
+        throw error;
+      }
+    }
+  }
+  assert.ok(x > input.x && x < input.x + input.width, "Tap point is outside the input");
+  const y = input.y + input.height / 2;
+  if (device.getPlatform() === "android") {
+    const density = densityScale();
+    adb([
+      "shell",
+      "input",
+      "tap",
+      String(Math.round(x * density)),
+      String(Math.round(y * density)),
+    ]);
+  } else {
+    await element(by.id(inputId)).tapAtPoint({ x: x - input.x, y: y - input.y });
+  }
+}
+
+function keyboardTop() {
+  if (device.getPlatform() !== "android") return null;
+  const dump = adb(["shell", "dumpsys", "window"]);
+  for (const line of dump.split("\n")) {
+    if (!line.includes("type=ime ") || !/visible=true/.test(line)) continue;
+    const m = line.match(/frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/);
+    if (m && Number(m[4]) > Number(m[2])) {
+      return Number(m[2]) / densityScale();
+    }
+  }
+  return null;
+}
+
+async function withSoftwareKeyboardDisabled(fn) {
+  const enabled = adb(["shell", "ime", "list", "-s"])
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const current = adb(["shell", "settings", "get", "secure", "default_input_method"]).trim();
+  const previous = adb([
+    "shell",
+    "settings",
+    "get",
+    "secure",
+    "show_ime_with_hard_keyboard",
+  ]).trim();
+  assert.ok(enabled.length > 0, "No enabled Android input method");
+  try {
+    adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "0"]);
+    // Disable software input methods temporarily to reproduce hardware-keyboard focus.
+    for (const ime of enabled) adb(["shell", "ime", "disable", ime]);
+    await sleep(400);
+    await fn();
+  } finally {
+    for (const ime of enabled) adb(["shell", "ime", "enable", ime]);
+    if (current && current !== "null") adb(["shell", "ime", "set", current]);
+    if (previous === "null" || previous === "") {
+      adb(["shell", "settings", "delete", "secure", "show_ime_with_hard_keyboard"]);
+    } else {
+      adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", previous]);
+    }
+  }
+}
+
 describe("16 — Chat room bottom bars and first-message layout", () => {
   const username = uniqueUser("layout");
 
@@ -272,6 +365,104 @@ describe("16 — Chat room bottom bars and first-message layout", () => {
         const a = (await attrsOf(element(by.text(text)))).frame;
         const b = (await attrsOf(element(by.text(second)))).frame;
         assert.ok(b.y >= bottom(a) + 12 - TOLERANCE, "Messages are not separated vertically");
+      }, 240000);
+
+      it("shows stored messages quickly and focuses the input from its left, center and right", async () => {
+        const fx = kind === "chat" ? await createDirect() : await createGroup();
+        const inputId = kind + "-composer-input";
+        const barId = kind + "-composer-bar";
+        const sendId = kind === "chat" ? "chat-composer-send" : "group-composer-send-button";
+        await openRow(fx.title);
+        await assertEntry(kind, barId, inputId);
+        const message = uniqueUser("stored");
+        await sendChatMessage(message, inputId, sendId);
+        await hideKeyboard();
+
+        for (let i = 0; i < 2; i++) {
+          await goBackTo("chats-screen");
+          const row = await findRow(fx.title);
+          const started = Date.now();
+          await element(by.id(row)).tap();
+          await waitFor(element(by.text(message))).toBeVisible().withTimeout(2000);
+          assert.ok(
+            Date.now() - started < 3000,
+            kind + " stored messages took too long to become visible",
+          );
+        }
+
+        for (const position of ["left", "center", "right"]) {
+          // Reopen for each point so the input starts unfocused.
+          await hideKeyboard();
+          await goBackTo("chats-screen");
+          await openRow(fx.title);
+          const initial = await assertEntry(kind, barId, inputId);
+
+          await tapInputAt(kind, position);
+          await waitKeyboard(true);
+
+          const input = await frameOf(inputId);
+          const bar = await frameOf(barId);
+          assert.ok(
+            bottom(bar) < bottom(initial.bar) - 50,
+            kind + " " + position + " tap did not focus the input and lift the composer",
+          );
+          assert.ok(
+            input.y >= bar.y - TOLERANCE && bottom(input) <= bottom(bar) + TOLERANCE,
+            "Input is outside the lifted composer",
+          );
+          assert.ok(
+            bar.height <= initial.bar.height + TOLERANCE,
+            "Composer kept safe-area padding above the keyboard",
+          );
+          const top = keyboardTop();
+          if (top !== null) {
+            assert.ok(
+              bottom(input) <= top + TOLERANCE,
+              kind + " input is covered by the software keyboard",
+            );
+          }
+
+          const draft = "draft" + Math.random().toString(36).slice(2, 7);
+          await element(by.id(inputId)).replaceText(draft);
+          await waitFor(element(by.id(sendId))).toBeVisible().withTimeout(10000);
+          const send = await frameOf(sendId);
+          if (top !== null) {
+            assert.ok(
+              bottom(send) <= top + TOLERANCE,
+              kind + " send button is covered by the software keyboard",
+            );
+          }
+          await element(by.id(inputId)).replaceText("");
+          await hideKeyboard();
+          const closed = await assertClosedBar(kind, barId, inputId);
+          near(closed.bar.y, initial.bar.y, kind + " composer restores position after closing");
+        }
+      }, 240000);
+
+      it("does not drop the composer when focusing with a hardware keyboard", async () => {
+        if (device.getPlatform() !== "android") return;
+        const fx = kind === "chat" ? await createDirect() : await createGroup();
+        const inputId = kind + "-composer-input";
+        const barId = kind + "-composer-bar";
+        await openRow(fx.title);
+        const initial = await assertEntry(kind, barId, inputId);
+
+        await withSoftwareKeyboardDisabled(async () => {
+          for (const position of ["center", "left", "right"]) {
+            await tapInputAt(kind, position);
+            await sleep(600);
+            const current = await assertClosedBar(kind, barId, inputId);
+            near(current.bar.y, initial.bar.y, kind + " composer moved on hardware-keyboard focus");
+            near(bottom(current.bar), bottom(initial.bar), kind + " composer bottom moved");
+            near(current.control.y, initial.control.y, kind + " input moved on hardware-keyboard focus");
+          }
+          adb(["shell", "input", "text", "hardware"]);
+          await waitFor(element(by.id(inputId))).toHaveText("hardware").withTimeout(10000);
+          await element(by.id(inputId)).replaceText("");
+        });
+
+        const restored = await assertClosedBar(kind, barId, inputId);
+        near(restored.bar.height, initial.bar.height, kind + " composer inset after hardware focus");
       }, 240000);
 
       it("positions the first received message at the bottom without shifting", async () => {

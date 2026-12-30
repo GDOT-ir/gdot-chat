@@ -63,8 +63,6 @@ jest.mock("@/components/chat/room-layout", () => {
 });
 
 jest.mock("react-native-keyboard-controller", () => {
-  const React = require("react") as typeof import("react");
-  const { View } = require("react-native") as typeof import("react-native");
   const base = require("react-native-keyboard-controller/jest");
   const state: { isVisible: boolean; height: number; progress?: number } = {
     isVisible: false,
@@ -76,28 +74,9 @@ jest.mock("react-native-keyboard-controller", () => {
       return get();
     },
   });
-  // Simulate the native keyboard-controller view using the same state as the inner inset.
-  function KeyboardAvoidingView({
-    children,
-    style,
-    ...props
-  }: {
-    children?: React.ReactNode;
-    style?: unknown;
-  }) {
-    return React.createElement(
-      View,
-      {
-        ...props,
-        style: [style as never, { paddingBottom: progress() * state.height }],
-      },
-      children,
-    );
-  }
   return {
     ...base,
     __keyboardTestState: state,
-    KeyboardAvoidingView,
     useKeyboardState: (selector?: (s: typeof state) => unknown) =>
       selector ? selector(state) : state,
     useKeyboardContext: () => ({
