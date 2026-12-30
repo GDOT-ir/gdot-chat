@@ -302,13 +302,15 @@ describe("Finish registration", () => {
 describe("Set app PIN (required for everyone; fingerprint optional)", () => {
   async function registerVia(services: ReturnType<typeof servicesWithKek>, pin = `pin_${randomId("x")}`) {
     const user = userEvent.setup();
-    await renderWithServices(<SetAppPinScreen />, services);
+    const { unmount } = await renderWithServices(<SetAppPinScreen />, services);
     await screen.findByText("Set PIN or password");
     await user.type(screen.getByPlaceholderText(/(App PIN|PIN or password) \(min/i), pin);
     await user.type(screen.getByPlaceholderText(/Confirm PIN or password/i), pin);
+    // A single test may register more than once; wait for the call triggered by this submission.
+    const previousCalls = mockRegisterUser.mock.calls.length;
     await user.press(screen.getByText("Continue"));
-    await waitFor(() => expect(mockRegisterUser).toHaveBeenCalledTimes(1));
-    return { pin, args: mockRegisterUser.mock.calls[0][0] };
+    await waitFor(() => expect(mockRegisterUser).toHaveBeenCalledTimes(previousCalls + 1));
+    return { pin, args: mockRegisterUser.mock.calls[previousCalls][0], unmount };
   }
 
   it("never shows the inline fingerprint switch; biometrics stay off at creation", async () => {
@@ -353,12 +355,21 @@ describe("Set app PIN (required for everyone; fingerprint optional)", () => {
     try {
       setPendingAppPinAuth({ kind: "register", username: randomId("kind"), deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
       mockRegisterUser.mockResolvedValue(authResult());
-      await registerVia(servicesWithKek(false), "48264826");
+      const first = await registerVia(servicesWithKek(false), "48264826");
       await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("pin"));
+      // Let the first registration finish navigating before starting the second one.
+      await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats"));
+      await first.unmount();
+      expoRouter.useRouter().replace.mockClear();
       takePendingAppPinAuth();
       setPendingAppPinAuth({ kind: "register", username: randomId("kind2"), deviceName: "Mobile", recoveryEntropy: generateRecoveryEntropy() });
-      await registerVia(servicesWithKek(false), "letters-pass");
+      const second = await registerVia(servicesWithKek(false), "letters-pass");
       await waitFor(() => expect(saveSpy).toHaveBeenCalledWith("passphrase"));
+      await waitFor(() => expect(expoRouter.useRouter().replace).toHaveBeenCalledWith("/(tabs)/chats"));
+      expect(saveSpy.mock.calls).toEqual([["pin"], ["passphrase"]]);
+      expect(mockRegisterUser).toHaveBeenCalledTimes(2);
+      expect(first.args).toMatchObject({ appPin: "48264826" });
+      expect(second.args).toMatchObject({ appPin: "letters-pass" });
     } finally {
       saveSpy.mockRestore();
     }
