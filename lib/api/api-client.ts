@@ -400,7 +400,7 @@ export class ApiClient {
           }
           return retry.bytes();
         }
-        throw new ApiError("Session expired. Please sign in again.", 401);
+        throw new ApiError("Your sign-in has expired. Please sign in again.", 401);
       }
       if (res.status < 200 || res.status >= 300) {
         throw new ApiError(await res.text(), res.status);
@@ -442,7 +442,7 @@ export class ApiClient {
 
       await this.authStore.clearSessionExpired();
 
-      throw new ApiError("Session expired. Please sign in again.", 401);
+      throw new ApiError("Your sign-in has expired. Please sign in again.", 401);
 
     }
 
@@ -686,7 +686,7 @@ export class ApiClient {
 
         await this.authStore.clearSessionExpired();
 
-        throw new ApiError("Session expired. Please sign in again.", 401);
+        throw new ApiError("Your sign-in has expired. Please sign in again.", 401);
 
       }
 
@@ -702,7 +702,7 @@ export class ApiClient {
 
       await this.authStore.clearSessionExpired();
 
-      throw new ApiError("Session expired. Please sign in again.", 401);
+      throw new ApiError("Your sign-in has expired. Please sign in again.", 401);
 
     }
 

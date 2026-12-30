@@ -54,7 +54,7 @@ export function GroupInviteBanner({
       >
         {invitedByUserId
           ? "Someone you haven't accepted added you to this group. Notifications and replies stay paused until you accept."
-          : "You were added to this group by an unaccepted sender. Notifications and replies stay paused until you accept."}
+          : "You were added to this group by someone you haven't accepted. Notifications and replies stay paused until you accept."}
       </ThemedText>
       {error ? (
         <ThemedText

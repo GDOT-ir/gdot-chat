@@ -32,6 +32,7 @@ import {
 import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 /** Let the spinner paint before the (still-heavy) registration work starts. */
 function yieldToUi(): Promise<void> {
@@ -107,7 +108,7 @@ export default function SetAppPinScreen() {
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
         "Invalid PIN or password",
-        e instanceof Error ? e.message : "Check your PIN or password",
+        friendlyErrorMessage(e, "Check your PIN or password", "set-app-pin"),
       );
       return;
     }
@@ -218,8 +219,8 @@ export default function SetAppPinScreen() {
       </ThemedText>
       <ThemedText style={styles.sub}>
         {isCreate
-          ? `Choose a PIN (digits) or a password (letters and symbols), at least ${APP_PIN_MIN_LENGTH} characters. It protects your encrypted database and always unlocks the app — ${biometric.label} is only an optional shortcut you can turn on next.`
-          : "Enter the app PIN that protects your encrypted database on this device."}
+          ? `Choose a PIN (digits) or a password (letters and symbols), at least ${APP_PIN_MIN_LENGTH} characters. It protects your chats on this phone and always unlocks the app — ${biometric.label} is only an optional shortcut you can turn on next.`
+          : "Enter the app PIN that protects your chats on this phone."}
       </ThemedText>
       <TextInput
         style={styles.input}

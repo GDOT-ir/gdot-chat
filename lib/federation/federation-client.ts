@@ -268,7 +268,7 @@ export class FederationClient {
     if (!parsed || !parsed.isRemote || !parsed.serverDomain) {
       throw new FederationVerificationError(
         "INVALID_HANDLE",
-        "Enter a federated handle in the form username@server-domain.",
+        "To find someone on another server, type username@server-address.",
       );
     }
 

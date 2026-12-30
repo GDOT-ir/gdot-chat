@@ -35,6 +35,7 @@ import {
 } from "@/lib/navigation/pending-contact-invite";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 type TabMode = "my" | "scan";
 
@@ -43,21 +44,21 @@ function rejectReasonMessage(reason: ContactInviteRejectReason): string {
     case "expired":
       return "This contact invite link has expired. Ask your contact for a fresh QR code.";
     case "not_yet_valid":
-      return "This invite link timestamp is in the future. Check your device clock.";
+      return "This invite link's date is in the future. Check your phone's clock.";
     case "ttl_too_long":
-      return "This invite link has an invalid lifetime.";
+      return "This invite link isn't valid. Ask your contact for a new one.";
     case "query_forbidden":
-      return "Rejected: contact invite links must carry the key in the fragment (#), never a query string (?).";
+      return "This invite link isn't valid. Ask your contact for a new one.";
     case "too_long":
       return "This invite link is too long to be valid.";
     case "unsupported_version":
-      return "This invite link uses an unsupported version.";
+      return "This invite link isn't valid. Ask your contact for a new one.";
     case "invalid_devices":
-      return "This invite link contains invalid device information.";
+      return "This invite link isn't valid. Ask your contact for a new one.";
     case "self_invite":
       return "This is your own contact invite link.";
     case "unverified_identity":
-      return "Could not verify this contact's identity against key transparency.";
+      return "Could not confirm this contact with your server's public record.";
     case "mik_mismatch":
       return "Security warning: the master identity key fingerprint does not match the verified device list.";
     case "device_not_active":
@@ -85,7 +86,6 @@ export default function ContactQrScreen() {
   const [initialIncoming] = useState<string | null>(() => consumePendingContactInvite());
   const [tab, setTab] = useState<TabMode>(() => (initialIncoming ? "scan" : "my"));
   const [loading, setLoading] = useState(true);
-  const [rotating, setRotating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<ContactInvitePayloadV1 | null>(null);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
@@ -104,12 +104,12 @@ export default function ContactQrScreen() {
       const own = await services.ownIdentityStore.get();
       const local = await services.identityStore.getLocalIdentity();
       if (!own || !local) {
-        setError("Set up your account identity before generating a contact QR.");
+        setError("Finish setting up your account before creating a contact QR code.");
         return;
       }
       const latestList = await services.deviceListStore.latest(own.userId);
       if (!latestList) {
-        setError("Your verified device list is not loaded yet.");
+        setError("Your devices aren't loaded yet. Try again in a moment.");
         return;
       }
       const activeDeviceIds = latestList.signed.list.devices
@@ -140,7 +140,7 @@ export default function ContactQrScreen() {
       setPayload(next);
       setInviteLink(encodeContactInviteLink(next));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not generate contact QR.");
+      setError(friendlyErrorMessage(e, "Could not generate contact QR.", "contact-qr"));
     } finally {
       if (uskSeed) zeroize(uskSeed);
       setLoading(false);
@@ -212,10 +212,10 @@ export default function ContactQrScreen() {
           return;
         }
         const openId = targetConversationId ?? "conv:" + result.userId;
-        setAcceptStatus("Contact verified. Sealed messaging is now enabled.");
+        setAcceptStatus("Contact verified. The server can't see who sends messages between you.");
         Alert.alert(
           "Contact added",
-          "Identity verified and delivery key stored. Sealed messaging is active.",
+          "Contact verified. The server can't see who sends messages between you.",
           [
             {
               text: "Open chat",
@@ -228,7 +228,7 @@ export default function ContactQrScreen() {
           ],
         );
       } catch (e) {
-        setAcceptError(e instanceof Error ? e.message : "Could not verify invite link.");
+        setAcceptError(friendlyErrorMessage(e, "Could not verify invite link.", "contact-qr"));
         scanLockedRef.current = false;
       } finally {
         setAccepting(false);
@@ -249,18 +249,6 @@ export default function ContactQrScreen() {
     }
   }, [inviteLink]);
 
-  const handleRotate = useCallback(async () => {
-    setRotating(true);
-    setError(null);
-    try {
-      await services.sealedSenderService.rotateDeliveryAccessKey();
-      await buildOwnInvite();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not rotate delivery key.");
-    } finally {
-      setRotating(false);
-    }
-  }, [buildOwnInvite, services]);
 
   const mikPreview = useMemo(() => {
     if (!payload) return "";
@@ -326,21 +314,21 @@ export default function ContactQrScreen() {
                 <View
                   testID="contact-qr-code-container"
                   accessible
-                  accessibilityLabel="Your signed contact QR code"
+                  accessibilityLabel="Your contact QR code"
                   style={styles.qrFrame}
                 >
                   <QRCode value={inviteLink} size={220} />
                 </View>
                 <ThemedText style={styles.metaLabel}>
-                  MIK fingerprint: {mikPreview}
+                  Security ID: {mikPreview}
                 </ThemedText>
                 <ThemedText testID="contact-qr-device-count" style={styles.metaLabel}>
                   Included devices: {payload.devices.length}
                 </ThemedText>
                 <ThemedText style={styles.metaLabel}>Expires: {expiresLabel}</ThemedText>
                 <ThemedText style={styles.note}>
-                  Your delivery key is kept in the link fragment (#), never sent to servers in URL
-                  queries. Rotating your delivery key immediately invalidates older links.
+                  Anyone with this QR code or link can add you. To make QR codes and links you
+                  shared before stop working, open Settings → Advanced → Cancel old invite links.
                 </ThemedText>
                 <ThemedText
                   testID="contact-qr-link-text"
@@ -360,19 +348,6 @@ export default function ContactQrScreen() {
                   contentStyle={{ alignItems: "center" }}
                 >
                   <ThemedText style={styles.primaryBtnText}>Share invite link</ThemedText>
-                </ScalePressable>
-                <ScalePressable
-                  testID="contact-qr-rotate-button"
-                  accessibilityRole="button"
-                  accessibilityLabel="Rotate delivery key and invalidate old links"
-                  disabled={rotating}
-                  onPress={() => void handleRotate()}
-                  style={styles.secondaryBtn}
-                  contentStyle={{ alignItems: "center" }}
-                >
-                  <ThemedText style={styles.secondaryBtnText}>
-                    {rotating ? "Rotating…" : "Rotate delivery key"}
-                  </ThemedText>
                 </ScalePressable>
               </>
             ) : null}

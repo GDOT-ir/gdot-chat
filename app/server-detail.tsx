@@ -19,8 +19,9 @@ import { hostPortOf, type ServerProfile } from "@/lib/servers/profile-types";
 import { encodeServerQr } from "@/lib/servers/server-qr";
 import { LEAF_MODE_WARNING, pinFromScan, trustLabel } from "@/lib/servers/server-ui-text";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : "Unknown error");
+const errText = (e: unknown) => (friendlyErrorMessage(e, "Unknown error", "server-detail"));
 
 export default function ServerDetailScreen() {
   const colors = useColors();
@@ -80,22 +81,22 @@ export default function ServerDetailScreen() {
   };
 
   const replacePin = (typed: string) =>
-    guard("Replace the server's pin", () =>
+    guard("Replace the server's security code", () =>
       act(async () => {
         await services.profiles.acceptNewPin(profile.id, typed, seenPins);
         setNewPin("");
         if (active) pinStatus.setState({ block: null });
-      }, "The new pin is saved."),
+      }, "The new security code is saved."),
     );
 
   const setLeaf = (leaf: boolean) => {
     if (!leaf) {
-      guard("Pin the certificate authority", () => act(() => services.profiles.setPinMode(profile.id, "anchor")));
+      guard("Trust the certificate issuer", () => act(() => services.profiles.setPinMode(profile.id, "anchor")));
       return;
     }
-    Alert.alert("Pin the server certificate?", LEAF_MODE_WARNING, [
+    Alert.alert("Trust only the server's own certificate?", LEAF_MODE_WARNING, [
       { text: "Cancel", style: "cancel" },
-      { text: "Use leaf pinning", onPress: () => guard("Use leaf pinning", () => act(() => services.profiles.setPinMode(profile.id, "leaf"))) },
+      { text: "Trust only the server's own certificate", onPress: () => guard("Trust only the server's own certificate", () => act(() => services.profiles.setPinMode(profile.id, "leaf"))) },
     ]);
   };
 
@@ -146,12 +147,12 @@ export default function ServerDetailScreen() {
       <SecondaryButton label="Save name" testID="server-detail-rename" disabled={!name.trim() || name === profile.displayName} onPress={() => act(() => services.profiles.rename(profile.id, name), "Saved.")} />
 
       <View style={ui.card}>
-        <ThemedText type="defaultSemiBold">Server id</ThemedText>
+        <ThemedText type="defaultSemiBold">Server ID</ThemedText>
         <ThemedText style={ui.mono} selectable testID="server-detail-id">
           {profile.serverId ?? "Not contacted yet"}
         </ThemedText>
-        <ThemedText type="defaultSemiBold">Pins</ThemedText>
-        {profile.pins.length === 0 ? <ThemedText style={ui.warn}>No pin.</ThemedText> : null}
+        <ThemedText type="defaultSemiBold">Security codes</ThemedText>
+        {profile.pins.length === 0 ? <ThemedText style={ui.warn}>None.</ThemedText> : null}
         {profile.pins.map((p) => (
           <View key={"m" + p.sha256}>
             <ThemedText style={ui.muted}>
@@ -180,29 +181,29 @@ export default function ServerDetailScreen() {
       {profile.baseUrl.startsWith("https://") ? (
         <View style={ui.row}>
           <Switch testID="server-detail-leaf" value={profile.pinMode === "leaf"} onValueChange={setLeaf} />
-          <ThemedText style={{ flex: 1 }}>Pin the server’s own certificate (leaf) instead of its certificate authority</ThemedText>
+          <ThemedText style={{ flex: 1 }}>Trust only the server’s own certificate instead of its issuer</ThemedText>
         </View>
       ) : null}
 
-      <ThemedText type="defaultSemiBold">Replace the pin</ThemedText>
+      <ThemedText type="defaultSemiBold">Replace the security code</ThemedText>
       <ThemedText style={ui.muted}>
-        Only when the server’s admin gave you a new pin. Type it or scan it — the app never takes a new pin from the server itself.
+        Only when the server’s admin gave you a new security code. Type it or scan it; the app never accepts a new code from the server itself.
       </ThemedText>
       {seenPins.length ? (
         <ThemedText testID="server-detail-mismatch" style={ui.warn}>
           The last connection was refused: the server’s certificate did not match.
         </ThemedText>
       ) : null}
-      <Field label="New pin" value={newPin} onChangeText={setNewPin} placeholder="sha256/… or 64 hex digits" multiline testID="server-detail-newpin" />
-      <PrimaryButton label="Save the new pin" testID="server-detail-newpin-save" disabled={!newPin.trim()} onPress={() => replacePin(newPin)} />
-      <SecondaryButton label="Scan the new pin" testID="server-detail-newpin-scan" onPress={() => setScan(true)} />
+      <Field label="New security code" value={newPin} onChangeText={setNewPin} placeholder="Code from the admin" multiline testID="server-detail-newpin" />
+      <PrimaryButton label="Save the new security code" testID="server-detail-newpin-save" disabled={!newPin.trim()} onPress={() => replacePin(newPin)} />
+      <SecondaryButton label="Scan the new security code" testID="server-detail-newpin-scan" onPress={() => setScan(true)} />
 
       <View style={ui.card} testID="server-detail-witnesses">
-        <ThemedText type="defaultSemiBold">Key Transparency Witnesses</ThemedText>
+        <ThemedText type="defaultSemiBold">Independent checkers</ThemedText>
         <ThemedText style={ui.muted}>
           {(profile.ktWitnessQuorum ?? 0) === 0
-            ? "Key log: no independent witnesses (M = 0 intranet mode)."
-            : "Requires " + profile.ktWitnessQuorum + " of " + (profile.ktWitnesses ?? []).length + " pinned witness(es)."}
+            ? "Your server has no independent checkers (private-network mode)."
+            : "Needs " + profile.ktWitnessQuorum + " of " + (profile.ktWitnesses ?? []).length + " independent checkers."}
         </ThemedText>
         {(profile.ktWitnesses ?? []).map((w) => (
           <ThemedText key={w.id} style={ui.mono}>
@@ -211,21 +212,21 @@ export default function ServerDetailScreen() {
         ))}
         {(profile.ktWitnessQuorum ?? 0) > 0 ? (
           <SecondaryButton
-            label="Use M = 0 (intranet / no witnesses)"
+            label="Don't use independent checkers (private network only)"
             testID="server-detail-witnesses-intranet"
             onPress={() =>
               Alert.alert(
-                "Disable independent witnesses?",
-                "Only choose M = 0 for a single-operator LAN/intranet server. Split-view attacks will only be caught by peer gossip.",
+                "Turn off independent checkers?",
+                "Only for a private server run by one person or organisation. Without checkers, a server that shows different account lists to different people is harder to catch.",
                 [
                   { text: "Cancel", style: "cancel" },
                   {
-                    text: "Set M = 0",
+                    text: "Turn off",
                     onPress: () =>
-                      guard("Set witness quorum to M = 0", () =>
+                      guard("Turn off independent checkers", () =>
                         act(
                           () => services.profiles.acceptWitnessPolicy(profile.id, profile.ktWitnesses ?? [], 0),
-                          "Witness quorum set to M = 0 (intranet mode).",
+                          "Independent checkers turned off.",
                         ),
                       ),
                   },
@@ -276,13 +277,13 @@ export default function ServerDetailScreen() {
       ) : null}
       <QrScanModal
         visible={scan}
-        title="Scan the new pin"
+        title="Scan the new security code"
         onClose={() => setScan(false)}
         onCode={(text) => {
           setScan(false);
           try {
             const pin = pinFromScan(text);
-            if (!pin) throw new Error("This code has no pin.");
+            if (!pin) throw new Error("This code has no server security code.");
             replacePin(pin);
           } catch (e) {
             setError(errText(e));

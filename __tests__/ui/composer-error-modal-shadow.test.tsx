@@ -344,10 +344,10 @@ describe.each(rooms)("$name composer error modal", (room) => {
       await waitFor(() => expect(screen.getByTestId(room.send)).toBeTruthy());
       freezeTime();
       await fireEvent.press(screen.getByTestId(room.send));
-      await waitFor(() => expect(screen.getByText(f.failure)).toBeTruthy());
+      await waitFor(() => expect(screen.getByText("Failed to send message.")).toBeTruthy());
       expect(f.sendText).toHaveBeenCalledTimes(1);
       expect(f.sendText).toHaveBeenCalledWith(f.id, text);
-      return f.failure;
+      return "Failed to send message.";
     }
     const media = room.group ? "voice" : "video";
     const uri = "file:///recordings/" + randomId(media);

@@ -15,8 +15,8 @@ import type { PushMode, PushTransportState } from "@/lib/push/push-transport";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 const MODES: { id: PushMode; label: string; hint: string }[] = [
-  { id: "auto", label: "Auto", hint: "Uses direct intranet connection automatically if Google Push is unavailable" },
-  { id: "direct", label: "Direct / Intranet", hint: "Always connects directly to your server (zero Google)" },
+  { id: "auto", label: "Auto", hint: "Uses Google notifications, or connects directly to your server if they aren't available" },
+  { id: "direct", label: "Direct", hint: "Always connects directly to your server (no Google)" },
   { id: "off", label: "Off", hint: "Syncs only when the app is open" },
 ];
 
@@ -45,9 +45,9 @@ export function BackgroundDeliveryCard() {
   }, [pushController]);
 
   const activeLabel = (() => {
-    if (state.activeTransport === "direct_ws") return "Active: Direct / Intranet WebSocket";
-    if (state.activeTransport === "fcm") return "Active: Google Push (FCM)";
-    return "Active: Foreground only (Off)";
+    if (state.activeTransport === "direct_ws") return "Now using: direct connection to your server";
+    if (state.activeTransport === "fcm") return "Now using: Google notifications";
+    return "Now using: only while the app is open";
   })();
 
   return (

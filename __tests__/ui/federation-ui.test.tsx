@@ -46,7 +46,7 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
         pinnedOverride={[]}
       />,
     );
-    expect(disabledView.getByText("Server Federation")).toBeTruthy();
+    expect(disabledView.getByText("Chatting with people on other servers")).toBeTruthy();
     expect(disabledView.getByText("Disabled")).toBeTruthy();
 
     const enabledView = await render(
@@ -72,10 +72,10 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
       />,
     );
     expect(enabledView.getByText("Enabled")).toBeTruthy();
-    expect(enabledView.getByText("Allow-listed peers (2)")).toBeTruthy();
+    expect(enabledView.getByText("Approved other servers (2)")).toBeTruthy();
     expect(enabledView.getByText("• @server-b.example")).toBeTruthy();
-    expect(enabledView.getByText("Pinned remote server keys (1)")).toBeTruthy();
-    expect(enabledView.getByText("• @server-b.example (KT quorum M=0)")).toBeTruthy();
+    expect(enabledView.getByText("Trusted other servers (1)")).toBeTruthy();
+    expect(enabledView.getByText("• @server-b.example (0 independent checkers needed)")).toBeTruthy();
   });
 
   it("looks up username@server-domain in AddContactScreen and displays remote badge + M=0 warning", async () => {
@@ -127,7 +127,7 @@ describe("Round 9 Federation UI (1:1 & Group Parity + Settings + @domain Lookup)
       </AppServicesProvider>,
     );
 
-    const input = screen.getByPlaceholderText("Username or user@server-domain");
+    const input = screen.getByPlaceholderText("Username, or username@server for other servers");
     await fireEvent.changeText(input, "bob@server-b.example");
 
     await waitFor(

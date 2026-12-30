@@ -244,7 +244,7 @@ function ChatMessageRowImpl({
             )}
             <ThemedText style={{ color: colors.text }}>
               {item.deliveryStatus === "waiting_for_peer_key" || item.deliveryStatus === "waiting_for_group_key"
-                ? "Waiting for secure delivery"
+                ? "Waiting to send securely"
                 : item.transferState === "uploading"
                 ? "Uploading…"
                 : item.transferState === "downloading"

@@ -15,7 +15,6 @@ import { ProfileInfoPanel } from "@/components/profile-info-panel";
 import { ProfilePrimaryActions } from "@/components/profile-primary-actions";
 import { ThemedText } from "@/components/themed-text";
 import { useLocalProfile } from "@/hooks/use-local-profile";
-import { shortId } from "@/lib/profile/display";
 import { useColors } from "@/stores/theme-store";
 
 export default function ProfileScreen() {
@@ -29,15 +28,8 @@ export default function ProfileScreen() {
       { label: "Bio", value: profile.bio },
       { label: "Phone", value: profile.phoneE164 },
       { label: "Birthday", value: profile.birthday },
-      { label: "User ID", value: shortId(profile.userId) },
-      { label: "Device ID", value: shortId(profile.deviceId) },
+      // User ID, Device ID and Registration ID moved to Settings → Advanced (plain-language UI, B).
     ];
-    if (profile.registrationId != null) {
-      rows.push({
-        label: "Registration ID",
-        value: String(profile.registrationId),
-      });
-    }
     rows.push(
       { label: "Member since", value: profile.memberSince },
       {

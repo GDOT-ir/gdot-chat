@@ -11,6 +11,7 @@ import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
+import { WhatsThis } from "@/components/whats-this";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { SealedDeliveryPolicy } from "@/lib/session/sealed-sender-service";
 import { useAppServices } from "@/lib/services/app-services-context";
@@ -19,12 +20,12 @@ const POLICIES: { id: SealedDeliveryPolicy; label: string; hint: string }[] = [
   {
     id: "contacts",
     label: "Contacts only",
-    hint: "Only contacts & group members with your delivery key can send sealed messages",
+    hint: "Only contacts and group members can send you messages without the server seeing who they are",
   },
   {
     id: "anyone",
     label: "Anyone",
-    hint: "Accept sealed message requests from strangers without a delivery key",
+    hint: "Anyone can send you a message request this way, even without your invite code",
   },
 ];
 
@@ -50,21 +51,7 @@ export function SealedSenderCard() {
       await sealedSenderService.setPolicy(next);
       setPolicy(next);
     } catch {
-      setNotice("Could not update policy on server.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRotate = async () => {
-    if (!sealedSenderService || busy) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await sealedSenderService.rotateDeliveryAccessKey();
-      setNotice("Delivery key rotated. Contacts receive the new key automatically.");
-    } catch {
-      setNotice("Could not rotate delivery key.");
+      setNotice("Could not save this setting. Try again.");
     } finally {
       setBusy(false);
     }
@@ -84,7 +71,7 @@ export function SealedSenderCard() {
       <View style={styles.header}>
         <MaterialIcons name="verified-user" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Sealed Sender</ThemedText>
+          <ThemedText type="defaultSemiBold">Hiding who sent a message</ThemedText>
           <ThemedText
             testID="settings-sealed-sender-status"
             lightColor={colors.textMuted}
@@ -92,8 +79,8 @@ export function SealedSenderCard() {
             style={styles.subtitle}
           >
             {configured
-              ? "Active: hides who sends each message from the server"
-              : "Waiting for server sender-certificate key"}
+              ? "On: the server can't see who sent each message"
+              : "Not ready yet: waiting for your server"}
           </ThemedText>
         </View>
       </View>
@@ -137,24 +124,10 @@ export function SealedSenderCard() {
         })}
       </View>
 
-      <ScalePressable
-        testID="settings-sealed-rotate-key"
-        accessibilityRole="button"
-        disabled={busy || !configured}
-        onPress={() => void handleRotate()}
-        style={[
-          styles.rotateBtn,
-          {
-            borderColor: colors.surfaceBorder,
-            opacity: busy || !configured ? 0.5 : 1,
-          },
-        ]}
-        contentStyle={styles.rotateContent}
-      >
-        <ThemedText type="defaultSemiBold" style={styles.rotateLabel}>
-          Rotate delivery access key
-        </ThemedText>
-      </ScalePressable>
+      <WhatsThis
+        testID="settings-sealed-sender-help"
+        text="Normally the server can't see who sent you a message. Here you choose who may send you messages this way. To make old invite links stop working, open Settings → Advanced."
+      />
 
       {notice ? (
         <ThemedText testID="settings-sealed-notice" style={styles.notice} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>

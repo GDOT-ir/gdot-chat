@@ -66,12 +66,11 @@ const categories = [
   },
   {
     id: "network",
-    title: "Network & connections",
+    title: "Servers & offline messaging",
     items: [
       ["settings-servers-card"],
-      ["federation-status-card", "federation-status-title", "federation-enabled-badge"],
       ["settings-row-devices"],
-      ["settings-mesh-card", "settings-mesh-master-toggle", "settings-mesh-open-diagnostics"],
+      ["settings-mesh-card", "settings-mesh-master-toggle"],
     ],
   },
   {
@@ -79,7 +78,6 @@ const categories = [
     title: "Chats, data & backup",
     items: [
       ["settings-backup-card"],
-      ["settings-row-intranet-local-backup-only", "settings-toggle-intranet-local-backup-only"],
       ["settings-storage-summary-card"],
       ["settings-row-auto-download"],
       ["settings-row-voice-video"],
@@ -87,7 +85,7 @@ const categories = [
   },
   {
     id: "about",
-    title: "About & diagnostics",
+    title: "About & help",
     items: [
       ["settings-update-card"],
       ["settings-about-legal-card"],
@@ -101,6 +99,11 @@ const categories = [
       ["account-data-card", "settings-export-data-button", "settings-delete-account-button"],
       ["settings-logout-button"],
     ],
+  },
+  {
+    id: "advanced",
+    title: "Advanced",
+    items: [["settings-advanced-toggle"]],
   },
 ];
 
@@ -255,11 +258,16 @@ describe("14 — Settings categories and horizontal layout", () => {
     await checkBounds("settings-mesh-warning-confirm", "settings-mesh-card");
     await checkBounds("settings-mesh-warning-cancel", "settings-mesh-card");
     await element(by.id("settings-mesh-warning-confirm")).tap();
+    // Plain-language UI (B): connection options and details moved to Settings → Advanced.
+    await reveal("settings-advanced-toggle");
+    await element(by.id("settings-advanced-toggle")).tap();
     await waitFor(element(by.id("settings-mesh-transport-lan"))).toExist().withTimeout(10000);
     for (const transport of ["lan", "wifi_direct", "multipeer", "classic_bt", "ble"]) {
-      await checkBounds("settings-mesh-transport-" + transport, "settings-mesh-card");
+      await checkBounds("settings-mesh-transport-" + transport, "settings-mesh-advanced");
     }
-    await checkBounds("settings-mesh-open-diagnostics", "settings-mesh-card");
+    await checkBounds("settings-mesh-open-diagnostics", "settings-mesh-advanced");
+    await reveal("settings-advanced-toggle");
+    await element(by.id("settings-advanced-toggle")).tap();
 
     await reveal("settings-mesh-master-toggle");
     await element(by.id("settings-mesh-master-toggle")).tap();

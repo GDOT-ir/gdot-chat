@@ -219,8 +219,8 @@ export default function LockScreen() {
       <ThemedText type="title">Locked</ThemedText>
       <ThemedText style={styles.sub}>
         {lockMode === "pin_biometric"
-          ? `Use ${biometric.label}, or enter your app PIN, to open your encrypted database.`
-          : "Enter your app PIN to open your encrypted database."}
+          ? `Use ${biometric.label}, or enter your app PIN, to open your chats.`
+          : "Enter your app PIN to open your chats."}
       </ThemedText>
       {waitLeftMs > 0 ? (
         <ThemedText style={styles.warning} testID="pin-lockout-countdown">
@@ -294,7 +294,7 @@ export default function LockScreen() {
         onPress={toggleInputMode}
       >
         <ThemedText style={styles.modeToggleText}>
-          {inputMode === "keypad" ? "Use passphrase" : "Use numeric keypad"}
+          {inputMode === "keypad" ? "Use password" : "Use numeric keypad"}
         </ThemedText>
       </ScalePressable>
       ) : null}
@@ -311,7 +311,7 @@ function showUnlockAlert(code: AppAuthErrorCode, biometricCapitalized: string = 
         : code === "PIN_REQUIRED" || code === "PIN_INVALID"
           ? "App PIN required"
           : code === "NATIVE_SCRYPT_UNAVAILABLE" || code === "NATIVE_ARGON2_UNAVAILABLE"
-            ? "Native crypto unavailable"
+            ? "Can't unlock securely"
             : code === "DEVICE_KEY_GONE"
               ? "This phone's secure key is gone"
               : code === "PIN_UPGRADE_REQUIRED"

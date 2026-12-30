@@ -164,7 +164,6 @@ describe("GroupRoomScreen", () => {
       name: "Voice",
     });
     const { services } = baseVoiceMocks(groupId);
-    const user = userEvent.setup();
     await renderWithServices(<GroupRoomScreen />, services);
     await waitFor(() => {
       expect(screen.getByTestId("group-voice-controls")).toBeTruthy();
@@ -371,7 +370,7 @@ describe("GroupRoomScreen", () => {
     });
     await user.press(screen.getByLabelText("Send message"));
     await waitFor(() => {
-      expect(screen.getByText("boom-send")).toBeTruthy();
+      expect(screen.getByText("Failed to send message.")).toBeTruthy();
     });
   });
 

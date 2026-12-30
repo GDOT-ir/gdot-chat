@@ -162,7 +162,7 @@ export class UpdateService {
     if (!this.native || !this.native.isSupported()) {
       this.emit({
         status: "error",
-        error: "Self-hosted APK updates are only supported on Android.",
+        error: "Updates from your server are only available on Android.",
       });
       return this.state;
     }
@@ -181,7 +181,7 @@ export class UpdateService {
       );
       if (result.sha256Hex.toLowerCase() !== selected.apkSha256.toLowerCase()) {
         await this.native.clearCachedUpdates();
-        throw new Error("Downloaded APK SHA-256 verification failed.");
+        throw new Error("The downloaded update failed its security check and was not installed.");
       }
       this.emit({
         status: "ready_to_install",

@@ -167,7 +167,7 @@ describe("Set-up-again screen (GC-17)", () => {
     const user = userEvent.setup();
     await render(<SetUpAgainScreen />);
     expect(screen.getByText(SET_UP_AGAIN_TITLE)).toBeTruthy();
-    expect(screen.getByText(/encryption key is missing/)).toBeTruthy();
+    expect(screen.getByText(/security key is missing/)).toBeTruthy();
 
     await user.press(screen.getByLabelText("Erase and set up again"));
     expect(screen.getByText(/All messages on this phone will be deleted/)).toBeTruthy();

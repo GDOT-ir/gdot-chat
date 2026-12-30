@@ -2,6 +2,7 @@
  * Enter a recovery code to restore: either the 24 words or ≥ threshold Shamir shares,
  * plus the optional passphrase. Word-list autocomplete for the word being typed.
  */
+import { WhatsThis } from "@/components/whats-this";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import React, { useState , useMemo } from "react";
@@ -43,11 +44,17 @@ function messageFor(e: unknown): string {
     case "BAD_CHECKSUM":
       return "These words are not a valid recovery code. Check for a typo or a swapped word.";
     case "BAD_SHARE_HEADER":
-      return "Each share starts with gdot-s1-…";
-    case "NOT_ENOUGH_SHARES":
+      return "Each backup piece starts with gdot-s1-…";
+    case "NOT_ENOUGH_SHARES": {
+      const counts = /^need (\d+) shares, got (\d+)$/.exec(e.message);
+      return counts ? "Enter at least " + counts[1] + " backup pieces (you entered " + counts[2] + ")." : "Enter your backup pieces.";
+    }
     case "DUPLICATE_SHARE":
+      return "The same backup piece was entered twice.";
     case "SHARE_MISMATCH":
-      return e.message.charAt(0).toUpperCase() + e.message.slice(1) + ".";
+      return e.message === "shares belong to different recovery codes"
+        ? "These backup pieces belong to different recovery codes."
+        : "These backup pieces do not restore a recovery code.";
     default:
       return e.message;
   }
@@ -94,9 +101,13 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
           <ThemedText>24 words</ThemedText>
         </ScalePressable>
         <ScalePressable style={[styles.tab, mode === "shares" && styles.tabOn]} contentStyle={{ alignItems: "center" }} onPress={() => setMode("shares")} accessibilityState={{ selected: mode === "shares" }}>
-          <ThemedText>Backup shares</ThemedText>
+          <ThemedText>Backup pieces</ThemedText>
         </ScalePressable>
       </View>
+      <WhatsThis
+        testID="recovery-backup-pieces-help"
+        text="When you created your recovery code, the app could also show backup pieces. Any 2 pieces together restore your 24 words."
+      />
 
       {mode === "words" ? (
         <>
@@ -127,7 +138,7 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
             <TextInput
               key={i}
               style={[styles.input, styles.multi]}
-              placeholder={`Share ${i + 1}`}
+              placeholder={`Backup piece ${i + 1}`}
               multiline
               autoCapitalize="none"
               autoCorrect={false}
@@ -137,14 +148,14 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
             />
           ))}
           <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={() => setShares((all) => [...all, ""])}>
-            <ThemedText>Add another share</ThemedText>
+            <ThemedText>Add another backup piece</ThemedText>
           </ScalePressable>
         </>
       )}
 
       <TextInput
         style={styles.input}
-        placeholder="Passphrase (only if you set one)"
+        placeholder="Extra recovery password (only if you set one)"
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}

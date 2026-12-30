@@ -75,7 +75,7 @@ export function FederationStatusCard({
     >
       <View style={styles.header}>
         <ThemedText type="defaultSemiBold" testID="federation-status-title" style={[styles.title, { color: colors.text }]}>
-          Server Federation
+          Chatting with people on other servers
         </ThemedText>
         <View
           testID="federation-enabled-badge"
@@ -103,14 +103,14 @@ export function FederationStatusCard({
         darkColor={colors.textMuted}
       >
         {enabled
-          ? "Allow-listed server-to-server messaging is active for @" + (status?.serverDomain || "this server") + ". Your phone only connects to your home server."
-          : "Federation is off by default on this server. Only local accounts can be reached unless your server operator enables an allow-list."}
+          ? "You can chat with people on the approved other servers of @" + (status?.serverDomain || "your server") + ". Your phone only connects to your own server."
+          : "Chatting with other servers is off on your server. You can only reach people on your own server unless its admin allows other servers."}
       </ThemedText>
 
       {enabled && status?.peers && status.peers.length > 0 ? (
         <View style={styles.section} testID="federation-allowlist-section">
           <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
-            Allow-listed peers ({status.peers.length})
+            Approved other servers ({status.peers.length})
           </ThemedText>
           {status.peers.map((peer) => (
             <ThemedText
@@ -128,7 +128,7 @@ export function FederationStatusCard({
       {pinned.length > 0 ? (
         <View style={styles.section} testID="federation-pinned-section">
           <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
-            Pinned remote server keys ({pinned.length})
+            Trusted other servers ({pinned.length})
           </ThemedText>
           {pinned.map((rec) => (
             <ThemedText
@@ -137,7 +137,7 @@ export function FederationStatusCard({
               lightColor={colors.textMuted}
               darkColor={colors.textMuted}
             >
-              {"• @" + rec.serverDomain + " (KT quorum M=" + rec.ktWitnessQuorum + ")"}
+              {"• @" + rec.serverDomain + " (" + rec.ktWitnessQuorum + " independent checkers needed)"}
             </ThemedText>
           ))}
         </View>

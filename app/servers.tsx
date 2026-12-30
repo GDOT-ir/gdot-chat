@@ -16,6 +16,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { trustLabel } from "@/lib/servers/server-ui-text";
 import type { ServerProfile } from "@/lib/servers/profile-types";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export default function ServersScreen() {
   const colors = useColors();
@@ -33,7 +34,7 @@ export default function ServersScreen() {
         setProfiles(r.profiles);
         setActiveId(r.activeId);
       })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not read the server list."));
+      .catch((e: unknown) => setError(friendlyErrorMessage(e, "Could not read the server list.", "servers")));
   }, [services]);
   useFocusEffect(load);
 
@@ -51,7 +52,7 @@ export default function ServersScreen() {
               .then((restarted) => {
                 if (!restarted) Alert.alert("Restart the app", "Close the app completely and open it again to use " + p.displayName + ".");
               })
-              .catch((e: unknown) => Alert.alert("Can't switch", e instanceof Error ? e.message : "Unknown error"));
+              .catch((e: unknown) => Alert.alert("Can't switch", friendlyErrorMessage(e, "Unknown error", "servers")));
           },
         },
       ],
@@ -61,7 +62,7 @@ export default function ServersScreen() {
   return (
     <ScrollView contentContainerStyle={ui.container} testID="servers-screen">
       <ThemedText style={ui.muted}>
-        Each server has its own account, chats and keys on this phone. One app PIN unlocks all of them. Only the server you are using receives messages.
+        Each server has its own account and chats on this phone. One app PIN unlocks all of them. Only the server you are using receives messages.
       </ThemedText>
       {error ? <ThemedText style={ui.error}>{error}</ThemedText> : null}
       {(profiles ?? []).map((p) => {

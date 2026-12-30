@@ -10,6 +10,7 @@ import { ThemedText } from "@/components/themed-text";
 import { activeProfileId, profileRegistry } from "@/lib/servers/active-profile";
 import type { ServerProfile } from "@/lib/servers/profile-types";
 import { restartApp } from "@/lib/servers/runtime";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export function ProfileEscape() {
   const ui = useServerUi();
@@ -38,7 +39,7 @@ export function ProfileEscape() {
               .then(() => {
                 if (!restartApp()) setNote("Close the app completely and open it again.");
               })
-              .catch((e: unknown) => setNote(e instanceof Error ? e.message : "Could not switch."))
+              .catch((e: unknown) => setNote(friendlyErrorMessage(e, "Could not switch.", "profile-escape")))
           }
         />
       ))}

@@ -89,7 +89,7 @@ export default function FinishRegistrationScreen() {
       {busy ? (
         <View style={styles.busyRow} accessibilityLabel="Creating your account…">
           <ActivityIndicator />
-          <ThemedText>Securing your keys on this phone…</ThemedText>
+          <ThemedText>Protecting your account on this phone…</ThemedText>
         </View>
       ) : null}
       {error ? (

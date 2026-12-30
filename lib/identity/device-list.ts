@@ -201,7 +201,7 @@ export function assertValidPolicy(p: DevicePolicy): void {
 /** The next list with `policy` replacing the old one (devices unchanged). */
 function policyList(prev: SignedDeviceList, policy: DevicePolicy, issuedAt: number) {
   assertValidPolicy(policy);
-  if (!classifyPolicyChange(prev.list.policy, policy).changed) throw new PolicyError("UNCHANGED", "That is already your policy.");
+  if (!classifyPolicyChange(prev.list.policy, policy).changed) throw new PolicyError("UNCHANGED", "That's already your setting.");
   return buildDeviceList({ prev, account: accountKeysOf(prev.list), devices: prev.list.devices, issuedAt, policy });
 }
 
@@ -214,7 +214,7 @@ export function mikSetPolicy(opts: { mik: Mik; prev: SignedDeviceList; policy: D
 /** A change that only makes the account stricter, signed by this one active device. */
 export async function dskStrengthenPolicy(opts: { hardwareKeys: HardwareKeys; prev: SignedDeviceList; deviceId: string; policy: DevicePolicy; issuedAt: number; alias?: string }) {
   const c = classifyPolicyChange(opts.prev.list.policy, opts.policy);
-  if (c.weakens) throw new PolicyError("NEEDS_RECOVERY_CODE", "Making your account less strict needs your recovery code.");
+  if (c.weakens) throw new PolicyError("NEEDS_RECOVERY_CODE", "Making these rules easier needs your recovery code.");
   return signListWithDsk(opts.hardwareKeys, opts.deviceId, policyList(opts.prev, opts.policy, opts.issuedAt), opts.alias);
 }
 

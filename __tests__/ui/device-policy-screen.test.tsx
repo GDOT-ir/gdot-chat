@@ -171,8 +171,8 @@ describe("Device approval rules screen", () => {
     expect(screen.getByText("Stricter")).toBeTruthy();
     expect(screen.getByText(/Waiting time: 48 h → 72 h/)).toBeTruthy();
     expect(screen.getByText(/Two-device removal: off → on/)).toBeTruthy();
-    expect(screen.getByText("Signed with Recovery code")).toBeTruthy();
-    expect(screen.getByText("Signed by My iPhone")).toBeTruthy();
+    expect(screen.getByText("Approved with Recovery code")).toBeTruthy();
+    expect(screen.getByText("Approved by My iPhone")).toBeTruthy();
   });
 });
 

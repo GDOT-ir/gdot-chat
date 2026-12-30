@@ -18,6 +18,7 @@ import { formatBackupDate, formatBackupSize } from "@/lib/backup/backup-ui-text"
 import { INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID } from "@/lib/backup/backup-destinations";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useSettingsStore } from "@/stores/settings-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export default function BackupScreen() {
   const colors = useColors();
@@ -50,7 +51,7 @@ export default function BackupScreen() {
     try {
       await backupDestinationIo.share(b.uri, b.name);
     } catch (e) {
-      Alert.alert("Could not share", e instanceof Error ? e.message : "Try again.");
+      Alert.alert("Could not share", friendlyErrorMessage(e, "Try again.", "backup"));
     }
   };
 
@@ -69,7 +70,7 @@ export default function BackupScreen() {
     <ScrollView contentContainerStyle={styles.content} testID="backup-screen">
       <ThemedText type="subtitle">Chat backup</ThemedText>
       <ThemedText style={styles.muted}>
-        A backup is one encrypted file with your chats, media you choose, contacts and their safety settings. It is locked with a passphrase only you know. Disappearing messages are never included.
+        A backup is one encrypted file with your chats, media you choose, contacts and their safety settings. It is locked with a password only you know. Disappearing messages are never included.
       </ThemedText>
       <ThemedText testID="backup-last" style={styles.muted}>
         {last?.lastBackupAt ? "Last backup: " + formatBackupDate(last.lastBackupAt) + (last.lastBackupBytes ? " · " + formatBackupSize(last.lastBackupBytes) : "") : "No backup made on this phone yet."}

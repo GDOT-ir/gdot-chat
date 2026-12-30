@@ -202,7 +202,7 @@ export class BackupFileReader {
     const keys = await deriveBackupKeys(passphrase, info.header, o.deriveFn);
     if (!macEqual(headerMac(keys, info.headerBytes), info.mac)) {
       wipeKeys(keys);
-      throw new BackupError("WRONG_PASSPHRASE", "The passphrase is not correct.");
+      throw new BackupError("WRONG_PASSPHRASE", "The password is not correct.");
     }
     return new BackupFileReader(file, info, keys);
   }

@@ -32,7 +32,7 @@ export function OpenSourceLicensesModal({ visible, entries, onClose }: OpenSourc
               Open-source licenses
             </ThemedText>
             <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.meta}>
-              {entries.length + " packages and native libraries"}
+              {entries.length + " open-source parts used by the app"}
             </ThemedText>
           </View>
           <ScalePressable

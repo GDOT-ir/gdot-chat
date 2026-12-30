@@ -47,7 +47,7 @@ export function deliveryIndicatorForStatus(
     return { text: " ✓✓", tone: "read", label: "Read" };
   }
   if (deliveryStatus === "waiting_for_group_key" || deliveryStatus === "waiting_for_peer_key") {
-    return { text: " ◷ Waiting for secure delivery", tone: "waiting", label: "Waiting for secure delivery" };
+    return { text: " ◷ Waiting to send securely", tone: "waiting", label: "Waiting to send securely" };
   }
   if (deliveryStatus === "failed") {
     return { text: " !", tone: "failed", label: "Failed to send" };
@@ -76,5 +76,5 @@ export function deliveryTicksForStatus(
 export function deliveryTransportBadgeLabel(
   deliveryTransport: "server" | "mesh" | string | undefined,
 ): string {
-  return deliveryTransport === "mesh" ? "Mesh" : "";
+  return deliveryTransport === "mesh" ? "Nearby" : "";
 }

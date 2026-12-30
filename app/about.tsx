@@ -136,7 +136,7 @@ export default function AboutScreen() {
             <View style={styles.rowCopy}>
               <ThemedText type="defaultSemiBold">Open-source licenses</ThemedText>
               <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.rowSub}>
-                {LICENSE_ENTRIES.length + " packages and native libraries"}
+                {LICENSE_ENTRIES.length + " open-source parts used by the app"}
               </ThemedText>
             </View>
             <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />

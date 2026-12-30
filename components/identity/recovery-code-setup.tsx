@@ -86,7 +86,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
         </View>
         {shareTexts?.length ? (
           <View style={styles.shares}>
-            <ThemedText type="defaultSemiBold">Backup shares (any 2 restore the code)</ThemedText>
+            <ThemedText type="defaultSemiBold">Backup pieces (any 2 restore the code)</ThemedText>
             {shareTexts.map((s, i) => (
               <ThemedText key={i} selectable style={styles.share} testID={`recovery-share-${i + 1}`}>
                 {s}

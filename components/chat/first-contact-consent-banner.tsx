@@ -42,7 +42,7 @@ export function FirstContactConsentBanner({ visible, busy = false, onConfirm }: 
       <ScalePressable
         testID="first-contact-consent-confirm"
         accessibilityRole="button"
-        accessibilityLabel="Confirm sending non-anonymous first message"
+        accessibilityLabel="Confirm sending first message"
         disabled={busy}
         onPress={onConfirm}
         style={[
@@ -51,7 +51,7 @@ export function FirstContactConsentBanner({ visible, busy = false, onConfirm }: 
         ]}
       >
         <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>
-          {busy ? "Confirming…" : "Send non-anonymous first message"}
+          {busy ? "Confirming…" : "Send first message"}
         </ThemedText>
       </ScalePressable>
     </View>

@@ -81,7 +81,7 @@ describe("UpdateCard & AppGate 426 self-update UI", () => {
 
     await fireEvent.press(screen.getByTestId("settings-update-action"));
     await waitFor(() => {
-      expect(screen.getByTestId("settings-update-status").props.children).toContain("ready to install");
+      expect(screen.getByTestId("settings-update-status").props.children).toContain("Ready to install");
     });
 
     await fireEvent.press(screen.getByTestId("settings-update-action"));

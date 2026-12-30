@@ -115,7 +115,7 @@ export class ContactTrustService {
     const own = await this.d.ownIdentityStore.get();
     if (!own) throw new Error("Not signed in.");
     if (own.uskPrivateWrapped.length === 0) {
-      throw new Error("This device can't verify contacts yet. It gets its signing key once it's fully active.");
+      throw new Error("This device can't verify contacts yet. It can once it's fully active.");
     }
     await this.d.directory.state(userId).catch(() => null);
     const trust = await this.d.trustStore.get(userId);

@@ -88,7 +88,7 @@ describe("Settings: duress PIN", () => {
     await user.type(screen.getByTestId("duress-confirm-pin"), d);
     await user.press(screen.getByTestId("duress-save"));
     await waitFor(() => expect(kek.setDuressPin).toHaveBeenCalledWith(app, d));
-    expect(alertSpy).toHaveBeenCalledWith("Duress PIN", "Duress PIN saved.");
+    expect(alertSpy).toHaveBeenCalledWith("Emergency erase PIN", "Emergency erase PIN saved.");
   });
 
   it("refuses a duress PIN equal to the app PIN or not confirmed, without calling KekManager", async () => {
@@ -100,13 +100,13 @@ describe("Settings: duress PIN", () => {
     await user.type(screen.getByTestId("duress-new-pin"), app);
     await user.type(screen.getByTestId("duress-confirm-pin"), app);
     await user.press(screen.getByTestId("duress-save"));
-    expect(alertSpy).toHaveBeenLastCalledWith("Duress PIN", "The duress PIN must be different from your app PIN.");
+    expect(alertSpy).toHaveBeenLastCalledWith("Emergency erase PIN", "The emergency erase PIN must be different from your app PIN.");
     await user.clear(screen.getByTestId("duress-confirm-pin"));
     await user.clear(screen.getByTestId("duress-new-pin"));
     await user.type(screen.getByTestId("duress-new-pin"), pinOf("one"));
     await user.type(screen.getByTestId("duress-confirm-pin"), pinOf("two"));
     await user.press(screen.getByTestId("duress-save"));
-    expect(alertSpy).toHaveBeenLastCalledWith("Duress PIN", "The two duress PINs do not match.");
+    expect(alertSpy).toHaveBeenLastCalledWith("Emergency erase PIN", "The two emergency erase PINs do not match.");
     expect(kek.setDuressPin).not.toHaveBeenCalled();
   });
 
@@ -121,7 +121,7 @@ describe("Settings: duress PIN", () => {
     await user.type(screen.getByTestId("duress-new-pin"), d);
     await user.type(screen.getByTestId("duress-confirm-pin"), d);
     await user.press(screen.getByTestId("duress-save"));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Duress PIN", "Wrong app PIN."));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Emergency erase PIN", "Wrong app PIN."));
     await user.press(screen.getByTestId("duress-remove"));
     await waitFor(() => expect(kek.removeDuressPin).toHaveBeenCalledWith(app));
   });

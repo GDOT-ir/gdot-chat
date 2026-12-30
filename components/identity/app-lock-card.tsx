@@ -2,6 +2,7 @@
  * Settings: app lock. The app PIN is always on (required for everyone); fingerprint is an optional
  * shortcut that can be switched on/off here. Also links to Devices.
  */
+import { WhatsThis } from "@/components/whats-this";
 import type { AppColorScheme } from "@/constants/theme";
 import { type Href, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useState , useMemo } from "react";
@@ -20,6 +21,7 @@ import {
 } from "@/lib/session/lock-prefs";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export function AppLockCard() {
   const router = useRouter();
@@ -65,7 +67,7 @@ export function AppLockCard() {
       if (on) await kekManager.enableBiometric();
       else await kekManager.disableBiometric();
     } catch (e) {
-      Alert.alert("Fingerprint", e instanceof Error ? e.message : "Could not change the fingerprint setting.");
+      Alert.alert("Fingerprint", friendlyErrorMessage(e, "Could not change the fingerprint setting.", "app-lock-card"));
     } finally {
       endSuppressBackgroundLock();
       await load();
@@ -78,7 +80,7 @@ export function AppLockCard() {
     try {
       await kekManager.setPinAttemptLimit(n);
     } catch (e) {
-      Alert.alert("Wrong-PIN limit", e instanceof Error ? e.message : "Could not change the limit.");
+      Alert.alert("Wrong-PIN limit", friendlyErrorMessage(e, "Could not change the limit.", "app-lock-card"));
     } finally {
       await load();
       setBusy(false);
@@ -145,7 +147,7 @@ export function AppLockCard() {
             ))}
           </View>
           <ThemedText style={styles.muted}>
-            While the app is in the background the chats stay open in memory until this time passes. Immediately is the safest.
+            After you leave the app, it locks after this time. Immediately is the safest.
           </ThemedText>
           <ThemedText style={styles.label}>Lock when idle</ThemedText>
           <View style={styles.chips}>
@@ -170,7 +172,7 @@ export function AppLockCard() {
             <Switch testID="privacy-screenshots-switch" value={lockPrefs.screenSecurity} onValueChange={(v) => void setLockPrefs({ screenSecurity: v })} />
           </View>
           <ThemedText style={styles.muted}>
-            Uses FLAG_SECURE on Android. On iPhone it applies a secure layer, covers the screen during recording, and notifies sensitive screens on screenshots; the app switcher cover also applies.
+            Stops screenshots and screen recording of your chats. On iPhone, the app also covers the screen while it is being recorded.
           </ThemedText>
         </View>
       ) : null}
@@ -182,9 +184,15 @@ export function AppLockCard() {
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
         <ScalePressable testID="settings-duress-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/duress-pin" as Href)}>
-          <ThemedText style={styles.label}>Duress PIN</ThemedText>
+          <ThemedText style={styles.label}>Emergency erase PIN</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>
         </ScalePressable>
+      ) : null}
+      {mode === "pin" || mode === "pin_biometric" ? (
+        <WhatsThis
+          testID="settings-duress-help"
+          text="A second PIN that looks like a normal unlock but erases Gdot Chat data on this phone."
+        />
       ) : null}
       <ScalePressable testID="settings-devices-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/devices" as Href)}>
         <ThemedText style={styles.label}>Your devices</ThemedText>

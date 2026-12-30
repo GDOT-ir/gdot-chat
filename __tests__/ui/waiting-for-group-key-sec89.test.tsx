@@ -22,11 +22,11 @@ function Harness({ status }: { status: string }) {
 }
 
 describe("SEC-89 waiting_for_group_key UI state", () => {
-  it("maps waiting_for_group_key to non-blocking Waiting for secure delivery indicator", () => {
+  it("maps waiting_for_group_key to non-blocking Waiting to send securely indicator", () => {
     expect(deliveryIndicatorForStatus(true, "waiting_for_group_key")).toEqual({
-      text: " ◷ Waiting for secure delivery",
+      text: " ◷ Waiting to send securely",
       tone: "waiting",
-      label: "Waiting for secure delivery",
+      label: "Waiting to send securely",
     });
     expect(deliveryIndicatorForStatus(false, "waiting_for_group_key").tone).toBe("none");
   });
@@ -35,6 +35,6 @@ describe("SEC-89 waiting_for_group_key UI state", () => {
     await renderWithServices(<Harness status="waiting_for_group_key" />);
     const el = screen.getByTestId("delivery-tick-waiting");
     expect(el).toBeTruthy();
-    expect(screen.getByLabelText("Waiting for secure delivery")).toBeTruthy();
+    expect(screen.getByLabelText("Waiting to send securely")).toBeTruthy();
   });
 });

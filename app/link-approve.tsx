@@ -28,6 +28,7 @@ import {
 import { formatActivation } from "@/lib/identity/device-name";
 import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 type Mode = "pending" | "cosign" | "mik";
 
@@ -57,7 +58,7 @@ export default function LinkApproveScreen() {
       try {
         setScanned(await inspectLink(services.linkSessionsApi, text.trim()));
       } catch (e) {
-        Alert.alert("Can't link", e instanceof Error ? e.message : "This code is not valid.");
+        Alert.alert("Can't link", friendlyErrorMessage(e, "This code is not valid.", "link-approve"));
       } finally {
         setBusy(false);
         handlingRef.current = false;
@@ -73,7 +74,7 @@ export default function LinkApproveScreen() {
       try {
         entropy = parseRecoveryPhrase(words);
       } catch (e) {
-        Alert.alert("Recovery code", e instanceof Error ? e.message : "Check the 24 words.");
+        Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "link-approve"));
         return;
       }
     }
@@ -93,7 +94,7 @@ export default function LinkApproveScreen() {
       void services.deviceLinkService?.refresh();
       router.back();
     } catch (e) {
-      Alert.alert("Could not approve", e instanceof Error ? e.message : "Try again.");
+      Alert.alert("Could not approve", friendlyErrorMessage(e, "Try again.", "link-approve"));
     } finally {
       entropy?.fill(0);
       setBusy(false);
@@ -155,7 +156,7 @@ export default function LinkApproveScreen() {
       {mode === "mik" ? (
         <>
           <TextInput testID="link-recovery-words" style={[styles.input, styles.words]} multiline placeholder="24 recovery words" autoCapitalize="none" autoCorrect={false} value={words} onChangeText={setWords} />
-          <TextInput testID="link-recovery-passphrase" style={styles.input} placeholder="Passphrase (only if you set one)" secureTextEntry autoCapitalize="none" value={passphrase} onChangeText={setPassphrase} />
+          <TextInput testID="link-recovery-passphrase" style={styles.input} placeholder="Extra recovery password (only if you set one)" secureTextEntry autoCapitalize="none" value={passphrase} onChangeText={setPassphrase} />
         </>
       ) : null}
       <ScalePressable testID="link-approve-button" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onApprove()}>

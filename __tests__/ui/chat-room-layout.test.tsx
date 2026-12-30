@@ -470,9 +470,9 @@ describe.each(rooms)("$mode room layout", (room) => {
       const initial = snapshot();
 
       if (direction === "outgoing") {
-        expect(screen.getByLabelText("Waiting for secure delivery", hidden)).toBeTruthy();
+        expect(screen.getByLabelText("Waiting to send securely", hidden)).toBeTruthy();
         await fireEvent.press(screen.getByRole("button", {
-          name: "Waiting for secure delivery",
+          name: "Waiting to send securely",
           ...hidden,
         }));
         expect(screen.getByTestId("delivery-waiting-notice", hidden)).toBeTruthy();

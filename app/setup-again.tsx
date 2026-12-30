@@ -17,7 +17,7 @@ import { useAuth } from "@/lib/providers/auth-provider";
 
 export const SET_UP_AGAIN_TITLE = "Set up this phone again";
 export const SET_UP_AGAIN_BODY =
-  "This phone's encryption key is missing, so it cannot send or read messages. " +
+  "This phone's security key is missing, so it cannot send or read messages. " +
   "Erase Gdot Chat on this phone, then sign in again with your recovery code or link it from another device.";
 
 export default function SetUpAgainScreen() {

@@ -121,7 +121,7 @@ export function checkBackupPassphrase(raw: string, opts: { pin?: string | null }
   const len = [...s].length;
   if (len < BACKUP_PASSPHRASE_MIN) return weak("Use at least " + BACKUP_PASSPHRASE_MIN + " characters.");
   if (len > BACKUP_PASSPHRASE_MAX) return weak("Use at most " + BACKUP_PASSPHRASE_MAX + " characters.");
-  if (opts.pin && normalizePassphrase(opts.pin).toLowerCase() === s.toLowerCase()) return weak("Do not use your app PIN. Pick a different passphrase.");
+  if (opts.pin && normalizePassphrase(opts.pin).toLowerCase() === s.toLowerCase()) return weak("Do not use your app PIN. Pick a different password.");
   if (/^[0-9\s]+$/.test(s)) return weak("Only digits is too easy to guess. Use words or letters too.");
   if (new Set([...s]).size <= 2 || isRepeated(s)) return weak("A repeated character or pattern is too easy to guess.");
   if (isRunLike(s)) return weak("Keyboard or alphabet sequences are too easy to guess.");
@@ -136,7 +136,7 @@ export function checkBackupPassphrase(raw: string, opts: { pin?: string | null }
     bits = Math.max(bits, Math.floor(ws.length * Math.log2(EFF_SHORT_WORDLIST.length)));
   }
   if (bits < 40) return weak("Too easy to guess. Add more words or characters.", bits);
-  if (bits < 60) return { strength: "fair", ok: true, reason: "Fair. A longer passphrase (for example 5 or 6 random words) is safer.", bits };
+  if (bits < 60) return { strength: "fair", ok: true, reason: "Fair. A longer password (for example 5 or 6 random words) is safer.", bits };
   return { strength: "strong", ok: true, reason: null, bits };
 }
 

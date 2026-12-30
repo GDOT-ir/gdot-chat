@@ -8,6 +8,7 @@ import ts from "typescript";
 import AboutScreen from "@/app/about";
 import { RecoveryCodeSetup } from "@/components/identity/recovery-code-setup";
 import { SecurePinKeypad } from "@/components/lock/secure-pin-keypad";
+import { AdvancedSection } from "@/components/settings/advanced-section";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { ServerLegalLinks } from "@/components/servers/server-legal-links";
 import { PrimaryButton, SecondaryButton } from "@/components/servers/server-ui";
@@ -293,10 +294,11 @@ afterEach(async () => {
 });
 
 describe("Sealed Sender alignment", () => {
-  it.each([true, false])("centers the rotate-key label and keeps it away from both borders (configured: %s)", async (configured) => {
+  it.each([true, false])("centers the cancel-old-invite-links label and keeps it away from both borders (configured: %s)", async (configured) => {
     const service = makeService(configured);
-    await render(<SealedSenderCard />);
-    await waitFor(() => expect(service.getPolicy).toHaveBeenCalled());
+    // Plain-language UI (B): "Cancel old invite links" moved to Settings → Advanced.
+    await render(<AdvancedSection items={{}} onToggle={() => undefined} />);
+    await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
 
     const button = byId("settings-sealed-rotate-key");
     expectInner(button, { alignItems: "center" });
@@ -305,7 +307,7 @@ describe("Sealed Sender alignment", () => {
     const right = outer.paddingRight ?? outer.paddingEnd ?? outer.paddingHorizontal ?? outer.padding ?? 0;
     expect(left).toBeGreaterThan(0);
     expect(right).toBeGreaterThan(0);
-    const label = screen.getByText("Rotate delivery access key") as unknown as Node;
+    const label = screen.getByText("Cancel old invite links") as unknown as Node;
     let ancestor = label.parent;
     while (ancestor && ancestor !== button.inner) ancestor = ancestor.parent;
     expect(ancestor).toBe(button.inner);

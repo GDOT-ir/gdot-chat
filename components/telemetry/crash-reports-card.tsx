@@ -137,8 +137,8 @@ export function CrashReportsCard({
             style={styles.subtitle}
           >
             {enabled
-              ? "Opt-in enabled. Sends only scrubbed crash reports to the build-configured GlitchTip server — never messages or personal data."
-              : "Off by default. Crashes stay local only unless you export them or opt in with a build-configured GlitchTip DSN."}
+              ? "Opt-in enabled. Sends only crash reports with personal details removed to the crash report service. Never messages."
+              : "Off by default. Crashes stay local only unless you export them or turn sending on."}
           </ThemedText>
         </View>
         <Switch
@@ -160,10 +160,10 @@ export function CrashReportsCard({
             style={styles.dsnLabel}
           >
             {activeDsn.length === 0
-              ? "Collector endpoint: not configured in this build (reports stay local)."
+              ? "Crash report service: not set up in this version (reports stay on this phone)."
               : dsnCheck?.ok
-                ? `Collector endpoint configured (@${dsnCheck.dsn.host}).`
-                : "Collector endpoint rejected by security policy."}
+                ? `Crash report service: set up (@${dsnCheck.dsn.host}).`
+                : "Crash report service: not allowed."}
           </ThemedText>
           {dsnRejected && dsnCheck && !dsnCheck.ok && (
             <ThemedText
@@ -173,18 +173,10 @@ export function CrashReportsCard({
               darkColor={colors.error}
               style={styles.dsnError}
             >
-              {"Configured DSN is not allowed, crash reports will not be uploaded. " +
+              {"The crash report address isn't allowed, so reports won't be sent. " +
                 dsnCheck.message}
             </ThemedText>
           )}
-          <ThemedText
-            testID="settings-crash-dsn-hint"
-            lightColor={colors.textMuted}
-            darkColor={colors.textMuted}
-            style={styles.dsnHint}
-          >
-            The collector DSN is supplied at build time via EXPO_PUBLIC_CRASH_TELEMETRY_DSN and is never saved to unencrypted device storage.
-          </ThemedText>
         </View>
       )}
 

@@ -214,7 +214,7 @@ export function parsePin(text: string): string {
     }
   }
   if (!bytes || bytes.length !== PIN_BYTES) {
-    throw new ProfileError("BAD_PIN", "A pin is 32 bytes: 64 hex digits or 44 base64 characters (optionally starting with sha256/).");
+    throw new ProfileError("BAD_PIN", "That doesn't look like a server security code. Copy it exactly as the admin gave it.");
   }
   return bytesToBase64(bytes);
 }

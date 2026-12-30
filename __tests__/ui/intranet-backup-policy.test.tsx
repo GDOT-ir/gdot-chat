@@ -70,6 +70,9 @@ describe("Settings & Backup Intranet local-only backup toggle", () => {
 
     // 1) Render Settings and turn ON Local-only backups (Intranet mode).
     const settingsView = await renderWithServices(<SettingsScreen />, services);
+    // Plain-language UI (B): local-only backups moved to Settings → Advanced.
+    expect(screen.queryByTestId("settings-toggle-" + INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID)).toBeNull();
+    await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
     const toggle = screen.getByTestId("settings-toggle-" + INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID);
     expect(toggle.props.value).toBe(false);
 

@@ -10,6 +10,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { DISAPPEARING_OPTIONS_SEC, ttlChip, ttlLabel, type TimerState } from "@/lib/session/disappearing/timer-policy";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export function DisappearingTimerBar({
   conversationId,
@@ -77,7 +78,7 @@ export function DisappearingTimerBar({
       await load();
       setOpen(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not change the timer.");
+      setError(friendlyErrorMessage(e, "Could not change the timer.", "disappearing-timer"));
       await load();
     } finally {
       setBusy(false);

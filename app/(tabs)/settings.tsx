@@ -1,3 +1,4 @@
+import { WhatsThis } from "@/components/whats-this";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useMemo, useState } from "react";
 import { Alert, ScrollView, StyleSheet, View } from "react-native";
@@ -13,7 +14,6 @@ import { GroupAddPolicyCard } from "@/components/privacy/group-add-policy-card";
 import { ReadReceiptsCard } from "@/components/privacy/read-receipts-card";
 import { SealedSenderCard } from "@/components/privacy/sealed-sender-card";
 import { BackgroundDeliveryCard } from "@/components/push/background-delivery-card";
-import { FederationStatusCard } from "@/components/federation/federation-status-card";
 import { ServersCard } from "@/components/servers/servers-card";
 import { CrashReportsCard } from "@/components/telemetry/crash-reports-card";
 import { UpdateCard } from "@/components/updates/update-card";
@@ -21,6 +21,7 @@ import { AppLockCard } from "@/components/identity/app-lock-card";
 import { ScreenTopAccent } from "@/components/screen-top-accent";
 import { SecuritySummaryCard } from "@/components/security-summary-card";
 import { SettingsRows, SettingsSection } from "@/components/settings-section";
+import { AdvancedSection } from "@/components/settings/advanced-section";
 import { SignOutConfirmModal } from "@/components/sign-out-confirm-modal";
 import { StorageSummaryCard } from "@/components/storage-summary-card";
 import { ThemedText } from "@/components/themed-text";
@@ -79,9 +80,7 @@ export default function SettingsScreen() {
         if (result.failures.length > 0) {
           Alert.alert(
             "Logged out",
-            "You are logged out, but some local data could not be removed: " +
-              result.failures.map((f) => f.step).join(", ") +
-              ". It is encrypted and its key was deleted.",
+            "You are logged out, but some data on this phone could not be deleted. It is encrypted and can no longer be opened.",
           );
         }
       })
@@ -170,6 +169,10 @@ export default function SettingsScreen() {
           <GroupAddPolicyCard />
           <BlockedUsersCard />
           {rows("group-unverified-block")}
+          <WhatsThis
+            testID="settings-group-unverified-help"
+            text="A new member you have not verified could be someone pretending to be them. When this is on, the group waits until you verify that member before this phone sends anything there."
+          />
           <SealedSenderCard />
           {rows("privacy")}
         </SettingsSection>
@@ -188,14 +191,12 @@ export default function SettingsScreen() {
 
         <SettingsSection section={category("network")}>
           <ServersCard />
-          <FederationStatusCard />
           {rows("devices")}
-          <MeshCard />
+          <MeshCard part="main" />
         </SettingsSection>
 
         <SettingsSection section={category("data")}>
           <BackupCard />
-          {rows("intranet-local-backup-only")}
           <StorageSummaryCard />
           {rows("auto-download", "voice-video")}
         </SettingsSection>
@@ -230,6 +231,7 @@ export default function SettingsScreen() {
             </ThemedText>
           </ScalePressable>
         </SettingsSection>
+        <AdvancedSection items={items} onToggle={handleToggle} />
       </ScrollView>
       <SignOutConfirmModal
         visible={confirmVisible}

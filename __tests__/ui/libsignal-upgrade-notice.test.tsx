@@ -21,7 +21,7 @@ describe("LibSignalUpgradeNoticeCard (0.4.0 one-time notice)", () => {
     );
 
     expect(getByTestId("libsignal-upgrade-notice")).toBeTruthy();
-    expect(getByText(/post-quantum libsignal/i)).toBeTruthy();
+    expect(getByText(/quantum-safe encryption/i)).toBeTruthy();
     expect(getByText(/safety numbers did not change/i)).toBeTruthy();
 
     await fireEvent.press(getByTestId("libsignal-upgrade-notice-dismiss"));

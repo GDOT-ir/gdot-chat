@@ -14,6 +14,7 @@ import type { GroupMember } from "@/lib/api/groups-api";
 import { signGenesis } from "@/lib/session/group-membership-sign";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 type Row = GroupMember & { state: "Verified" | "Not verified" | "Key changed"; checked: boolean };
 
@@ -65,7 +66,7 @@ export default function GroupMembershipConfirmScreen() {
           mikOf: async (userId) => {
             await peerDirectory.verifiedDevices(userId, { force: true });
             const row = await deviceListStore.latest(userId);
-            if (!row) throw new Error("A member's device list could not be verified");
+            if (!row) throw new Error("A member's devices could not be confirmed");
             return row.signed.list.mikPublic;
           },
         },
@@ -76,7 +77,7 @@ export default function GroupMembershipConfirmScreen() {
       await groupSyncService.syncGroup(id);
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not confirm members");
+      setError(friendlyErrorMessage(e, "Could not confirm members", "group-membership-confirm"));
     } finally {
       setBusy(false);
     }

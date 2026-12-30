@@ -156,7 +156,7 @@ describe("SEC-92 anonymous attachment retry queue", () => {
     expect(msgs[0]!.status).toBe("waiting_for_peer_key");
     expect(msgs[0]!.attachmentId?.startsWith("local-")).toBe(true);
     expect(deliveryIndicatorForStatus(true, msgs[0]!.status).label).toBe(
-      "Waiting for secure delivery",
+      "Waiting to send securely",
     );
 
     const att = await f.attachmentStore.getByMessageId(msgs[0]!.id);

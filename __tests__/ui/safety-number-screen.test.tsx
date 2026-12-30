@@ -4,7 +4,7 @@
  * Every test builds its own ids, statuses and alerts.
  */
 import React from "react";
-import { act, fireEvent, screen, userEvent, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, userEvent, waitFor, within } from "@testing-library/react-native";
 
 import ChatRoomScreen from "@/app/ChatRoom";
 import GroupRoomScreen from "@/app/GroupRoom";
@@ -69,7 +69,7 @@ describe("SafetyNumberScreen (MIK)", () => {
     await renderWithServices(<SafetyNumberScreen />, services);
 
     await waitFor(() => expect(screen.getByTestId("safety-alerts")).toBeTruthy());
-    expect(screen.getByText(/New device \(list v2\)/)).toBeTruthy();
+    expect(within(screen.getByTestId("safety-alerts")).getByText(/^• New device$/)).toBeTruthy();
     expect(screen.getByTestId("safety-device-count").props.children.join("")).toMatch(/1 device gets your messages\. 1 new device is waiting for your approval\./);
     expect(screen.getByTestId("safety-strict-switch").props.value).toBe(true);
     await fireEvent(screen.getByTestId("safety-strict-switch"), "valueChange", false);
@@ -205,8 +205,8 @@ describe("SafetyNumberScreen (MIK)", () => {
     expect(screen.getByTestId("contact-policy-history-item-3")).toBeTruthy();
     expect(screen.getByText("Looser")).toBeTruthy();
     expect(screen.getByText("Stricter")).toBeTruthy();
-    expect(screen.getByText("Signed with Recovery code")).toBeTruthy();
-    expect(screen.getByText("Signed by Device")).toBeTruthy();
+    expect(screen.getByText("Approved with Recovery code")).toBeTruthy();
+    expect(screen.getByText("Approved by Device")).toBeTruthy();
     await secondRender.unmount();
 
     // 3) Hidden while MIK-changed warning is shown

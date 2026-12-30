@@ -91,11 +91,10 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
   },
   {
     id: "network",
-    title: "Network & connections",
+    title: "Servers & offline messaging",
     entries: [
       card("settings-servers-card", "Servers"),
-      card("federation-status-card", "Server Federation"),
-      row("devices", "Linked devices"),
+      row("devices", "Your devices"),
       card("settings-mesh-card", "Phone-to-Phone Mesh"),
     ],
   },
@@ -104,7 +103,6 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
     title: "Chats, data & backup",
     entries: [
       card("settings-backup-card", "Chat backup"),
-      row("intranet-local-backup-only", "Local-only backups (Intranet mode)"),
       card("settings-storage-summary-card", "Media storage"),
       row("auto-download", "Auto-download media"),
       row("voice-video", "Voice and video messages"),
@@ -112,7 +110,7 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
   },
   {
     id: "about",
-    title: "About & diagnostics",
+    title: "About & help",
     entries: [
       card("settings-update-card", "App Updates"),
       card("settings-about-legal-card", "About & Legal"),
@@ -126,6 +124,11 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
       card("account-data-card", "Account & Privacy Data"),
       card("settings-logout-button", "Log out"),
     ],
+  },
+  {
+    id: "advanced",
+    title: "Advanced",
+    entries: [card("settings-advanced-toggle", "Advanced settings")],
   },
 ];
 
@@ -273,6 +276,7 @@ afterEach(() => {
 describe("Settings categories", () => {
   it("shows eight ordered categories in one scroll view with each item in its category", async () => {
     const view = await openSettings();
+    await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
     const scroll = node("settings-screen");
     const viewRoot = view.container as unknown as HostNode;
     const views = [viewRoot, ...descendants(viewRoot)];
@@ -325,6 +329,7 @@ describe("Settings categories", () => {
     const expectedRows = categories.flatMap((c) => c.entries)
       .map((e) => e.id!)
       .filter((id) => id.startsWith("settings-row-"))
+      .concat(["settings-row-intranet-local-backup-only"])
       .sort();
     const actualRows = unique(all.filter((n) => typeof n.props.testID === "string" && n.props.testID.startsWith("settings-row-")))
       .map((n) => n.props.testID!)
@@ -349,6 +354,7 @@ describe("Settings categories", () => {
 
   it("opens the existing destinations from settings rows and cards", async () => {
     await openSettings();
+    await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
     const destinations: [string, string][] = [
       ["settings-row-edit-profile", "/edit-profile"],
       ["settings-row-devices", "/devices"],
@@ -382,6 +388,7 @@ describe("Settings categories", () => {
     const configured = settingsSections.flatMap((s) => s.items).find((item) => item.id === id);
     expect(configured).toEqual(expect.objectContaining({ hasToggle: true, enabled: initial }));
     const view = await openSettings();
+    if (id === "intranet-local-backup-only") await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
     const toggleId = "settings-toggle-" + id;
     expect(screen.getByTestId(toggleId).props.value).toBe(initial);
     const switchProps = screen.getByTestId(toggleId).props;
@@ -409,6 +416,7 @@ describe("Settings categories", () => {
     expect(useSettingsStore.getState().getToggle(id)).toBe(!initial);
 
     await openSettings();
+    if (id === "intranet-local-backup-only") await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
     expect(screen.getByTestId(toggleId).props.value).toBe(!initial);
     await fireEvent.press(screen.getByTestId("settings-row-" + id));
     expect(screen.getByTestId(toggleId).props.value).toBe(initial);
@@ -424,6 +432,7 @@ describe("Settings layout on narrow screens", () => {
       });
     });
     await openSettings();
+    await fireEvent.press(screen.getByTestId("settings-advanced-toggle"));
 
     const chipGroups = [
       screen.getAllByTestId(/^auto-lock-timeout-/),

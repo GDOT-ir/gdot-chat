@@ -154,10 +154,10 @@ export class BackupService {
   }
 
   async create(input: CreateBackupInput): Promise<CreateBackupResult> {
-    if (!passphrasesMatch(input.passphrase, input.confirm)) throw new BackupError("WEAK_PASSPHRASE", "The two passphrases are not the same.");
+    if (!passphrasesMatch(input.passphrase, input.confirm)) throw new BackupError("WEAK_PASSPHRASE", "The two passwords are not the same.");
     const check = checkBackupPassphrase(input.passphrase, { pin: input.pin });
-    if (!check.ok) throw new BackupError("WEAK_PASSPHRASE", check.reason ?? "This passphrase is too weak.");
-    if (check.strength === "fair" && !input.acceptFair) throw new BackupError("WEAK_PASSPHRASE", check.reason ?? "This passphrase is only fair.");
+    if (!check.ok) throw new BackupError("WEAK_PASSPHRASE", check.reason ?? "This password is too weak.");
+    if (check.strength === "fair" && !input.acceptFair) throw new BackupError("WEAK_PASSPHRASE", check.reason ?? "This password is only fair.");
     await this.d.confirmPin(input.pin); // wrong PIN → throws (counted like an unlock)
     const own = await this.d.ownIdentity();
     if (!own) throw new BackupError("CORRUPT", "This phone is not set up yet.");
@@ -228,7 +228,7 @@ export class BackupService {
     const own = await this.d.ownIdentity();
     if (!own) throw new BackupError("CORRUPT", "This phone is not set up yet.");
     const wait = await this.retryAt();
-    if (wait) throw new BackupError("RATE_LIMITED", "Too many wrong passphrases. Try again later.", wait);
+    if (wait) throw new BackupError("RATE_LIMITED", "Too many wrong passwords. Try again later.", wait);
     const server = this.d.serverBinding();
     await this.lock();
     let file: RandomAccessFile | null = null;
@@ -243,7 +243,7 @@ export class BackupService {
         if (e instanceof BackupError && e.code === "WRONG_PASSPHRASE") {
           const n = await this.d.store.recordFailure(this.d.now());
           const w = attemptDelayMs(n);
-          if (w > 0) throw new BackupError("WRONG_PASSPHRASE", "The passphrase is not correct. Wait a moment before trying again.", this.d.now() + w);
+          if (w > 0) throw new BackupError("WRONG_PASSPHRASE", "The password is not correct. Wait a moment before trying again.", this.d.now() + w);
         }
         throw e;
       }

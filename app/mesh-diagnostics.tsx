@@ -19,13 +19,14 @@ import type {
 } from "@/lib/mesh/mesh-relay-service";
 import type { MeshCapabilities, MeshTransportKind } from "@/lib/mesh/mesh-types";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const TRANSPORT_LABELS: Record<MeshTransportKind, string> = {
   lan: "Local Wi-Fi / Hotspot LAN",
   wifi_direct: "Wi-Fi Direct",
-  multipeer: "Multipeer (iOS P2P Wi-Fi/BLE)",
-  classic_bt: "Classic Bluetooth (RFCOMM)",
-  ble: "Bluetooth Low Energy (BLE)",
+  multipeer: "Apple nearby connection",
+  classic_bt: "Bluetooth (paired)",
+  ble: "Bluetooth (low energy)",
 };
 
 function formatBytes(n: number): string {
@@ -100,7 +101,7 @@ export default function MeshDiagnosticsScreen() {
       const result = await meshRelayService.sendDiagnosticsPing(peerId);
       setLastPing(result);
     } catch (err) {
-      setNotice(`Ping failed: ${err instanceof Error ? err.message : String(err)}`);
+      setNotice(`Connection test failed: ${friendlyErrorMessage(err, "Something went wrong. Try again.", "mesh-diagnostics")}`);
     }
   };
 
@@ -122,9 +123,9 @@ export default function MeshDiagnosticsScreen() {
     <ThemedView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={cardStyle} testID="mesh-diag-capabilities">
-          <ThemedText type="defaultSemiBold">Native Capabilities</ThemedText>
+          <ThemedText type="defaultSemiBold">This phone</ThemedText>
           <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
-            Platform: {caps?.platform ?? "loading..."} · Radios:{" "}
+            Platform: {caps?.platform ?? "loading..."} · Bluetooth and Wi-Fi:{" "}
             {snap?.active ? "Running" : "Stopped"}
           </ThemedText>
           {(["lan", "wifi_direct", "classic_bt", "ble"] as MeshTransportKind[]).map(
@@ -159,7 +160,7 @@ export default function MeshDiagnosticsScreen() {
         </View>
 
         <View style={cardStyle} testID="mesh-diag-controls">
-          <ThemedText type="defaultSemiBold">Field Test Controls</ThemedText>
+          <ThemedText type="defaultSemiBold">Testing</ThemedText>
           <View style={styles.buttonRow}>
             <ScalePressable
               testID="mesh-diag-override-btn"
@@ -169,8 +170,8 @@ export default function MeshDiagnosticsScreen() {
             >
               <ThemedText style={styles.primaryBtnText}>
                 {snap?.manualOverrideActive
-                  ? "Stop Test Override"
-                  : "Force Radios On (Test)"}
+                  ? "Stop testing"
+                  : "Turn on Bluetooth and Wi-Fi for testing"}
               </ThemedText>
             </ScalePressable>
             <ScalePressable
@@ -194,7 +195,7 @@ export default function MeshDiagnosticsScreen() {
           ) : null}
           {lastPing ? (
             <ThemedText style={styles.notice} testID="mesh-diag-ping-result">
-              Last ping to {lastPing.peerId}: {lastPing.sentBytes} B via{" "}
+              Last connection test to {lastPing.peerId}: {lastPing.sentBytes} B via{" "}
               {lastPing.transport} in {lastPing.elapsedMs} ms
             </ThemedText>
           ) : null}
@@ -202,12 +203,12 @@ export default function MeshDiagnosticsScreen() {
 
         <View style={cardStyle} testID="mesh-diag-peers">
           <ThemedText type="defaultSemiBold">
-            Discovered Peers ({snap?.peers.length ?? 0})
+            Nearby phones ({snap?.peers.length ?? 0})
           </ThemedText>
           {!snap || snap.peers.length === 0 ? (
             <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
-              No nearby GDOT-chat peers discovered yet. Connect two phones to the same
-              Wi-Fi/hotspot or enable Bluetooth and Mesh on both phones.
+              No nearby Gdot Chat phones found yet. Connect two phones to the same
+              Wi-Fi/hotspot or turn on Bluetooth and nearby offline messaging on both phones.
             </ThemedText>
           ) : (
             snap.peers.map((peer) => (
@@ -227,9 +228,9 @@ export default function MeshDiagnosticsScreen() {
                     darkColor={colors.textMuted}
                     style={styles.small}
                   >
-                    Links: {peer.transports.join(", ")}
+                    Connected via: {peer.transports.join(", ")}
                     {peer.isHotspotHost ? " · Hotspot Host" : ""}
-                    {peer.pairedClassicBt ? " · Paired BT" : ""}
+                    {peer.pairedClassicBt ? " · paired Bluetooth" : ""}
                     {peer.lanAddress ? ` · ${peer.lanAddress}` : ""}
                   </ThemedText>
                 </View>
@@ -238,7 +239,7 @@ export default function MeshDiagnosticsScreen() {
                   onPress={() => void handlePing(peer.peerId)}
                   style={styles.pingBtn}
                 >
-                  <ThemedText style={styles.pingBtnText}>Ping</ThemedText>
+                  <ThemedText style={styles.pingBtnText}>Test connection</ThemedText>
                 </ScalePressable>
               </View>
             ))
@@ -246,22 +247,22 @@ export default function MeshDiagnosticsScreen() {
         </View>
 
         <View style={cardStyle} testID="mesh-diag-stats">
-          <ThemedText type="defaultSemiBold">Relay Queue Stats</ThemedText>
+          <ThemedText type="defaultSemiBold">Waiting messages</ThemedText>
           {stats ? (
             <View style={styles.statGrid}>
               <ThemedText style={styles.small}>
-                Own queued: {stats.ownQueuedCount} ({formatBytes(stats.ownQueuedBytes)})
+                Your messages waiting: {stats.ownQueuedCount} ({formatBytes(stats.ownQueuedBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Relayed text: {stats.relayedTextCount} (
+                Messages passed on: {stats.relayedTextCount} (
                 {formatBytes(stats.relayedTextBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Relayed media: {stats.relayedMediaCount} (
+                Files passed on: {stats.relayedMediaCount} (
                 {formatBytes(stats.relayedMediaBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Seen envelopes: {stats.seenCount} · Active media transfers:{" "}
+                Messages already seen: {stats.seenCount} · Active media transfers:{" "}
                 {stats.activeMediaTransfers}
               </ThemedText>
             </View>

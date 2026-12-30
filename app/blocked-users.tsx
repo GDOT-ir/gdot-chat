@@ -96,7 +96,7 @@ export default function BlockedUsersScreen() {
                 lightColor={colors.textMuted}
                 darkColor={colors.textMuted}
               >
-                Blocked senders are stored locally inside your encrypted database.
+                Blocked people are saved only on this phone, encrypted.
                 Their future messages are silently dropped without notifying them.
               </ThemedText>
             </View>

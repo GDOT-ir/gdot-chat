@@ -26,15 +26,15 @@ describe("SealedSenderCard", () => {
 
   it("renders active status and switches policy from contacts to anyone", async () => {
     const { getByTestId } = await render(<SealedSenderCard />);
-    expect(getByTestId("settings-sealed-sender-status").props.children).toContain("Active");
+    expect(getByTestId("settings-sealed-sender-status").props.children).toContain("On");
     await fireEvent.press(getByTestId("settings-sealed-policy-anyone"));
     await waitFor(() => expect(mockService.setPolicy).toHaveBeenCalledWith("anyone"));
   });
 
-  it("rotates delivery access key and shows confirmation notice", async () => {
-    const { getByTestId } = await render(<SealedSenderCard />);
-    await fireEvent.press(getByTestId("settings-sealed-rotate-key"));
-    await waitFor(() => expect(mockService.rotateDeliveryAccessKey).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(getByTestId("settings-sealed-notice").props.children).toContain("rotated"));
+  it("no longer offers cancelling old invite links here (moved to Settings → Advanced)", async () => {
+    const { queryByTestId, getByTestId } = await render(<SealedSenderCard />);
+    await waitFor(() => expect(mockService.getPolicy).toHaveBeenCalled());
+    expect(queryByTestId("settings-sealed-rotate-key")).toBeNull();
+    expect(getByTestId("settings-sealed-sender-help")).toBeTruthy();
   });
 });

@@ -36,7 +36,7 @@ import type { SignedDeviceList } from "@/lib/identity/types";
 
 import { decodeBackupRecord, type BackupMeta, type BackupSettings } from "./backup-records";
 
-export const RESTORED_LINE = "Chat history restored from a backup. New messages use a new secure session.";
+export const RESTORED_LINE = "Chat history restored from a backup.";
 export const RESTORED_LINE_EXISTING = "Chat history restored from a backup.";
 
 export type BackupAlerts = {

@@ -13,6 +13,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { pinFingerprint } from "@/lib/servers/profile-types";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export function Fingerprint({ pin, testID }: { pin: string; testID?: string }) {
   const ui = useServerUi();
@@ -106,7 +107,7 @@ export function AppPinPrompt(p: { visible: boolean; title: string; onCancel: () 
       setPin("");
       p.onConfirmed();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Wrong PIN.");
+      setError(friendlyErrorMessage(e, "Wrong PIN.", "server-ui"));
     } finally {
       setBusy(false);
     }

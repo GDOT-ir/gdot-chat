@@ -62,8 +62,8 @@ export function BleMediaSpeedupModal({
             style={styles.body}
           >
             {peerLabel
-              ? `${peerLabel} is currently connected over Bluetooth Low Energy (BLE), which is slower for photos, voice notes, and files. Pair over Bluetooth to switch to a faster transfer, or continue sending over BLE.`
-              : "This peer is currently connected over Bluetooth Low Energy (BLE), which is slower for photos, voice notes, and files. Pair over Bluetooth to switch to a faster transfer, or continue sending over BLE."}
+              ? `${peerLabel} is connected over Bluetooth in a slower way for photos, voice notes, and files. Pair the phones in Bluetooth settings for faster sending, or continue anyway.`
+              : "The other phone is connected over Bluetooth in a slower way for photos, voice notes, and files. Pair the phones in Bluetooth settings for faster sending, or continue anyway."}
           </ThemedText>
 
           <View style={styles.actions}>
@@ -95,7 +95,7 @@ export function BleMediaSpeedupModal({
               contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.secondaryBtnText}>
-                Continue over BLE
+                Continue anyway
               </ThemedText>
             </ScalePressable>
           </View>

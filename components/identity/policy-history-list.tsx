@@ -42,8 +42,8 @@ export function PolicyHistoryList({
             const timestamp = formatPolicyTimestamp(entry.issuedAt);
             const signerText =
               entry.signerKind === "MIK"
-                ? "Signed with " + entry.signerLabel
-                : "Signed by " + entry.signerLabel;
+                ? "Approved with " + entry.signerLabel
+                : "Approved by " + entry.signerLabel;
             return (
               <View
                 key={entry.version}

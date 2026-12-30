@@ -46,7 +46,7 @@ function makeMsg(overrides: Partial<Message>): Message {
 
 describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
   it("maps deliveryTransport to 'Mesh' badge label only for mesh", () => {
-    expect(deliveryTransportBadgeLabel("mesh")).toBe("Mesh");
+    expect(deliveryTransportBadgeLabel("mesh")).toBe("Nearby");
     expect(deliveryTransportBadgeLabel("server")).toBe("");
     expect(deliveryTransportBadgeLabel(undefined)).toBe("");
   });
@@ -67,7 +67,7 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
         onDownloadMedia={noop}
       />,
     );
-    expect(direct.getByTestId("mesh-delivery-badge-direct-mesh").props.children).toBe("Mesh");
+    expect(direct.getByTestId("mesh-delivery-badge-direct-mesh").props.children).toBe("Nearby");
 
     // Group message delivered over mesh (with sender header & group footer)
     const group = await render(
@@ -89,7 +89,7 @@ describe("Mesh delivery badge & offline banner parity (1:1 and groups)", () => {
         onDownloadMedia={noop}
       />,
     );
-    expect(group.getByTestId("mesh-delivery-badge-group-mesh").props.children).toBe("Mesh");
+    expect(group.getByTestId("mesh-delivery-badge-group-mesh").props.children).toBe("Nearby");
 
     // Server message has no Mesh badge
     const server = await render(

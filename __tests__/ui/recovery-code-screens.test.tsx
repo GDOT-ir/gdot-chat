@@ -105,7 +105,7 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
     const typed = words.map((w, i) => `${i + 1}. ${i % 2 ? w : w.slice(0, 4)}`).join(" ");
     await user.type(screen.getByPlaceholderText("Recovery code (24 words)"), typed);
     expect(screen.getByText("24 / 24 words")).toBeTruthy(); // numbering is not counted
-    await user.type(screen.getByPlaceholderText("Passphrase (only if you set one)"), passphrase);
+    await user.type(screen.getByPlaceholderText("Extra recovery password (only if you set one)"), passphrase);
     await user.press(screen.getByText("Restore"));
     await waitFor(() => expect(onRestore).toHaveBeenCalledTimes(1));
     expect(onRestore.mock.calls[0][0].entropy).toEqual(entropy);
@@ -157,14 +157,14 @@ describe("RecoveryCodeEntry (enter / restore)", () => {
     const onRestore = jest.fn();
     const user = userEvent.setup();
     await render(<RecoveryCodeEntry onRestore={onRestore} />);
-    await user.press(screen.getByText("Backup shares"));
+    await user.press(screen.getByText("Backup pieces"));
 
-    await user.type(screen.getByPlaceholderText("Share 1"), shares[2]!);
+    await user.type(screen.getByPlaceholderText("Backup piece 1"), shares[2]!);
     await user.press(screen.getByText("Restore"));
-    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/need 2 shares/i));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Enter at least 2 backup pieces \(you entered 1\)\./i));
     expect(onRestore).not.toHaveBeenCalled();
 
-    await user.type(screen.getByPlaceholderText("Share 2"), shares[0]!);
+    await user.type(screen.getByPlaceholderText("Backup piece 2"), shares[0]!);
     await user.press(screen.getByText("Restore"));
     await waitFor(() => expect(onRestore).toHaveBeenCalledTimes(1));
     expect(onRestore.mock.calls[0][0].entropy).toEqual(entropy);

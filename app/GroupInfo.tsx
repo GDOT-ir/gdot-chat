@@ -15,6 +15,7 @@ import { normalizeServerDomain } from "@/lib/federation/handle-parser";
 import type { ContactTrustStatus } from "@/lib/identity/contact-trust-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 function verificationLabel(status: ContactTrustStatus | undefined): "Verified" | "Not verified" | "Key changed" {
   if (!status) return "Not verified";
@@ -81,7 +82,7 @@ export default function GroupInfoScreen() {
         setMismatched(new Set());
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
     }
   }, [groupsApi, contactTrust, groupStore, conversationStore, groupMemberKtVerifier, id]);
 
@@ -139,7 +140,7 @@ export default function GroupInfoScreen() {
           setMismatched(new Set());
         }
       } catch (e) {
-        if (alive) setError(e instanceof Error ? e.message : String(e));
+        if (alive) setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
       }
     })();
     return () => {
@@ -196,12 +197,12 @@ export default function GroupInfoScreen() {
                     testID={`member-kt-failed-${item.userId}`}
                     style={[styles.ktWarn, { color: colors.warning, backgroundColor: colors.warningSurface, borderColor: colors.warningBorder }]}
                   >
-                    Unverified name · directory lookup did not match
+                    Name not confirmed by the server&apos;s public record
                   </ThemedText>
                 ) : null}
                 {unauthorized.has(item.userId) ? (
                   <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
-                    Unauthorized member · not signed in by an admin · gets no messages
+                    Not approved by an admin · gets no messages
                   </ThemedText>
                 ) : mismatched.has(item.userId) ? (
                   <ThemedText testID={`member-mik-changed-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
@@ -235,7 +236,7 @@ export default function GroupInfoScreen() {
                       void groupSyncService?.syncGroup(id!).catch(() => undefined);
                       await refresh();
                     } catch (e) {
-                      setError(e instanceof Error ? e.message : String(e));
+                      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
                     }
                   })();
                 }}
@@ -260,7 +261,7 @@ export default function GroupInfoScreen() {
                 await groupsApi.leave(id!);
               } catch (e) {
                 // e.g. the members are not confirmed yet → stay here and say why.
-                setError(e instanceof Error ? e.message : String(e));
+                setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
                 return;
               }
               void groupSyncService?.syncGroup(id!).catch(() => undefined);

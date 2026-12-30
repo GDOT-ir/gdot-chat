@@ -34,7 +34,7 @@ export function StorageSummaryCard() {
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            Photos, videos, voice notes, APKs, and shared files
+            Photos, videos, voice notes, app files, and shared files
           </ThemedText>
         </View>
         <ThemedText

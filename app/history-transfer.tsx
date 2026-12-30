@@ -27,6 +27,7 @@ import type { HistoryUiState } from "@/lib/history/history-transfer-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { HistoryKeepAwake, isTransferRunning, shouldKeepAwake } from "@/lib/history/keep-awake";
 import { appLockStore } from "@/lib/session/app-lock-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const MEDIA_CHOICES: { mode: MediaMode; title: string; detail: string }[] = [
   { mode: "all", title: "All photos, videos, voice notes and files", detail: "Everything, including media this phone never opened if it is still on the server. Can be large." },
@@ -147,7 +148,7 @@ export default function HistoryTransferScreen() {
       try {
         await svc.startReceive();
       } catch (e: unknown) {
-        if (!gone) setError(e instanceof Error ? e.message : "Could not start.");
+        if (!gone) setError(friendlyErrorMessage(e, "Could not start.", "history-transfer"));
       } finally {
         if (!gone) setBusy(false);
       }
@@ -189,7 +190,7 @@ export default function HistoryTransferScreen() {
         setScannedDevice(r.deviceId);
         setError(null);
       } catch (e) {
-        Alert.alert("Can't use this code", e instanceof Error ? e.message : "This code is not valid.");
+        Alert.alert("Can't use this code", friendlyErrorMessage(e, "This code is not valid.", "history-transfer"));
       } finally {
         setBusy(false);
         handling.current = false;
@@ -206,7 +207,7 @@ export default function HistoryTransferScreen() {
       scannedRef.current = false;
       setPin("");
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Try again.";
+      const msg = friendlyErrorMessage(e, "Try again.", "history-transfer");
       Alert.alert("Could not start", /AUTH_FAILED|PIN|wrong/i.test(msg) ? "Wrong PIN." : msg);
       setPin("");
     } finally {
@@ -336,7 +337,7 @@ export default function HistoryTransferScreen() {
             contentStyle={{ alignItems: "center" }}
             onPress={() => {
               svc.stopReceive();
-              void svc.startReceive().catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not start."));
+              void svc.startReceive().catch((e: unknown) => setError(friendlyErrorMessage(e, "Could not start.", "history-transfer")));
             }}
           >
             <ThemedText style={styles.buttonText}>Show a new code</ThemedText>

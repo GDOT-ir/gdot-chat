@@ -25,6 +25,7 @@ import { FederationVerificationError, type VerifiedFederatedLookupResult } from 
 import { parseFederatedHandle } from "@/lib/federation/handle-parser";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const SEARCH_DEBOUNCE_MS = 350;
 const MIN_QUERY_LEN = 2;
@@ -83,9 +84,9 @@ export default function AddContactScreen() {
             e.status === 401
               ? "Sign in again to search for users."
               : e.status === 403
-                ? "That remote server is not in your home server's federation allow-list."
+                ? "Your server doesn't allow chatting with that server."
                 : e.status === 503
-                  ? "Federation is disabled on your home server."
+                  ? "Your server doesn't allow chatting with people on other servers."
                   : "Could not search users. Check your connection.",
           );
         } else {
@@ -173,8 +174,8 @@ export default function AddContactScreen() {
         },
       });
     } catch (e) {
-      const message = e instanceof Error ? e.message : "Could not start federated chat.";
-      Alert.alert("Unable to start federated chat", message);
+      const message = friendlyErrorMessage(e, "Could not start a chat with someone on another server.", "add-contact");
+      Alert.alert("Unable to start chat", message);
     } finally {
       setStartingId(null);
     }
@@ -251,7 +252,7 @@ export default function AddContactScreen() {
             },
           ]}
           testID="add-contact-search-input"
-          placeholder="Username or user@server-domain"
+          placeholder="Username, or username@server for other servers"
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
           autoCorrect={false}

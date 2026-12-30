@@ -45,7 +45,7 @@ export function FederatedDomainBadge({
   const a11yLabel =
     accessibilityLabel ??
     (domain
-      ? (labelPrefix ? labelPrefix + " " + domain : "Federated server " + domain)
+      ? (labelPrefix ? labelPrefix + " " + domain : "On another server: " + domain)
       : fallbackLabel!) +
       (unwitnessedWarning ? ", no key transparency witnesses" : "");
 

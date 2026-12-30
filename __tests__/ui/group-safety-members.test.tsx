@@ -66,7 +66,7 @@ describe("group member verification", () => {
         } as never,
       }),
     );
-    expect(await screen.findByTestId("member-unauthorized-ghosty")).toHaveTextContent(/Unauthorized member/);
+    expect(await screen.findByTestId("member-unauthorized-ghosty")).toHaveTextContent(/Not approved by an admin/);
     expect(screen.queryByTestId("member-verify-ghosty")).toBeNull();
     expect(screen.queryByTestId("remove-member-ghosty")).toBeNull();
     expect(screen.getByTestId("member-verify-olga")).toHaveTextContent("Verified");

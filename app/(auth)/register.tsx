@@ -97,7 +97,7 @@ export default function RegisterScreen() {
         Create account
       </ThemedText>
       <ThemedText style={styles.sub}>
-        {`No password: your account lives on this phone, protected by its secure hardware and your ${biometric.label} or app PIN. Next you get a 24-word recovery code — the only way back in if you lose all your phones.`}
+        {`No password: your account lives on this phone, protected by your phone's secure chip and your ${biometric.label} or app PIN. Next you get a 24-word recovery code — the only way back in if you lose all your phones.`}
       </ThemedText>
       <TextInput
         style={styles.input}

@@ -117,10 +117,13 @@ describe("18 — Button and row content alignment", () => {
     await assertCentered("login-register-link", "Create account");
   }, 120000);
 
-  it("centers Rotate delivery access key and keeps its label clear of the borders", async () => {
+  it("centers Cancel old invite links and keeps its label clear of the borders", async () => {
     await ensureRegisteredSettings();
+    // Plain-language UI (B): moved to Settings → Advanced.
+    await reveal("settings-advanced-toggle", "settings-screen");
+    await element(by.id("settings-advanced-toggle")).tap();
     await reveal("settings-sealed-rotate-key", "settings-screen");
-    await assertCentered("settings-sealed-rotate-key", "Rotate delivery access key", {
+    await assertCentered("settings-sealed-rotate-key", "Cancel old invite links", {
       horizontalInset: 12,
     });
   }, 240000);

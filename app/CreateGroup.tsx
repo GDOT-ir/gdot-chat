@@ -15,6 +15,7 @@ import { ThemedView } from "@/components/themed-view";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 type PickUser = { userId: string; username: string };
 
@@ -95,7 +96,7 @@ export default function CreateGroupScreen() {
         params: { id: group.id, name: title },
       });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "CreateGroup"));
     } finally {
       setBusy(false);
     }

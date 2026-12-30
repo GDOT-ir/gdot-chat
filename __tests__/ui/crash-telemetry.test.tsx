@@ -93,7 +93,7 @@ describe("Crash telemetry UI (FEAT-09 / SEC-69)", () => {
     await fireEvent(toggle, "valueChange", true);
     expect(useSettingsStore.getState().toggles[CRASH_TELEMETRY_TOGGLE_ID]).toBe(true);
     expect(screen.getByTestId("settings-crash-dsn-status").props.children).toBe(
-      "Collector endpoint configured (@crash.example.com).",
+      "Crash report service: set up (@crash.example.com).",
     );
     expect(screen.queryByText(/secret-dsn-key/)).toBeNull();
     expect("crashTelemetryDsn" in useSettingsStore.getState()).toBe(false);
@@ -135,7 +135,7 @@ describe("Crash telemetry UI (FEAT-09 / SEC-69)", () => {
 
     await render(<CrashReportsCard reporter={fakeReporter} />);
     expect(screen.getByTestId("settings-crash-dsn-status").props.children).toContain(
-      "not configured in this build",
+      "not set up in this version",
     );
   });
 });

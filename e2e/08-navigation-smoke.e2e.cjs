@@ -33,6 +33,9 @@ describe("08 — Navigation Smoke (Tabs, Devices, Mesh Diagnostics & Lock Stabil
     await device.pressBack();
     await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
 
+    // Plain-language UI (B): nearby messaging details moved to Settings → Advanced.
+    await scrollSettingsTo("settings-advanced-toggle");
+    await element(by.id("settings-advanced-toggle")).tap();
     await scrollSettingsTo("settings-mesh-open-diagnostics");
     await element(by.id("settings-mesh-open-diagnostics")).tap();
     await waitFor(element(by.id("mesh-diag-capabilities"))).toBeVisible().withTimeout(20000);

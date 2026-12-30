@@ -55,7 +55,7 @@ describe("delivery-status helpers (N4-14)", () => {
   });
 
   it("labels mesh transport only", () => {
-    expect(deliveryTransportBadgeLabel("mesh")).toBe("Mesh");
+    expect(deliveryTransportBadgeLabel("mesh")).toBe("Nearby");
     expect(deliveryTransportBadgeLabel("server")).toBe("");
     expect(deliveryTransportBadgeLabel(undefined)).toBe("");
   });

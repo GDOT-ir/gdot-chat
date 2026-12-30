@@ -19,9 +19,9 @@ export function LibSignalUpgradeNoticeCard({
   if (!state.showNotice) return null;
   return (
     <View testID="libsignal-upgrade-notice" style={styles.banner}>
-      <ThemedText style={styles.title}>Encryption upgraded to post-quantum libsignal</ThemedText>
+      <ThemedText style={styles.title}>Encryption upgraded</ThemedText>
       <ThemedText style={styles.body}>
-        Active chat and group sessions were refreshed automatically for v0.4.0. Your safety numbers did not change.
+        Your chats and groups now use stronger, quantum-safe encryption. Your safety numbers did not change.
       </ThemedText>
       <ScalePressable
         testID="libsignal-upgrade-notice-dismiss"

@@ -4,7 +4,7 @@
  * Looped over every palette in APP_THEMES × light/dark.
  */
 import React from "react";
-import { StyleSheet, TextInput as RNTextInput } from "react-native";
+import { StyleSheet } from "react-native";
 import { act, fireEvent, screen, userEvent } from "@testing-library/react-native";
 
 import LinkDeviceScreen from "@/app/(auth)/link-device";
@@ -281,7 +281,7 @@ const SCREENS: ScreenCase[] = [
     show: async () => {
       const user = userEvent.setup();
       await renderWithServices(<RecoveryCodeEntry onRestore={jest.fn()} />);
-      await user.press(screen.getByText(/shares/i));
+      await user.press(screen.getByText("Backup pieces"));
       return 3;
     },
   },

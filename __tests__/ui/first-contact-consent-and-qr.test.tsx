@@ -222,9 +222,9 @@ describe("FEAT-47 ContactQrScreen", () => {
     expect(linkText.startsWith(CONTACT_INVITE_SCHEME)).toBe(true);
     expect(linkText.includes("?")).toBe(false);
 
-    // Rotate delegates group broadcast to SealedSenderService hook (no duplicate manual call).
-    await fireEvent.press(screen.getByTestId("contact-qr-rotate-button"));
-    await waitFor(() => expect(rotateSpy).toHaveBeenCalledTimes(1));
+    // Plain-language UI (B): cancelling old invite links moved to Settings → Advanced.
+    expect(screen.queryByTestId("contact-qr-rotate-button")).toBeNull();
+    expect(rotateSpy).not.toHaveBeenCalled();
     expect(broadcastSpy).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByTestId("contact-qr-tab-scan"));

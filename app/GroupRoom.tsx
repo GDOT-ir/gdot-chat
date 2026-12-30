@@ -61,6 +61,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { getMessageItemType } from "@/lib/ui/list-item-types";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
@@ -266,7 +267,7 @@ export default function GroupRoomScreen() {
         if (!status?.verified) {
           if (!cancelled) {
             setUnverifiedBlock(
-              `Review ${m.username || "the new member"} before sending. Their safety number is not verified.`,
+              `Review ${m.username || "the new member"} before sending. You haven't verified their safety number.`,
             );
           }
           return;
@@ -530,7 +531,7 @@ export default function GroupRoomScreen() {
         .then(() => reloadMessages())
         .catch((e: unknown) => {
           composerRef.current?.setError(
-            e instanceof Error ? e.message : "Download failed.",
+            friendlyErrorMessage(e, "Download failed.", "GroupRoom"),
           );
         });
     },
@@ -624,7 +625,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void acceptGroup(groupId)
                       .then(() => setInviteState("accepted"))
-                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not accept invite"))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not accept invite", "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                   onLeave={() => {
@@ -632,7 +633,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void leaveGroup(groupId)
                       .then(() => router.replace("/(tabs)/chats"))
-                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not leave group"))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not leave group", "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                   onLeaveAndBlock={() => {
@@ -640,7 +641,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void leaveAndBlockGroup(groupId, invitedByUserId)
                       .then(() => router.replace("/(tabs)/chats"))
-                      .catch((e: unknown) => setInviteError(e instanceof Error ? e.message : "Could not leave and block"))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not leave and block", "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                 />
@@ -655,7 +656,7 @@ export default function GroupRoomScreen() {
                   <ThemedText
                     style={[styles.confirmBannerText, { color: colors.error }]}
                   >
-                    Confirm who is in this group. Unverified members are highlighted before you sign.
+                    Confirm who is in this group. Unverified members are highlighted before you confirm.
                   </ThemedText>
                 </ScalePressable>
               ) : null}

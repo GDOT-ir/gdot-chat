@@ -53,6 +53,7 @@ import {
   READ_RECEIPTS_TOGGLE_ID,
   useSettingsStore,
 } from "@/stores/settings-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
@@ -381,7 +382,7 @@ export default function ChatRoomScreen() {
         .then(() => reloadMessages())
         .catch((e: unknown) => {
           composerRef.current?.setError(
-            e instanceof Error ? e.message : "Download failed.",
+            friendlyErrorMessage(e, "Download failed.", "ChatRoom"),
           );
         });
     },

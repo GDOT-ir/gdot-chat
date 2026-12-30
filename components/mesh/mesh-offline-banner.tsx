@@ -7,14 +7,12 @@ import React, { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
-import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { MeshServiceSnapshot } from "@/lib/mesh/mesh-relay-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 
 export function MeshOfflineBanner() {
   const colors = useColors();
   const { meshRelayService } = useAppServices();
-  const isDark = (useColorScheme() ?? "light") === "dark";
   const [snap, setSnap] = useState<MeshServiceSnapshot | null>(() =>
     meshRelayService ? meshRelayService.getSnapshot() : null,
   );
@@ -35,8 +33,8 @@ export function MeshOfflineBanner() {
   const peerCount = snap.peers.length;
   const label =
     peerCount > 0
-      ? `Offline Mesh active · ${peerCount} nearby ${peerCount === 1 ? "peer" : "peers"}`
-      : "Offline Mesh active · Searching for nearby peers";
+      ? `Offline messaging on · ${peerCount} nearby ${peerCount === 1 ? "phone" : "phones"}`
+      : "Offline messaging on · Looking for nearby phones";
 
   return (
     <View

@@ -4,6 +4,7 @@
  * mark the contact verified (signed with their account key and synced to their other devices),
  * turn strict mode on for this contact, acknowledge device changes, and accept a changed identity.
  */
+import { WhatsThis } from "@/components/whats-this";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
@@ -19,6 +20,7 @@ import { useContactTrust } from "@/hooks/use-contact-trust";
 import { formatSafetyNumber } from "@/lib/identity/contact-verification";
 import type { PolicyHistoryEntry } from "@/lib/identity/policy-history";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export default function SafetyNumberScreen() {
   const colors = useColors();
@@ -78,7 +80,7 @@ export default function SafetyNumberScreen() {
       await reload();
       after?.();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Something went wrong. Try again.");
+      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "safety-number"));
     } finally {
       setBusy(false);
     }
@@ -150,6 +152,10 @@ export default function SafetyNumberScreen() {
             {status?.safetyNumber ? formatSafetyNumber(status.safetyNumber) : status ? "Not available yet" : "…"}
           </ThemedText>
         </View>
+        <WhatsThis
+          testID="safety-number-help"
+          text="This safety number is unique to you and this contact. If you both see the same number, nobody is secretly in the middle."
+        />
         {status && !status.mikChanged ? (
           <ThemedText testID="safety-verified-state" style={status.verified ? styles.ok : undefined}>
             {status.verified ? "✓ Verified — stays verified when they add or remove devices." : "Not verified"}
@@ -158,7 +164,7 @@ export default function SafetyNumberScreen() {
         {uskStale && !status?.mikChanged ? (
           <View style={styles.staleNote} testID="safety-stale-usk-note">
             <ThemedText style={styles.staleNoteText}>
-              This phone&apos;s account key is still syncing. Verifications made here stay saved on this phone and will sync to your other devices once this phone&apos;s key finishes syncing.
+              This phone is still getting your latest account key. Verifications made here stay saved on this phone and will sync to your other devices once this phone&apos;s key finishes syncing.
             </ThemedText>
           </View>
         ) : null}
@@ -176,7 +182,7 @@ export default function SafetyNumberScreen() {
             {alerts.map((a) => (
               <ThemedText key={a.id} style={styles.alertText}>
                 • {a.title[0]!.toUpperCase() + a.title.slice(1)}
-                {a.version ? ` (list v${a.version})` : ""}
+                
               </ThemedText>
             ))}
             {!status?.mikChanged ? (
@@ -210,10 +216,14 @@ export default function SafetyNumberScreen() {
         {status && !status.mikChanged ? (
           <View style={styles.strictRow}>
             <View style={styles.strictText}>
-              <ThemedText style={styles.strictTitle}>Strict mode</ThemedText>
+              <ThemedText style={styles.strictTitle}>Ask me before their new devices get my messages</ThemedText>
               <ThemedText style={styles.muted}>
                 New devices of this contact get your messages only after you approve them here. You are always told about device changes.
               </ThemedText>
+              <WhatsThis
+                testID="safety-strict-help"
+                text="Off by default. When on, if this contact adds a new phone, your messages are not sent to that phone until you approve it here."
+              />
             </View>
             <Switch
               testID="safety-strict-switch"
@@ -227,7 +237,7 @@ export default function SafetyNumberScreen() {
         {conversationId ? (
           <View style={styles.strictRow}>
             <View style={styles.strictText}>
-              <ThemedText style={styles.strictTitle}>Allow identified delivery for this chat</ThemedText>
+              <ThemedText style={styles.strictTitle}>Let the server see who sends messages in this chat</ThemedText>
               <ThemedText style={styles.muted} testID="allow-identified-delivery-warning">
                 {IDENTIFIED_DELIVERY_WARNING}
               </ThemedText>
@@ -244,7 +254,7 @@ export default function SafetyNumberScreen() {
         {status && !status.mikChanged ? (
           <PolicyHistoryList
             entries={policyHistory}
-            title="Approval rule history"
+            title="History of device approvals"
             emptyText="No rule changes recorded."
             testIDPrefix="contact-policy-history"
             compact

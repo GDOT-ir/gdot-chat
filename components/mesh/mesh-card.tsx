@@ -2,6 +2,7 @@
  * Round 8 — Settings card for Phone-to-Phone Mesh Fallback.
  * OFF by default behind an explicit radio-visibility warning.
  */
+import { WhatsThis } from "@/components/whats-this";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -32,13 +33,13 @@ const RELAY_MEDIA_CAPS: { label: string; bytes: number; id: string }[] = [
 const MODES: { id: MeshMode; label: string; hint: string }[] = [
   {
     id: "auto_fallback",
-    label: "Auto-Fallback",
-    hint: "Radios stay off while your server is reachable; activate only offline",
+    label: "Only when offline",
+    hint: "Bluetooth and Wi-Fi stay off while your server can be reached",
   },
   {
     id: "always_on",
-    label: "Always-On Relay",
-    hint: "Keep mesh radios active to relay nearby messages continuously",
+    label: "Always on",
+    hint: "Keep Bluetooth and Wi-Fi on to pass on nearby messages all the time",
   },
 ];
 
@@ -54,12 +55,20 @@ const TRANSPORTS: {
 }[] = [
   { key: "enableLanHotspot", id: "lan", label: "Local Wi-Fi / Hotspot" },
   { key: "enableWifiDirect", id: "wifi_direct", label: "Wi-Fi Direct" },
-  { key: "enableMultipeer", id: "multipeer", label: "Multipeer (iOS P2P Wi-Fi/BLE)" },
-  { key: "enableClassicBt", id: "classic_bt", label: "Classic Bluetooth (paired)" },
-  { key: "enableBle", id: "ble", label: "Bluetooth Low Energy (BLE)" },
+  { key: "enableMultipeer", id: "multipeer", label: "Apple nearby connection" },
+  { key: "enableClassicBt", id: "classic_bt", label: "Bluetooth (paired)" },
+  { key: "enableBle", id: "ble", label: "Bluetooth (low energy)" },
 ];
 
-export function MeshCard() {
+export type MeshCardProps = {
+  /**
+   * "main": the on/off switch and status (Settings). "advanced": connection options and
+   * diagnostics (Settings → Advanced). "all" (default) shows everything.
+   */
+  part?: "all" | "main" | "advanced";
+};
+
+export function MeshCard({ part = "all" }: MeshCardProps = {}) {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { meshRelayService } = useAppServices();
@@ -113,7 +122,7 @@ export function MeshCard() {
 
   return (
     <View
-      testID="settings-mesh-card"
+      testID={part === "advanced" ? "settings-mesh-advanced" : "settings-mesh-card"}
       style={[
         styles.card,
         {
@@ -122,10 +131,23 @@ export function MeshCard() {
         },
       ]}
     >
+      {part === "advanced" ? (
+        <ThemedText type="defaultSemiBold">Nearby offline messaging options</ThemedText>
+      ) : null}
+      {part === "advanced" && !settings.enabled ? (
+        <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.hint}>
+          Turn on nearby offline messaging in Settings to change these options.
+        </ThemedText>
+      ) : null}
+      {part !== "advanced" ? (
       <View style={styles.header}>
         <MaterialIcons name="hub" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Phone-to-Phone Mesh</ThemedText>
+          <ThemedText type="defaultSemiBold">Nearby offline messaging</ThemedText>
+          <WhatsThis
+            testID="settings-mesh-help"
+            text="Lets nearby phones pass messages to each other over Bluetooth or Wi-Fi when your server cannot be reached."
+          />
           <ThemedText
             testID="settings-mesh-status"
             lightColor={colors.textMuted}
@@ -133,10 +155,10 @@ export function MeshCard() {
             style={styles.subtitle}
           >
             {!settings.enabled
-              ? "Off · Radios disabled (recommended when online)"
+              ? "Off (recommended when you're online)"
               : snap?.active
-                ? `Active · ${activeCount} transport${activeCount === 1 ? "" : "s"}, ${peerCount} peer${peerCount === 1 ? "" : "s"}`
-                : "Standby (Auto-Fallback) · Waiting for server offline"}
+                ? `On · ${activeCount} connection type${activeCount === 1 ? "" : "s"}, ${peerCount} nearby phone${peerCount === 1 ? "" : "s"}`
+                : "Ready · turns on only if your server can't be reached"}
           </ThemedText>
         </View>
         <ScalePressable
@@ -172,7 +194,9 @@ export function MeshCard() {
         </ScalePressable>
       </View>
 
-      {showWarning && !settings.enabled ? (
+      ) : null}
+
+      {showWarning && !settings.enabled && part !== "advanced" ? (
         <View
           testID="settings-mesh-warning"
           style={[
@@ -219,10 +243,10 @@ export function MeshCard() {
         </View>
       ) : null}
 
-      {settings.enabled ? (
+      {settings.enabled && part !== "main" ? (
         <>
           <View style={styles.section}>
-            <ThemedText style={styles.sectionLabel}>Activation mode</ThemedText>
+            <ThemedText style={styles.sectionLabel}>When to turn on</ThemedText>
             <View style={styles.rowWrap}>
               {MODES.map((m) => {
                 const selected = settings.mode === m.id;
@@ -265,7 +289,7 @@ export function MeshCard() {
           </View>
 
           <View style={styles.section}>
-            <ThemedText style={styles.sectionLabel}>Transports</ThemedText>
+            <ThemedText style={styles.sectionLabel}>Connection types</ThemedText>
             <View style={styles.transportList}>
               {TRANSPORTS.map((t) => {
                 const checked = settings[t.key];
@@ -302,7 +326,7 @@ export function MeshCard() {
 
           <View style={styles.section}>
             <ThemedText style={styles.sectionLabel}>
-              Relayed media cache limit
+              Space for files passed on for others
             </ThemedText>
             <View style={styles.rowWrap}>
               {RELAY_MEDIA_CAPS.map((cap) => {
@@ -348,13 +372,14 @@ export function MeshCard() {
               darkColor={colors.textMuted}
               style={styles.hint}
             >
-              Applies only to other users&apos; forwarded files. Your own direct media sends
+              Only for files this phone passes on for other people. Your own direct media sends
               and receives have no file size limit.
             </ThemedText>
           </View>
         </>
       ) : null}
 
+      {part !== "main" ? (
       <ScalePressable
         testID="settings-mesh-open-diagnostics"
         accessibilityRole="button"
@@ -366,8 +391,9 @@ export function MeshCard() {
         contentStyle={styles.diagContent}
       >
         <MaterialIcons name="speed" size={18} color={colors.tint} />
-        <ThemedText style={styles.diagBtnText}>Mesh Diagnostics</ThemedText>
+        <ThemedText style={styles.diagBtnText}>Nearby messaging details</ThemedText>
       </ScalePressable>
+      ) : null}
     </View>
   );
 }

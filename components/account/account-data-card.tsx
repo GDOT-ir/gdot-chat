@@ -20,6 +20,7 @@ import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { DestructiveSignOutResult } from "@/lib/session/destructive-sign-out";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export type AccountDataCardProps = {
   accountsApi?: Pick<AccountsApi, "exportMyAccountData" | "deleteMyAccount">;
@@ -59,9 +60,7 @@ export function AccountDataCard({
       .catch((err) => {
         Alert.alert(
           "Export failed",
-          err instanceof Error && err.message
-            ? err.message
-            : "Could not export your account data. Try again.",
+          friendlyErrorMessage(err, "Could not export your account data. Try again.", "account-data-card"),
         );
       })
       .finally(() => setExporting(false));
@@ -122,9 +121,7 @@ export function AccountDataCard({
       })
       .catch((err) => {
         setDeleteError(
-          err instanceof Error && err.message
-            ? err.message
-            : "Could not delete your account. Your local data has not been wiped.",
+          friendlyErrorMessage(err, "Could not delete your account. Your local data has not been wiped.", "account-data-card"),
         );
       })
       .finally(() => setDeleting(false));
@@ -149,7 +146,7 @@ export function AccountDataCard({
       </View>
 
       <ThemedText style={[styles.subtitle, { color: colors.textMuted }]}>
-        Download a copy of the account metadata stored on the server, or permanently delete your
+        Download a copy of the account details stored on the server, or permanently delete your
         account from both the server and this phone.
       </ThemedText>
 

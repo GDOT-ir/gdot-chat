@@ -22,6 +22,7 @@ import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
 import { classifyPolicyChange } from "@/lib/identity/transition";
 import type { DevicePolicy } from "@/lib/identity/types";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const POLICY_WINDOW_CHOICES = [24, 48, 72, 120, 168] as const;
 
@@ -57,7 +58,7 @@ export default function DevicePolicyScreen() {
       try {
         entropy = parseRecoveryPhrase(words);
       } catch (e) {
-        Alert.alert("Recovery code", e instanceof Error ? e.message : "Check the 24 words.");
+        Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "device-policy"));
         return;
       }
     }
@@ -70,7 +71,7 @@ export default function DevicePolicyScreen() {
       Alert.alert("Saved", "Your contacts will be told that the rules changed.");
       router.back();
     } catch (e) {
-      Alert.alert("Could not save", e instanceof Error ? e.message : "Try again.");
+      Alert.alert("Could not save", friendlyErrorMessage(e, "Try again.", "device-policy"));
     } finally {
       entropy?.fill(0);
       setBusy(false);
@@ -109,7 +110,7 @@ export default function DevicePolicyScreen() {
 
       <View style={styles.switchRow}>
         <View style={styles.switchText}>
-          <ThemedText type="defaultSemiBold">Two devices can remove a device</ThemedText>
+          <ThemedText type="defaultSemiBold">Let two devices remove another device</ThemedText>
           <ThemedText style={styles.sub}>Off: only your recovery code removes a device. On: two other devices can remove a third one together (the account key is not replaced then). This needs 3 or more active devices, because the device being removed can never approve its own removal, and it cannot remove a device that approved another device still in your list. In those cases use your 24 recovery words.</ThemedText>
         </View>
         <Switch testID="policy-remove-cosign" value={draft.removeByDevices === "cosign"} onValueChange={(v) => setDraft({ ...draft, removeByDevices: v ? "cosign" : "off" })} />
@@ -121,7 +122,7 @@ export default function DevicePolicyScreen() {
             This makes your account easier to change, so it needs your 24 recovery words.
           </ThemedText>
           <TextInput testID="policy-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
-          <TextInput testID="policy-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Passphrase (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
+          <TextInput testID="policy-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Extra recovery password (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
         </>
       ) : null}
 

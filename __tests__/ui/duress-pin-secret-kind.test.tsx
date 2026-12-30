@@ -50,7 +50,7 @@ describe("Duress code matches the lock screen input", () => {
     await renderWithServices(<DuressPinScreen />, s);
     await screen.findByPlaceholderText(/digits only/);
     await save(user, "abcd1234");
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Duress PIN", expect.stringMatching(/digits only/)));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Emergency erase PIN", expect.stringMatching(/digits only/)));
     expect(kek.setDuressPin).not.toHaveBeenCalled();
   });
 
@@ -68,7 +68,7 @@ describe("Duress code matches the lock screen input", () => {
     const { s, kek } = services();
     const user = userEvent.setup();
     await renderWithServices(<DuressPinScreen />, s);
-    await screen.findByPlaceholderText("Duress password again");
+    await screen.findByPlaceholderText("Emergency erase password again");
     await save(user, "duress-word-9");
     await waitFor(() => expect(kek.setDuressPin).toHaveBeenCalledWith("real-app-secret", "duress-word-9"));
   });
@@ -78,7 +78,7 @@ describe("Duress code matches the lock screen input", () => {
     const { s, kek } = services();
     const user = userEvent.setup();
     await renderWithServices(<DuressPinScreen />, s);
-    await screen.findByPlaceholderText("Duress password again");
+    await screen.findByPlaceholderText("Emergency erase password again");
     await save(user, "87654321");
     await waitFor(() => expect(kek.setDuressPin).toHaveBeenCalledWith("real-app-secret", "87654321"));
   });
@@ -88,7 +88,7 @@ describe("Duress code matches the lock screen input", () => {
     const { s } = services();
     await renderWithServices(<DuressPinScreen />, s);
     await screen.findByTestId("duress-consequences");
-    expect(screen.getByText(/never shows whether a duress PIN is set/)).toBeTruthy();
+    expect(screen.getByText(/never shows whether an emergency erase PIN is set/)).toBeTruthy();
     expect(screen.queryByText(/duress (PIN|password) is (on|off|enabled|disabled)/i)).toBeNull();
   });
 });

@@ -29,15 +29,15 @@ export const DEFAULT_VIDEO_RECORDING_QUALITY: VideoRecordingQuality = "hd";
 export const VIDEO_RECORDING_QUALITY_LABELS: Record<VideoRecordingQuality, { title: string; subtitle: string }> = {
   original: {
     title: "Original",
-    subtitle: "Highest camera quality, no bitrate limit. Largest files, slowest to send and download.",
+    subtitle: "Best camera quality. Largest files, slowest to send and download.",
   },
   hd: {
     title: "HD",
-    subtitle: "1080p, up to 2.5 Mbit/s. Sharp video messages with much smaller files.",
+    subtitle: "Sharp video messages with much smaller files.",
   },
   standard: {
     title: "Standard",
-    subtitle: "480p, up to 1 Mbit/s. Smallest files, fastest on slow connections.",
+    subtitle: "Smallest files, fastest on slow connections.",
   },
 };
 

@@ -100,7 +100,7 @@ describe("Change PIN or password", () => {
     const { s } = services();
     await renderWithServices(<ChangePinScreen />, s);
     const note = await screen.findByTestId("change-pin-duress-note");
-    expect(note).toHaveTextContent(/you use a duress code/i);
+    expect(note).toHaveTextContent(/you use an emergency erase PIN/i);
     expect(screen.queryByText(/duress code is (set|on|off)/i)).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import LinkDeviceScreen from "@/app/(auth)/link-device";
 import DevicesScreen from "@/app/devices";
 import LinkApproveScreen from "@/app/link-approve";
 import { AppLockCard } from "@/components/identity/app-lock-card";
+import { AdvancedSection } from "@/components/settings/advanced-section";
 import { DevicePendingBanner, devicePendingBannerText } from "@/components/identity/device-pending-banner";
 import { RemovalCosignBanner, removalCosignBannerText } from "@/components/identity/removal-cosign-banner";
 import { CLIENT_VERSION } from "@/lib/config";
@@ -81,7 +82,24 @@ jest.mock("@/lib/identity/identity-rotation-flow", () => ({
 }));
 const { DeviceLinkError } = jest.requireMock("@/lib/identity/device-linking") as { DeviceLinkError: new (c: string, m: string) => Error };
 
-const expoRouter = jest.requireMock("expo-router") as { useRouter: () => { replace: jest.Mock; push: jest.Mock; back: jest.Mock } };
+const expoRouter = jest.requireMock("expo-router") as {
+  useRouter: () => { replace: jest.Mock; push: jest.Mock; back: jest.Mock };
+  useLocalSearchParams: jest.Mock;
+};
+
+/** Plain-language UI (B): key replacement opens from Settings → Advanced via ?advancedAction=. */
+function openFromAdvanced(action: "rotate-usk" | "rotate-key") {
+  expoRouter.useLocalSearchParams.mockReturnValue({ advancedAction: action });
+}
+async function reopenFromAdvanced(
+  view: { unmount: () => Promise<void> | void },
+  action: "rotate-usk" | "rotate-key",
+  services: Parameters<typeof renderWithServices>[1],
+) {
+  await view.unmount();
+  openFromAdvanced(action);
+  return renderWithServices(<DevicesScreen />, services);
+}
 const H48 = 48 * 3600_000;
 let alertSpy: jest.SpyInstance;
 
@@ -110,6 +128,7 @@ beforeEach(() => {
   alertSpy = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
 });
 afterEach(() => alertSpy.mockRestore());
+afterEach(() => expoRouter.useLocalSearchParams.mockReturnValue({}));
 
 describe("Link this phone (new phone)", () => {
   async function toQr(services = mockAppServices()) {
@@ -353,7 +372,7 @@ describe("Your devices", () => {
     const user = userEvent.setup();
     await renderWithServices(<DevicesScreen />, services);
     expect(screen.getByText("My phone · this phone")).toBeTruthy();
-    expect(screen.getByText(/Pending · active in 5 h/)).toBeTruthy();
+    expect(screen.getByText(/Waiting · active in 5 h/)).toBeTruthy();
     expect(deviceLinkService.refresh).toHaveBeenCalled();
     await user.press(screen.getByTestId(`veto-${tab.deviceId}`));
     await pressAlertButton("Cancel device");
@@ -370,7 +389,7 @@ describe("Your devices", () => {
     expect(screen.queryByTestId(`remove-${me.deviceId}`)).toBeNull();
     await user.press(screen.getByTestId(`remove-${other.deviceId}`));
     // Round 8: the dialog says the account's signing key is replaced too.
-    expect(screen.getByText(/signing key is replaced/)).toBeTruthy();
+    expect(screen.getByText(/gets a new security key/)).toBeTruthy();
     await user.type(screen.getByTestId("remove-recovery-words"), "wrong words");
     await user.press(screen.getByTestId("remove-confirm"));
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
@@ -403,7 +422,7 @@ describe("Your devices", () => {
     const other = dev({ name: null });
     const { services, deviceLinkService } = servicesWith({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true });
     await renderWithServices(<DevicesScreen />, services);
-    expect(screen.getAllByText(/Device \(name hidden until synced\)/)).toHaveLength(2);
+    expect(screen.getAllByText(/Device \(name appears after syncing\)/)).toHaveLength(2);
     expect(screen.queryByText(/hidden until active/)).toBeNull();
     const named = [{ ...me, name: "My phone" }, { ...other, name: "Laptop" }];
     await act(() => deviceLinkService.store.setState({ devices: named, thisDevice: named[0]!, hasUsk: true, uskStale: false }));
@@ -418,10 +437,10 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockRotate.mockResolvedValue({ version: 3, sessions: 1, senderKeys: 0 });
     const user = userEvent.setup();
+    openFromAdvanced("rotate-key");
     await renderWithServices(<DevicesScreen />, services);
-    expect(screen.getAllByTestId("rotate-key")).toHaveLength(1);
-    await user.press(screen.getByTestId("rotate-key"));
-    expect(screen.getByText("Rotate this phone's key?")).toBeTruthy();
+    expect(await screen.findByTestId("rotate-confirm")).toBeTruthy();
+    expect(screen.getByText("Replace this phone's security key?")).toBeTruthy();
     await user.type(screen.getByTestId("remove-recovery-words"), "not words");
     await user.press(screen.getByTestId("rotate-confirm"));
     expect(alertSpy).toHaveBeenCalledWith("Recovery code", expect.any(String));
@@ -429,7 +448,7 @@ describe("Your devices", () => {
     await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await user.press(screen.getByTestId("rotate-confirm"));
     await waitFor(() => expect(mockRotate).toHaveBeenCalledWith(services, expect.objectContaining({ passphrase: "" })));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Key rotated", expect.stringMatching(/accept the new safety number/)));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Security key replaced", expect.stringMatching(/accept your new safety number/)));
     // The entropy handed over is wiped after use.
     const passed = mockRotate.mock.calls[0]![1] as { entropy: Uint8Array };
     expect(passed.entropy.every((b) => b === 0)).toBe(true);
@@ -440,11 +459,12 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me] });
     mockRotate.mockRejectedValue(new Error("This recovery code does not belong to this account."));
     const user = userEvent.setup();
+    openFromAdvanced("rotate-key");
     await renderWithServices(<DevicesScreen />, services);
-    await user.press(screen.getByTestId("rotate-key"));
+    await screen.findByTestId("rotate-confirm");
     await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await user.press(screen.getByTestId("rotate-confirm"));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rotate the key", "This recovery code does not belong to this account."));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not replace the security key", "This recovery code does not belong to this account."));
     expect(screen.getByTestId("rotate-confirm")).toBeTruthy();
   });
 
@@ -454,9 +474,9 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me, other] });
     mockFlows.rotateUskFromServices.mockResolvedValue({});
     const user = userEvent.setup();
-    await renderWithServices(<DevicesScreen />, services);
-    await user.press(screen.getByTestId("devices-rotate-usk"));
-    expect(screen.getByText("Rotate account key (USK)?")).toBeTruthy();
+    openFromAdvanced("rotate-usk");
+    const view = await renderWithServices(<DevicesScreen />, services);
+    expect(await screen.findByText("Replace account key?")).toBeTruthy();
     expect(screen.getByText(/24-word recovery code itself does not change/)).toBeTruthy();
     await user.type(screen.getByTestId("remove-recovery-words"), "bad words");
     await user.press(screen.getByTestId("rotate-usk-confirm"));
@@ -468,12 +488,13 @@ describe("Your devices", () => {
     await fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "my-pass");
     await user.press(screen.getByTestId("rotate-usk-confirm"));
     await waitFor(() => expect(mockFlows.rotateUskFromServices).toHaveBeenCalledWith(services, expect.objectContaining({ passphrase: "my-pass" })));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Account key rotated", expect.stringMatching(/recovery code did not change/)));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Account key replaced", expect.stringMatching(/recovery code did not change/)));
     const passed = mockFlows.rotateUskFromServices.mock.calls[0]![1] as { entropy: Uint8Array };
     expect(passed.entropy.every((b) => b === 0)).toBe(true);
 
     // Reopening the modal confirms inputs were cleared on submit.
-    await user.press(screen.getByTestId("devices-rotate-usk"));
+    await reopenFromAdvanced(view, "rotate-usk", services);
+    await screen.findByTestId("rotate-usk-confirm");
     expect(screen.getByTestId("remove-recovery-words").props.value).toBe("");
     expect(screen.getByTestId("remove-recovery-passphrase").props.value).toBe("");
   });
@@ -483,16 +504,18 @@ describe("Your devices", () => {
     const { services } = servicesWith({ thisDevice: me, devices: [me] });
     mockFlows.rotateUskFromServices.mockRejectedValueOnce(new Error("Wrong recovery code."));
     const user = userEvent.setup();
-    await renderWithServices(<DevicesScreen />, services);
-    await user.press(screen.getByTestId("devices-rotate-usk"));
+    openFromAdvanced("rotate-usk");
+    const view = await renderWithServices(<DevicesScreen />, services);
+    await screen.findByTestId("rotate-usk-confirm");
     await fireEvent.changeText(screen.getByTestId("remove-recovery-words"), entropyToWords(generateRecoveryEntropy()).join(" "));
     await fireEvent.changeText(screen.getByTestId("remove-recovery-passphrase"), "secret");
     await user.press(screen.getByTestId("rotate-usk-confirm"));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not rotate account key", "Wrong recovery code."));
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith("Could not replace account key", "Wrong recovery code."));
     expect(screen.getByTestId("rotate-usk-confirm")).toBeTruthy();
 
     await user.press(screen.getByText("Cancel"));
-    await user.press(screen.getByTestId("devices-rotate-usk"));
+    await reopenFromAdvanced(view, "rotate-usk", services);
+    await screen.findByTestId("rotate-usk-confirm");
     expect(screen.getByTestId("remove-recovery-words").props.value).toBe("");
     expect(screen.getByTestId("remove-recovery-passphrase").props.value).toBe("");
   });
@@ -530,7 +553,7 @@ describe("Your devices", () => {
     expect(screen.getByTestId("devices-this-pending")).toBeTruthy();
     expect(screen.queryByTestId(`veto-${other.deviceId}`)).toBeNull();
     expect(screen.queryByTestId("devices-link-new")).toBeNull();
-    expect(screen.queryByTestId("rotate-key")).toBeNull();
+    expect(screen.queryByTestId("rotate-confirm")).toBeNull();
   });
 });
 
@@ -546,20 +569,26 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
   });
   const STRICT = { pendingWindowHours: 72, addMode: "cosign" as const, removeByDevices: "cosign" as const };
 
-  it("Devices shows the account's rules and opens the rules screen", async () => {
+  it("the rules moved off Devices; Settings → Advanced opens the rules screen", async () => {
     const me = dev({ isThisDevice: true });
     const services = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me], policy: STRICT }) } as never);
     const user = userEvent.setup();
     await renderWithServices(<DevicesScreen />, services);
-    expect(screen.getByText("Device approval rules · two devices to add · two devices to remove")).toBeTruthy();
-    await user.press(screen.getByTestId("devices-policy"));
+    expect(await screen.findByTestId("devices-link-new")).toBeTruthy();
+    expect(screen.queryByTestId("devices-policy")).toBeNull();
+    await renderWithServices(<AdvancedSection items={{}} onToggle={() => undefined} />, services);
+    expect(screen.queryByTestId("settings-advanced-device-rules")).toBeNull();
+    await user.press(screen.getByTestId("settings-advanced-toggle"));
+    await user.press(screen.getByTestId("settings-advanced-device-rules"));
     expect(expoRouter.useRouter().push).toHaveBeenCalledWith("/device-policy");
   });
 
-  it("Devices shows the default wait when nothing was changed", async () => {
+  it("Devices no longer shows the rules summary", async () => {
     const me = dev({ isThisDevice: true });
     await renderWithServices(<DevicesScreen />, mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me] }) } as never));
-    expect(screen.getByText("Device approval rules · 48 h wait")).toBeTruthy();
+    expect(await screen.findByTestId("devices-link-new")).toBeTruthy();
+    expect(screen.queryByText(/Rules for adding and removing devices/)).toBeNull();
+    expect(screen.queryByText(/48 h wait/)).toBeNull();
   });
 
   it("removing an active device offers 'remove with another device' only when the rules allow it", async () => {
@@ -612,7 +641,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices-blocked")).toBeNull();
       expect(screen.getByTestId("remove-with-devices-usk-note")).toBeTruthy();
-      expect(screen.getByText(/Replacing the account key \(USK, which encrypts device names\) requires your 24-word recovery code/)).toBeTruthy();
+      expect(screen.getByText(/Replacing the account key \(which protects device names\) requires your 24-word recovery code/)).toBeTruthy();
       await user.press(screen.getByTestId("remove-with-devices"));
       await waitFor(() => expect(removal.request).toHaveBeenCalledWith(target.deviceId));
     });
@@ -627,7 +656,7 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       await user.press(screen.getByTestId(`remove-${target.deviceId}`));
       expect(screen.queryByTestId("remove-with-devices")).toBeNull();
       expect(screen.getByTestId("remove-with-devices-blocked")).toBeTruthy();
-      expect(screen.getByText(/needs a third active device to co-sign/)).toBeTruthy();
+      expect(screen.getByText(/needs a third active device to approve/)).toBeTruthy();
       expect(screen.getByText(/24 recovery words above/)).toBeTruthy();
       expect(screen.getByTestId("remove-confirm")).toBeTruthy();
       expect(removal.request).not.toHaveBeenCalled();
@@ -726,32 +755,36 @@ describe("Device approval rules in Devices and Link (round 9)", () => {
       const me = dev({ isThisDevice: true, name: null });
       const other = dev({ name: null });
       const user = userEvent.setup();
-      const { unmount } = await renderWithServices(
-        <DevicesScreen />,
-        mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never),
-      );
+      const staleServices = mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: false, uskStale: true }) } as never);
+      const first = await renderWithServices(<DevicesScreen />, staleServices);
 
       // Recovery-code removal modal shows the warning.
       await user.press(screen.getByTestId(`remove-${other.deviceId}`));
       expect(screen.getByTestId("stale-usk-names-warning")).toBeTruthy();
       await user.press(screen.getByText("Cancel"));
+      await first.unmount();
 
-      // Standalone USK rotation modal shows the warning.
-      await user.press(screen.getByTestId("devices-rotate-usk"));
+      // Standalone USK rotation modal (opened from Settings → Advanced) shows the warning.
+      openFromAdvanced("rotate-usk");
+      const second = await renderWithServices(<DevicesScreen />, staleServices);
+      await screen.findByTestId("rotate-usk-confirm");
       expect(screen.getByTestId("stale-usk-names-warning")).toBeTruthy();
-      await user.press(screen.getByText("Cancel"));
+      await second.unmount();
 
       // Identity-key rotation modal does NOT clear names, so no warning.
-      await user.press(screen.getByTestId("rotate-key"));
+      openFromAdvanced("rotate-key");
+      const third = await renderWithServices(<DevicesScreen />, staleServices);
+      await screen.findByTestId("rotate-confirm");
       expect(screen.queryByTestId("stale-usk-names-warning")).toBeNull();
-      await unmount();
+      await third.unmount();
 
       // When USK is current (uskStale: false), no warning is shown.
+      openFromAdvanced("rotate-usk");
       await renderWithServices(
         <DevicesScreen />,
         mockAppServices({ deviceLinkService: mockDeviceLinkService({ thisDevice: me, devices: [me, other], hasUsk: true, uskStale: false }) } as never),
       );
-      await user.press(screen.getByTestId("devices-rotate-usk"));
+      await screen.findByTestId("rotate-usk-confirm");
       expect(screen.queryByTestId("stale-usk-names-warning")).toBeNull();
     });
   });

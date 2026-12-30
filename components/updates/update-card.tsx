@@ -79,7 +79,7 @@ export function UpdateCard() {
       return `You are up to date (v${state.currentVersionName}, build ${state.currentVersionCode}).`;
     }
     if (state.status === "ready_to_install") {
-      return "Verified update downloaded and ready to install.";
+      return "Update downloaded and checked. Ready to install.";
     }
     if (state.status === "needs_permission") {
       return "Allow GDOT-chat to install apps in Android Settings, then tap Install again.";
@@ -87,7 +87,7 @@ export function UpdateCard() {
     if (state.status === "error" && state.error) {
       return state.error;
     }
-    return `Current version: v${state.currentVersionName} (build ${state.currentVersionCode}). Signed updates come directly from your server.`;
+    return `Current version: v${state.currentVersionName} (build ${state.currentVersionCode}). Updates are checked to make sure they come from your server.`;
   })();
 
   return (

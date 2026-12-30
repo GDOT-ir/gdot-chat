@@ -12,7 +12,7 @@
 import type { IDatabase } from "@/lib/db/database-types";
 
 export const FIRST_CONTACT_CONSENT_NOTICE =
-  "This first message won't be anonymous: the server will see it's from you. After they reply, messages become anonymous.";
+  "For this first message, the server will see it's from you. After they reply, the server can't see who sends messages between you.";
 
 export interface IFirstContactConsentStore {
   isConsented(conversationId: string): Promise<boolean>;

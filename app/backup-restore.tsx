@@ -23,11 +23,12 @@ import type { RestoreReport } from "@/lib/backup/backup-importer";
 import { formatBackupDate, formatBackupSize } from "@/lib/backup/backup-ui-text";
 import { HistoryKeepAwake } from "@/lib/history/keep-awake";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 type Chosen = { uri: string; name: string; size: number; created: number | null; picked: boolean };
 
 const ERROR_TEXT: Record<string, string> = {
-  WRONG_PASSPHRASE: "Wrong passphrase, or the file was changed.",
+  WRONG_PASSPHRASE: "Wrong password, or the file was changed.",
   NOT_A_BACKUP: "This is not a gdot backup file.",
   UNSUPPORTED_VERSION: "This backup was made by a newer version of the app. Update the app first.",
   BAD_PARAMS: "This backup file has unsafe settings and was refused.",
@@ -141,7 +142,8 @@ export default function BackupRestoreScreen() {
     } catch (e) {
       const code = (e as { code?: string }).code;
       const msg = e instanceof Error ? e.message : "";
-      if (code !== "CANCELLED") setError((code && ERROR_TEXT[code]) || (/AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? "Wrong PIN." : msg || "Restore failed. Nothing was changed."));
+      const shown = friendlyErrorMessage(e, "", "backup-restore");
+      if (code !== "CANCELLED") setError((code && ERROR_TEXT[code]) || (/AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? "Wrong PIN." : shown || "Restore failed. Nothing was changed."));
       setRetryAt(await svc.retryAt());
       setNow(Date.now());
     } finally {
@@ -225,8 +227,8 @@ export default function BackupRestoreScreen() {
 
       <ThemedText type="defaultSemiBold">App PIN</ThemedText>
       <TextInput testID="backup-restore-pin" value={pin} onChangeText={setPin} secureTextEntry placeholder="Your app PIN" style={styles.input} autoCapitalize="none" autoCorrect={false} />
-      <ThemedText type="defaultSemiBold">Backup passphrase</ThemedText>
-      <TextInput testID="backup-restore-pass" value={pass} onChangeText={setPass} secureTextEntry placeholder="The passphrase you chose for the backup" style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <ThemedText type="defaultSemiBold">Backup password</ThemedText>
+      <TextInput testID="backup-restore-pass" value={pass} onChangeText={setPass} secureTextEntry placeholder="The password you chose for the backup" style={styles.input} autoCapitalize="none" autoCorrect={false} />
 
       <View style={styles.row}>
         <Switch testID="backup-restore-settings" value={withSettings} onValueChange={setWithSettings} />

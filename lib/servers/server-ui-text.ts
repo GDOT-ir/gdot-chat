@@ -7,11 +7,11 @@ import { isServerQr, parseServerQr } from "./server-qr";
 export function trustLabel(p: Pick<ServerProfile, "trustMode" | "pinMode">): string {
   switch (p.trustMode) {
     case "pinned":
-      return p.pinMode === "leaf" ? "Pinned (server certificate — renew the pin with each new certificate)" : "Pinned (certificate authority)";
+      return p.pinMode === "leaf" ? "Confirmed (server's own certificate — update the code when the certificate changes)" : "Confirmed (certificate issuer)";
     case "unconfirmed":
-      return "Not confirmed yet — check the server's fingerprint";
+      return "Not confirmed yet — check the server's security code";
     case "system":
-      return "Not pinned (development only)";
+      return "Not confirmed (development only)";
     case "dev-http":
       return "Not encrypted (http, development only)";
   }

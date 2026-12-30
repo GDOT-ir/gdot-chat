@@ -79,7 +79,7 @@ export const settingsSections: SettingsSection[] = [
       {
         id: "group-unverified-block",
         title: "Don't send to groups with unverified new members",
-        subtitle: "Off by default. When on, this phone shares no group key with a new member, and does not send, until you verify their safety number.",
+        subtitle: "Off by default. When on, this phone sends nothing to a group with a new member until you verify that member's safety number.",
         icon: "verified-user",
         hasToggle: true,
         enabled: false,
@@ -94,8 +94,8 @@ export const settingsSections: SettingsSection[] = [
       {
         id: "devices",
         href: "/devices",
-        title: "Linked devices",
-        subtitle: "Manage active sessions",
+        title: "Your devices",
+        subtitle: "Phones linked to your account",
         icon: "devices",
         value: "2",
       },
@@ -138,7 +138,7 @@ export const settingsSections: SettingsSection[] = [
       {
         id: "auto-download",
         title: "Auto-download media",
-        subtitle: "Photos, videos, APKs, and files",
+        subtitle: "Photos, videos, app files, and other files",
         icon: "download",
         value: "Wi-Fi",
       },
@@ -157,8 +157,8 @@ export const settingsSections: SettingsSection[] = [
     items: [
       {
         id: "intranet-local-backup-only",
-        title: "Local-only backups (Intranet mode)",
-        subtitle: "Off by default. When on, encrypted backups can only be saved to this phone's local storage and cannot be shared to cloud apps.",
+        title: "Keep backups on this phone only",
+        subtitle: "Off by default. When on, backups can only be saved on this phone, not shared to other apps.",
         icon: "phonelink-lock",
         hasToggle: true,
         enabled: false,
@@ -173,8 +173,8 @@ export const settingsCategories = {
   privacy: { id: "privacy", title: "Privacy" },
   security: { id: "security", title: "Security" },
   appearance: { id: "appearance", title: "Appearance & notifications" },
-  network: { id: "network", title: "Network & connections" },
+  network: { id: "network", title: "Servers & offline messaging" },
   data: { id: "data", title: "Chats, data & backup" },
-  about: { id: "about", title: "About & diagnostics" },
+  about: { id: "about", title: "About & help" },
   "account-management": { id: "account-management", title: "Account management & danger zone" },
 } as const;

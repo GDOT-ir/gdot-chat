@@ -17,6 +17,7 @@ import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const BIOMETRIC_DISABLED_MESSAGE =
   "Biometric unlock was turned off because it could not be renewed after changing your PIN or password. Unlock the app with your new PIN or password. To turn biometric unlock back on, open Settings and enable the fingerprint or Face ID unlock option under App lock & devices.";
@@ -54,7 +55,7 @@ export default function ChangePinScreen() {
     try {
       validateAppPin(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message.replace(/App PIN/g, "PIN or password") : "Invalid PIN or password.");
+      setError(friendlyErrorMessage(e, "Invalid PIN or password.", "change-pin").replace(/App PIN/g, "PIN or password"));
       return;
     }
     if (next !== confirm) {
@@ -118,7 +119,7 @@ export default function ChangePinScreen() {
         Enter your current PIN or password, then choose a new one. You can use digits only (a PIN) or letters and symbols (a password). Your chats stay on this phone.
       </ThemedText>
       <ThemedText style={styles.muted} testID="change-pin-duress-note">
-        If you switch between a digits-only PIN and a password, and you use a duress code, update the duress code afterwards so you can still type it on the lock screen.
+        If you switch between a digits-only PIN and a password, and you use an emergency erase PIN, update it afterwards so you can still type it on the lock screen.
       </ThemedText>
       <TextInput
         testID="change-pin-current"

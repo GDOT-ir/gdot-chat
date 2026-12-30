@@ -86,11 +86,11 @@ export default function ServerAddScreen() {
         <ThemedText type="subtitle">{p.displayName}</ThemedText>
         <ThemedText style={ui.muted}>{p.baseUrl}</ThemedText>
         <View style={ui.card}>
-          <ThemedText type="defaultSemiBold">Server id</ThemedText>
+          <ThemedText type="defaultSemiBold">Server ID</ThemedText>
           <ThemedText testID="server-add-id" style={ui.mono} selectable>
             {p.serverId}
           </ThemedText>
-          {p.pins.length ? <ThemedText type="defaultSemiBold">Pinned certificate</ThemedText> : null}
+          {p.pins.length ? <ThemedText type="defaultSemiBold">Server security code</ThemedText> : null}
           {p.pins.map((x) => (
             <Fingerprint key={x.sha256} pin={x.sha256} />
           ))}
@@ -153,7 +153,7 @@ export default function ServerAddScreen() {
   return (
     <ScrollView contentContainerStyle={ui.container} testID="server-add-screen">
       <ThemedText type="subtitle">Scan the server’s code</ThemedText>
-      <ThemedText style={ui.muted}>The server’s admin can show a code with its address and security pins.</ThemedText>
+      <ThemedText style={ui.muted}>The server’s admin can show a code with its address and security code.</ThemedText>
       <PrimaryButton label="Scan code" testID="server-add-scan" disabled={busy} onPress={() => setScan(true)} />
       <Field label="Or paste the code" value={code} onChangeText={setCode} placeholder="gdot-server:v1:…" testID="server-add-code" />
       <SecondaryButton label="Use this code" testID="server-add-code-go" disabled={busy || !code.trim()} onPress={() => fromCode(code)} />
@@ -163,15 +163,15 @@ export default function ServerAddScreen() {
       </ThemedText>
       <Field label="Address" value={url} onChangeText={setUrl} placeholder="https://chat.example.org" keyboardType="url" testID="server-add-url" />
       <Field label="Name (optional)" value={name} onChangeText={setName} placeholder="Work" testID="server-add-name" />
-      <Field label="Pin (from the server's admin)" value={pins} onChangeText={setPins} placeholder="sha256/… or 64 hex digits" multiline testID="server-add-pins" />
-      <Field label="Backup pin (optional)" value={backupPins} onChangeText={setBackupPins} placeholder="sha256/…" multiline testID="server-add-backup" />
+      <Field label="Security code (from the server's admin)" value={pins} onChangeText={setPins} placeholder="Code from the admin" multiline testID="server-add-pins" />
+      <Field label="Backup security code (optional)" value={backupPins} onChangeText={setBackupPins} placeholder="Code from the admin" multiline testID="server-add-backup" />
       <View style={ui.row}>
         <Switch testID="server-add-leaf" value={leaf} onValueChange={setLeaf} />
-        <ThemedText style={{ flex: 1 }}>The pin is the server’s own certificate (leaf)</ThemedText>
+        <ThemedText style={{ flex: 1 }}>This code is for the server’s own certificate</ThemedText>
       </View>
       {leaf ? <ThemedText style={ui.warn}>{LEAF_MODE_WARNING}</ThemedText> : null}
       <ThemedText style={ui.muted}>
-        No pin? The app shows the server’s fingerprint next, for you to compare.{isDevBuild() ? " (Development build: http addresses are allowed.)" : ""}
+        No security code? The app shows the server’s security code next, for you to compare.{isDevBuild() ? " (Development build: http addresses are allowed.)" : ""}
       </ThemedText>
       {error ? (
         <ThemedText testID="server-add-error" style={ui.error}>

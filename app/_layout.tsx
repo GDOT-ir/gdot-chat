@@ -93,9 +93,9 @@ function RootNavigation() {
         />
         <Stack.Screen
           name="device-policy"
-          options={{ title: "Device approval rules" }}
+          options={{ title: "Rules for adding and removing devices" }}
         />
-        <Stack.Screen name="duress-pin" options={{ title: "Duress PIN" }} />
+        <Stack.Screen name="duress-pin" options={{ title: "Emergency erase PIN" }} />
         <Stack.Screen name="change-pin" options={{ title: "Change PIN or password" }} />
         <Stack.Screen name="enable-biometrics" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen
@@ -112,7 +112,7 @@ function RootNavigation() {
         <Stack.Screen name="servers" options={{ title: "Servers" }} />
         <Stack.Screen name="server-add" options={{ title: "Add a server" }} />
         <Stack.Screen name="server-detail" options={{ title: "Server" }} />
-        <Stack.Screen name="mesh-diagnostics" options={{ title: "Mesh Diagnostics" }} />
+        <Stack.Screen name="mesh-diagnostics" options={{ title: "Nearby messaging details" }} />
         <Stack.Screen name="message-requests" options={{ title: "Message requests" }} />
         <Stack.Screen name="blocked-users" options={{ title: "Blocked users" }} />
         <Stack.Screen name="about" options={{ title: "About & Legal" }} />

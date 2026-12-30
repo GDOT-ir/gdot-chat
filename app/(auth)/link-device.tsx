@@ -26,6 +26,7 @@ import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 const LINK_POLL_MS = 2000;
 
@@ -70,7 +71,7 @@ export default function LinkDeviceScreen() {
         setStatus("waiting");
         setStep("qr");
       } catch (e) {
-        Alert.alert("Could not start linking", e instanceof Error ? e.message : "Try again");
+        Alert.alert("Could not start linking", friendlyErrorMessage(e, "Try again", "link-device"));
       } finally {
         endSuppressBackgroundLock();
         setBusy(false);
@@ -83,7 +84,7 @@ export default function LinkDeviceScreen() {
     try {
       validateAppPin(pin);
     } catch (e) {
-      Alert.alert("Invalid PIN or password", e instanceof Error ? e.message : "Check your PIN or password");
+      Alert.alert("Invalid PIN or password", friendlyErrorMessage(e, "Check your PIN or password", "link-device"));
       return;
     }
     if (pin !== confirm) {
@@ -112,7 +113,7 @@ export default function LinkDeviceScreen() {
             setDone(result);
             setStep("done");
           } catch (e) {
-            Alert.alert("Linking failed", e instanceof Error ? e.message : "Try again");
+            Alert.alert("Linking failed", friendlyErrorMessage(e, "Try again", "link-device"));
             setStep("expired");
           } finally {
             endSuppressBackgroundLock();
@@ -211,7 +212,7 @@ export default function LinkDeviceScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ThemedText type="title">{done?.state === "PENDING" ? "Linked — pending" : "Linked"}</ThemedText>
+      <ThemedText type="title">{done?.state === "PENDING" ? "Linked — waiting to become active" : "Linked"}</ThemedText>
       {done?.state === "PENDING" && done.activatesAt ? (
         <ThemedText style={styles.sub} testID="link-pending-notice">
           {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - renderedAt) / 3_600_000)))}). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}

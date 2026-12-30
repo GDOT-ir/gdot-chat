@@ -443,7 +443,7 @@ describe("Restore from a backup", () => {
     await fireEvent.changeText(screen.getByTestId("backup-restore-pin"), "1111");
     await fireEvent.changeText(screen.getByTestId("backup-restore-pass"), "wrong " + randomId("p"));
     await user.press(screen.getByTestId("backup-restore-start"));
-    await waitFor(() => expect(screen.getByTestId("backup-restore-error")).toHaveTextContent("Wrong passphrase, or the file was changed."));
+    await waitFor(() => expect(screen.getByTestId("backup-restore-error")).toHaveTextContent("Wrong password, or the file was changed."));
     expect(screen.getByTestId("backup-restore-wait")).toHaveTextContent(/Try again in (29|30) s/);
     expect(screen.getByTestId("backup-restore-start")).toBeDisabled();
   });

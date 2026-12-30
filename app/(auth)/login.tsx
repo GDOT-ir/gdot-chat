@@ -22,6 +22,7 @@ import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export default function LoginScreen() {
   const colors = useColors();
@@ -58,7 +59,7 @@ export default function LoginScreen() {
         router.push("/(auth)/set-app-pin" as Href);
         return;
       }
-      Alert.alert("Sign-in failed", e instanceof Error ? e.message : "Unknown error");
+      Alert.alert("Sign-in failed", friendlyErrorMessage(e, "Unknown error", "login"));
     } finally {
       endSuppressBackgroundLock();
       setLoading(false);

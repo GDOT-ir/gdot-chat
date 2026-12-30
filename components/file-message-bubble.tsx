@@ -17,6 +17,7 @@ import { formatFileSize } from "@/lib/chat/format-file-size";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
 import { useColors } from "@/stores/theme-store";
+import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
 export const SHARE_LOCK_EXEMPTION_MS = 120_000;
 export const SHARE_UNAVAILABLE_TEXT = "Opening files is not available on this device.";
@@ -77,7 +78,7 @@ export function FileMessageBubble({
         { maxMs: SHARE_LOCK_EXEMPTION_MS },
       );
     } catch (e) {
-      onError?.(e instanceof Error ? e.message : "Could not open the file.");
+      onError?.(friendlyErrorMessage(e, "Could not open the file.", "file-message-bubble"));
     } finally {
       setOpening(false);
     }

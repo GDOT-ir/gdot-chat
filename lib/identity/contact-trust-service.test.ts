@@ -155,7 +155,7 @@ describe("ContactTrustService", () => {
     const bob = await fakeAccount(1);
     const server = fakeListServer(me, bob);
     const p = await phone(me, me.devices[0]!.deviceId, server, { withUsk: false });
-    await expect(p.service.markVerified(bob.userId)).rejects.toThrow(/signing key/);
+    await expect(p.service.markVerified(bob.userId)).rejects.toThrow(/can.t verify contacts yet/);
   });
 
   it("syncs the cross-signature to our other active device, which checks it against our USK", async () => {
