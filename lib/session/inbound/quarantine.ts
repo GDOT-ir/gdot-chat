@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import { base64ToBytes, textToBytes } from "@/lib/crypto/encoding";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -159,7 +160,7 @@ export async function retryIdentityQuarantine(
       await decryptQuarantined(rt, row, conversation);
     } catch (e) {
       if (__DEV__) {
-        console.warn(
+        devWarn(
           "[InboundEnvelopeProcessor] identity quarantine retry failed",
           row.serverEnvelopeId,
           e instanceof Error ? e.message : e,

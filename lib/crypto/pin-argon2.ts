@@ -6,6 +6,7 @@
  * block the UI for many seconds at 64 MiB). Noble is used on web, in Node tests, and as the
  * test-vector reference (RFC 9106).
  */
+import { devLog } from "@/lib/ui/logger";
 import { argon2id as nobleArgon2id } from "@noble/hashes/argon2.js";
 import { Platform } from "react-native";
 import { argon2 as quickCryptoArgon2 } from "react-native-quick-crypto";
@@ -177,7 +178,7 @@ export async function derivePinArgon2Key(
   try {
     const key = await deriveArgon2idNative(password, salt, params);
     if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.log(`[pin-argon2] native m=${params.m}KiB t=${params.t} ${Date.now() - t0}ms`);
+      devLog(`[pin-argon2] native m=${params.m}KiB t=${params.t} ${Date.now() - t0}ms`);
     }
     return key;
   } catch (err) {

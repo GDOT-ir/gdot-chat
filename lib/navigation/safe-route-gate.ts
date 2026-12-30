@@ -11,6 +11,7 @@
  *  - Pending navigations queue in memory until the app lock is unlocked and SQLCipher is open.
  *  - Action-type external links require explicit user confirmation after unlock.
  */
+import { devWarn } from "@/lib/ui/logger";
 import {
   isValidNotificationToken,
   isValidRouteUuid,
@@ -173,7 +174,7 @@ export function resolveExternalDeepLink(
   rawUrl: string,
   opts?: { warn?: (msg: string) => void },
 ): ExternalGateResult {
-  const warn = opts?.warn ?? ((msg: string) => console.warn(msg));
+  const warn = opts?.warn ?? ((msg: string) => devWarn(msg));
   const parsed = parseIncomingPath(rawUrl);
   if (parsed === "too_long") return fallbackResult("too_long", warn);
   if (!parsed) return fallbackResult("invalid_url", warn);

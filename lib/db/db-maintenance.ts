@@ -16,6 +16,7 @@
  * 15 min by default). FTS optimize always runs before the WAL truncate so the pages it writes
  * are checkpointed and truncated in the same pass.
  */
+import { devWarn } from "@/lib/ui/logger";
 import type { IDatabase } from "./database-types";
 
 export const DB_MAINTENANCE_WAL_INTERVAL_MS = 15 * 60 * 1000;
@@ -95,7 +96,7 @@ export class DbMaintenanceScheduler {
 
   private log(step: string): void {
     // Never log the error itself: SQLite messages can echo SQL text.
-    if (__DEV__) console.warn(`[DbMaintenance] ${step} skipped (database busy, closing or unavailable)`);
+    if (__DEV__) devWarn(`[DbMaintenance] ${step} skipped (database busy, closing or unavailable)`);
   }
 
   async run(db: DbMaintenanceTarget | null | undefined, options: DbMaintenanceOptions = {}): Promise<DbMaintenanceResult> {

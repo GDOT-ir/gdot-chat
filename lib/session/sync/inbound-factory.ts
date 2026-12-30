@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { SignalService } from "@/lib/crypto/signal-service";
 import type { IConversationStore } from "@/lib/db/conversation-store";
@@ -223,7 +224,7 @@ export function createInboundProcessor(
     },
     logFailure: ({ envelopeId, errorClass, errorName }) => {
       if (__DEV__) {
-        console.warn("[SyncService] inbound failure", envelopeId, errorClass, errorName);
+        devWarn("[SyncService] inbound failure", envelopeId, errorClass, errorName);
       }
       const onError = host.getOnError();
       if (errorClass === "transient") {

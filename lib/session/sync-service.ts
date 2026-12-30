@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { isDevicePendingError } from "@/lib/api/api-client";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import type { SignalRClient } from "@/lib/api/signalr-client";
@@ -474,13 +475,13 @@ export class SyncService {
           : this.signalService.replenishLocalPreKeysIfNeeded();
       void replenish.catch((e) => {
         if (isQuietDbCancel(e) || isDevicePendingError(e)) return;
-        console.warn("[SyncService] PreKeysLow replenish failed", e instanceof Error ? e.message : e);
+        devWarn("[SyncService] PreKeysLow replenish failed", e instanceof Error ? e.message : e);
       });
     });
     this.signalr.setGroupMembershipChangedHandler((payload) => {
       void this.handleGroupMembershipChanged(payload).catch((e) => {
         if (isQuietDbCancel(e)) return;
-        if (__DEV__) console.warn("[SyncService] group membership handler failed", e instanceof Error ? e.message : e);
+        if (__DEV__) devWarn("[SyncService] group membership handler failed", e instanceof Error ? e.message : e);
       });
     });
     this.signalr.setSessionResetHandler((fromDeviceId) => {

@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { isDevicePendingError } from "@/lib/api/api-client";
 import type { SignalRClient } from "@/lib/api/signalr-client";
 import {
@@ -113,7 +114,7 @@ export class SyncTransportController {
           try {
             await this.host.signalr.connect();
           } catch {
-            if (__DEV__) console.warn("[SyncService] SignalR connect failed");
+            if (__DEV__) devWarn("[SyncService] SignalR connect failed");
             this.host.setSignalRConnected(false);
             this.startPolling();
           }
@@ -164,7 +165,7 @@ export class SyncTransportController {
       }
     } catch (e) {
       if (!isQuietDbCancel(e) && !isDevicePendingError(e) && alive()) {
-        console.warn(
+        devWarn(
           "[SyncService] startup pre-key replenish failed",
           e instanceof Error ? e.message : e,
         );
@@ -175,7 +176,7 @@ export class SyncTransportController {
       await this.host.getMediaTransfer()?.resumeInterrupted();
     } catch (e) {
       if (!isQuietDbCancel(e) && __DEV__) {
-        console.warn(
+        devWarn(
           "[SyncService] resumeInterrupted failed",
           e instanceof Error ? e.message : e,
         );

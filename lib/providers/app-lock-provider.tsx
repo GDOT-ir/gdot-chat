@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { type Href, usePathname, useRouter } from "expo-router";
 import React, {
   createContext,
@@ -281,7 +282,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
   // GC-16: a dead native DB handle cannot recover in place — lock, so the next unlock reopens it.
   useEffect(() => {
     return db.onDeadHandle?.(() => {
-      if (__DEV__) console.warn("[AppLock] native DB handle died; locking to reopen it");
+      if (__DEV__) devWarn("[AppLock] native DB handle died; locking to reopen it");
       if (appLockStore.isUnlocked) appLockStore.lock();
       else setDbReady(false);
     });

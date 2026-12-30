@@ -1,3 +1,4 @@
+import { devLog } from "@/lib/ui/logger";
 import { t } from "@/lib/i18n";
 /** User-visible stages of account setup on this phone. */
 export type RegistrationStage = "securing-pin" | "creating-keys" | "registering-account";
@@ -63,13 +64,13 @@ export function createRegistrationProgress(
         outcome = "ok";
         return result;
       } finally {
-        console.log(`[signup-timing] ${step} ${outcome} ${Date.now() - started}ms`);
+        devLog(`[signup-timing] ${step} ${outcome} ${Date.now() - started}ms`);
       }
     },
     finish(outcome = "ok") {
       if (!logTimings || finished) return;
       finished = true;
-      console.log(`[signup-timing] total ${outcome} ${Date.now() - totalStarted}ms`);
+      devLog(`[signup-timing] total ${outcome} ${Date.now() - totalStarted}ms`);
     },
   };
 }

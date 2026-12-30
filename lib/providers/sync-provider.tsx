@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { type Href, useRouter } from "expo-router";
 import React, { useEffect, useRef, useLayoutEffect } from "react";
 
@@ -44,7 +45,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         const health = await checkLocalIdentityHealth({ identityStore, cryptoKeyStore });
         if (!alive) return;
         if (needsSetUpAgain(health)) {
-          console.warn(`[SyncProvider] identity self-check failed (${health}); sync not started`);
+          devWarn(`[SyncProvider] identity self-check failed (${health}); sync not started`);
           routerRef.current.replace(SET_UP_AGAIN_ROUTE as Href);
           return;
         }

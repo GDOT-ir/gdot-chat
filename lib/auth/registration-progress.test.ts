@@ -39,23 +39,14 @@ describe("registration progress", () => {
     expect(log).not.toHaveBeenCalled();
   });
 
-  it("enables non-secret timing logs through navigation in an opted-in release build", async () => {
+  it("emits no console logs in release builds even when EXPO_PUBLIC_SIGNUP_TIMING=1", async () => {
     vi.stubGlobal("__DEV__", false);
     vi.stubEnv("EXPO_PUBLIC_SIGNUP_TIMING", "1");
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const secret = "secret-" + crypto.randomUUID();
     const progress = createRegistrationProgress();
-    await progress.time("prepare-device", async () => secret);
-    await progress.time("navigate", async () => secret);
+    await progress.time("prepare-device", async () => "ok");
     progress.finish();
-    progress.finish();
-    const lines = log.mock.calls.map((c) => c.join(" "));
-    expect(lines).toEqual([
-      expect.stringMatching(/^\[signup-timing\] prepare-device ok \d+ms$/),
-      expect.stringMatching(/^\[signup-timing\] navigate ok \d+ms$/),
-      expect.stringMatching(/^\[signup-timing\] total ok \d+ms$/),
-    ]);
-    expect(lines.join(" ")).not.toContain(secret);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it("keeps timing logs enabled in dev builds by default", async () => {
@@ -67,6 +58,7 @@ describe("registration progress", () => {
   });
 
   it("dev timing logs contain only the step, outcome and duration", async () => {
+    vi.stubGlobal("__DEV__", true);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const secret = "secret-" + crypto.randomUUID();
     const progress = createRegistrationProgress(undefined, true);

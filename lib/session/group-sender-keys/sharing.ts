@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { SenderKeyState } from "@/lib/crypto/sender-keys";
 import { serializeSenderKeyRequest } from "@/lib/session/group-control-payload";
 import { shareLogDeviceRef } from "@/lib/session/sender-key-share-log";
@@ -39,7 +40,7 @@ export async function memberDevicesOrNone(
     return await host.getDeps().listMemberDevices(userId);
   } catch (e) {
     if (__DEV__) {
-      console.warn(
+      devWarn(
         "[GroupSenderKeys] member devices unavailable",
         userId,
         e instanceof Error ? e.message : e,

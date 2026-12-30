@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { Conversation } from "@/lib/db/types";
 
 import { SESSION_RESET_CLIENT_COOLDOWN_MS } from "./constants";
@@ -87,7 +88,7 @@ export async function maybeSendSessionReset(
     rt.deps.sessionResetCooldown.markSent(peerDeviceId, now);
   } catch (e) {
     if (__DEV__) {
-      console.warn(
+      devWarn(
         "[InboundEnvelopeProcessor] session reset request failed",
         e instanceof Error ? e.message : e,
       );

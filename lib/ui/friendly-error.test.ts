@@ -5,10 +5,20 @@ import { friendlyErrorMessage, isSecurityWarningMessage, logUiError } from "@/li
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("friendlyErrorMessage", () => {
-  it("uses the fallback for internal errors and logs the raw detail without secrets", () => {
+  it("is silent in release builds (__DEV__ === false)", () => {
+    vi.stubGlobal("__DEV__", false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const shown = friendlyErrorMessage(new Error("nonce must be 32 bytes"), "Something went wrong. Try again.", "unit");
+    expect(shown).toBe("Something went wrong. Try again.");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("uses the fallback for internal errors and logs the raw detail without secrets in dev builds", () => {
+    vi.stubGlobal("__DEV__", true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const token = "Bearer " + randomBytes(24).toString("hex");
     const shown = friendlyErrorMessage(new Error("nonce must be 32 bytes " + token), "Something went wrong. Try again.", "unit");
@@ -60,6 +70,7 @@ describe("friendlyErrorMessage", () => {
   });
 
   it("never throws when logging fails", () => {
+    vi.stubGlobal("__DEV__", true);
     vi.spyOn(console, "warn").mockImplementation(() => {
       throw new Error("log failed");
     });

@@ -167,6 +167,7 @@ describe("SyncService deferred startup work", () => {
   });
 
   it("a failing replenish neither rejects start() nor blocks the media resume", async () => {
+    vi.stubGlobal("__DEV__", true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const { sync, resume } = build({
       replenish: async () => {
@@ -178,6 +179,7 @@ describe("SyncService deferred startup work", () => {
     expect(resume).toHaveBeenCalledTimes(1);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+    vi.unstubAllGlobals();
     await sync.stop();
   });
 

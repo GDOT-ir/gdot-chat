@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import { randomUUID } from "@/lib/crypto/random-id";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
@@ -74,7 +75,7 @@ export async function applyIncomingReaction(
     (await rt.deps.messageStore.getByClientId(targetServerEnvelopeId));
   if (!target) {
     if (__DEV__) {
-      console.warn(
+      devWarn(
         "[InboundEnvelopeProcessor] reaction for unknown envelope",
         targetServerEnvelopeId,
       );
@@ -210,7 +211,7 @@ export async function maybeSendDeliveryReceipt(
       // Lock / close race: same as before — leave the envelope on the server (no ack).
       if (isQuietDbCancel(e)) throw e;
       if (__DEV__) {
-        console.warn(
+        devWarn(
           "[InboundEnvelopeProcessor] delivery receipt enqueue failed",
           e instanceof Error ? e.message : e,
         );
@@ -231,7 +232,7 @@ export async function maybeSendDeliveryReceipt(
     )
     .catch((e: unknown) => {
       if (__DEV__) {
-        console.warn(
+        devWarn(
           "[InboundEnvelopeProcessor] delivery receipt send failed",
           e instanceof Error ? e.message : e,
         );

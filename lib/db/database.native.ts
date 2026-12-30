@@ -1,3 +1,4 @@
+import { devLog, devWarn } from "@/lib/ui/logger";
 import * as SQLite from "expo-sqlite";
 
 import { activeProfileId } from "@/lib/servers/active-profile";
@@ -149,7 +150,7 @@ export class SqlCipherDatabase implements IDatabase {
         );
       }
       if (__DEV__) {
-        console.log("[SqlCipher] PRAGMA secure_delete =", secureDelete);
+        devLog("[SqlCipher] PRAGMA secure_delete =", secureDelete);
       }
       // WAL is a speed-up, not a security property: a driver that refuses it (e.g. an
       // in-memory database) keeps working in its default journal mode.
@@ -157,7 +158,7 @@ export class SqlCipherDatabase implements IDatabase {
         await handle.getFirstAsync<Record<string, unknown>>("PRAGMA journal_mode"),
       );
       if (__DEV__ && journalMode !== SQLCIPHER_JOURNAL_MODE) {
-        console.warn("[SqlCipher] PRAGMA journal_mode =", journalMode, "(expected wal)");
+        devWarn("[SqlCipher] PRAGMA journal_mode =", journalMode, "(expected wal)");
       }
       this.db = handle;
       const runner = new MigrationRunner();

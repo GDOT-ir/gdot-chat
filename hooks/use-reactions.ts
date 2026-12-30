@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -108,7 +109,7 @@ export function useReactions({ conversationId, groupId }: UseReactionsOptions) {
       if (!conversationId || !currentUserId) return;
       if (!serverEnvelopeId && !clientMessageId) {
         if (__DEV__) {
-          console.warn(
+          devWarn(
             "[useReactions] cannot send E2EE reaction without serverEnvelopeId",
           );
         }

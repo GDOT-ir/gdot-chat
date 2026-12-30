@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import { useEventListener } from "expo";
@@ -191,7 +192,7 @@ function EncryptedVideoBubble({
   const handleError = useCallback(
     (message: string) => {
       // Never swallow a playback failure: log it, put the bubble back and show it on the circle.
-      console.warn("[video-message] playback error:", message);
+      devWarn("[video-message] playback error:", message);
       playAfterRetryRef.current = false;
       scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
       translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));

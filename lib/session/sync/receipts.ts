@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { IConversationStore } from "@/lib/db/conversation-store";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import type { IGroupReceiptStore } from "@/lib/db/group-receipt-store";
@@ -132,7 +133,7 @@ export class SyncReceiptsHelper {
         await disappearing.rebroadcastGroupTimer(groupId);
       } catch (e) {
         if (__DEV__) {
-          console.warn(
+          devWarn(
             "[SyncService] timer rebroadcast failed",
             e instanceof Error ? e.message : e,
           );

@@ -4,6 +4,7 @@
  * and personal data. Known messages the app wrote for users are kept (with plain
  * rewrites for jargon); anything that looks internal gets the caller's fallback.
  */
+import { devWarn } from "@/lib/ui/logger";
 import { scrubCrashText } from "@/lib/telemetry/crash-scrubber";
 
 import { t } from "@/lib/i18n";
@@ -90,7 +91,7 @@ export function logUiError(context: string, error: unknown): void {
   try {
     const name = error instanceof Error ? error.name : typeof error;
     const raw = rawMessage(error) || (error == null ? "" : String(error));
-    console.warn("[ui-error] " + context + ": " + scrubCrashText(name + ": " + raw));
+    devWarn("[ui-error] " + context + ": " + scrubCrashText(name + ": " + raw));
   } catch {
     // Logging must never break the screen.
   }

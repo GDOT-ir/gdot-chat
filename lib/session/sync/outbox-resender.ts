@@ -1,6 +1,7 @@
 /**
  * Outbox resend and session-reset recovery helpers extracted from outgoing-sender.ts.
  */
+import { devWarn } from "@/lib/ui/logger";
 import { protocolAddressId, sessionStoreKey } from "@/lib/crypto/signal-address";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
 import type { IConversationStore } from "@/lib/db/conversation-store";
@@ -48,7 +49,7 @@ export async function handleSessionResetRequestedImpl(
   await host.sessionStore.delete(`${conversation.peerUserId}.1`);
   await host.sessionStore.delete(conversation.peerUserId);
   if (__DEV__) {
-    console.warn("[SyncService] cleared session after SessionResetRequested", fromDeviceId);
+    devWarn("[SyncService] cleared session after SessionResetRequested", fromDeviceId);
   }
   await resendUnreceiptedAfterSessionResetImpl(host, conversation);
 }
@@ -83,7 +84,7 @@ async function resendUnreceiptedAfterSessionResetImpl(
     } catch (e) {
       if (isQuietDbCancel(e)) continue;
       if (__DEV__) {
-        console.warn("[SyncService] outbox resend failed", meta.clientMessageId, e instanceof Error ? e.message : e);
+        devWarn("[SyncService] outbox resend failed", meta.clientMessageId, e instanceof Error ? e.message : e);
       }
     }
   }
@@ -191,7 +192,7 @@ export async function flushGroupOutboxImpl(host: OutboxResenderHost): Promise<vo
     } catch (e) {
       if (isQuietDbCancel(e)) continue;
       if (__DEV__) {
-        console.warn("[SyncService] group outbox resend failed", meta.clientMessageId, e instanceof Error ? e.message : e);
+        devWarn("[SyncService] group outbox resend failed", meta.clientMessageId, e instanceof Error ? e.message : e);
       }
     }
   }

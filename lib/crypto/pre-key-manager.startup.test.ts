@@ -203,6 +203,7 @@ describe.skipIf(!hasSqlite)("startup prekey replenishment", () => {
   it("retries a failed replenishment before finishing startup", async () => {
     for (let id = 1; id <= 50; id++) await store.removeOneTimePreKey(id);
     const original = manager.replenishOneTimePreKeys.bind(manager);
+    vi.stubGlobal("__DEV__", true);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const replenish = vi
       .spyOn(manager, "replenishOneTimePreKeys")
@@ -212,6 +213,7 @@ describe.skipIf(!hasSqlite)("startup prekey replenishment", () => {
     expect(replenish).toHaveBeenCalledTimes(2);
     expect(warn).toHaveBeenCalledTimes(1);
     expect(uploads).toHaveLength(1);
+    vi.unstubAllGlobals();
   });
 
   it("keeps replenishing on later startups and for devices that did not just register", async () => {

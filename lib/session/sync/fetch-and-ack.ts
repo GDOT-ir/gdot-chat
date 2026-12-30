@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import { ApiError } from "@/lib/api/api-client";
 import type { MessagesApi } from "@/lib/api/messages-api";
 import { isQuietDbCancel } from "@/lib/db/db-errors";
@@ -79,7 +80,7 @@ export class SyncFetchAndAck {
           : 5_000;
       this.transientBackoffUntil = this.host.clock() + retryDelayMs;
       if (__DEV__) {
-        console.warn("[SyncService] pullPending failed", msg);
+        devWarn("[SyncService] pullPending failed", msg);
       }
     }
   }
@@ -105,7 +106,7 @@ export class SyncFetchAndAck {
       } catch (e) {
         if (isQuietDbCancel(e)) throw e;
         if (__DEV__) {
-          console.warn(
+          devWarn(
             "[SyncService] group sync failed; using event fallback",
             e instanceof Error ? e.message : e,
           );
@@ -148,7 +149,7 @@ export class SyncFetchAndAck {
         }
       } catch (e) {
         if (__DEV__ && !isQuietDbCancel(e)) {
-          console.warn(
+          devWarn(
             "[SyncService] start group sync failed",
             e instanceof Error ? e.message : e,
           );

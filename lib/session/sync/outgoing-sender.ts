@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import {
   GROUP_KEY_WAIT_UI_BOUND_MS,
   GroupDeliveryKeyPendingError,
@@ -287,7 +288,7 @@ export class SyncOutgoingSender {
         }
       } catch (e) {
         if (__DEV__) {
-          console.warn(
+          devWarn(
             "[SyncService] own verified devices unavailable",
             e instanceof Error ? e.message : e,
           );

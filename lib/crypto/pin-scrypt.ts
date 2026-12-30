@@ -1,3 +1,4 @@
+import { devLog, devWarn } from "@/lib/ui/logger";
 import { scrypt as nobleScrypt } from "@noble/hashes/scrypt.js";
 import { Platform } from "react-native";
 import { scrypt as quickCryptoScrypt } from "react-native-quick-crypto";
@@ -71,7 +72,7 @@ export async function derivePinScryptKey(
   try {
     const key = await deriveWithQuickCrypto(password, salt, params);
     if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.log(
+      devLog(
         `[pin-scrypt] native N=${params.N} ${Date.now() - t0}ms`,
       );
     }
@@ -79,7 +80,7 @@ export async function derivePinScryptKey(
   } catch (err) {
     if (native) {
       if (typeof __DEV__ !== "undefined" && __DEV__) {
-        console.warn(
+        devWarn(
           `[pin-scrypt] native failed (no noble fallback on ${Platform.OS}):`,
           err instanceof Error ? err.message : err,
         );
@@ -90,7 +91,7 @@ export async function derivePinScryptKey(
       );
     }
     if (typeof __DEV__ !== "undefined" && __DEV__) {
-      console.warn(
+      devWarn(
         `[pin-scrypt] native unavailable on ${Platform.OS}, using noble:`,
         err instanceof Error ? err.message : err,
       );
@@ -105,7 +106,7 @@ export async function derivePinScryptKey(
     dkLen: params.dkLen,
   });
   if (typeof __DEV__ !== "undefined" && __DEV__) {
-    console.log(`[pin-scrypt] noble N=${params.N} ${Date.now() - t1}ms`);
+    devLog(`[pin-scrypt] noble N=${params.N} ${Date.now() - t1}ms`);
   }
   return key;
 }

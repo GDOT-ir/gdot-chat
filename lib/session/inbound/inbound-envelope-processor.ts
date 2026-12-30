@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import { base64ToBytes } from "@/lib/crypto/encoding";
 import { SealedSenderError } from "@/lib/crypto/sealed-sender";
@@ -103,7 +104,7 @@ export class InboundEnvelopeProcessor {
       }
       const msg = e instanceof Error ? e.message : String(e);
       if (__DEV__) {
-        console.warn("[InboundEnvelopeProcessor] envelope failed", env.id, msg);
+        devWarn("[InboundEnvelopeProcessor] envelope failed", env.id, msg);
       }
       this.deps.logFailure?.({
         envelopeId: env.id,

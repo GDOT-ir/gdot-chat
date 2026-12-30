@@ -1,3 +1,4 @@
+import { devWarn } from "@/lib/ui/logger";
 import type { DevicesApi } from "@/lib/api/devices-api";
 import { ApiError, isDevicePendingError } from "@/lib/api/api-client";
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
@@ -415,7 +416,7 @@ export class SignalService {
       if (isQuietDbCancel(first) || isDevicePendingError(first)) return;
       // GC-17: no identity key — a retry fails the same way; the unlock self-check handles it.
       if (first instanceof LocalIdentityUnusableError) throw first;
-      console.warn(
+      devWarn(
         "[SignalService] pre-key replenish failed; retrying once",
         first instanceof Error ? first.message : first,
       );
