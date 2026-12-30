@@ -7,6 +7,7 @@ import { useThemeStore, useColors } from "@/stores/theme-store";
 import { Stack } from "expo-router";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
+import { t } from "@/lib/i18n";
 export default function ProfileThemesScreen() {
   const { lighterInterface } = useLighterMode();
   const themeId = useThemeStore((state) => state.themeId);
@@ -17,7 +18,7 @@ export default function ProfileThemesScreen() {
 
   return (
     <ThemedView style={styles.screen}>
-      <Stack.Screen options={{ title: "Themes" }} />
+      <Stack.Screen options={{ title: t("nav.themes") }} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
@@ -28,8 +29,7 @@ export default function ProfileThemesScreen() {
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          Choose a color palette for the app. You can still follow system light
-          or dark mode from device settings.
+          {t("themes.body")}
         </ThemedText>
         <View style={styles.themeGrid}>
           {APP_THEMES.map((t) => {

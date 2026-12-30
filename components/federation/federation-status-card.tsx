@@ -7,6 +7,7 @@ import type { FederatedServerTrustRecord } from "@/lib/federation/federation-typ
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t, ltrIsolate } from "@/lib/i18n";
 export interface FederationStatusCardProps {
   /** Optional overrides for deterministic testing or preloaded views. */
   statusOverride?: FederationStatusResponse | null;
@@ -75,7 +76,7 @@ export function FederationStatusCard({
     >
       <View style={styles.header}>
         <ThemedText type="defaultSemiBold" testID="federation-status-title" style={[styles.title, { color: colors.text }]}>
-          Chatting with people on other servers
+          {t("federation.title")}
         </ThemedText>
         <View
           testID="federation-enabled-badge"
@@ -92,7 +93,7 @@ export function FederationStatusCard({
             lightColor={enabled ? colors.success : colors.textMuted}
             darkColor={enabled ? colors.success : colors.textMuted}
           >
-            {!loaded ? "Checking..." : enabled ? "Enabled" : "Disabled"}
+            {!loaded ? t("federation.checking") : enabled ? t("mesh.enabled") : t("common.disabled")}
           </ThemedText>
         </View>
       </View>
@@ -103,15 +104,13 @@ export function FederationStatusCard({
         darkColor={colors.textMuted}
       >
         {enabled
-          ? "You can chat with people on the approved other servers of @" + (status?.serverDomain || "your server") + ". Your phone only connects to your own server."
-          : "Chatting with other servers is off on your server. You can only reach people on your own server unless its admin allows other servers."}
+          ? t("federation.enabledBody", { server: ltrIsolate(status?.serverDomain || t("federation.yourServer")) })
+          : t("federation.disabledBody")}
       </ThemedText>
 
       {enabled && status?.peers && status.peers.length > 0 ? (
         <View style={styles.section} testID="federation-allowlist-section">
-          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
-            Approved other servers ({status.peers.length})
-          </ThemedText>
+          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>{t("federation.approved", { count: status.peers.length })}</ThemedText>
           {status.peers.map((peer) => (
             <ThemedText
               key={peer}
@@ -127,9 +126,7 @@ export function FederationStatusCard({
 
       {pinned.length > 0 ? (
         <View style={styles.section} testID="federation-pinned-section">
-          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>
-            Trusted other servers ({pinned.length})
-          </ThemedText>
+          <ThemedText style={[styles.sectionTitle, { color: colors.text }]}>{t("federation.trusted", { count: pinned.length })}</ThemedText>
           {pinned.map((rec) => (
             <ThemedText
               key={rec.serverDomain}
@@ -137,7 +134,7 @@ export function FederationStatusCard({
               lightColor={colors.textMuted}
               darkColor={colors.textMuted}
             >
-              {"• @" + rec.serverDomain + " (" + rec.ktWitnessQuorum + " independent checkers needed)"}
+              {t("federation.trustedItem", { domain: ltrIsolate(rec.serverDomain), count: rec.ktWitnessQuorum })}
             </ThemedText>
           ))}
         </View>

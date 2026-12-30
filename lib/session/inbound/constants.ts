@@ -1,6 +1,7 @@
+import { t } from "@/lib/i18n";
 /** Shown in-chat when an envelope is permanently undecryptable / invalid. */
 export const UNDISPLAYABLE_MESSAGE_PLACEHOLDER =
-  "This message could not be displayed.";
+  t("system.undisplayable");
 
 /** Transient → permanent after this many failed attempts. */
 export const ENVELOPE_MAX_ATTEMPTS = 5;

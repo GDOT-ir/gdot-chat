@@ -11,6 +11,7 @@ import * as ImagePicker from "expo-image-picker";
 
 import { withExternalActivityLockExemption } from "@/lib/session/external-activity-lock-exemption";
 
+import { t } from "@/lib/i18n";
 /** Choosing a photo or file can take a while; still inside the 120 s hard ceiling. */
 export const PICKER_LOCK_EXEMPTION_MS = 120_000;
 /** The camera permission dialog (its own background round trip). */
@@ -44,7 +45,7 @@ export type PickerModules = {
 
 const defaultModules: PickerModules = { imagePicker: ImagePicker, documentPicker: DocumentPicker };
 
-export const CAMERA_DENIED_TEXT = "Camera access is off. Turn it on in Settings to take photos and videos.";
+export const CAMERA_DENIED_TEXT = t("media.cameraDenied");
 
 const IMAGE_OPTIONS: ImagePicker.ImagePickerOptions = {
   mediaTypes: ["images", "videos"],

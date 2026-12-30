@@ -7,6 +7,7 @@ import { SwipeTabBar } from "@/components/swipe-tab-bar";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useColors, useLegacyColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function TabLayout() {
   const legacyColors = useLegacyColors();
   const colors = useColors();
@@ -46,19 +47,19 @@ export default function TabLayout() {
     >
       <TopTabs.Screen
         name="contacts"
-        options={{ title: "Contacts", tabBarLabel: "Contacts" }}
+        options={{ title: t("contacts.title"), tabBarLabel: t("contacts.title") }}
       />
       <TopTabs.Screen
         name="chats"
-        options={{ title: "Chats", tabBarLabel: "Chats" }}
+        options={{ title: t("chats.title"), tabBarLabel: t("chats.title") }}
       />
       <TopTabs.Screen
         name="profile"
-        options={{ title: "Profile", tabBarLabel: "Profile" }}
+        options={{ title: t("nav.profile"), tabBarLabel: t("nav.profile") }}
       />
       <TopTabs.Screen
         name="settings"
-        options={{ title: "Settings", tabBarLabel: "Settings" }}
+        options={{ title: t("nav.settings"), tabBarLabel: t("nav.settings") }}
       />
     </TopTabs>
   );

@@ -10,6 +10,7 @@ import { isSendNotQueued } from "@/lib/session/send-errors";
 import type { MediaCaptureResult } from "./types";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 type Params = {
   mode: "direct" | "group";
   conversationId: string;
@@ -68,7 +69,7 @@ export function useComposerMediaSend({
         : syncService.sendOutgoing(conversationId, trimmed);
     void sendPromise.catch((e: unknown) => {
       if (isSendNotQueued(e) && getDraft().length === 0) setDraft(trimmed);
-      onError(friendlyErrorMessage(e, "Failed to send message.", "use-composer-media-send"));
+      onError(friendlyErrorMessage(e, t("composer.sendFailed"), "use-composer-media-send"));
     });
   }, [
     clearDraft,
@@ -108,7 +109,7 @@ export function useComposerMediaSend({
         void onReloadMessages();
       } catch (e) {
         onError(
-          friendlyErrorMessage(e, "Failed to send voice message.", "use-composer-media-send"),
+          friendlyErrorMessage(e, t("composer.sendVoiceFailed"), "use-composer-media-send"),
         );
       }
     },
@@ -148,7 +149,7 @@ export function useComposerMediaSend({
         void onReloadMessages();
       } catch (e) {
         onError(
-          friendlyErrorMessage(e, "Failed to send video message.", "use-composer-media-send"),
+          friendlyErrorMessage(e, t("composer.sendVideoFailed"), "use-composer-media-send"),
         );
       }
     },

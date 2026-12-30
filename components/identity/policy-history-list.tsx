@@ -10,6 +10,7 @@ import { StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { formatPolicyTimestamp, type PolicyHistoryEntry } from "@/lib/identity/policy-history";
 
+import { t } from "@/lib/i18n";
 export type PolicyHistoryListProps = {
   entries: readonly PolicyHistoryEntry[];
   title?: string;
@@ -20,8 +21,8 @@ export type PolicyHistoryListProps = {
 
 export function PolicyHistoryList({
   entries,
-  title = "Rule change history",
-  emptyText = "No rule changes yet — still on default rules.",
+  title = t("policyHistory.title"),
+  emptyText = t("policyHistory.empty"),
   testIDPrefix = "policy-history",
   compact = false,
 }: PolicyHistoryListProps) {
@@ -42,8 +43,8 @@ export function PolicyHistoryList({
             const timestamp = formatPolicyTimestamp(entry.issuedAt);
             const signerText =
               entry.signerKind === "MIK"
-                ? "Approved with " + entry.signerLabel
-                : "Approved by " + entry.signerLabel;
+                ? t("policyHistory.approvedWith", { signer: entry.signerLabel })
+                : t("policyHistory.approvedBy", { signer: entry.signerLabel });
             return (
               <View
                 key={entry.version}
@@ -58,7 +59,7 @@ export function PolicyHistoryList({
                         isLooser ? styles.badgeTextLooser : styles.badgeTextStricter,
                       ]}
                     >
-                      {isLooser ? "Looser" : "Stricter"}
+                      {isLooser ? t("policyHistory.looser") : t("policyHistory.stricter")}
                     </ThemedText>
                   </View>
                   <ThemedText style={styles.meta}>

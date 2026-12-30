@@ -19,8 +19,9 @@ import { withExternalActivityLockExemption } from "@/lib/session/external-activi
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export const SHARE_LOCK_EXEMPTION_MS = 120_000;
-export const SHARE_UNAVAILABLE_TEXT = "Opening files is not available on this device.";
+export const SHARE_UNAVAILABLE_TEXT = t("bubbles.openNotAvailable");
 
 export type FileMessageBubbleProps = {
   messageId: string;
@@ -50,7 +51,7 @@ export function FileMessageBubble({
   const row = useAttachmentRow(attachmentId, transferState);
   const [opening, setOpening] = useState(false);
 
-  const name = row?.fileName ?? fileName ?? "File";
+  const name = row?.fileName ?? fileName ?? t("composer.file");
   const size = formatFileSize(row?.plainSizeBytes ?? sizeBytes);
   const state = row?.transferState ?? transferState;
   const transferring = isTransferring(row) || state === "uploading" || state === "downloading";
@@ -78,7 +79,7 @@ export function FileMessageBubble({
         { maxMs: SHARE_LOCK_EXEMPTION_MS },
       );
     } catch (e) {
-      onError?.(friendlyErrorMessage(e, "Could not open the file.", "file-message-bubble"));
+      onError?.(friendlyErrorMessage(e, t("backupRestore.openFailed"), "file-message-bubble"));
     } finally {
       setOpening(false);
     }
@@ -94,24 +95,24 @@ export function FileMessageBubble({
 
   const status = transferring
     ? state === "downloading"
-      ? `Downloading… ${Math.round(progress * 100)}%`
-      : `Uploading… ${Math.round(progress * 100)}%`
+      ? t("bubbles.fileDownloading", { percent: Math.round(progress * 100) })
+      : t("bubbles.fileUploading", { percent: Math.round(progress * 100) })
     : needsDownload
       ? state === "pending"
-        ? "Tap to download"
-        : "Tap to retry download"
+        ? t("bubbles.tapToDownload")
+        : t("bubbles.tapRetryDownload")
       : state === "unavailable"
-        ? "No longer available"
+        ? t("bubbles.gone")
         : state === "failed" && isMine
-          ? "Not sent"
-          : "Tap to open";
+          ? t("bubbles.notSent")
+          : t("bubbles.tapToOpen");
 
   const fg = isMine ? colors.onPrimary : colors.text;
   return (
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`File ${name}${size ? `, ${size}` : ""}. ${status}`}
+      accessibilityLabel={t("bubbles.fileA11y", { name: name, size: size ? `, ${size}` : "", status: status })}
       testID={`file-bubble-${messageId}`}
       style={styles.row}
     >
@@ -138,7 +139,7 @@ export function FileMessageBubble({
 
 const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", paddingHorizontal: 8, paddingVertical: 6, minWidth: 200 },
-  icon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", marginRight: 10 },
+  icon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", marginEnd: 10 },
   text: { flexShrink: 1 },
   name: { fontSize: 15, fontWeight: "600" },
   meta: { fontSize: 12, opacity: 0.8, marginTop: 2 },

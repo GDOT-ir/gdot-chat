@@ -5,6 +5,7 @@
  */
 import type { AutoDownloadPolicy } from "@/stores/media-store";
 
+import { t } from "@/lib/i18n";
 export type NetworkKind = string | null;
 
 export function autoDownloadAllowed(input: {
@@ -51,7 +52,7 @@ export async function shouldAutoDownloadIncoming(input: {
 }
 
 export const AUTO_DOWNLOAD_LABELS: Record<AutoDownloadPolicy, string> = {
-  wifi: "Wi-Fi only",
-  always: "Wi-Fi and mobile data",
-  never: "Never",
+  wifi: t("autoDownload.wifi"),
+  always: t("autoDownload.always"),
+  never: t("autoDownload.never"),
 };

@@ -18,6 +18,7 @@ import {
 } from "@/lib/chat/message-requests";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function MessageRequestsScreen() {
   const { lighterInterface } = useLighterMode();
   const colors = useColors();
@@ -83,7 +84,7 @@ export default function MessageRequestsScreen() {
     >
       <Stack.Screen
         options={{
-          title: "Message requests",
+          title: t("requests.title"),
           headerStyle: { backgroundColor: colors.surfaceElevated },
           headerTintColor: colors.text,
           headerShadowVisible: false,
@@ -143,15 +144,14 @@ export default function MessageRequestsScreen() {
                 lightColor={colors.text}
                 darkColor={colors.text}
               >
-                No pending message requests.
+                {t("requests.none")}
               </ThemedText>
               <ThemedText
                 style={styles.emptySub}
                 lightColor={colors.textMuted}
                 darkColor={colors.textMuted}
               >
-                Messages from people you haven&apos;t chatted with yet stay
-                encrypted until you accept them.
+                {t("requests.explainer")}
               </ThemedText>
             </View>
           }
@@ -203,7 +203,7 @@ export default function MessageRequestsScreen() {
                       lightColor={colors.onPrimary}
                       darkColor={colors.onPrimary}
                     >
-                      Accept
+                      {t("requests.accept")}
                     </ThemedText>
                   </ScalePressable>
                   <ScalePressable
@@ -221,7 +221,7 @@ export default function MessageRequestsScreen() {
                       lightColor={colors.text}
                       darkColor={colors.text}
                     >
-                      Reject
+                      {t("requests.reject")}
                     </ThemedText>
                   </ScalePressable>
                   <ScalePressable
@@ -239,7 +239,7 @@ export default function MessageRequestsScreen() {
                       lightColor={colors.error}
                       darkColor={colors.error}
                     >
-                      Block
+                      {t("requests.block")}
                     </ThemedText>
                   </ScalePressable>
                 </View>

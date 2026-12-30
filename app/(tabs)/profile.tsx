@@ -17,6 +17,7 @@ import { ThemedText } from "@/components/themed-text";
 import { useLocalProfile } from "@/hooks/use-local-profile";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function ProfileScreen() {
   const colors = useColors();
   const router = useRouter();
@@ -24,16 +25,16 @@ export default function ProfileScreen() {
 
   const infoRows = useMemo(() => {
     const rows = [
-      { label: "Username", value: profile.usernameAt },
-      { label: "Bio", value: profile.bio },
-      { label: "Phone", value: profile.phoneE164 },
-      { label: "Birthday", value: profile.birthday },
+      { label: t("register.usernamePlaceholder"), value: profile.usernameAt },
+      { label: t("profile.bio"), value: profile.bio },
+      { label: t("profile.phone"), value: profile.phoneE164 },
+      { label: t("profile.birthday"), value: profile.birthday },
       // User ID, Device ID and Registration ID moved to Settings → Advanced (plain-language UI, B).
     ];
     rows.push(
-      { label: "Member since", value: profile.memberSince },
+      { label: t("profile.memberSince"), value: profile.memberSince },
       {
-        label: "Chats",
+        label: t("chats.title"),
         value: String(profile.conversationCount),
       },
     );
@@ -63,7 +64,7 @@ export default function ProfileScreen() {
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            Unlock the app and sign in to view your profile.
+            {t("profile.locked")}
           </ThemedText>
         </View>
       </SafeAreaView>
@@ -101,8 +102,8 @@ export default function ProfileScreen() {
         <ProfilePrimaryActions
           onSetPhoto={() =>
             Alert.alert(
-              "Set photo",
-              "Profile photos will be stored locally in a future update.",
+              t("profile.setPhotoTitle"),
+              t("profile.setPhotoBody"),
             )
           }
           onEditInfo={() => router.push("/edit-profile")}
@@ -112,7 +113,7 @@ export default function ProfileScreen() {
         <Pressable
           testID="profile-contact-qr-button"
           accessibilityRole="button"
-          accessibilityLabel="My contact QR code and invite link"
+          accessibilityLabel={t("profile.qrA11y")}
           onPress={() => router.push("/contact-qr" as Href)}
           style={({ pressed }) => [
             {
@@ -133,7 +134,7 @@ export default function ProfileScreen() {
             lightColor={colors.primary}
             darkColor={colors.primary}
           >
-            My QR code & invite link
+            {t("profile.qrButton")}
           </ThemedText>
         </Pressable>
 

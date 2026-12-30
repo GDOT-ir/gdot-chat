@@ -14,6 +14,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const GROUP_TOGGLE = "group-unverified-block";
 
 export default function PrivacyScreen() {
@@ -26,7 +27,7 @@ export default function PrivacyScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={["bottom"]}>
       <ScrollView testID="privacy-screen" contentContainerStyle={styles.content}>
-        <ThemedText type="title">Privacy and safety</ThemedText>
+        <ThemedText type="title">{t("nav.privacy")}</ThemedText>
 
         <BlockedUsersCard />
 
@@ -35,9 +36,9 @@ export default function PrivacyScreen() {
         <View style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
           <View style={styles.row}>
             <View style={styles.copy}>
-              <ThemedText type="defaultSemiBold">Don&apos;t send to groups with unverified new members</ThemedText>
+              <ThemedText type="defaultSemiBold">{t("settings.unverifiedGroups")}</ThemedText>
               <ThemedText style={{ color: colors.textMuted }}>
-                Off by default. When on, this phone sends nothing to a group with a new member until you verify that member&apos;s safety number.
+                {t("settings.unverifiedGroupsSub")}
               </ThemedText>
             </View>
             <Switch
@@ -57,9 +58,9 @@ export default function PrivacyScreen() {
           style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}
           contentStyle={styles.linkContent}
         >
-          <ThemedText type="defaultSemiBold">Cancel old invite links</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("advanced.cancelOldLinks")}</ThemedText>
           <ThemedText style={{ color: colors.textMuted }}>
-            Opens Advanced in Settings, where you can cancel old invite links.
+            {t("privacy.cancelOldLinksSub")}
           </ThemedText>
         </ScalePressable>
       </ScrollView>

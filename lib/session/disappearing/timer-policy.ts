@@ -9,6 +9,7 @@
  */
 import { MAX_EXPIRY_TTL_SEC } from "@/lib/protocol/payload";
 
+import { t } from "@/lib/i18n";
 export const DISAPPEARING_OPTIONS_SEC = [0, 300, 3600, 8 * 3600, 86400, 7 * 86400, MAX_EXPIRY_TTL_SEC] as const;
 
 /** A never-displayed incoming message is removed this long after it arrived. */
@@ -42,26 +43,26 @@ export function incomingExpiresAt(receivedAtMs: number, ttlSec: number, displaye
 }
 
 export function ttlLabel(ttlSec: number): string {
-  if (ttlSec <= 0) return "Off";
+  if (ttlSec <= 0) return t("mesh.off");
   if (ttlSec % (7 * 86400) === 0) {
     const w = ttlSec / (7 * 86400);
-    return w === 1 ? "1 week" : `${w} weeks`;
+    return w === 1 ? t("ttl.weekOne") : `${w} weeks`;
   }
   if (ttlSec % 86400 === 0) {
     const d = ttlSec / 86400;
-    return d === 1 ? "1 day" : `${d} days`;
+    return d === 1 ? t("ttl.dayOne") : `${d} days`;
   }
   if (ttlSec % 3600 === 0) {
     const h = ttlSec / 3600;
-    return h === 1 ? "1 hour" : `${h} hours`;
+    return h === 1 ? t("time.hourOne") : `${h} hours`;
   }
   const m = Math.max(1, Math.round(ttlSec / 60));
-  return m === 1 ? "1 minute" : `${m} minutes`;
+  return m === 1 ? t("ttl.minuteOne") : `${m} minutes`;
 }
 
 /** Short chip text: "5m", "1h", "8h", "1d", "1w", "4w". */
 export function ttlChip(ttlSec: number): string {
-  if (ttlSec <= 0) return "Off";
+  if (ttlSec <= 0) return t("mesh.off");
   if (ttlSec % (7 * 86400) === 0) return `${ttlSec / (7 * 86400)}w`;
   if (ttlSec % 86400 === 0) return `${ttlSec / 86400}d`;
   if (ttlSec % 3600 === 0) return `${ttlSec / 3600}h`;

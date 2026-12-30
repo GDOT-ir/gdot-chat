@@ -28,6 +28,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const SEARCH_DEBOUNCE_MS = 350;
 const MIN_QUERY_LEN = 2;
 
@@ -84,15 +85,15 @@ export default function AddContactScreen() {
         } else if (e instanceof ApiError) {
           setSearchError(
             e.status === 401
-              ? "Sign in again to search for users."
+              ? t("addContact.signInAgain")
               : e.status === 403
-                ? "Your server doesn't allow chatting with that server."
+                ? t("addContact.serverNotAllowedThat")
                 : e.status === 503
-                  ? "Your server doesn't allow chatting with people on other servers."
-                  : "Could not search users. Check your connection.",
+                  ? t("addContact.serverNotAllowedOthers")
+                  : t("addContact.searchFailedConnection"),
           );
         } else {
-          setSearchError("Could not search users. Try again.");
+          setSearchError(t("addContact.searchFailed"));
         }
       } finally {
         setSearching(false);
@@ -134,11 +135,11 @@ export default function AddContactScreen() {
         e instanceof StartChatError
           ? e.message
           : e instanceof ApiError
-            ? "Could not reach the server. Try again."
+            ? t("addContact.unreachable")
             : e instanceof Error
               ? e.message
-              : "Could not start chat.";
-      Alert.alert("Unable to start chat", message);
+              : t("addContact.startFailed");
+      Alert.alert(t("addContact.unableTitle"), message);
     } finally {
       setStartingId(null);
     }
@@ -176,8 +177,8 @@ export default function AddContactScreen() {
         },
       });
     } catch (e) {
-      const message = friendlyErrorMessage(e, "Could not start a chat with someone on another server.", "add-contact");
-      Alert.alert("Unable to start chat", message);
+      const message = friendlyErrorMessage(e, t("addContact.otherServerFailed"), "add-contact");
+      Alert.alert(t("addContact.unableTitle"), message);
     } finally {
       setStartingId(null);
     }
@@ -185,13 +186,13 @@ export default function AddContactScreen() {
 
   const hint =
     query.trim().length < MIN_QUERY_LEN
-      ? `Type at least ${MIN_QUERY_LEN} characters to search by username.`
+      ? t("addContact.minChars", { min: MIN_QUERY_LEN })
       : searching
-        ? "Searching…"
+        ? t("addContact.searching")
         : searchError
           ? searchError
           : results.length === 0 && !federatedResult
-            ? "No users found. Try another username."
+            ? t("addContact.noneFound")
             : null;
 
   return (
@@ -202,8 +203,8 @@ export default function AddContactScreen() {
       <ScreenTopAccent />
       <Stack.Screen
         options={{
-          title: "Add contact",
-          headerBackTitle: "Back",
+          title: t("chats.addContactA11y"),
+          headerBackTitle: t("common.back"),
           headerStyle: { backgroundColor: colors.surfaceElevated },
           headerTintColor: colors.text,
           headerShadowVisible: false,
@@ -216,13 +217,13 @@ export default function AddContactScreen() {
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          Find someone on Gdot Chat by username, then open a secure chat.
+          {t("addContact.intro")}
         </ThemedText>
 
         <ScalePressable
           testID="add-contact-qr-button"
           accessibilityRole="button"
-          accessibilityLabel="Open Contact QR code and invite link"
+          accessibilityLabel={t("addContact.qrA11y")}
           onPress={() => router.push("/contact-qr" as Href)}
           style={[
             styles.row,
@@ -240,7 +241,7 @@ export default function AddContactScreen() {
             lightColor={colors.primary}
             darkColor={colors.primary}
           >
-            Scan QR or share my invite link
+            {t("addContact.scanOrShare")}
           </ThemedText>
         </ScalePressable>
 
@@ -254,7 +255,7 @@ export default function AddContactScreen() {
             },
           ]}
           testID="add-contact-search-input"
-          placeholder="Username, or username@server for other servers"
+          placeholder={t("addContact.placeholder")}
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
           autoCorrect={false}
@@ -386,7 +387,7 @@ export default function AddContactScreen() {
                     lightColor={colors.textMuted}
                     darkColor={colors.textMuted}
                   >
-                    Tap to start chatting
+                    {t("addContact.tapToStart")}
                   </ThemedText>
                 </View>
                 {busy ? (

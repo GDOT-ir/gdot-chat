@@ -28,6 +28,7 @@ import { getBiometricLabelCapitalized, getDefaultBiometricKind, useBiometricLabe
 import { useAppServices } from "@/lib/services/app-services-context";
 import { defaultLockPrefs, loadLockPrefs, type SecretKind } from "@/lib/session/lock-prefs";
 
+import { t } from "@/lib/i18n";
 /** Survives React Strict Mode remounts; keyed by lockEpoch. */
 const handledAutoUnlockEpochs = new Set<number>();
 
@@ -141,7 +142,7 @@ export default function LockScreen() {
         }
         if (result.code === "ATTEMPTS_EXHAUSTED") {
           // The phone was wiped: back to the first-launch screen, as after a fresh install.
-          Alert.alert("Data erased", messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
+          Alert.alert(t("lock.dataErased"), messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
           router.replace("/(auth)/login" as Href);
           return;
         }
@@ -185,8 +186,8 @@ export default function LockScreen() {
 
   const onTooShortPin = useCallback((minLen: number) => {
     Alert.alert(
-      "Invalid PIN",
-      `App PIN must be at least ${minLen} characters`,
+      t("lock.invalidPinTitle"),
+      t("lock.invalidPinBody", { min: minLen }),
     );
   }, []);
 
@@ -216,22 +217,22 @@ export default function LockScreen() {
 
   return (
     <SafeAreaView style={styles.container} testID="lock-screen">
-      <ThemedText type="title">Locked</ThemedText>
+      <ThemedText type="title">{t("lock.title")}</ThemedText>
       <ThemedText style={styles.sub}>
         {lockMode === "pin_biometric"
-          ? `Use ${biometric.label}, or enter your app PIN, to open your chats.`
-          : "Enter your app PIN to open your chats."}
+          ? t("lock.bodyBiometric", { biometric: biometric.label })
+          : t("lock.bodyPin")}
       </ThemedText>
       {waitLeftMs > 0 ? (
         <ThemedText style={styles.warning} testID="pin-lockout-countdown">
-          {`Too many wrong PINs. Try again in ${formatWait(waitLeftMs)}.`}
+          {t("lock.wait", { wait: formatWait(waitLeftMs) })}
         </ThemedText>
       ) : null}
       {attempts && attempts.failedCount > 0 && attempts.attemptsLeft > 0 ? (
         <ThemedText style={styles.warning} testID="pin-attempts-left">
           {attempts.attemptsLeft === 1
-            ? "Last attempt: one more wrong PIN erases all Gdot Chat data on this phone."
-            : `${attempts.attemptsLeft} attempts left before all Gdot Chat data on this phone is erased.`}
+            ? t("lock.lastAttempt")
+            : t("lock.attemptsLeft", { count: attempts.attemptsLeft })}
         </ThemedText>
       ) : null}
       {(secretKind === "pin" || (secretKind === undefined && inputMode === "keypad")) ? (
@@ -250,7 +251,7 @@ export default function LockScreen() {
           <TextInput
             style={styles.input}
             testID="lock-pin-input"
-            placeholder={`App PIN (min ${APP_PIN_MIN_LENGTH})`}
+            placeholder={t("setPin.fieldAppPin", { min: APP_PIN_MIN_LENGTH })}
             secureTextEntry
             autoCapitalize="none"
             autoCorrect={false}
@@ -266,12 +267,12 @@ export default function LockScreen() {
             onPress={onPassphraseUnlock}
           >
             {busy ? (
-              <View style={styles.busyRow} accessibilityLabel="Securing your PIN…">
+              <View style={styles.busyRow} accessibilityLabel={t("setPin.stageSecuring")}>
                 <ActivityIndicator color={colors.onTint} />
-                <ThemedText style={styles.buttonText}>Securing your PIN…</ThemedText>
+                <ThemedText style={styles.buttonText}>{t("setPin.stageSecuring")}</ThemedText>
               </View>
             ) : (
-              <ThemedText style={styles.buttonText}>Unlock</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("setPin.unlock")}</ThemedText>
             )}
           </ScalePressable>
           {lockMode === "pin_biometric" ? (
@@ -281,7 +282,7 @@ export default function LockScreen() {
               testID="biometric-unlock-button"
               onPress={() => void tryUnlock()}
             >
-              <ThemedText style={styles.secondaryText}>{`Unlock with ${biometric.label}`}</ThemedText>
+              <ThemedText style={styles.secondaryText}>{t("lock.unlockWith", { biometric: biometric.label })}</ThemedText>
             </ScalePressable>
           ) : null}
         </>
@@ -294,7 +295,7 @@ export default function LockScreen() {
         onPress={toggleInputMode}
       >
         <ThemedText style={styles.modeToggleText}>
-          {inputMode === "keypad" ? "Use password" : "Use numeric keypad"}
+          {inputMode === "keypad" ? t("lock.usePassword") : t("lock.useKeypad")}
         </ThemedText>
       </ScalePressable>
       ) : null}
@@ -305,20 +306,20 @@ export default function LockScreen() {
 function showUnlockAlert(code: AppAuthErrorCode, biometricCapitalized: string = getBiometricLabelCapitalized(getDefaultBiometricKind())) {
   const title =
     code === "STRONG_BIOMETRIC_REQUIRED"
-      ? `${biometricCapitalized} required`
+      ? t("lock.alertBiometricRequired", { Biometric: biometricCapitalized })
       : code === "NOT_ENROLLED"
-        ? "Biometrics not set up"
+        ? t("lock.alertBiometricsNotSetUp")
         : code === "PIN_REQUIRED" || code === "PIN_INVALID"
-          ? "App PIN required"
+          ? t("lock.alertPinRequired")
           : code === "NATIVE_SCRYPT_UNAVAILABLE" || code === "NATIVE_ARGON2_UNAVAILABLE"
-            ? "Can't unlock securely"
+            ? t("lock.alertCantUnlockSecurely")
             : code === "DEVICE_KEY_GONE"
-              ? "This phone's secure key is gone"
+              ? t("lock.alertKeyGone")
               : code === "PIN_UPGRADE_REQUIRED"
-                ? "Enter your app PIN"
+                ? t("lock.alertEnterPin")
                 : code === "BIOMETRIC_RESET"
-                  ? `${biometricCapitalized} shortcut reset`
-                  : "Unlock failed";
+                  ? t("lock.alertBiometricReset", { Biometric: biometricCapitalized })
+                  : t("lock.alertFailed");
   Alert.alert(title, messageForAppAuthCode(code));
 }
 

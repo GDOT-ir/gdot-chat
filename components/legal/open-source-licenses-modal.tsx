@@ -9,6 +9,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { OpenSourceLicenseEntry } from "@/lib/legal";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type OpenSourceLicensesModalProps = {
   visible: boolean;
   entries: OpenSourceLicenseEntry[];
@@ -29,16 +30,16 @@ export function OpenSourceLicensesModal({ visible, entries, onClose }: OpenSourc
         >
           <View style={styles.headerCopy}>
             <ThemedText type="subtitle" testID="licenses-modal-title">
-              Open-source licenses
+              {t("about.licenses")}
             </ThemedText>
             <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.meta}>
-              {entries.length + " open-source parts used by the app"}
+              {t("about.openSourceCount", { count: entries.length })}
             </ThemedText>
           </View>
           <ScalePressable
             testID="licenses-modal-close"
             accessibilityRole="button"
-            accessibilityLabel="Close"
+            accessibilityLabel={t("common.close")}
             onPress={onClose}
             style={[
               styles.closeButton,
@@ -76,7 +77,7 @@ export function OpenSourceLicensesModal({ visible, entries, onClose }: OpenSourc
                 </ThemedText>
               </View>
               <ThemedText style={[styles.license, { color: colors.tint }]}>
-                {item.license + (item.source === "native" ? " · native" : "")}
+                {item.license + (item.source === "native" ? t("licenses.native") : "")}
               </ThemedText>
               {item.notice ? (
                 <ThemedText

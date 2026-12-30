@@ -16,16 +16,17 @@ import { useColorScheme } from "@/hooks/use-color-scheme";
 import type { SealedDeliveryPolicy } from "@/lib/session/sealed-sender-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 const POLICIES: { id: SealedDeliveryPolicy; label: string; hint: string }[] = [
   {
     id: "contacts",
-    label: "Contacts only",
-    hint: "Only contacts and group members can send you messages without the server seeing who they are",
+    label: t("groupAdd.contacts"),
+    hint: t("hiding.contactsOnlyHint"),
   },
   {
     id: "anyone",
-    label: "Anyone",
-    hint: "Anyone can send you a message request this way, even without your invite code",
+    label: t("hiding.anyone"),
+    hint: t("hiding.anyoneHint"),
   },
 ];
 
@@ -51,7 +52,7 @@ export function SealedSenderCard() {
       await sealedSenderService.setPolicy(next);
       setPolicy(next);
     } catch {
-      setNotice("Could not save this setting. Try again.");
+      setNotice(t("sealedSender.saveFailed"));
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,7 @@ export function SealedSenderCard() {
       <View style={styles.header}>
         <MaterialIcons name="verified-user" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Hiding who sent a message</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("hiding.title")}</ThemedText>
           <ThemedText
             testID="settings-sealed-sender-status"
             lightColor={colors.textMuted}
@@ -79,8 +80,8 @@ export function SealedSenderCard() {
             style={styles.subtitle}
           >
             {configured
-              ? "On: the server can't see who sent each message"
-              : "Not ready yet: waiting for your server"}
+              ? t("hiding.on")
+              : t("hiding.notReady")}
           </ThemedText>
         </View>
       </View>
@@ -126,7 +127,7 @@ export function SealedSenderCard() {
 
       <WhatsThis
         testID="settings-sealed-sender-help"
-        text="Normally the server can't see who sent you a message. Here you choose who may send you messages this way. To make old invite links stop working, open Settings → Advanced."
+        text={t("hiding.help")}
       />
 
       {notice ? (

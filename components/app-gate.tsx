@@ -17,6 +17,7 @@ import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
+import { t } from "@/lib/i18n";
 export function AppGate({
   ktPublicKeyBase64,
   isDev,
@@ -90,15 +91,15 @@ export function AppGate({
   };
 
   const updateButtonLabel = (() => {
-    if (updateState.status === "checking") return "Checking for update…";
-    if (updateState.status === "downloading") return "Downloading & verifying…";
-    if (updateState.status === "ready_to_install") return "Install downloaded update";
-    if (updateState.status === "needs_permission") return "Allow installs & retry";
-    return "Check & Download Update";
+    if (updateState.status === "checking") return t("appGate.checkingUpdate");
+    if (updateState.status === "downloading") return t("appGate.downloading");
+    if (updateState.status === "ready_to_install") return t("appGate.installDownloaded");
+    if (updateState.status === "needs_permission") return t("appGate.allowInstalls");
+    return t("appGate.checkDownload");
   })();
 
   const minVersionSuffix = state.kind === "UPGRADE_REQUIRED" && state.minVersion
-    ? ` — version ${state.minVersion} or newer is needed`
+    ? t("appGate.minVersion", { version: state.minVersion })
     : "";
 
   return (
@@ -106,10 +107,10 @@ export function AppGate({
       {state.kind === "UPGRADE_REQUIRED" ? (
         <>
           <ThemedText type="title" style={styles.title}>
-            Update required
+            {t("appGate.updateRequired")}
           </ThemedText>
           <ThemedText style={styles.body}>
-            {`This version of the app (${CLIENT_VERSION}) is no longer supported by the server ${activeProfile().displayName}${minVersionSuffix}. Install the latest version to keep chatting. Your messages stay on this phone.`}
+            {t("appGate.updateBody", { version: CLIENT_VERSION, server: activeProfile().displayName, minVersion: minVersionSuffix })}
           </ThemedText>
 
           <Pressable
@@ -132,11 +133,10 @@ export function AppGate({
       ) : (
         <>
           <ThemedText type="title" style={styles.title}>
-            This build is not configured
+            {t("appGate.notConfigured")}
           </ThemedText>
           <ThemedText style={styles.body}>
-            This build has no key-transparency key, so it cannot check that the server shows everyone the same devices.
-            It will not run. Install an official build.
+            {t("appGate.noKtKey")}
           </ThemedText>
         </>
       )}

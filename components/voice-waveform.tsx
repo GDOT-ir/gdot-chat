@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export const BAR_COUNT = 44;
 export const BAR_WIDTH = 2.5;
 export const BAR_GAP = 2;
@@ -54,7 +55,7 @@ export function VoiceWaveform({ seed, progress, onSeek }: VoiceWaveformProps) {
     <Pressable
       onPress={onPress}
       accessibilityRole="adjustable"
-      accessibilityLabel="Voice message progress"
+      accessibilityLabel={t("bubbles.voiceProgressA11y")}
       style={styles.wrap}
     >
       {bars.map((height, index) => {

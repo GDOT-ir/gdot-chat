@@ -30,6 +30,7 @@ function fixture(files: Record<string, string>): string {
   return root;
 }
 
+const localeSrc = (text: string): string => "export const M = { \"k\": " + JSON.stringify(text) + " } as const;";
 const jsx = (text: string): string => "export const View = () => <Text>{" + JSON.stringify(text) + "}</Text>;";
 
 afterEach(() => {
@@ -41,6 +42,12 @@ describe("SEC-115 plain-language UI guard", () => {
     const result = scanJargonRepository(REPO_ROOT);
     expect(result.scannedFiles).toBeGreaterThan(100);
     expect(formatJargonViolations(result.violations)).toEqual([]);
+  });
+
+  it("catches jargon in locale catalog files", () => {
+    const root = fixture({ "locales/en/bad.ts": localeSrc("Enter your passphrase to unlock SQLCipher") });
+    const result = scanJargonRepository(root);
+    expect(result.violations.map((v) => v.term)).toEqual(expect.arrayContaining(["passphrase", "encrypted database"]));
   });
 
   it("fails for jargon in a non-allowed file fixture", () => {
@@ -151,13 +158,14 @@ describe("SEC-115 plain-language UI guard", () => {
     "%s permits only its intended text and still catches unrelated jargon",
     (_id, entry) => {
       const sample = entry.texts?.[0] ?? "Show the mesh transport";
-      expect(scanJargonSource(entry.file, jsx(sample))).toEqual([]);
-      expect(scanJargonSource(entry.file, jsx(sample), []).length).toBeGreaterThan(0);
+      const wrap = entry.file.startsWith("locales/") ? localeSrc : jsx;
+      expect(scanJargonSource(entry.file, wrap(sample))).toEqual([]);
+      expect(scanJargonSource(entry.file, wrap(sample), []).length).toBeGreaterThan(0);
       expect(scanJargonSource("components/not-allowed.tsx", jsx(sample)).length).toBeGreaterThan(0);
       if (entry.texts !== undefined) {
         const changed = sample + " Enter your passphrase.";
-        expect(scanJargonSource(entry.file, jsx(changed)).map((v) => v.term)).toContain("passphrase");
-        expect(scanJargonSource(entry.file, jsx("Another prekey label")).map((v) => v.term)).toContain("cryptographic internals");
+        expect(scanJargonSource(entry.file, wrap(changed)).map((v) => v.term)).toContain("passphrase");
+        expect(scanJargonSource(entry.file, wrap("Another prekey label")).map((v) => v.term)).toContain("cryptographic internals");
       }
     },
   );

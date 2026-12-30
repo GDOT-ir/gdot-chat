@@ -24,6 +24,7 @@ import { bubbleMetaColorsFor, bubbleTickColorsFor } from "@/lib/ui/bubble-meta-c
 import type { Message } from "@/lib/chat/types";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const VIDEO_BUBBLE_PLAYING_MIN_HEIGHT = Math.max(
   160,
   Math.ceil(VIDEO_BUBBLE_SIZE * VIDEO_BUBBLE_PLAY_SCALE) + 28,
@@ -217,12 +218,12 @@ function ChatMessageRowImpl({
             accessibilityRole="button"
             accessibilityLabel={
               item.transferState === "uploading"
-                ? "Uploading media"
+                ? t("bubbles.uploadingMedia")
                 : item.transferState === "downloading"
-                  ? "Downloading media"
+                  ? t("bubbles.downloadingMedia")
                   : item.transferState === "unavailable"
-                    ? "Media no longer available"
-                    : "Download media"
+                    ? t("bubbles.mediaGone")
+                    : t("bubbles.downloadMedia")
             }
             testID={`media-transfer-${item.id}`}
             disabled={item.transferState === "unavailable"}
@@ -244,19 +245,19 @@ function ChatMessageRowImpl({
             )}
             <ThemedText style={{ color: colors.text }}>
               {item.deliveryStatus === "waiting_for_peer_key" || item.deliveryStatus === "waiting_for_group_key"
-                ? "Waiting to send securely"
+                ? t("bubbles.waitingSecurely")
                 : item.transferState === "uploading"
-                ? "Uploading…"
+                ? t("bubbles.uploading")
                 : item.transferState === "downloading"
-                  ? "Downloading…"
+                  ? t("bubbles.downloading")
                   : item.transferState === "unavailable"
-                    ? "No longer available"
+                    ? t("bubbles.gone")
                     : item.transferState === "failed" ||
                         item.transferState === "download_failed"
-                      ? "Tap to retry download"
+                      ? t("bubbles.tapRetryDownload")
                       : item.kind === "voice"
-                      ? "Voice message — tap to download"
-                      : "Video message — tap to download"}
+                      ? t("bubbles.voiceTapDownload")
+                      : t("bubbles.videoTapDownload")}
             </ThemedText>
             {item.durationMs ? (
               <ThemedText style={[styles.timeText, { color: timeColor }]}>

@@ -16,6 +16,7 @@ import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const DEFAULT_NEXT = "/(tabs)/chats";
 /** Only these internal destinations may follow this step. */
 const ALLOWED_NEXT: readonly string[] = ["/(tabs)/chats", "/backup-restore?fresh=1"];
@@ -57,7 +58,7 @@ export default function EnableBiometricsScreen() {
       finish();
     } catch {
       // Cancelled or failed: continue without biometrics; the PIN / password still unlocks.
-      setNotice(`${biometric.capitalized} was not turned on. You can turn it on later in Settings.`);
+      setNotice(t("biometrics.notEnabled", { Biometric: biometric.capitalized }));
       finish();
     } finally {
       endSuppressBackgroundLock();
@@ -68,9 +69,9 @@ export default function EnableBiometricsScreen() {
   return (
     <SafeAreaView style={styles.container} testID="enable-biometrics-screen">
       <View style={styles.card}>
-        <ThemedText type="title" style={styles.title}>{`Enable ${biometric.label}?`}</ThemedText>
+        <ThemedText type="title" style={styles.title}>{t("biometrics.enableTitle", { biometric: biometric.label })}</ThemedText>
         <ThemedText style={styles.sub}>
-          {`Unlock faster with ${biometric.label}. Your PIN or password always stays as the fallback, so you can still unlock if ${biometric.label} is unavailable.`}
+          {t("biometrics.enableBody", { biometric: biometric.label })}
         </ThemedText>
         {notice ? (
           <ThemedText style={styles.notice} testID="enable-biometrics-notice">{notice}</ThemedText>
@@ -83,7 +84,7 @@ export default function EnableBiometricsScreen() {
           accessibilityRole="button"
           onPress={() => void onEnable()}
         >
-          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{`Enable ${biometric.label}`}</ThemedText>}
+          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("biometrics.enableButton", { biometric: biometric.label })}</ThemedText>}
         </ScalePressable>
         <ScalePressable
           style={styles.secondaryButton}
@@ -93,7 +94,7 @@ export default function EnableBiometricsScreen() {
           accessibilityRole="button"
           onPress={finish}
         >
-          <ThemedText style={styles.secondaryText}>Skip for now</ThemedText>
+          <ThemedText style={styles.secondaryText}>{t("biometrics.skip")}</ThemedText>
         </ScalePressable>
       </View>
     </SafeAreaView>

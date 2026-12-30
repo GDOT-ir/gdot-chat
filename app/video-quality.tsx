@@ -15,6 +15,7 @@ import {
 import { useMediaStore } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function VideoQualityScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -24,7 +25,7 @@ export default function VideoQualityScreen() {
   return (
     <ScrollView contentContainerStyle={styles.container} testID="video-quality-screen">
       <ThemedText style={styles.sub}>
-        Choose the quality of the video messages you record. Lower quality makes smaller files that send and download faster.
+        {t("videoQuality.intro")}
       </ThemedText>
       <View accessibilityRole="radiogroup" style={styles.list}>
         {VIDEO_RECORDING_QUALITIES.map((q) => {

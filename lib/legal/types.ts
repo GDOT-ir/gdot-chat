@@ -27,7 +27,7 @@ export type OpenSourceLicenseEntry = {
   name: string;
   version: string;
   license: string;
-  source: "npm" | "native";
+  source: "npm" | "native" | "asset";
   /** Optional short attribution or copyleft notice. */
   notice?: string;
 };

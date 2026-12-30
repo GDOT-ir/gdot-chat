@@ -70,81 +70,105 @@ export const JARGON_ALLOWLIST: readonly JargonAllowEntry[] = [
     file: "components/settings/advanced-section.tsx",
     reason: "By design: the Advanced section is the one place users choose to open for technical options.",
   },
-  warning("server-add-confirmation", "app/server-add.tsx", "By design: server confirmation text must remain exactly as written.", [
-    "Not pinned — development builds only.",
-    "Check the server's fingerprint",
-    "Compare this fingerprint with the one the server's admin gave you (in person, or over a channel you already trust). Continue only if every group matches.",
-    "Certificate authority",
-    "The fingerprint matches — trust it",
+  warning("locale-en-auth", "locales/en/auth.ts", "By design: biometric fingerprint labels and auth prompts refer to the phone fingerprint sensor.", [
+      "fingerprint",
+      "This phone needs a fingerprint to protect your chats. Face unlock alone is not enough on many Xiaomi/MIUI devices. Enroll a fingerprint in system settings, then try again.",
+      "Enter your app PIN (at least 8 characters). It protects your chats on this phone; fingerprint is only an optional shortcut.",
+      "The fingerprint shortcut was reset (fingerprints changed on this phone). Unlock with your app PIN; you can turn the shortcut on again in Settings."
   ]),
-  warning("server-trust-gate", "components/servers/server-trust-gate.tsx", "By design: the server trust gate is a security confirmation that must remain unchanged.", [
-    ") is really your server: compare its fingerprint with the one the server's admin published.",
-    "Show the server's fingerprint",
-    "Certificate authority",
-    "sha256/…",
-    "Or type the pin the admin gave you",
-    "Use this pin",
-    "This server is not set up for a secure connection in this build of the app. Use another server or ask its admin for a pinned https address.",
-    "Enter the new pin",
+  warning("locale-en-backup-mesh-servers", "locales/en/backup-mesh-servers.ts", "By design: server certificate fingerprint/pin confirmations, mesh radio visibility notice, and hardware-key warnings must remain verbatim.", [
+      "Not pinned — development builds only.",
+      "Check the server's fingerprint",
+      "Compare this fingerprint with the one the server's admin gave you (in person, or over a channel you already trust). Continue only if every group matches.",
+      "Certificate authority",
+      "The fingerprint matches — trust it",
+      "Backup pin {…}",
+      "Confirmed pin",
+      "Replaced pin",
+      "Leaf pinning trusts only the server's current certificate. Servers that use a public certificate authority (such as Let's Encrypt) get a new certificate every few weeks — then this phone refuses to connect until you enter the new pin. Use it only if the server's admin publishes each new pin.",
+      "Enter the main pin, not only a backup pin.",
+      "The server's key-transparency key does not match the code you scanned. Do not use this server.",
+      "This server is already pinned.",
+      "This pin is not one of the server's certificates. Check it with the server's admin.",
+      "Radio visibility notice",
+      "Enabling Mesh lets nearby Bluetooth and Wi-Fi scanners detect that a GDOT-chat device is nearby while radios are active. Messages stay end-to-end encrypted with hourly rotating routing tags.",
+      "Enable Mesh",
+      "This build has no key-transparency key, so it cannot check that the server shows everyone the same devices. It will not run. Install an official build.",
+      "This phone's secure hardware (Secure Enclave / StrongBox / TEE) could not unlock your encryption keys. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again.",
+      "This phone's secure hardware (Secure Enclave / StrongBox / TEE) could not sign with your device key. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again.",
+      "This phone's secure hardware (Secure Enclave / StrongBox / TEE) could not protect your encryption keys. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again.",
+      "This phone's secure hardware (Secure Enclave / StrongBox / TEE) could not create a hardware-protected key. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again."
   ]),
-  warning("group-identity", "app/GroupInfo.tsx", "By design: group identity-change badges and paused-message warnings must remain unchanged.", [
-    "Key changed",
-    "Identity key changed · messages paused until you check the safety number",
+  warning("locale-en-chat", "locales/en/chat.ts", "By design: identity-change, identified-delivery, and contact-QR security warnings must remain verbatim.", [
+      "This user's identity changed. Check their safety number before chatting.",
+      "This user rotated a device key. Check their safety number and accept it before chatting.",
+      "Message content stays end-to-end encrypted, but the server will see who is messaging whom. Only turn this on if this contact's server does not support anonymous delivery.",
+      "This contact's server does not support anonymous delivery. Messages are waiting until you allow identified delivery in chat settings.",
+      "Open chat settings to manage identified delivery",
+      "Identity key changed · messages paused until you check the safety number",
+      "A recent member change in this group was signed by a device its owner has since removed. Check the member list with an admin.",
+      "Security warning: the master identity key fingerprint does not match the verified device list."
   ]),
-  warning("group-confirm-identity", "app/group-membership-confirm.tsx", "By design: the group membership identity-change badge must remain unchanged.", [
-    "Key changed",
+  warning("locale-en-common", "locales/en/common.ts", "By design: identity-change badge and contact-QR master identity key warning must remain verbatim.", [
+      "Key changed",
+      "Security warning: the master identity key fingerprint does not match the verified device list."
   ]),
-  warning("safety-identity", "app/safety-number.tsx", "By design: the contact identity-change warning must remain unchanged.", [
-    "This contact's identity changed. The number below is for their new identity. Compare it with them in person before you accept it.",
-    "Accept new identity",
+  warning("locale-en-security", "locales/en/security.ts", "By design: security warnings for server trust gate, identity change, witnesses, and secure hardware must remain verbatim.", [
+      "Identity changed",
+      "{…}'s identity changed. Sending is blocked until you check their safety number and accept the new identity.",
+      "{…}'s identity changed. They won't get your group messages until you check their safety number and accept it.",
+      "{…}'s device list is missing from the transparency log and was not used.",
+      "Identity differs from your backup",
+      "Sending is turned off: this build has no key-transparency key.",
+      "Sending is turned off on this phone: its keys are stored in software although it has secure hardware. Set this phone up again (link it from another device or use your recovery code).",
+      "Can't send: this contact's identity changed. Check their safety number first.",
+      "This contact's identity changed. Check the safety number before sending.",
+      "This contact rotated a device key. Check the safety number and accept it before sending.",
+      "This contact has a new device you have not approved yet (strict mode).",
+      "Accept the contact's new identity first.",
+      "This contact's identity changed. The number below is for their new identity. Compare it with them in person before you accept it.",
+      "Accept new identity",
+      "This app now checks your server's security certificate itself. Confirm once that {…} ({…}) is really your server: compare its fingerprint with the one the server's admin published.",
+      "Show the server's fingerprint",
+      "Certificate authority",
+      "Or type the pin the admin gave you",
+      "sha256/…",
+      "Use this pin",
+      "This server is not set up for a secure connection in this build of the app. Use another server or ask its admin for a pinned https address.",
+      "Enter the new pin",
+      "Key Transparency Witnesses",
+      "Verified by {…} of {…} witnesses (quorum {…})",
+      "Key log: no independent witnesses (M = 0 intranet mode)",
+      "Key log not confirmed by witnesses (cosignatures are stale)",
+      "Key log not confirmed by witnesses ({…}/{…} valid)",
+      "Key transparency checks are disabled for this build",
+      "Existing chats keep working, but adding new contacts or verifying new devices is paused until witnesses confirm the key log.",
+      "Server witness list changed",
+      "The server advertised {…} witness(es) with quorum M = {…}. Confirm only if your server admin announced this change.",
+      "Checking witnesses...",
+      "Check witness checkpoint",
+      ", no key transparency witnesses",
+      "No KT witnesses (M=0)",
+      "Your phone's screen lock (PIN, pattern, password, passcode or biometrics) was changed or removed, so the phone's secure hardware erased the key that protected your encryption keys. This is a safety feature, not an attack. This phone can no longer open its encrypted data: set it up again (link it from another device or use your recovery code). Your account and your other devices are not affected.",
+      "Your keys on this phone are stored in software, although it has secure hardware (Secure Enclave / StrongBox / TEE). Hardware protection is now required, and keys are never moved silently. Set this phone up again (link it from another device or use your recovery code) to get hardware-protected keys. Your account and your other devices are not affected.",
+      "Secure hardware failed",
+      "This phone's secure hardware (Secure Enclave / StrongBox / TEE) {…}. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again."
   ]),
-  warning("identity-banner", "components/identity/identity-alert-banner.tsx", "By design: identity-change and transparency check-failure warnings must remain unchanged.", [
-    "Identity changed",
-    "{…}'s identity changed. Sending is blocked until you check their safety number and accept the new identity.",
-    "{…}'s identity changed. They won't get your group messages until you check their safety number and accept it.",
-    "{…}'s device list is missing from the transparency log and was not used.",
-    "Identity differs from your backup",
+  warning("locale-en-settings", "locales/en/settings.ts", "By design: intranet section label, biometric fingerprint label, and software-key warning must remain verbatim.", [
+      "Intranet & local-only",
+      "This phone has no secure hardware for keys, so your local chats are protected by your app PIN only (weaker protection). Use a long PIN.",
+      "Fingerprint"
   ]),
-  warning("contact-qr-warning", "app/contact-qr.tsx", "By design: the contact QR security warning must remain unchanged.", [
-    "Security warning: the master identity key fingerprint does not match the verified device list.",
+  warning("locale-fa-backup-mesh-servers", "locales/fa/backup-mesh-servers.ts", "By design: Persian hardware-key failure warnings cite Secure Enclave / StrongBox / TEE verbatim.", [
+      "سخت‌افزار امن این گوشی (Secure Enclave / StrongBox / TEE) نتوانست قفل کلیدهای رمزنگاری شما را باز کند. برای امنیت شما، برنامه به کلیدهای نرم‌افزاری ضعیف‌تر برنمی‌گردد. گوشی را مجدداً راه‌اندازی کنید و دوباره تلاش کنید؛ اگر مشکل ادامه داشت، ممکن است کلید سخت‌افزاری شما بازنشانی شده باشد (مثلاً پس از تغییر قفل صفحه) و باید این دستگاه را دوباره راه‌اندازی کنید.",
+      "سخت‌افزار امن این گوشی (Secure Enclave / StrongBox / TEE) نتوانست با کلید دستگاه شما امضا کند. برای امنیت شما، برنامه به کلیدهای نرم‌افزاری ضعیف‌تر برنمی‌گردد. گوشی را مجدداً راه‌اندازی کنید و دوباره تلاش کنید؛ اگر مشکل ادامه داشت، ممکن است کلید سخت‌افزاری شما بازنشانی شده باشد (مثلاً پس از تغییر قفل صفحه) و باید این دستگاه را دوباره راه‌اندازی کنید.",
+      "سخت‌افزار امن این گوشی (Secure Enclave / StrongBox / TEE) نتوانست از کلیدهای رمزنگاری شما محافظت کند. برای امنیت شما، برنامه به کلیدهای نرم‌افزاری ضعیف‌تر برنمی‌گردد. گوشی را مجدداً راه‌اندازی کنید و دوباره تلاش کنید؛ اگر مشکل ادامه داشت، ممکن است کلید سخت‌افزاری شما بازنشانی شده باشد (مثلاً پس از تغییر قفل صفحه) و باید این دستگاه را دوباره راه‌اندازی کنید.",
+      "سخت‌افزار امن این گوشی (Secure Enclave / StrongBox / TEE) نتوانست کلید محافظت‌شده با سخت‌افزار بسازد. برای امنیت شما، برنامه به کلیدهای نرم‌افزاری ضعیف‌تر برنمی‌گردد. گوشی را مجدداً راه‌اندازی کنید و دوباره تلاش کنید؛ اگر مشکل ادامه داشت، ممکن است کلید سخت‌افزاری شما بازنشانی شده باشد (مثلاً پس از تغییر قفل صفحه) و باید این دستگاه را دوباره راه‌اندازی کنید."
   ]),
-  warning("kt-warnings", "components/identity/kt-witness-card.tsx", "By design: independent-checker failure warnings and their status card must remain unchanged.", [
-    "Key Transparency Witnesses",
-    "Verified by {…} of {…} witnesses (quorum {…})",
-    "Key log: no independent witnesses (M = 0 intranet mode)",
-    "Key log not confirmed by witnesses (cosignatures are stale)",
-    "Key log not confirmed by witnesses ({…}/{…} valid)",
-    "Key transparency checks are disabled for this build",
-    "Existing chats keep working, but adding new contacts or verifying new devices is paused until witnesses confirm the key log.",
-    "Server witness list changed",
-    "witness(es) with quorum M =",
-    "Checking witnesses...",
-    "Check witness checkpoint",
-  ]),
-  warning("federated-warning", "components/federation/federated-domain-badge.tsx", "By design: the warning that another server has no independent checkers must remain unchanged.", [
-    "No KT witnesses (M=0)",
-    ", no key transparency witnesses",
-  ]),
-  warning("hardware-warning", "components/identity/hardware-key-warning.tsx", "By design: hardware-key failure warnings must remain unchanged.", [
-    "Your phone's screen lock (PIN, pattern, password, passcode or biometrics) was changed or removed, so the phone's secure hardware erased the key that protected your encryption keys. This is a safety feature, not an attack. This phone can no longer open its encrypted data: set it up again (link it from another device or use your recovery code). Your account and your other devices are not affected.",
-    "Your keys on this phone are stored in software, although it has secure hardware (Secure Enclave / StrongBox / TEE). Hardware protection is now required, and keys are never moved silently. Set this phone up again (link it from another device or use your recovery code) to get hardware-protected keys. Your account and your other devices are not affected.",
-    "Secure hardware failed",
-    "This phone's secure hardware (Secure Enclave / StrongBox / TEE) {…}. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again.",
-  ]),
-  warning("app-gate-warning", "components/app-gate.tsx", "By design: this check-failure warning stops an app build that cannot verify the server.", [
-    "This build has no key-transparency key, so it cannot check that the server shows everyone the same devices. It will not run. Install an official build.",
-  ]),
-  warning("identified-delivery-warning", "components/chat/identified-delivery-banner.tsx", "By design: the privacy warning about revealing the sender must remain unchanged.", [
-    "This contact's server does not support anonymous delivery. Messages are waiting until you allow identified delivery in chat settings.",
-    "Open chat settings to manage identified delivery",
-  ]),
-  warning("software-protection-warning", "components/identity/app-lock-card.tsx", "By design: this security warning tells the user that chats have weaker protection without a secure chip.", [
-    "This phone has no secure hardware for keys, so your local chats are protected by your app PIN only (weaker protection). Use a long PIN.",
-  ]),
-  warning("mesh-visibility", "components/mesh/mesh-card.tsx", "By design: the nearby-phone visibility notice and its confirmation button must remain unchanged.", [
-    "Radio visibility notice",
-    "Enabling Mesh lets nearby Bluetooth and Wi-Fi scanners detect that a GDOT-chat device is nearby while radios are active. Messages stay end-to-end encrypted with hourly rotating routing tags.",
-    "Enable Mesh",
+  warning("locale-fa-security", "locales/fa/security.ts", "By design: Persian server pin placeholder (sha256/…) and hardware-key warnings cite technical hardware names verbatim.", [
+      "sha256/…",
+      "کلیدهای شما روی این گوشی در نرم‌افزار ذخیره شده‌اند، با اینکه گوشی تراشهٔ امن (Secure Enclave / StrongBox / TEE) دارد. حالا محافظت سخت‌افزاری لازم است و کلیدها هیچ‌وقت بی‌سروصدا جابه‌جا نمی‌شوند. برای داشتن کلیدهای محافظت‌شده با سخت‌افزار، این گوشی را دوباره راه‌اندازی کنید (از یک دستگاه دیگر وصلش کنید یا از کد بازیابی استفاده کنید). حساب شما و دستگاه‌های دیگرتان تحت تأثیر نیستند.",
+      "تراشهٔ امن این گوشی (Secure Enclave / StrongBox / TEE) {…}. برای امنیت شما، برنامه به کلیدهای نرم‌افزاری ضعیف‌تر برنمی‌گردد. گوشی را خاموش و روشن کنید و دوباره امتحان کنید؛ اگر باز هم نشد، ممکن است کلید سخت‌افزاری شما بازنشانی شده باشد (مثلاً بعد از تغییر قفل صفحه) و این دستگاه باید دوباره راه‌اندازی شود."
   ]),
 ];
 
@@ -178,6 +202,22 @@ function isUiProperty(name: string): boolean {
 
 /** Extracts rendered JSX content, user-facing props and alert text, following local values. */
 export function extractVisibleText(file: string, source: string): VisibleText[] {
+  if (file.startsWith("locales/")) {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const results: VisibleText[] = [];
+    const visit = (n: ts.Node): void => {
+      if (ts.isPropertyAssignment(n) && ts.isStringLiteral(n.name) && ts.isStringLiteral(n.initializer)) {
+        const text = normalizeVisibleText(n.initializer.text.replace(/{[a-zA-Z0-9_]+}/g, "{…}"));
+        if (text) {
+          const line = sf.getLineAndCharacterOfPosition(n.initializer.getStart(sf)).line + 1;
+          results.push({ file, line, text });
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return results;
+  }
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, /\.[jt]sx$/.test(file) ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const variables = new Map<string, ts.Node[]>();
   const record = (name: string, node: ts.Node) => {
@@ -419,6 +459,7 @@ export function scanJargonRepository(root: string): { violations: JargonViolatio
   };
   walk("app");
   walk("components");
+  walk("locales");
   return { violations, scannedFiles };
 }
 

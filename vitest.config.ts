@@ -26,6 +26,7 @@ export default defineConfig({
         "lib/test/quick-crypto-stub.ts",
       ),
       "expo-crypto": path.resolve(import.meta.dirname, "lib/test/expo-crypto-stub.ts"),
+      "expo-localization": path.resolve(import.meta.dirname, "lib/test/expo-localization-stub.ts"),
       "gdot-hardware-keys": path.resolve(import.meta.dirname, "lib/test/gdot-hardware-keys-module-stub.ts"),
       "gdot-tls-pinning": path.resolve(import.meta.dirname, "lib/test/gdot-tls-pinning-module-stub.ts"),
       "gdot-apk-updater": path.resolve(import.meta.dirname, "lib/test/gdot-apk-updater-module-stub.ts"),

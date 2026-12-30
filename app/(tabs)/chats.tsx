@@ -24,6 +24,7 @@ import { formatMessageRequestPreview } from "@/lib/chat/message-requests";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 import { getChatRowItemType } from "@/lib/ui/list-item-types";
 
+import { t } from "@/lib/i18n";
 const ROW_HEIGHT = 56;
 const AVATAR = 46;
 
@@ -89,7 +90,7 @@ export default function ChatsScreen() {
         if (!q) return true;
         return (
           r.displayName.toLowerCase().includes(q) ||
-          "message request".includes(q)
+          t("chats.messageRequest").includes(q)
         );
       })
       .map((r) => ({
@@ -108,7 +109,7 @@ export default function ChatsScreen() {
       .filter((g) => {
         if (!q) return true;
         const title = g.title ?? groupTitles[g.id] ?? fallbackGroupTitle(g.id);
-        return title.toLowerCase().includes(q) || g.id.toLowerCase().includes(q) || "group invite request".includes(q);
+        return title.toLowerCase().includes(q) || g.id.toLowerCase().includes(q) || t("chats.groupInviteRequestLower").includes(q);
       })
       .map((g) => ({
         kind: "request" as const,
@@ -119,7 +120,7 @@ export default function ChatsScreen() {
         senderDeviceId: "",
         senderUsername: "",
         title: g.title ?? groupTitles[g.id] ?? fallbackGroupTitle(g.id),
-        preview: "Group invite request",
+        preview: t("chats.groupInviteRequest"),
         at: g.lastMessageAt || g.createdAt,
         count: 1,
         isGroupInvite: true as const,
@@ -139,19 +140,19 @@ export default function ChatsScreen() {
               lightColor={colors.text}
               darkColor={colors.text}
             >
-              Chats
+              {t("chats.title")}
             </ThemedText>
             <ThemedText
               style={[styles.sub, { color: colors.textMuted }]}
               lightColor={colors.textMuted}
               darkColor={colors.textMuted}
             >
-              Search by name or last message. Tap a row to open the chat.
+              {t("chats.subtitle")}
             </ThemedText>
           </View>
           <ScalePressable
             accessibilityRole="button"
-            accessibilityLabel="Add contact"
+            accessibilityLabel={t("chats.addContactA11y")}
             style={[
               styles.iconButton,
               {
@@ -170,7 +171,7 @@ export default function ChatsScreen() {
           </ScalePressable>
           <ScalePressable
             accessibilityRole="button"
-            accessibilityLabel="Create group"
+            accessibilityLabel={t("chats.createGroupA11y")}
             testID="create-group-button"
             style={[
               styles.iconButton,
@@ -323,7 +324,7 @@ export default function ChatsScreen() {
                             lightColor={colors.warning}
                             darkColor={colors.warning}
                           >
-                            Request
+                            {t("chats.request")}
                           </ThemedText>
                         </View>
                       ) : null}
@@ -347,7 +348,7 @@ export default function ChatsScreen() {
                       lightColor={colors.textSecondary}
                       darkColor={colors.textSecondary}
                     >
-                      {item.preview || "No messages yet"}
+                      {item.preview || t("chats.noMessagesYet")}
                     </ThemedText>
                     {(item.kind === "dm" || item.kind === "group") && (item as { unreadCount?: number }).unreadCount ? (
                       <View
@@ -383,7 +384,7 @@ export default function ChatsScreen() {
                   lightColor={colors.text}
                   darkColor={colors.text}
                 >
-                  {searchQuery.trim() ? "No matching chats" : "No chats yet"}
+                  {searchQuery.trim() ? t("chats.noMatching") : t("chats.noChats")}
                 </ThemedText>
                 <ThemedText
                   style={[styles.emptyHint, { color: colors.textMuted }]}
@@ -391,8 +392,8 @@ export default function ChatsScreen() {
                   darkColor={colors.textMuted}
                 >
                   {searchQuery.trim()
-                    ? "Try a different search."
-                    : "Tap + to find someone by username and start chatting."}
+                    ? t("chats.tryDifferentSearch")
+                    : t("chats.tapPlus")}
                 </ThemedText>
                 {!searchQuery.trim() ? (
                   <ScalePressable
@@ -407,7 +408,7 @@ export default function ChatsScreen() {
                       lightColor={colors.onPrimary}
                       darkColor={colors.onPrimary}
                     >
-                      Add contact
+                      {t("chats.addContactA11y")}
                     </ThemedText>
                   </ScalePressable>
                 ) : null}
@@ -567,7 +568,7 @@ const styles = StyleSheet.create({
   emptyHint: {
     fontSize: 14,
     lineHeight: 20,
-    textAlign: "center",
+    textAlign: "left",
   },
   emptyCta: {
     marginTop: 12,

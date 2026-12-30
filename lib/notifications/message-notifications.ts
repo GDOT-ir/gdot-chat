@@ -16,8 +16,9 @@ import {
   type LocalNotificationNative,
 } from "@/lib/notifications/local-notification";
 
-export const GENERIC_MESSAGE_NOTIFICATION_TITLE = "GDOT-chat";
-export const GENERIC_MESSAGE_NOTIFICATION_BODY = "New encrypted message";
+import { t } from "@/lib/i18n";
+export const GENERIC_MESSAGE_NOTIFICATION_TITLE = t("notifications.title");
+export const GENERIC_MESSAGE_NOTIFICATION_BODY = t("notifications.body");
 export const NOTIFICATIONS_TOGGLE_ID = "notifications";
 const NOTIFICATION_ALIAS_BYTES = 16;
 

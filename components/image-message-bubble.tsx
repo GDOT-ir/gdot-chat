@@ -18,6 +18,7 @@ import type { LocalAttachment } from "@/lib/db/types";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export const IMAGE_BUBBLE_MAX_WIDTH = 240;
 export const IMAGE_BUBBLE_MAX_HEIGHT = 300;
 export const IMAGE_BUBBLE_MIN_SIDE = 120;
@@ -133,7 +134,7 @@ export function ImageMessageBubble({
         onPress={onPress}
         accessibilityRole="imagebutton"
         accessibilityLabel={
-          state === "unavailable" ? "Photo — no longer available" : needsDownload ? "Photo — tap to download" : transferring ? "Photo — transferring" : "Photo — tap to open"
+          state === "unavailable" ? t("bubbles.photoGone") : needsDownload ? t("bubbles.photoTapDownload") : transferring ? t("bubbles.photoTransferring") : t("bubbles.photoTapOpen")
         }
         testID={`image-bubble-${messageId}`}
         style={[styles.frame, size, { backgroundColor: colors.surfaceElevated }]}
@@ -162,11 +163,11 @@ export function ImageMessageBubble({
           </View>
         ) : state === "unavailable" ? (
           <View style={styles.overlay} testID={"image-bubble-unavailable-" + messageId}>
-            <ThemedText style={styles.failText}>No longer available</ThemedText>
+            <ThemedText style={styles.failText}>{t("bubbles.gone")}</ThemedText>
           </View>
         ) : state === "failed" && isMine ? (
           <View style={styles.overlay}>
-            <ThemedText style={styles.failText}>Not sent</ThemedText>
+            <ThemedText style={styles.failText}>{t("bubbles.notSent")}</ThemedText>
           </View>
         ) : null}
       </Pressable>

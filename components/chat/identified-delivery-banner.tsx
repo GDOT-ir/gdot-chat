@@ -11,11 +11,12 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export const IDENTIFIED_DELIVERY_WARNING =
-  "Message content stays end-to-end encrypted, but the server will see who is messaging whom. Only turn this on if this contact's server does not support anonymous delivery.";
+  t("identified.warning");
 
 export const IDENTIFIED_DELIVERY_BANNER_TEXT =
-  "This contact's server does not support anonymous delivery. Messages are waiting until you allow identified delivery in chat settings.";
+  t("identified.banner");
 
 type Props = {
   visible: boolean;
@@ -48,12 +49,12 @@ export function IdentifiedDeliveryBanner({ visible, onOpenSettings }: Props) {
         <ScalePressable
           testID="identified-delivery-open-settings"
           accessibilityRole="button"
-          accessibilityLabel="Open chat settings to manage identified delivery"
+          accessibilityLabel={t("identified.openSettingsA11y")}
           onPress={onOpenSettings}
           style={[styles.button, { backgroundColor: colors.tint }]}
         >
           <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>
-            Open chat settings
+            {t("identified.openSettings")}
           </ThemedText>
         </ScalePressable>
       ) : null}

@@ -12,6 +12,7 @@ import type { ServerProfile } from "@/lib/servers/profile-types";
 import { restartApp } from "@/lib/servers/runtime";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export function ProfileEscape() {
   const ui = useServerUi();
   const [others] = useState<ServerProfile[]>(() => {
@@ -27,19 +28,19 @@ export function ProfileEscape() {
   if (others.length === 0) return null;
   return (
     <View style={{ gap: 10, marginTop: 12 }} testID="profile-escape">
-      <ThemedText style={[ui.muted, { textAlign: "center" }]}>Your other servers still work:</ThemedText>
+      <ThemedText style={[ui.muted, { textAlign: "center" }]}>{t("servers.othersWork")}</ThemedText>
       {others.map((p) => (
         <SecondaryButton
           key={p.id}
-          label={"Switch to " + p.displayName}
+          label={t("servers.switchTo", { server: p.displayName })}
           testID={"profile-escape-" + p.id}
           onPress={() =>
             void profileRegistry()
               .setActive(p.id)
               .then(() => {
-                if (!restartApp()) setNote("Close the app completely and open it again.");
+                if (!restartApp()) setNote(t("common.restartAppBodyShort"));
               })
-              .catch((e: unknown) => setNote(friendlyErrorMessage(e, "Could not switch.", "profile-escape")))
+              .catch((e: unknown) => setNote(friendlyErrorMessage(e, t("servers.switchFailed"), "profile-escape")))
           }
         />
       ))}

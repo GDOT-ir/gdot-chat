@@ -1,6 +1,7 @@
 import "@/lib/polyfills";
 import { AppErrorBoundary } from "@/components/telemetry/app-error-boundary";
 import { installGlobalCrashHandler } from "@/lib/telemetry/crash-reporter";
+import { useFonts } from "expo-font";
 import { Stack, ThemeProvider } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import React, { useEffect, useMemo } from "react";
@@ -18,11 +19,13 @@ import { buildNavigationTheme } from "@/constants/theme";
 import { httpFetch } from "@/lib/api/http-fetch";
 import { checkServerMinVersionOnce } from "@/lib/app-gate/server-min-version";
 import { API_BASE_URL, CLIENT_VERSION, KT_PUBLIC_KEY_BASE64 } from "@/lib/config";
+import { resolveLocale, setActiveLocale, syncRtlDirection, useI18n } from "@/lib/i18n";
 import { appHardwareKeys } from "@/lib/identity/app-hardware-keys";
 import { AppLockProvider } from "@/lib/providers/app-lock-provider";
 import { AuthProvider } from "@/lib/providers/auth-provider";
 import { SyncProvider } from "@/lib/providers/sync-provider";
 import { AppServicesProvider } from "@/lib/services/app-services-context";
+import { useSettingsStore } from "@/stores/settings-store";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 import { useColorScheme } from "@/hooks/use-color-scheme";
 import { useSyncSystemBackground } from "@/hooks/use-sync-system-background";
@@ -35,6 +38,12 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
   const initializeTheme = useThemeStore((state) => state.initializeTheme);
   const setSystemMode = useThemeStore((state) => state.setSystemMode);
   const systemScheme = useColorScheme();
+  const languagePreference = useSettingsStore((state) => state.languagePreference);
+
+  useFonts({
+    "Vazirmatn-Regular": require("@/assets/fonts/Vazirmatn-Regular.ttf"),
+    "Vazirmatn-Bold": require("@/assets/fonts/Vazirmatn-Bold.ttf"),
+  });
 
   useEffect(() => {
     void initializeTheme();
@@ -45,6 +54,12 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
     setSystemMode(mode);
   }, [systemScheme, setSystemMode]);
 
+  useEffect(() => {
+    const resolved = resolveLocale(languagePreference);
+    setActiveLocale(resolved);
+    syncRtlDirection(resolved);
+  }, [languagePreference]);
+
   return <>{children}</>;
 }
 
@@ -52,6 +67,7 @@ function RootNavigation() {
   const mode = useThemeStore((state) => state.mode);
   const colors = useColors();
   const { reduceAnimations } = useLighterMode();
+  const { t } = useI18n();
   useSyncSystemBackground(colors.background);
   const navigationTheme = useMemo(
     () => buildNavigationTheme(mode, colors),
@@ -76,55 +92,56 @@ function RootNavigation() {
         <Stack.Screen name="lock" options={{ headerShown: false }} />
         <Stack.Screen name="setup-again" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="ChatRoom" options={{ title: "Chat" }} />
-        <Stack.Screen name="add-contact" options={{ title: "Add contact" }} />
-        <Stack.Screen name="contact-qr" options={{ title: "Contact QR" }} />
-        <Stack.Screen name="edit-profile" options={{ title: "Edit profile" }} />
-        <Stack.Screen name="CreateGroup" options={{ title: "Create Group" }} />
-        <Stack.Screen name="GroupRoom" options={{ title: "Group" }} />
-        <Stack.Screen name="GroupInfo" options={{ title: "Group info" }} />
-        <Stack.Screen name="group-membership-confirm" options={{ title: "Confirm members" }} />
+        <Stack.Screen name="ChatRoom" options={{ title: t("nav.chat") }} />
+        <Stack.Screen name="add-contact" options={{ title: t("nav.addContact") }} />
+        <Stack.Screen name="contact-qr" options={{ title: t("nav.contactQr") }} />
+        <Stack.Screen name="edit-profile" options={{ title: t("nav.editProfile") }} />
+        <Stack.Screen name="CreateGroup" options={{ title: t("nav.createGroup") }} />
+        <Stack.Screen name="GroupRoom" options={{ title: t("nav.group") }} />
+        <Stack.Screen name="GroupInfo" options={{ title: t("nav.groupInfo") }} />
+        <Stack.Screen name="group-membership-confirm" options={{ title: t("nav.confirmMembers") }} />
         <Stack.Screen
           name="safety-number"
-          options={{ title: "Safety number" }}
+          options={{ title: t("nav.safetyNumber") }}
         />
-        <Stack.Screen name="profile-themes" options={{ title: "Themes" }} />
-        <Stack.Screen name="devices" options={{ title: "Your devices" }} />
+        <Stack.Screen name="profile-themes" options={{ title: t("nav.themes") }} />
+        <Stack.Screen name="language" options={{ title: t("nav.language") }} />
+        <Stack.Screen name="devices" options={{ title: t("nav.devices") }} />
         <Stack.Screen
           name="video-quality"
-          options={{ title: "Voice and video messages" }}
+          options={{ title: t("nav.videoQuality") }}
         />
         <Stack.Screen
           name="auto-download"
-          options={{ title: "Auto-download media" }}
+          options={{ title: t("nav.autoDownload") }}
         />
         <Stack.Screen
           name="device-policy"
-          options={{ title: "Rules for adding and removing devices" }}
+          options={{ title: t("nav.devicePolicy") }}
         />
-        <Stack.Screen name="safety-checkup" options={{ title: "Safety checkup" }} />
-        <Stack.Screen name="privacy" options={{ title: "Privacy and safety" }} />
-        <Stack.Screen name="duress-pin" options={{ title: "Emergency erase PIN" }} />
-        <Stack.Screen name="change-pin" options={{ title: "Change PIN or password" }} />
+        <Stack.Screen name="safety-checkup" options={{ title: t("nav.safetyCheckup") }} />
+        <Stack.Screen name="privacy" options={{ title: t("nav.privacy") }} />
+        <Stack.Screen name="duress-pin" options={{ title: t("nav.duressPin") }} />
+        <Stack.Screen name="change-pin" options={{ title: t("nav.changePin") }} />
         <Stack.Screen name="enable-biometrics" options={{ headerShown: false, gestureEnabled: false }} />
         <Stack.Screen
           name="link-approve"
-          options={{ title: "Link a new device" }}
+          options={{ title: t("nav.linkNewDevice") }}
         />
         <Stack.Screen
           name="history-transfer"
-          options={{ title: "Copy chats" }}
+          options={{ title: t("nav.historyTransfer") }}
         />
-        <Stack.Screen name="backup" options={{ title: "Chat backup" }} />
-        <Stack.Screen name="backup-create" options={{ title: "Create backup" }} />
-        <Stack.Screen name="backup-restore" options={{ title: "Restore chats" }} />
-        <Stack.Screen name="servers" options={{ title: "Servers" }} />
-        <Stack.Screen name="server-add" options={{ title: "Add a server" }} />
-        <Stack.Screen name="server-detail" options={{ title: "Server" }} />
-        <Stack.Screen name="mesh-diagnostics" options={{ title: "Nearby messaging details" }} />
-        <Stack.Screen name="message-requests" options={{ title: "Message requests" }} />
-        <Stack.Screen name="blocked-users" options={{ title: "Blocked users" }} />
-        <Stack.Screen name="about" options={{ title: "About & Legal" }} />
+        <Stack.Screen name="backup" options={{ title: t("nav.backup") }} />
+        <Stack.Screen name="backup-create" options={{ title: t("nav.backupCreate") }} />
+        <Stack.Screen name="backup-restore" options={{ title: t("nav.backupRestore") }} />
+        <Stack.Screen name="servers" options={{ title: t("nav.servers") }} />
+        <Stack.Screen name="server-add" options={{ title: t("nav.serverAdd") }} />
+        <Stack.Screen name="server-detail" options={{ title: t("nav.server") }} />
+        <Stack.Screen name="mesh-diagnostics" options={{ title: t("nav.meshDiagnostics") }} />
+        <Stack.Screen name="message-requests" options={{ title: t("nav.messageRequests") }} />
+        <Stack.Screen name="blocked-users" options={{ title: t("nav.blockedUsers") }} />
+        <Stack.Screen name="about" options={{ title: t("nav.about") }} />
       </Stack>
       <StatusBar style={mode === "dark" ? "light" : "dark"} />
       {/* Decision 2026-12-06 (3): hardware-key failures are hard errors the user must see. */}

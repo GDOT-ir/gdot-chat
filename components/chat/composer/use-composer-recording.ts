@@ -30,6 +30,7 @@ import {
   type RoomVideoOverlayHandle,
 } from "./types";
 
+import { t } from "@/lib/i18n";
 type Params = {
   mode: "direct" | "group";
   conversationId: string;
@@ -76,7 +77,7 @@ export function useComposerRecording({
   const composerModeRef = useRef<RecordMode>(composerMode);
 
   const voice = useVoiceRecorder({
-    conversationId: conversationId || (mode === "group" ? "group" : "chat"),
+    conversationId: conversationId || (mode === "group" ? t("disappearing.group") : t("disappearing.chat")),
     maxDurationMs: VOICE_RECORD_MAX_MS,
     onMaxDuration: (r) => {
       void onSendVoiceMedia.current(r);
@@ -86,7 +87,7 @@ export function useComposerRecording({
   const voiceRef = useRef(voice);
 
   const video = useVideoRecorder({
-    conversationId: conversationId || (mode === "group" ? "group" : "chat"),
+    conversationId: conversationId || (mode === "group" ? t("disappearing.group") : t("disappearing.chat")),
     maxDurationMs: VIDEO_RECORD_MAX_MS,
     onMaxDuration: (r) => {
       void onSendVideoMedia.current(r);
@@ -350,7 +351,7 @@ export function useComposerRecording({
         holdArmedRef.current = false;
         recordingLiveRef.current = false;
         void videoHookRef.current.discard();
-        onError("Recording could not start.");
+        onError(t("composer.recordingFailed"));
       }
     }, HOLD_MS);
   }, [

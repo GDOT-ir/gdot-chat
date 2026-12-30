@@ -9,6 +9,7 @@
  */
 import type { VideoRecordingQuality } from "@/stores/media-store";
 
+import { t } from "@/lib/i18n";
 export type CameraVideoQuality = "2160p" | "1080p" | "720p" | "480p" | "4:3";
 
 export type VideoRecordingProfile = {
@@ -28,16 +29,16 @@ export const DEFAULT_VIDEO_RECORDING_QUALITY: VideoRecordingQuality = "hd";
 
 export const VIDEO_RECORDING_QUALITY_LABELS: Record<VideoRecordingQuality, { title: string; subtitle: string }> = {
   original: {
-    title: "Original",
-    subtitle: "Best camera quality. Largest files, slowest to send and download.",
+    title: t("videoQuality.original"),
+    subtitle: t("videoQuality.originalSub"),
   },
   hd: {
-    title: "HD",
-    subtitle: "Sharp video messages with much smaller files.",
+    title: t("videoQuality.hd"),
+    subtitle: t("videoQuality.hdSub"),
   },
   standard: {
-    title: "Standard",
-    subtitle: "Smallest files, fastest on slow connections.",
+    title: t("videoQuality.standard"),
+    subtitle: t("videoQuality.standardSub"),
   },
 };
 

@@ -138,7 +138,9 @@ describe("FEAT-25 legal screens and policy guards", () => {
 
   it("keeps sign-up consent text, reader links, and acceptance recording in register.tsx", () => {
     const regSrc = readFileSync(path.join(REPO_ROOT, "app", "(auth)", "register.tsx"), "utf8");
-    expect(regSrc).toContain("By creating an account you agree to the");
+    expect(regSrc).toContain("register.agree");
+    const authLocaleSrc = readFileSync(path.join(REPO_ROOT, "locales", "en", "auth.ts"), "utf8");
+    expect(authLocaleSrc).toContain("By creating an account you agree to the");
     expect(regSrc).toContain("register-terms-link");
     expect(regSrc).toContain("register-privacy-link");
     expect(regSrc).toContain("recordLegalAcceptance");

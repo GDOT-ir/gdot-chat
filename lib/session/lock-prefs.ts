@@ -20,6 +20,7 @@ import {
 } from "@/lib/db/constants";
 import { WHEN_UNLOCKED_THIS_DEVICE_ONLY_OPTIONS } from "@/lib/db/kek/secure-storage";
 
+import { t } from "@/lib/i18n";
 export { SECURE_STORE_LOCK_PREFS_KEY };
 
 /** SEC-44 Option 1: Lock/privacy prefs stay strictly unlocked-only and excluded from backups. */
@@ -168,10 +169,10 @@ export async function migrateLockPrefsAccessibility(): Promise<{ alreadyComplete
 }
 
 export function lockTimeoutLabel(ms: number): string {
-  if (ms === 0) return "Immediately";
+  if (ms === 0) return t("lockTimeout.immediately");
   return ms < 60_000 ? `${ms / 1000} s` : `${ms / 60_000} min`;
 }
 
 export function idleLockLabel(ms: number): string {
-  return ms === 0 ? "Off" : `${ms / 60_000} min`;
+  return ms === 0 ? t("mesh.off") : `${ms / 60_000} min`;
 }

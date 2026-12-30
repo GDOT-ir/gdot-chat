@@ -6,6 +6,7 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, View } from "react-native";
 
+import { t } from "@/lib/i18n";
 export function ThemesCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -29,7 +30,7 @@ export function ThemesCard() {
       </View>
       <View style={styles.copy}>
         <ThemedText type="defaultSemiBold" style={styles.title}>
-          Themes
+          {t("nav.themes")}
         </ThemedText>
       </View>
       <MaterialIcons

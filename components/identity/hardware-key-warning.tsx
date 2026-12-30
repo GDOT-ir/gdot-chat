@@ -16,6 +16,7 @@ import { ThemedText } from "@/components/themed-text";
 import type { HardwareFailure, HardwareKeys } from "@/lib/identity/hardware-keys";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type HardwareFailureSource = Pick<HardwareKeys, "onHardwareFailure" | "recentFailures">;
 
 export type HardwareWarningKind = "key-invalidated" | "software-fallback" | "storage" | "hardware";
@@ -24,36 +25,36 @@ export function hardwareFailureMessage(f: HardwareFailure): { title: string; bod
   if (f.code === "KEY_INVALIDATED") {
     return {
       kind: "key-invalidated",
-      title: "Screen lock changed — set this phone up again",
-      body: "Your phone's screen lock (PIN, pattern, password, passcode or biometrics) was changed or removed, so the phone's secure hardware erased the key that protected your encryption keys. This is a safety feature, not an attack. This phone can no longer open its encrypted data: set it up again (link it from another device or use your recovery code). Your account and your other devices are not affected.",
+      title: t("hardware.screenLockTitle"),
+      body: t("hardware.screenLockBody"),
     };
   }
   if (f.code === "SOFTWARE_FALLBACK") {
     return {
       kind: "software-fallback",
-      title: "This phone must be set up again",
-      body: "Your keys on this phone are stored in software, although it has secure hardware (Secure Enclave / StrongBox / TEE). Hardware protection is now required, and keys are never moved silently. Set this phone up again (link it from another device or use your recovery code) to get hardware-protected keys. Your account and your other devices are not affected.",
+      title: t("hardware.softwareTitle"),
+      body: t("hardware.softwareBody"),
     };
   }
   if (f.backend === "software") {
     return {
       kind: "storage",
-      title: "Secure key storage problem",
-      body: "This device could not use its protected key storage. Your messages are not affected, but security keys could not be created or used. Restart the app; if it keeps happening, sign out and sign in again.",
+      title: t("hardware.storageTitle"),
+      body: t("hardware.storageBody"),
     };
   }
   const what =
     f.operation === "unwrap"
-      ? "could not unlock your encryption keys"
+      ? t("hardware.failedUnlock")
       : f.operation === "sign"
-        ? "could not sign with your device key"
+        ? t("hardware.failedSign")
         : f.operation === "wrap"
-          ? "could not protect your encryption keys"
-          : "could not create a hardware-protected key";
+          ? t("hardware.failedProtect")
+          : t("hardware.failedCreate");
   return {
     kind: "hardware",
-    title: "Secure hardware failed",
-    body: `This phone's secure hardware (Secure Enclave / StrongBox / TEE) ${what}. For your safety the app will NOT fall back to weaker software keys. Restart the phone and try again; if it keeps failing, your hardware key may have been reset (for example after changing the screen lock) and this device must be set up again.`,
+    title: t("hardware.failedTitle"),
+    body: t("hardware.failedBody", { what: what }),
   };
 }
 
@@ -84,11 +85,11 @@ export function HardwareKeyWarning({ source }: { source: HardwareFailureSource }
       <Pressable
         testID="hardware-key-warning-dismiss"
         accessibilityRole="button"
-        accessibilityLabel="Dismiss hardware key warning"
+        accessibilityLabel={t("hardware.dismissA11y")}
         onPress={() => setDismissedAt(failure.at)}
         hitSlop={12}
       >
-        <ThemedText style={styles.dismiss}>Dismiss</ThemedText>
+        <ThemedText style={styles.dismiss}>{t("common.dismiss")}</ThemedText>
       </Pressable>
     </View>
   );

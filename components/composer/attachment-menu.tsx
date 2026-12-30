@@ -7,12 +7,13 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type AttachmentSource = "gallery" | "camera" | "file";
 
 const OPTIONS: { source: AttachmentSource; label: string; hint: string; icon: keyof typeof MaterialIcons.glyphMap }[] = [
-  { source: "gallery", label: "Gallery", hint: "Photos and videos", icon: "photo-library" },
-  { source: "camera", label: "Camera", hint: "Take a photo or video", icon: "photo-camera" },
-  { source: "file", label: "File", hint: "Any document or file", icon: "insert-drive-file" },
+  { source: "gallery", label: t("composer.gallery"), hint: t("composer.galleryHint"), icon: "photo-library" },
+  { source: "camera", label: t("composer.camera"), hint: t("composer.cameraHint"), icon: "photo-camera" },
+  { source: "file", label: t("composer.file"), hint: t("composer.fileHint"), icon: "insert-drive-file" },
 ];
 
 export type AttachmentMenuProps = {
@@ -29,7 +30,7 @@ export function AttachmentMenu({ visible, onSelect, onClose, testIDPrefix = "att
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} testID={`${testIDPrefix}-menu`}>
-      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close attachment menu">
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel={t("composer.closeMenuA11y")}>
         <Pressable
           onPress={() => undefined}
           style={[
@@ -58,11 +59,11 @@ export function AttachmentMenu({ visible, onSelect, onClose, testIDPrefix = "att
           <Pressable
             testID={`${testIDPrefix}-cancel`}
             accessibilityRole="button"
-            accessibilityLabel="Cancel"
+            accessibilityLabel={t("mesh.cancel")}
             onPress={onClose}
             style={[styles.cancel, { borderColor: colors.surfaceBorder }]}
           >
-            <ThemedText style={{ color: colors.textMuted }}>Cancel</ThemedText>
+            <ThemedText style={{ color: colors.textMuted }}>{t("mesh.cancel")}</ThemedText>
           </Pressable>
         </Pressable>
       </Pressable>

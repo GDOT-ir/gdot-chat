@@ -9,6 +9,7 @@ import {
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type BubbleMetaRowProps = {
   messageId?: string;
   time: string;
@@ -78,7 +79,7 @@ export function BubbleMetaRow({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={indicator.label}
-                  accessibilityHint="Shows the delivery notice"
+                  accessibilityHint={t("bubbles.deliveryNoticeHint")}
                   hitSlop={8}
                   onPress={() => setShowWaiting(true)}
                   style={styles.waitingButton}
@@ -119,7 +120,7 @@ export function BubbleMetaRow({
           <Pressable
             style={styles.modalBackdrop}
             accessibilityRole="button"
-            accessibilityLabel="Close delivery notice"
+            accessibilityLabel={t("bubbles.closeDeliveryNotice")}
             onPress={() => setShowWaiting(false)}
           >
             <View

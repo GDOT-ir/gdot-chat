@@ -39,6 +39,7 @@ import {
   type SettingsSection as SettingsSectionType,
 } from "@/constants/profile-data";
 import { useAuth } from "@/lib/providers/auth-provider";
+import { useI18n } from "@/lib/i18n";
 import { useSettingsStore } from "@/stores/settings-store";
 import { VIDEO_RECORDING_QUALITY_LABELS } from "@/lib/media/video-recording-quality";
 import { AUTO_DOWNLOAD_LABELS } from "@/lib/media/auto-download-policy";
@@ -102,13 +103,13 @@ export default function SettingsScreen() {
       .then((result) => {
         if (result.failures.length > 0) {
           Alert.alert(
-            "Logged out",
-            "You are logged out, but some data on this phone could not be deleted. It is encrypted and can no longer be opened.",
+            t("setupAgain.partialTitle"),
+            t("settings.loggedOutPartial"),
           );
         }
       })
       .catch(() => {
-        Alert.alert("Log out", "Could not sign out. Try again.");
+        Alert.alert(t("common.logOut"), t("common.couldNotSignOut"));
       })
       .finally(() => {
         setSigningOut(false);
@@ -128,15 +129,19 @@ export default function SettingsScreen() {
   const videoRecordingQuality = useMediaStore((s) => s.videoRecordingQuality);
   const autoDownloadPolicy = useMediaStore((s) => s.autoDownloadPolicy);
   const themeId = useThemeStore((s) => s.themeId);
+  const languagePreference = useSettingsStore((s) => s.languagePreference);
+  const { t } = useI18n();
   const rows = (...ids: string[]) => (
     <SettingsRows
       items={ids.map((itemId) =>
         itemId === "voice-video"
-          ? { ...items[itemId], value: VIDEO_RECORDING_QUALITY_LABELS[videoRecordingQuality]?.title ?? "HD" }
+          ? { ...items[itemId], value: VIDEO_RECORDING_QUALITY_LABELS[videoRecordingQuality]?.title ?? t("videoQuality.hd") }
           : itemId === "auto-download"
             ? { ...items[itemId], value: AUTO_DOWNLOAD_LABELS[autoDownloadPolicy] }
             : itemId === "appearance"
-              ? { ...items[itemId], value: APP_THEMES.find((theme) => theme.id === themeId)?.label ?? "Theme" }
+              ? { ...items[itemId], value: APP_THEMES.find((theme) => theme.id === themeId)?.label ?? t("themes.fallback") }
+            : itemId === "language"
+              ? { ...items[itemId], value: languagePreference === "system" ? t("language.system") : languagePreference === "fa" ? t("language.persian") : t("language.english") }
           : itemId === "devices"
             ? {
                 ...items[itemId],
@@ -164,21 +169,21 @@ export default function SettingsScreen() {
         <View style={styles.headerRow}>
           <View style={styles.headerCopy}>
             <ThemedText type="title" style={styles.screenTitle}>
-              Settings
+              {t("nav.settings")}
             </ThemedText>
             <ThemedText
               style={styles.screenSubtitle}
               lightColor={colors.textMuted}
               darkColor={colors.textMuted}
             >
-              Account, safety, storage, and preferences
+              {t("settings.subtitle")}
             </ThemedText>
           </View>
 
           <ScalePressable
             testID="settings-header-qr"
             accessibilityRole="button"
-            accessibilityLabel="Contact QR"
+            accessibilityLabel={t("contactQr.title")}
             onPress={() => router.push("/contact-qr" as Href)}
             style={[
               styles.iconButton,
@@ -206,7 +211,7 @@ export default function SettingsScreen() {
           {rows("group-unverified-block")}
           <WhatsThis
             testID="settings-group-unverified-help"
-            text="A new member you have not verified could be someone pretending to be them. When this is on, the group waits until you verify that member before this phone sends anything there."
+            text={t("settings.unverifiedHelp")}
           />
           <SealedSenderCard />
           {rows("privacy")}
@@ -220,7 +225,7 @@ export default function SettingsScreen() {
 
         <SettingsSection section={category("appearance")}>
           <ThemesCard />
-          {rows("appearance", "fast-mode", "notifications")}
+          {rows("appearance", "language", "fast-mode", "notifications")}
           <BackgroundDeliveryCard />
         </SettingsSection>
 
@@ -247,7 +252,7 @@ export default function SettingsScreen() {
           <ScalePressable
             accessibilityRole="button"
             testID="settings-logout-button"
-            accessibilityLabel="Log out"
+            accessibilityLabel={t("common.logOut")}
             onPress={handleLogoutPress}
             contentStyle={styles.logoutContent}
             style={[
@@ -262,7 +267,7 @@ export default function SettingsScreen() {
             <ThemedText
               style={[styles.logoutText, { color: colors.error }]}
             >
-              Log out
+              {t("common.logOut")}
             </ThemedText>
           </ScalePressable>
         </SettingsSection>

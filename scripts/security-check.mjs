@@ -71,6 +71,8 @@ export const VITEST_SECURITY_SUITES = Object.freeze([
   "lib/security/api-client-path-prefix-guard.test.ts",
   "lib/security/expo-file-system-cast-guard.test.ts",
   "lib/security/jargon-guard.test.ts",
+  "lib/i18n/i18n-parity.test.ts",
+  "lib/security/raw-ui-string-guard.test.ts",
   "lib/media/auto-download-policy.test.ts",
 ]);
 

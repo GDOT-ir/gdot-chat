@@ -11,6 +11,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { FIRST_CONTACT_CONSENT_NOTICE } from "@/lib/session/sealed-sender/first-contact-consent";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 type Props = {
   visible: boolean;
   busy?: boolean;
@@ -42,7 +43,7 @@ export function FirstContactConsentBanner({ visible, busy = false, onConfirm }: 
       <ScalePressable
         testID="first-contact-consent-confirm"
         accessibilityRole="button"
-        accessibilityLabel="Confirm sending first message"
+        accessibilityLabel={t("firstContact.confirmA11y")}
         disabled={busy}
         onPress={onConfirm}
         style={[
@@ -51,7 +52,7 @@ export function FirstContactConsentBanner({ visible, busy = false, onConfirm }: 
         ]}
       >
         <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>
-          {busy ? "Confirming…" : "Send first message"}
+          {busy ? t("firstContact.confirming") : t("firstContact.send")}
         </ThemedText>
       </ScalePressable>
     </View>

@@ -24,6 +24,7 @@ import { activeProfile } from "@/lib/servers/active-profile";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export default function LoginScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -59,7 +60,7 @@ export default function LoginScreen() {
         router.push("/(auth)/set-app-pin" as Href);
         return;
       }
-      Alert.alert("Sign-in failed", friendlyErrorMessage(e, "Unknown error", "login"));
+      Alert.alert(t("welcome.failed"), friendlyErrorMessage(e, t("serverDetail.unknownError"), "login"));
     } finally {
       endSuppressBackgroundLock();
       setLoading(false);
@@ -69,41 +70,41 @@ export default function LoginScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        Welcome
+        {t("welcome.title")}
       </ThemedText>
       <ThemedText style={styles.sub}>
-        Your account lives on your phones — no password. Choose how to continue.
+        {t("welcome.body")}
       </ThemedText>
       {hasLocalAccount === null ? <ActivityIndicator /> : null}
       {hasLocalAccount ? (
         <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={loading} onPress={() => void onSignInHere()}>
           {loading ? (
-            <View style={styles.busyRow} accessibilityLabel="Signing in…">
+            <View style={styles.busyRow} accessibilityLabel={t("welcome.signingIn")}>
               <ActivityIndicator color={colors.onTint} />
-              <ThemedText style={styles.buttonText}>Signing in…</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("welcome.signingIn")}</ThemedText>
             </View>
           ) : (
-            <ThemedText style={styles.buttonText}>Sign in on this phone</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("welcome.signInHere")}</ThemedText>
           )}
         </ScalePressable>
       ) : null}
       <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/(auth)/link-device" as Href)}>
-        <ThemedText style={styles.secondaryText}>Link to an existing device</ThemedText>
+        <ThemedText style={styles.secondaryText}>{t("welcome.linkExisting")}</ThemedText>
       </ScalePressable>
       <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} testID="login-recover"
         onPress={() => router.push("/(auth)/enter-recovery-code?mode=recover" as Href)}>
-        <ThemedText style={styles.secondaryText}>Recover with recovery code</ThemedText>
+        <ThemedText style={styles.secondaryText}>{t("welcome.recover")}</ThemedText>
       </ScalePressable>
       <ScalePressable testID="login-register-link" style={styles.link} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/(auth)/register" as Href)}>
-        <ThemedText type="link">Create account</ThemedText>
+        <ThemedText type="link">{t("welcome.createAccount")}</ThemedText>
       </ScalePressable>
       {/* Round 4 decision 3: the default server is pre-filled; another one can be chosen. */}
       <View style={styles.serverRow}>
         <ThemedText testID="login-server-name" style={styles.serverText} numberOfLines={1}>
-          Server: {server.displayName}
+          {t("welcome.server")} {server.displayName}
         </ThemedText>
         <ScalePressable testID="login-other-server" accessibilityRole="button" onPress={() => router.push("/servers" as Href)}>
-          <ThemedText type="link">Use another server</ThemedText>
+          <ThemedText type="link">{t("welcome.useAnotherServer")}</ThemedText>
         </ScalePressable>
       </View>
     </SafeAreaView>

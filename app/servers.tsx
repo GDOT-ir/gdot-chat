@@ -18,6 +18,7 @@ import type { ServerProfile } from "@/lib/servers/profile-types";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export default function ServersScreen() {
   const colors = useColors();
   const ui = useServerUi();
@@ -34,25 +35,25 @@ export default function ServersScreen() {
         setProfiles(r.profiles);
         setActiveId(r.activeId);
       })
-      .catch((e: unknown) => setError(friendlyErrorMessage(e, "Could not read the server list.", "servers")));
+      .catch((e: unknown) => setError(friendlyErrorMessage(e, t("servers.readFailed"), "servers")));
   }, [services]);
   useFocusEffect(load);
 
   const switchTo = (p: ServerProfile) => {
     Alert.alert(
-      "Switch to " + p.displayName + "?",
-      "The app restarts on this server. Unlock with your app PIN. While you use it, your other servers don't receive messages until you switch back.",
+      t("servers.switchConfirm", { name: p.displayName }),
+      t("servers.switchBody"),
       [
-        { text: "Cancel", style: "cancel" },
+        { text: t("mesh.cancel"), style: "cancel" },
         {
-          text: "Switch",
+          text: t("servers.switchAction"),
           onPress: () => {
             void services.profiles
               .switchTo(p.id)
               .then((restarted) => {
-                if (!restarted) Alert.alert("Restart the app", "Close the app completely and open it again to use " + p.displayName + ".");
+                if (!restarted) Alert.alert(t("common.restartAppTitle"), t("servers.restartToUse", { name: p.displayName }));
               })
-              .catch((e: unknown) => Alert.alert("Can't switch", friendlyErrorMessage(e, "Unknown error", "servers")));
+              .catch((e: unknown) => Alert.alert(t("servers.cantSwitch"), friendlyErrorMessage(e, t("serverDetail.unknownError"), "servers")));
           },
         },
       ],
@@ -62,7 +63,7 @@ export default function ServersScreen() {
   return (
     <ScrollView contentContainerStyle={ui.container} testID="servers-screen">
       <ThemedText style={ui.muted}>
-        Each server has its own account and chats on this phone. One app PIN unlocks all of them. Only the server you are using receives messages.
+        {t("servers.intro")}
       </ThemedText>
       {error ? <ThemedText style={ui.error}>{error}</ThemedText> : null}
       {(profiles ?? []).map((p) => {
@@ -83,17 +84,17 @@ export default function ServersScreen() {
                 <ThemedText style={ui.muted}>{p.baseUrl}</ThemedText>
                 <ThemedText testID={"server-trust-" + p.id} style={p.trustMode === "pinned" ? ui.muted : ui.warn}>
                   {trustLabel(p)}
-                  {active ? " · in use" : ""}
-                  {!p.accountCreated ? " · no account yet" : ""}
+                  {active ? t("servers.inUse") : ""}
+                  {!p.accountCreated ? t("servers.noAccount") : ""}
                 </ThemedText>
               </View>
               <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
             </View>
-            {!active ? <SecondaryButton label="Switch to this server" testID={"server-switch-" + p.id} onPress={() => switchTo(p)} /> : null}
+            {!active ? <SecondaryButton label={t("servers.switch")} testID={"server-switch-" + p.id} onPress={() => switchTo(p)} /> : null}
           </ScalePressable>
         );
       })}
-      <PrimaryButton label="Add a server" testID="servers-add" onPress={() => router.push("/server-add" as Href)} />
+      <PrimaryButton label={t("servers.add")} testID="servers-add" onPress={() => router.push("/server-add" as Href)} />
     </ScrollView>
   );
 }

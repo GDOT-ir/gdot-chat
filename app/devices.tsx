@@ -30,12 +30,13 @@ import { isOlderVersion } from "@/lib/version/semver";
 import type { HistoryPhase } from "@/lib/history/history-transfer-service";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t, tPlural } from "@/lib/i18n";
 const TICK_MS = 30_000;
 
 /** P2-12: why "Remove with another device instead" is not offered, shown inside the remove dialog. */
 export const REMOVAL_BLOCKED_NOTE = {
-  NEED_THIRD_DEVICE: "Two-device removal needs a third active device to approve (a device can't approve its own removal). Use your 24 recovery words above to remove this device.",
-  ENDORSED_OTHERS: "This device approved another device that is still in your list, so two devices can't remove it. Remove that device first, or use your 24 recovery words above.",
+  NEED_THIRD_DEVICE: t("devices.needThird"),
+  ENDORSED_OTHERS: t("devices.endorsedOthers"),
 } as const;
 const HISTORY_RUNNING: HistoryPhase[] = ["waiting", "sending", "receiving", "finishing", "paused"];
 
@@ -93,16 +94,16 @@ export default function DevicesScreen() {
   };
 
   const onVeto = (d: OwnDeviceView) =>
-    Alert.alert("Cancel this device?", `“${d.name ?? "Unnamed device"}” will be removed and will never become active.`, [
-      { text: "Keep", style: "cancel" },
+    Alert.alert(t("devices.cancelDeviceTitle"), t("devices.cancelDeviceBody", { name: d.name ?? t("common.unnamedDevice") }), [
+      { text: t("common.keep"), style: "cancel" },
       {
-        text: "Cancel device",
+        text: t("devices.cancelDevice"),
         style: "destructive",
         onPress: () =>
           void run(async () => {
             const deps = await approverDepsFromServices(services);
             await vetoDevice({ ...deps, submit: services.accountsApi }, d.deviceId);
-          }, "Could not cancel"),
+          }, t("devices.cancelFailed")),
       },
     ]);
 
@@ -115,16 +116,16 @@ export default function DevicesScreen() {
       try {
         check = await checkCosignRequest(await approverDepsFromServices(services), req);
       } catch (e) {
-        Alert.alert("Don't approve", friendlyErrorMessage(e, "This request is not valid.", "devices"));
+        Alert.alert(t("devices.dontApproveTitle"), friendlyErrorMessage(e, t("devices.requestInvalid"), "devices"));
         return;
       } finally {
         setBusy(false);
       }
-      Alert.alert("Approve new device now?", "Another of your devices asked to add a new device right away. Only approve if you started this.", [
-        { text: "Not now", style: "cancel" },
+      Alert.alert(t("devices.approveNowTitle"), t("devices.approveNowBody"), [
+        { text: t("history.notNow"), style: "cancel" },
         {
-          text: "Approve",
-          onPress: () => void run(async () => cosignLink(await approverDepsFromServices(services), check), "Could not approve"),
+          text: t("common.approve"),
+          onPress: () => void run(async () => cosignLink(await approverDepsFromServices(services), check), t("devices.approveFailed")),
         },
       ]);
     })();
@@ -135,7 +136,7 @@ export default function DevicesScreen() {
     try {
       entropy = parseRecoveryPhrase(words);
     } catch (e) {
-      Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "devices"));
+      Alert.alert(t("recovery.alertTitle"), friendlyErrorMessage(e, t("recovery.checkWords"), "devices"));
       return;
     }
     const ok = await run(async () => {
@@ -144,7 +145,7 @@ export default function DevicesScreen() {
       } finally {
         entropy.fill(0);
       }
-    }, "Could not remove");
+    }, t("devices.removeFailed"));
     if (ok) {
       setRemoveTarget(null);
       setWords("");
@@ -157,19 +158,19 @@ export default function DevicesScreen() {
     const target = removeTarget;
     const ok = await run(async () => {
       const asked = await removalSvc.request(target.deviceId);
-      Alert.alert("Waiting for another device", `We asked ${asked === 1 ? "1 other device" : `${asked} other devices`}. Open Devices on one of them and approve the removal there.`);
-    }, "Could not ask");
+      Alert.alert(t("devices.waitingOtherTitle"), tPlural(asked, { one: "devices.askedOther.one", other: "devices.askedOther.other" }));
+    }, t("devices.askFailed"));
     if (ok) closeModal();
   };
 
   const onReviewRemoval = (r: { requestId: string; targetDeviceId: string }) => {
     const target = state.devices.find((x) => x.deviceId === r.targetDeviceId);
     Alert.alert(
-      `Remove “${target?.name ?? "a device"}”?`,
-      "Another of your devices asked to remove it. Only approve if you started this. Your recovery code is not needed.",
+      t("devices.removeTitle", { name: target?.name ?? t("common.aDevice") }),
+      t("devices.approveRemovalBody"),
       [
-        { text: "Not now", style: "cancel", onPress: () => removalSvc.dismiss(r.requestId) },
-        { text: "Approve removal", style: "destructive", onPress: () => void run(() => removalSvc.approve(r.requestId), "Could not remove") },
+        { text: t("history.notNow"), style: "cancel", onPress: () => removalSvc.dismiss(r.requestId) },
+        { text: t("devices.approveRemoval"), style: "destructive", onPress: () => void run(() => removalSvc.approve(r.requestId), t("devices.removeFailed")) },
       ],
     );
   };
@@ -197,12 +198,12 @@ export default function DevicesScreen() {
     if (!renameTarget) return;
     const trimmed = renameValue.trim();
     if (!trimmed) {
-      Alert.alert("Device name", "Enter a device name.");
+      Alert.alert(t("devices.namePlaceholder"), t("devices.enterName"));
       return;
     }
     const ok = await run(async () => {
       await renameDeviceFromServices(services, renameTarget.deviceId, trimmed);
-    }, "Could not rename");
+    }, t("devices.renameFailed"));
     if (ok) closeRenameModal();
   };
 
@@ -211,7 +212,7 @@ export default function DevicesScreen() {
     try {
       entropy = parseRecoveryPhrase(words);
     } catch (e) {
-      Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "devices"));
+      Alert.alert(t("recovery.alertTitle"), friendlyErrorMessage(e, t("recovery.checkWords"), "devices"));
       return;
     }
     const ok = await run(async () => {
@@ -220,12 +221,12 @@ export default function DevicesScreen() {
       } finally {
         entropy.fill(0);
       }
-    }, "Could not replace account key");
+    }, t("devices.replaceAccountFailed"));
     if (ok) {
       closeModal();
       Alert.alert(
-        "Account key replaced",
-        "Your account now uses a new account key, and your device names are protected with it. Your 24-word recovery code did not change. Other devices get the new key automatically (offline ones when they come back online).",
+        t("devices.accountReplacedTitle"),
+        t("devices.accountReplacedBody"),
       );
     }
   };
@@ -235,7 +236,7 @@ export default function DevicesScreen() {
     try {
       entropy = parseRecoveryPhrase(words);
     } catch (e) {
-      Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "devices"));
+      Alert.alert(t("recovery.alertTitle"), friendlyErrorMessage(e, t("recovery.checkWords"), "devices"));
       return;
     }
     const ok = await run(async () => {
@@ -244,12 +245,12 @@ export default function DevicesScreen() {
       } finally {
         entropy.fill(0);
       }
-    }, "Could not replace the security key");
+    }, t("devices.replaceSecurityFailed"));
     if (ok) {
       closeModal();
       Alert.alert(
-        "Security key replaced",
-        "This phone now uses a new security identity. Your contacts will be told and must accept your new safety number before messages continue.",
+        t("devices.securityReplacedTitle"),
+        t("devices.securityReplacedBody"),
       );
     }
   };
@@ -264,9 +265,9 @@ export default function DevicesScreen() {
     router.push({ pathname: "/history-transfer", params: device ? { mode, device } : { mode } } as unknown as Href);
   const historyRunning = HISTORY_RUNNING.includes(history.phase);
   const onCancelHistory = () =>
-    Alert.alert("Stop copying chats?", "Chats already copied to the new phone are removed again. You can start over later.", [
-      { text: "Keep going", style: "cancel" },
-      { text: "Stop", style: "destructive", onPress: () => void services.historyTransfer.cancel() },
+    Alert.alert(t("history.stopTitle"), t("history.stopBody"), [
+      { text: t("common.keepGoing"), style: "cancel" },
+      { text: t("common.stop"), style: "destructive", onPress: () => void services.historyTransfer.cancel() },
     ]);
 
   return (
@@ -274,26 +275,26 @@ export default function DevicesScreen() {
       {state.error ? <ThemedText style={styles.error}>{state.error}</ThemedText> : null}
       {state.thisDevice?.state === "PENDING" && state.thisDevice.activatesAt ? (
         <View style={styles.notice} testID="devices-this-pending">
-          <ThemedText type="defaultSemiBold">This phone is waiting to become active</ThemedText>
-          <ThemedText style={styles.sub}>{`It becomes active on ${formatActivation(state.thisDevice.activatesAt)} (in ${formatCountdown(state.thisDevice.activatesAt, now)}). Until then it receives no messages.`}</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("devices.pendingTitle")}</ThemedText>
+          <ThemedText style={styles.sub}>{t("devices.pendingBody", { date: formatActivation(state.thisDevice.activatesAt), countdown: formatCountdown(state.thisDevice.activatesAt, now) })}</ThemedText>
         </View>
       ) : null}
 
       {historyRunning ? (
         <View style={styles.notice} testID="devices-history-banner">
-          <ThemedText type="defaultSemiBold">{history.phase === "paused" ? "Copying chats is paused" : history.role === "source" ? "Copying chats to your other phone…" : "Copying chats from your other phone…"}</ThemedText>
+          <ThemedText type="defaultSemiBold">{history.phase === "paused" ? t("devices.copyPaused") : history.role === "source" ? t("devices.copyingTo") : t("devices.copyingFrom")}</ThemedText>
           {history.phase === "paused" ? (
             <>
               <ScalePressable testID="devices-history-resume" style={styles.smallButton} onPress={() => void services.historyTransfer.resume()}>
-                <ThemedText style={styles.buttonText}>Continue</ThemedText>
+                <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>
               </ScalePressable>
               <ScalePressable testID="devices-history-cancel" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} onPress={onCancelHistory}>
-                <ThemedText>Stop</ThemedText>
+                <ThemedText>{t("common.stop")}</ThemedText>
               </ScalePressable>
             </>
           ) : (
             <ScalePressable testID="devices-history-open" style={styles.smallButton} onPress={() => openHistory(history.role === "source" ? "send" : "receive")}>
-              <ThemedText style={styles.buttonText}>Show progress</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("devices.showProgress")}</ThemedText>
             </ScalePressable>
           )}
         </View>
@@ -301,63 +302,63 @@ export default function DevicesScreen() {
 
       {removalRequests.map((r, i) => (
         <View key={r.requestId} style={styles.notice} testID={`removal-request-${i}`}>
-          <ThemedText type="defaultSemiBold">Another device asks to remove a device</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("devices.removalRequested")}</ThemedText>
           <ScalePressable testID={`removal-review-${i}`} style={styles.smallButton} disabled={busy} onPress={() => onReviewRemoval(r)}>
-            <ThemedText style={styles.buttonText}>Review</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("common.review")}</ThemedText>
           </ScalePressable>
         </View>
       ))}
 
       {state.cosignRequests.map((r, i) => (
         <View key={r.linkId} style={styles.notice} testID={`cosign-request-${i}`}>
-          <ThemedText type="defaultSemiBold">A device is waiting for your approval</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("devices.waitingApproval")}</ThemedText>
           <ScalePressable style={styles.smallButton} disabled={busy} onPress={() => onReviewCosign(i)}>
-            <ThemedText style={styles.buttonText}>Review</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("common.review")}</ThemedText>
           </ScalePressable>
         </View>
       ))}
 
       {outdatedCount > 0 ? (
         <View style={styles.notice} testID="devices-outdated-notice">
-          <ThemedText type="defaultSemiBold">{outdatedCount === 1 ? "A device needs an update" : `${outdatedCount} devices need an update`}</ThemedText>
-          <ThemedText style={styles.sub}>{`Keep all your devices on the latest app (v${CLIENT_VERSION}) so syncing and security work everywhere.`}</ThemedText>
+          <ThemedText type="defaultSemiBold">{outdatedCount === 1 ? t("devices.needsUpdateOne") : t("devices.needsUpdateMany", { count: outdatedCount })}</ThemedText>
+          <ThemedText style={styles.sub}>{t("devices.updateBody", { version: CLIENT_VERSION })}</ThemedText>
         </View>
       ) : null}
 
       {state.devices.map((d) => (
         <View key={d.deviceId} style={styles.row} testID={`device-row-${d.deviceId}`}>
           <View style={styles.rowText}>
-            <ThemedText type="defaultSemiBold">{`${d.name ?? (state.hasUsk ? "Unnamed device" : state.uskStale ? "Device (name appears after syncing)" : "Device (name appears when active)")}${d.isThisDevice ? " · this phone" : ""}`}</ThemedText>
+            <ThemedText type="defaultSemiBold">{`${d.name ?? (state.hasUsk ? t("common.unnamedDevice") : state.uskStale ? t("devices.nameAfterSync") : t("devices.nameWhenActive"))}${d.isThisDevice ? " " + t("devices.thisPhone") : ""}`}</ThemedText>
             <ThemedText style={styles.sub}>
-              {d.state === "PENDING" && d.activatesAt ? `Waiting · active in ${formatCountdown(d.activatesAt, now)}` : "Active"}
+              {d.state === "PENDING" && d.activatesAt ? t("devices.waitingActiveIn", { countdown: formatCountdown(d.activatesAt, now) }) : t("devices.active")}
             </ThemedText>
             {d.appVersion ? (
               <ThemedText style={styles.sub} testID={`device-version-${d.deviceId}`}>{`v${d.appVersion}`}</ThemedText>
             ) : null}
             {isOutdated(d) ? (
               <View style={styles.badge} testID={`device-outdated-${d.deviceId}`}>
-                <ThemedText style={styles.badgeText}>Update needed</ThemedText>
+                <ThemedText style={styles.badgeText}>{t("devices.updateNeeded")}</ThemedText>
               </View>
             ) : null}
           </View>
           {thisActive && state.hasUsk ? (
             <ScalePressable testID={`rename-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => openRenameModal(d)}>
-              <ThemedText>Rename</ThemedText>
+              <ThemedText>{t("common.rename")}</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice && thisActive && d.state === "PENDING" ? (
             <ScalePressable testID={`veto-${d.deviceId}`} style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => onVeto(d)}>
-              <ThemedText style={styles.dangerButtonText}>Cancel</ThemedText>
+              <ThemedText style={styles.dangerButtonText}>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice && thisActive && d.state === "ACTIVE" ? (
             <ScalePressable testID={`history-send-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy || historyRunning} onPress={() => openHistory("send", d.deviceId)}>
-              <ThemedText>Send chats</ThemedText>
+              <ThemedText>{t("devices.sendChats")}</ThemedText>
             </ScalePressable>
           ) : null}
           {!d.isThisDevice ? (
             <ScalePressable testID={`remove-${d.deviceId}`} style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setRemoveTarget(d)}>
-              <ThemedText>Remove</ThemedText>
+              <ThemedText>{t("groupInfo.remove")}</ThemedText>
             </ScalePressable>
           ) : null}
         </View>
@@ -365,12 +366,12 @@ export default function DevicesScreen() {
 
       {thisActive ? (
         <ScalePressable testID="devices-link-new" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => router.push("/link-approve" as Href)}>
-          <ThemedText style={styles.buttonText}>Link a new device</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("nav.linkNewDevice")}</ThemedText>
         </ScalePressable>
       ) : null}
       {thisActive && otherActive.length > 0 ? (
         <ScalePressable testID="devices-history-receive" style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy || historyRunning} onPress={() => openHistory("receive")}>
-          <ThemedText>Get chats from another phone</ThemedText>
+          <ThemedText>{t("devices.getChats")}</ThemedText>
         </ScalePressable>
       ) : null}
       {busy ? <ActivityIndicator /> : null}
@@ -379,20 +380,20 @@ export default function DevicesScreen() {
         <View style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
             <ThemedText type="defaultSemiBold">
-              {rotating ? "Replace this phone's security key?" : rotatingUsk ? "Replace account key?" : `Remove “${removeTarget?.name ?? "this device"}”?`}
+              {rotating ? t("devices.replaceSecurityTitle") : rotatingUsk ? t("devices.replaceAccountTitle") : t("devices.removeTitle", { name: removeTarget?.name ?? t("common.thisDevice") })}
             </ThemedText>
             <ThemedText style={styles.sub}>
               {rotating
-                ? "Enter your 24 recovery words. This phone gets a new security identity; contacts must accept your new safety number before messages continue."
+                ? t("devices.replaceSecurityBody")
                 : rotatingUsk
-                  ? "Enter your 24 recovery words to replace the account key that protects your device names and verified-contact links. Your 24-word recovery code itself does not change, and your other devices get the new key automatically (offline ones when they come back online)."
-                  : "Enter your 24 recovery words. The device stops receiving messages right away, and your account gets a new security key so the removed device can no longer use its copy. Your other devices get the new key automatically (offline ones when they come back online)."}
+                  ? t("devices.replaceAccountBody")
+                  : t("devices.removeBody")}
             </ThemedText>
             {state.uskStale && !rotating ? (
               <View testID="stale-usk-names-warning" style={styles.notice}>
-                <ThemedText type="defaultSemiBold">Device names will be cleared</ThemedText>
+                <ThemedText type="defaultSemiBold">{t("devices.namesClearedTitle")}</ThemedText>
                 <ThemedText style={styles.sub}>
-                  This phone hasn&apos;t received your latest account key yet, so continuing from here will clear existing device names. You can rename your devices afterward from Devices.
+                  {t("devices.namesClearedBody")}
                 </ThemedText>
               </View>
             ) : null}
@@ -400,10 +401,10 @@ export default function DevicesScreen() {
               removalCheck?.ok ? (
                 <>
                   <ScalePressable testID="remove-with-devices" style={styles.smallButton} disabled={busy} onPress={() => void onAskTwoDevices()}>
-                    <ThemedText style={styles.buttonText}>Remove with another device instead</ThemedText>
+                    <ThemedText style={styles.buttonText}>{t("devices.removeWithOther")}</ThemedText>
                   </ScalePressable>
                   <ThemedText testID="remove-with-devices-usk-note" style={styles.sub}>
-                    Two-device removal cuts off messaging and device access immediately. Replacing the account key (which protects device names) requires your 24-word recovery code — you can do it anytime from Settings → Advanced → Replace account key.
+                    {t("devices.twoDeviceNote")}
                   </ThemedText>
                 </>
               ) : removalCheck && (removalCheck.reason === "NEED_THIRD_DEVICE" || removalCheck.reason === "ENDORSED_OTHERS") ? (
@@ -412,23 +413,23 @@ export default function DevicesScreen() {
                 </View>
               ) : null
             ) : null}
-            <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder="24 recovery words" value={words} onChangeText={setWords} />
-            <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder="Extra recovery password (only if you set one)" value={passphrase} onChangeText={setPassphrase} />
+            <TextInput testID="remove-recovery-words" style={[styles.input, styles.words]} multiline autoCapitalize="none" autoCorrect={false} placeholder={t("common.recoveryWordsPlaceholder")} value={words} onChangeText={setWords} />
+            <TextInput testID="remove-recovery-passphrase" style={styles.input} secureTextEntry autoCapitalize="none" placeholder={t("common.extraRecoveryPasswordPlaceholder")} value={passphrase} onChangeText={setPassphrase} />
             {rotating ? (
               <ScalePressable testID="rotate-confirm" style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRotate()}>
-                <ThemedText style={styles.dangerButtonText}>Replace this phone&apos;s security key</ThemedText>
+                <ThemedText style={styles.dangerButtonText}>{t("advanced.replaceSecurityKey")}</ThemedText>
               </ScalePressable>
             ) : rotatingUsk ? (
               <ScalePressable testID="rotate-usk-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRotateUsk()}>
-                <ThemedText style={styles.buttonText}>Replace account key</ThemedText>
+                <ThemedText style={styles.buttonText}>{t("advanced.replaceAccountKey")}</ThemedText>
               </ScalePressable>
             ) : (
               <ScalePressable testID="remove-confirm" style={styles.dangerButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRemove()}>
-                <ThemedText style={styles.dangerButtonText}>Remove device</ThemedText>
+                <ThemedText style={styles.dangerButtonText}>{t("devices.removeButton")}</ThemedText>
               </ScalePressable>
             )}
             <ScalePressable style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={closeModal}>
-              <ThemedText>Cancel</ThemedText>
+              <ThemedText>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
           </View>
         </View>
@@ -437,23 +438,23 @@ export default function DevicesScreen() {
       <Modal visible={renameTarget !== null} transparent animationType="fade" onRequestClose={closeRenameModal}>
         <View style={styles.modalBackdrop} testID="rename-device-modal">
           <View style={[styles.modalCard, { backgroundColor: colors.surfaceElevated }]}>
-            <ThemedText type="defaultSemiBold">Rename device</ThemedText>
+            <ThemedText type="defaultSemiBold">{t("devices.renameTitle")}</ThemedText>
             <ThemedText style={styles.sub}>
-              Only your devices can read this name; the server can&apos;t.
+              {t("devices.renameBody")}
             </ThemedText>
             <TextInput
               testID="rename-device-input"
               style={styles.input}
               autoCapitalize="words"
-              placeholder="Device name"
+              placeholder={t("devices.namePlaceholder")}
               value={renameValue}
               onChangeText={setRenameValue}
             />
             <ScalePressable testID="rename-device-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onConfirmRename()}>
-              <ThemedText style={styles.buttonText}>Save name</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("serverDetail.saveName")}</ThemedText>
             </ScalePressable>
             <ScalePressable style={styles.secondaryButton} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={closeRenameModal}>
-              <ThemedText>Cancel</ThemedText>
+              <ThemedText>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
           </View>
         </View>

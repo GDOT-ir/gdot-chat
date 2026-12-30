@@ -22,6 +22,7 @@ import {
 } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export interface CrashReportsCardProps {
   reporter?: Pick<
     typeof crashReporter,
@@ -92,11 +93,11 @@ export function CrashReportsCard({
     try {
       const json = await reporter.exportCrashReportsJson();
       await Share.share({
-        title: "GDOT Chat crash log",
+        title: t("crash.shareTitle"),
         message: json,
       });
     } catch {
-      Alert.alert("Crash log", "Could not export crash log.");
+      Alert.alert(t("crash.title"), t("crash.exportFailed"));
     } finally {
       setBusy(false);
     }
@@ -113,7 +114,7 @@ export function CrashReportsCard({
   }, [reporter]);
 
   const countLabel =
-    crashCount === 1 ? "1 saved crash" : `${crashCount} saved crashes`;
+    crashCount === 1 ? t("crash.savedOne") : t("crash.savedMany", { count: crashCount });
 
   return (
     <View
@@ -129,7 +130,7 @@ export function CrashReportsCard({
       <View style={styles.row}>
         <MaterialIcons name="bug-report" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Crash reporting</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("crash.reporting")}</ThemedText>
           <ThemedText
             testID="settings-crash-reports-subtitle"
             lightColor={colors.textMuted}
@@ -137,13 +138,13 @@ export function CrashReportsCard({
             style={styles.subtitle}
           >
             {enabled
-              ? "Opt-in enabled. Sends only crash reports with personal details removed to the crash report service. Never messages."
-              : "Off by default. Crashes stay local only unless you export them or turn sending on."}
+              ? t("crash.optIn")
+              : t("crash.off")}
           </ThemedText>
         </View>
         <Switch
           testID="settings-crash-telemetry-switch"
-          accessibilityLabel="Crash reporting"
+          accessibilityLabel={t("crash.reporting")}
           value={enabled}
           onValueChange={(next) => setToggle(CRASH_TELEMETRY_TOGGLE_ID, next)}
           trackColor={{ false: colors.surfaceBorder, true: colors.tint }}
@@ -160,10 +161,10 @@ export function CrashReportsCard({
             style={styles.dsnLabel}
           >
             {activeDsn.length === 0
-              ? "Crash report service: not set up in this version (reports stay on this phone)."
+              ? t("crash.notSetUp")
               : dsnCheck?.ok
-                ? `Crash report service: set up (@${dsnCheck.dsn.host}).`
-                : "Crash report service: not allowed."}
+                ? t("crash.setUp", { host: dsnCheck.dsn.host })
+                : t("crash.notAllowed")}
           </ThemedText>
           {dsnRejected && dsnCheck && !dsnCheck.ok && (
             <ThemedText
@@ -173,7 +174,7 @@ export function CrashReportsCard({
               darkColor={colors.error}
               style={styles.dsnError}
             >
-              {"The crash report address isn't allowed, so reports won't be sent. " +
+              {t("crash.addressNotAllowed") +
                 dsnCheck.message}
             </ThemedText>
           )}
@@ -210,7 +211,7 @@ export function CrashReportsCard({
             ]}
           >
             <ThemedText type="defaultSemiBold" style={styles.actionText}>
-              Export crash log
+              {t("crash.export")}
             </ThemedText>
           </Pressable>
           <Pressable
@@ -231,7 +232,7 @@ export function CrashReportsCard({
               type="defaultSemiBold"
               style={[styles.actionText, { color: colors.error }]}
             >
-              Clear
+              {t("keypad.clear")}
             </ThemedText>
           </Pressable>
         </View>

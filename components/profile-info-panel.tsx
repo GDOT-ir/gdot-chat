@@ -84,7 +84,7 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 16,
     lineHeight: 22,
-    textAlign: "left",
+    textAlign: "center",
     alignSelf: "stretch",
   },
   divider: {

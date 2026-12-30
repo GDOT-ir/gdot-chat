@@ -30,6 +30,7 @@ import { parseRecoveryPhrase } from "@/lib/identity/recovery-code";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 type Mode = "pending" | "cosign" | "mik";
 
 export default function LinkApproveScreen() {
@@ -58,7 +59,7 @@ export default function LinkApproveScreen() {
       try {
         setScanned(await inspectLink(services.linkSessionsApi, text.trim()));
       } catch (e) {
-        Alert.alert("Can't link", friendlyErrorMessage(e, "This code is not valid.", "link-approve"));
+        Alert.alert(t("linkApprove.cantLink"), friendlyErrorMessage(e, t("history.invalidCode"), "link-approve"));
       } finally {
         setBusy(false);
         handlingRef.current = false;
@@ -74,7 +75,7 @@ export default function LinkApproveScreen() {
       try {
         entropy = parseRecoveryPhrase(words);
       } catch (e) {
-        Alert.alert("Recovery code", friendlyErrorMessage(e, "Check the 24 words.", "link-approve"));
+        Alert.alert(t("recovery.alertTitle"), friendlyErrorMessage(e, t("recovery.checkWords"), "link-approve"));
         return;
       }
     }
@@ -83,18 +84,18 @@ export default function LinkApproveScreen() {
       const deps = await approverDepsFromServices(services);
       if (mode === "pending") {
         const r = await approveLinkPending(deps, scanned);
-        Alert.alert("Device added", `It becomes active on ${formatActivation(r.activatesAt)}. You can cancel it in Devices until then.`);
+        Alert.alert(t("linkApprove.addedTitle"), t("linkApprove.addedWait", { date: formatActivation(r.activatesAt) }));
       } else if (mode === "cosign") {
         await startCosign(deps, scanned);
-        Alert.alert("Waiting for your other device", "Open Devices on another of your phones and approve the request there.");
+        Alert.alert(t("linkApprove.waitingTitle"), t("linkApprove.waitingBody"));
       } else {
         await approveLinkWithMik(deps, scanned, { entropy: entropy!, passphrase });
-        Alert.alert("Device added", "The new device is active now.");
+        Alert.alert(t("linkApprove.addedTitle"), t("linkApprove.addedActive"));
       }
       void services.deviceLinkService?.refresh();
       router.back();
     } catch (e) {
-      Alert.alert("Could not approve", friendlyErrorMessage(e, "Try again.", "link-approve"));
+      Alert.alert(t("devices.approveFailed"), friendlyErrorMessage(e, "Try again.", "link-approve"));
     } finally {
       entropy?.fill(0);
       setBusy(false);
@@ -104,8 +105,8 @@ export default function LinkApproveScreen() {
   if (!scanned) {
     return (
       <ScrollView contentContainerStyle={styles.container}>
-        <ThemedText type="subtitle">Scan the code on the new phone</ThemedText>
-        <ThemedText style={styles.sub}>On the new phone choose “Link to an existing device”. It shows a QR code.</ThemedText>
+        <ThemedText type="subtitle">{t("linkApprove.scanTitle")}</ThemedText>
+        <ThemedText style={styles.sub}>{t("linkApprove.scanBody")}</ThemedText>
         {permission?.granted ? (
           <View style={styles.camera}>
             <CameraView
@@ -117,13 +118,13 @@ export default function LinkApproveScreen() {
           </View>
         ) : (
           <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void requestPermission()}>
-            <ThemedText style={styles.buttonText}>Allow camera</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("serverPin.allowCamera")}</ThemedText>
           </ScalePressable>
         )}
-        <ThemedText style={styles.sub}>Or paste the link text:</ThemedText>
-        <TextInput testID="link-manual-input" style={styles.input} placeholder="gdot-link:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
+        <ThemedText style={styles.sub}>{t("linkApprove.pasteLabel")}</ThemedText>
+        <TextInput testID="link-manual-input" style={styles.input} placeholder={t("linkApprove.pastePlaceholder")} autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
         <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
-          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
+          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>}
         </ScalePressable>
       </ScrollView>
     );
@@ -145,25 +146,25 @@ export default function LinkApproveScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <ThemedText type="subtitle">{`Add “${scanned.qr.name ?? "New device"}”?`}</ThemedText>
-      <ThemedText style={styles.sub}>Only continue if the new phone shows exactly this number:</ThemedText>
+      <ThemedText type="subtitle">{t("linkApprove.addTitle", { name: scanned.qr.name ?? t("common.newDevice") })}</ThemedText>
+      <ThemedText style={styles.sub}>{t("linkApprove.checkNumber")}</ThemedText>
       <ThemedText type="title" style={styles.code} testID="approve-safety-code">
         {scanned.safetyCode}
       </ThemedText>
-      {cosignOnly ? null : option("pending", `Add with ${policy.pendingWindowHours}-hour wait (recommended)`, `Active after ${policy.pendingWindowHours} hours. Your other devices are told and can cancel it.`)}
-      {option("cosign", "Approve with a second device", cosignOnly ? "Your account asks for two devices: active as soon as another of your devices also approves." : "Active as soon as another of your devices also approves.")}
-      {option("mik", "Approve now with recovery code", "Active at once. Needs your 24 recovery words.")}
+      {cosignOnly ? null : option("pending", t("linkApprove.waitOption", { hours: policy.pendingWindowHours }), t("linkApprove.waitBody", { hours: policy.pendingWindowHours }))}
+      {option("cosign", t("linkApprove.secondDevice"), cosignOnly ? t("linkApprove.secondDeviceAsks") : t("linkApprove.secondDeviceBody"))}
+      {option("mik", t("linkApprove.recoveryOption"), t("linkApprove.recoveryBody"))}
       {mode === "mik" ? (
         <>
-          <TextInput testID="link-recovery-words" style={[styles.input, styles.words]} multiline placeholder="24 recovery words" autoCapitalize="none" autoCorrect={false} value={words} onChangeText={setWords} />
-          <TextInput testID="link-recovery-passphrase" style={styles.input} placeholder="Extra recovery password (only if you set one)" secureTextEntry autoCapitalize="none" value={passphrase} onChangeText={setPassphrase} />
+          <TextInput testID="link-recovery-words" style={[styles.input, styles.words]} multiline placeholder={t("common.recoveryWordsPlaceholder")} autoCapitalize="none" autoCorrect={false} value={words} onChangeText={setWords} />
+          <TextInput testID="link-recovery-passphrase" style={styles.input} placeholder={t("common.extraRecoveryPasswordPlaceholder")} secureTextEntry autoCapitalize="none" value={passphrase} onChangeText={setPassphrase} />
         </>
       ) : null}
       <ScalePressable testID="link-approve-button" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onApprove()}>
-        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Add device</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("linkApprove.addButton")}</ThemedText>}
       </ScalePressable>
       <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => setScanned(null)}>
-        <ThemedText>Numbers don&apos;t match — cancel</ThemedText>
+        <ThemedText>{t("linkApprove.numbersDontMatch")}</ThemedText>
       </ScalePressable>
     </ScrollView>
   );

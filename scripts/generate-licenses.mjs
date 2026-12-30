@@ -73,6 +73,20 @@ function parseLibsignalIosEntry(repoRoot) {
   ];
 }
 
+function parseBundledFonts(repoRoot) {
+  const fontPath = path.join(repoRoot, "assets", "fonts", "Vazirmatn-Regular.ttf");
+  if (!existsSync(fontPath)) return [];
+  return [
+    {
+      name: "Vazirmatn (Persian UI font)",
+      version: "33.0.3",
+      license: "OFL-1.1",
+      source: "asset",
+      notice: "SIL Open Font License 1.1 — bundled in assets/fonts/ (Vazirmatn-OFL.txt).",
+    },
+  ];
+}
+
 export function buildLicenseEntries(repoRoot = DEFAULT_REPO_ROOT) {
   const pkgPath = path.join(repoRoot, "package.json");
   const rootPkg = JSON.parse(readFileSync(pkgPath, "utf8"));
@@ -109,6 +123,7 @@ export function buildLicenseEntries(repoRoot = DEFAULT_REPO_ROOT) {
 
   entries.push(...parseLibsignalAndroidEntries(repoRoot));
   entries.push(...parseLibsignalIosEntry(repoRoot));
+  entries.push(...parseBundledFonts(repoRoot));
 
   entries.sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source));
   return entries;

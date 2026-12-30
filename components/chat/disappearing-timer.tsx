@@ -12,6 +12,7 @@ import { DISAPPEARING_OPTIONS_SEC, ttlChip, ttlLabel, type TimerState } from "@/
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export function DisappearingTimerBar({
   conversationId,
   isGroup,
@@ -78,7 +79,7 @@ export function DisappearingTimerBar({
       await load();
       setOpen(false);
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Could not change the timer.", "disappearing-timer"));
+      setError(friendlyErrorMessage(e, t("disappearing.changeFailed"), "disappearing-timer"));
       await load();
     } finally {
       setBusy(false);
@@ -90,32 +91,26 @@ export function DisappearingTimerBar({
       <Pressable
         testID={`${testIDPrefix}-timer-chip`}
         accessibilityRole="button"
-        accessibilityLabel={ttl > 0 ? `Disappearing messages: ${ttlLabel(ttl)}` : "Disappearing messages: off"}
+        accessibilityLabel={ttl > 0 ? t("disappearing.a11yOn", { ttl: ttlLabel(ttl) }) : t("disappearing.a11yOff")}
         onPress={() => setOpen(true)}
         style={[styles.chip, { borderColor: colors.surfaceBorder, backgroundColor: ttl > 0 ? colors.surfaceElevated : "transparent" }]}
       >
         <ThemedText style={[styles.chipText, { color: ttl > 0 ? colors.text : colors.textMuted }]}>
-          {ttl > 0 ? `⏱ ${ttlChip(ttl)} · Disappearing messages` : "⏱ Off"}
+          {ttl > 0 ? t("disappearing.chipOn", { chip: ttlChip(ttl) }) : t("disappearing.chipOff")}
         </ThemedText>
       </Pressable>
       <Modal visible={open} transparent animationType="slide" onRequestClose={() => setOpen(false)}>
         <View style={styles.backdrop}>
           <View testID={`${testIDPrefix}-timer-sheet`} style={[styles.sheet, { backgroundColor: colors.surfaceElevated }]}>
             <ScrollView>
-              <ThemedText type="subtitle">Disappearing messages</ThemedText>
+              <ThemedText type="subtitle">{t("disappearing.title")}</ThemedText>
+              <ThemedText style={[styles.help, { color: colors.textMuted }]}>{t("disappearing.body", { chatOrGroup: isGroup ? t("disappearing.group") : t("disappearing.chat") })}</ThemedText>
               <ThemedText style={[styles.help, { color: colors.textMuted }]}>
-                New messages, voice and video notes and reactions in this {isGroup ? "group" : "chat"} are removed from
-                every device after the time you choose: for messages you send, from when they are sent; for messages
-                you receive, from when you first see them (unread ones go after 4 weeks at the latest). Messages sent
-                before the change keep the timer they were sent with.
-              </ThemedText>
-              <ThemedText style={[styles.help, { color: colors.textMuted }]}>
-                This protects against someone getting into a phone later. It does not stop the people you talk to
-                from taking a screenshot or copying a message.
+                {t("disappearing.screenshotNote")}
               </ThemedText>
               {!canChange ? (
                 <ThemedText testID={`${testIDPrefix}-timer-admin-only`} style={[styles.help, { color: colors.text }]}>
-                  Only group admins can change this.
+                  {t("disappearing.adminsOnly")}
                 </ThemedText>
               ) : null}
               {DISAPPEARING_OPTIONS_SEC.map((sec) => {
@@ -143,7 +138,7 @@ export function DisappearingTimerBar({
                 </ThemedText>
               ) : null}
               <Pressable testID={`${testIDPrefix}-timer-close`} onPress={() => setOpen(false)} style={styles.option}>
-                <ThemedText style={{ color: colors.tint }}>Close</ThemedText>
+                <ThemedText style={{ color: colors.tint }}>{t("common.close")}</ThemedText>
               </Pressable>
             </ScrollView>
           </View>

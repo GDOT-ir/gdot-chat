@@ -5,6 +5,7 @@ import { StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export function PrivacyCover() {
   const colors = useColors();
   return (
@@ -15,7 +16,7 @@ export function PrivacyCover() {
       importantForAccessibility="no-hide-descendants"
       style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: colors.background }]}
     >
-      <ThemedText type="subtitle">Gdot Chat</ThemedText>
+      <ThemedText type="subtitle">{t("privacyCover.appName")}</ThemedText>
     </View>
   );
 }

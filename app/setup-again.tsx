@@ -15,10 +15,10 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useAuth } from "@/lib/providers/auth-provider";
 
-export const SET_UP_AGAIN_TITLE = "Set up this phone again";
+import { t } from "@/lib/i18n";
+export const SET_UP_AGAIN_TITLE = t("setupAgain.title");
 export const SET_UP_AGAIN_BODY =
-  "This phone's security key is missing, so it cannot send or read messages. " +
-  "Erase Gdot Chat on this phone, then sign in again with your recovery code or link it from another device.";
+  t("setupAgain.missingKey");
 
 export default function SetUpAgainScreen() {
   const colors = useColors();
@@ -34,15 +34,13 @@ export default function SetUpAgainScreen() {
       .then((result) => {
         if (result.failures.length > 0) {
           Alert.alert(
-            "Logged out",
-            "You are logged out, but some local data could not be removed: " +
-              result.failures.map((f) => f.step).join(", ") +
-              ". It is encrypted and its key was deleted.",
+            t("setupAgain.partialTitle"),
+            t("setupAgain.partialErase", { items: result.failures.map((f) => f.step).join(", ") }),
           );
         }
       })
       .catch(() => {
-        Alert.alert("Log out", "Could not sign out. Try again.");
+        Alert.alert(t("common.logOut"), t("common.couldNotSignOut"));
       })
       .finally(() => {
         setBusy(false);
@@ -60,10 +58,10 @@ export default function SetUpAgainScreen() {
         style={styles.button}
         contentStyle={{ alignItems: "center" }}
         disabled={busy}
-        accessibilityLabel="Erase and set up again"
+        accessibilityLabel={t("setupAgain.button")}
         onPress={() => setConfirmVisible(true)}
       >
-        {busy ? <ActivityIndicator color={colors.onError} /> : <ThemedText style={styles.buttonText}>Erase and set up again</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onError} /> : <ThemedText style={styles.buttonText}>{t("setupAgain.button")}</ThemedText>}
       </ScalePressable>
       <SignOutConfirmModal
         visible={confirmVisible}

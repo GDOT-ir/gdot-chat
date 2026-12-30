@@ -8,6 +8,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export function BlockedUsersCard() {
   const colors = useColors();
   const router = useRouter();
@@ -44,7 +45,7 @@ export function BlockedUsersCard() {
     <ScalePressable
       testID="settings-blocked-users-card"
       accessibilityRole="button"
-      accessibilityLabel="Blocked users"
+      accessibilityLabel={t("nav.blockedUsers")}
       onPress={() => router.push("/blocked-users" as never)}
       style={[
         styles.card,
@@ -57,7 +58,7 @@ export function BlockedUsersCard() {
       <View style={styles.row}>
         <MaterialIcons name="block" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Blocked users</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("nav.blockedUsers")}</ThemedText>
           <ThemedText
             testID="settings-blocked-users-count"
             lightColor={colors.textMuted}
@@ -65,10 +66,10 @@ export function BlockedUsersCard() {
             style={styles.subtitle}
           >
             {count === 0
-              ? "No blocked senders"
+              ? t("blocked.noSenders")
               : count === 1
-                ? "1 blocked sender"
-                : `${count} blocked senders`}
+                ? t("blocked.oneSender")
+                : t("blocked.manySenders", { count: count })}
           </ThemedText>
         </View>
         <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />

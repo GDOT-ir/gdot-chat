@@ -15,6 +15,7 @@ import { CLIENT_VERSION } from "@/lib/config";
 import { useAppServices } from "@/lib/services/app-services-context";
 import type { UpdateState } from "@/lib/updates/update-service";
 
+import { t } from "@/lib/i18n";
 export function UpdateCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -66,28 +67,28 @@ export function UpdateCard() {
       case "needs_permission":
         return "Allow installs & retry";
       default:
-        return "Check for updates";
+        return t("updates.check");
     }
   })();
 
   const statusText = (() => {
     if (state.status === "available" && state.available) {
       const notes = state.available.releaseNotes.trim();
-      return `Update available: v${state.available.versionName} (build ${state.available.versionCode})${notes ? ` — ${notes}` : ""}`;
+      return t("updates.available", { version: state.available.versionName, build: state.available.versionCode, notes: notes ? ` — ${notes}` : "" });
     }
     if (state.status === "up_to_date") {
-      return `You are up to date (v${state.currentVersionName}, build ${state.currentVersionCode}).`;
+      return t("updates.upToDate", { version: state.currentVersionName, build: state.currentVersionCode });
     }
     if (state.status === "ready_to_install") {
-      return "Update downloaded and checked. Ready to install.";
+      return t("updates.ready");
     }
     if (state.status === "needs_permission") {
-      return "Allow GDOT-chat to install apps in Android Settings, then tap Install again.";
+      return t("updates.allowInSettings");
     }
     if (state.status === "error" && state.error) {
       return state.error;
     }
-    return `Current version: v${state.currentVersionName} (build ${state.currentVersionCode}). Updates are checked to make sure they come from your server.`;
+    return t("updates.current", { version: state.currentVersionName, build: state.currentVersionCode });
   })();
 
   return (
@@ -104,7 +105,7 @@ export function UpdateCard() {
       <View style={styles.header}>
         <MaterialIcons name="system-update" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">App Updates</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("updates.title")}</ThemedText>
           <ThemedText
             testID="settings-update-status"
             lightColor={state.status === "error" ? colors.error : colors.textMuted}

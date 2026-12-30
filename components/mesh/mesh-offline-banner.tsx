@@ -10,6 +10,7 @@ import { ThemedText } from "@/components/themed-text";
 import type { MeshServiceSnapshot } from "@/lib/mesh/mesh-relay-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t, tPlural } from "@/lib/i18n";
 export function MeshOfflineBanner() {
   const colors = useColors();
   const { meshRelayService } = useAppServices();
@@ -33,8 +34,8 @@ export function MeshOfflineBanner() {
   const peerCount = snap.peers.length;
   const label =
     peerCount > 0
-      ? `Offline messaging on · ${peerCount} nearby ${peerCount === 1 ? "phone" : "phones"}`
-      : "Offline messaging on · Looking for nearby phones";
+      ? tPlural(peerCount, { one: "offlineBanner.active.one", other: "offlineBanner.active.other" })
+      : t("offlineBanner.looking");
 
   return (
     <View

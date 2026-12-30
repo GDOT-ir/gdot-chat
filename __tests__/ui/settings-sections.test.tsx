@@ -84,6 +84,7 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
     entries: [
       card("settings-themes-card", "Themes"),
       row("appearance", "Appearance"),
+      row("language", "Language"),
       row("fast-mode", "Lighter mode"),
       row("notifications", "Smart notifications"),
       card("settings-background-delivery-card", "Background delivery"),
@@ -359,6 +360,7 @@ describe("Settings categories", () => {
       ["settings-row-edit-profile", "/edit-profile"],
       ["settings-row-devices", "/devices"],
       ["settings-row-appearance", "/profile-themes"],
+      ["settings-row-language", "/language"],
       ["settings-themes-card", "/profile-themes"],
       ["settings-backup-card", "/backup"],
       ["settings-servers-card", "/servers"],

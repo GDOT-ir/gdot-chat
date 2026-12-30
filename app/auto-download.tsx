@@ -12,10 +12,11 @@ import { AUTO_DOWNLOAD_LABELS } from "@/lib/media/auto-download-policy";
 import { useMediaStore, type AutoDownloadPolicy } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const OPTIONS: { id: AutoDownloadPolicy; subtitle: string }[] = [
-  { id: "wifi", subtitle: "Download new media automatically only on Wi-Fi. This is the default." },
-  { id: "always", subtitle: "Download new media automatically on Wi-Fi and mobile data." },
-  { id: "never", subtitle: "Do not download new media automatically. Tap a file to download it." },
+  { id: "wifi", subtitle: t("autoDownload.wifiSub") },
+  { id: "always", subtitle: t("autoDownload.alwaysSub") },
+  { id: "never", subtitle: t("autoDownload.neverSub") },
 ];
 
 export default function AutoDownloadScreen() {
@@ -27,7 +28,7 @@ export default function AutoDownloadScreen() {
   return (
     <ScrollView contentContainerStyle={styles.container} testID="auto-download-screen">
       <ThemedText style={styles.sub}>
-        Choose when photos, videos, voice notes, and files download by themselves. This only applies to contacts and groups you have accepted, never to message requests. You can always tap a file to download it.
+        {t("autoDownload.intro")}
       </ThemedText>
       <View accessibilityRole="radiogroup" style={styles.list}>
         {OPTIONS.map((option) => {

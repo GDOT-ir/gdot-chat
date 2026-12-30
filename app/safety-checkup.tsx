@@ -14,6 +14,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { buildCheckupItems, toneMark, type CheckItem, type CheckupFacts } from "@/lib/ui/safety-checkup";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function SafetyCheckupScreen() {
   const colors = useColors();
   const router = useRouter();
@@ -92,9 +93,9 @@ export default function SafetyCheckupScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={["bottom"]}>
       <ScrollView testID="safety-checkup-screen" contentContainerStyle={styles.content}>
-        <ThemedText type="title">Safety checkup</ThemedText>
+        <ThemedText type="title">{t("nav.safetyCheckup")}</ThemedText>
         <ThemedText style={{ color: colors.textMuted }}>
-          Tap a row to open the screen where you can review or change it.
+          {t("checkup.subtitle")}
         </ThemedText>
         {items.map((item) => (
           <ScalePressable
@@ -127,8 +128,8 @@ export default function SafetyCheckupScreen() {
           contentStyle={styles.rowContent}
         >
           <View style={styles.copy}>
-            <ThemedText type="defaultSemiBold">Privacy and safety</ThemedText>
-            <ThemedText style={{ color: colors.textMuted }}>Blocked contacts, who can message you, and invite links.</ThemedText>
+            <ThemedText type="defaultSemiBold">{t("nav.privacy")}</ThemedText>
+            <ThemedText style={{ color: colors.textMuted }}>{t("checkup.privacySub")}</ThemedText>
           </View>
         </ScalePressable>
       </ScrollView>

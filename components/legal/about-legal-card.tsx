@@ -7,6 +7,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export function AboutLegalCard() {
   const colors = useColors();
   const router = useRouter();
@@ -15,7 +16,7 @@ export function AboutLegalCard() {
     <ScalePressable
       testID="settings-about-legal-card"
       accessibilityRole="button"
-      accessibilityLabel="About and Legal"
+      accessibilityLabel={t("legal.aboutAndLegal")}
       onPress={() => router.push("/about" as never)}
       style={[
         styles.card,
@@ -28,13 +29,13 @@ export function AboutLegalCard() {
       <View style={styles.row}>
         <MaterialIcons name="info-outline" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">About &amp; Legal</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("about.cardTitle")}</ThemedText>
           <ThemedText
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
             style={styles.subtitle}
           >
-            Version, privacy policy, terms, support, and licenses
+            {t("about.cardSub")}
           </ThemedText>
         </View>
         <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />

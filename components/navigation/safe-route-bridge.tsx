@@ -20,6 +20,7 @@ import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export function SafeRouteBridge() {
   const router = useRouter();
   const pathname = usePathname();
@@ -97,7 +98,7 @@ export function SafeRouteBridge() {
               style={styles.secondaryButton}
               onPress={() => safeRouteGate.dismissPendingAction()}
             >
-              <ThemedText>Cancel</ThemedText>
+              <ThemedText>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
             <ScalePressable
               testID="safe-route-confirm-open"
@@ -109,7 +110,7 @@ export function SafeRouteBridge() {
                 })
               }
             >
-              <ThemedText style={styles.primaryText}>Open</ThemedText>
+              <ThemedText style={styles.primaryText}>{t("routeBridge.open")}</ThemedText>
             </ScalePressable>
           </View>
         </View>

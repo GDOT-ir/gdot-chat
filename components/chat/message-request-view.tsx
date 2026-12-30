@@ -6,6 +6,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 import { RoomBottomBar } from "./room-layout";
 
+import { t, tPlural } from "@/lib/i18n";
 export type MessageRequestViewProps = {
   contactName: string;
   pendingCount: number | null;
@@ -50,15 +51,13 @@ export const MessageRequestView = memo(function MessageRequestView({
             style={[styles.requestCardTitle, { color: colors.text }]}
             lightColor={colors.text}
             darkColor={colors.text}
-          >
-            Message request from {contactName}
-          </ThemedText>
+          >{t("requestView.title", { name: contactName })}</ThemedText>
           <ThemedText
             style={[styles.requestCardBody, { color: colors.textSecondary }]}
             lightColor={colors.textSecondary}
             darkColor={colors.textSecondary}
           >
-            Messages stay encrypted until you accept — no read receipts are sent and no media is downloaded.
+            {t("requestView.body")}
           </ThemedText>
           {pendingCount !== null ? (
             <View
@@ -75,7 +74,7 @@ export const MessageRequestView = memo(function MessageRequestView({
                 lightColor={colors.warning}
                 darkColor={colors.warning}
               >
-                {pendingCount} pending {pendingCount === 1 ? "message" : "messages"}
+                {tPlural(pendingCount, { one: "messageRequest.pending.one", other: "messageRequest.pending.other" })}
               </ThemedText>
             </View>
           ) : null}
@@ -122,7 +121,7 @@ export const MessageRequestView = memo(function MessageRequestView({
             lightColor={colors.onPrimary}
             darkColor={colors.onPrimary}
           >
-            {busy === "accept" ? "Accepting..." : "Accept"}
+            {busy === "accept" ? t("requestView.accepting") : t("requests.accept")}
           </ThemedText>
         </ScalePressable>
         <ScalePressable
@@ -146,7 +145,7 @@ export const MessageRequestView = memo(function MessageRequestView({
             lightColor={colors.text}
             darkColor={colors.text}
           >
-            {busy === "reject" ? "Rejecting..." : "Reject"}
+            {busy === "reject" ? t("requestView.rejecting") : t("requests.reject")}
           </ThemedText>
         </ScalePressable>
         <ScalePressable
@@ -170,7 +169,7 @@ export const MessageRequestView = memo(function MessageRequestView({
             lightColor={colors.error}
             darkColor={colors.error}
           >
-            {busy === "block" ? "Blocking..." : "Block"}
+            {busy === "block" ? t("requestView.blocking") : t("requests.block")}
           </ThemedText>
         </ScalePressable>
       </RoomBottomBar>

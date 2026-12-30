@@ -8,6 +8,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { validateHttpsUrl, type LegalDocument } from "@/lib/legal";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type LegalDocumentModalProps = {
   visible: boolean;
   document: LegalDocument | null;
@@ -22,7 +23,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
   const openWebVersion = () => {
     if (!safeWebUrl) return;
     void Linking.openURL(safeWebUrl).catch(() => {
-      Alert.alert("Could not open link", "Open this address in your browser: " + safeWebUrl);
+      Alert.alert(t("common.couldNotOpenLink"), t("about.openInBrowser", { url: safeWebUrl }));
     });
   };
 
@@ -46,14 +47,14 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
                 style={styles.meta}
                 testID="legal-modal-meta"
               >
-                {"Version " + document.version + " · Effective " + document.effectiveDate}
+                {t("legal.versionEffectiveLong", { version: document.version, date: document.effectiveDate })}
               </ThemedText>
             ) : null}
           </View>
           <ScalePressable
             testID="legal-modal-close"
             accessibilityRole="button"
-            accessibilityLabel="Close"
+            accessibilityLabel={t("common.close")}
             onPress={onClose}
             style={[
               styles.closeButton,
@@ -76,7 +77,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
                 ]}
               >
                 <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.noticeText}>
-                  Draft pending owner and legal review before public store release.
+                  {t("legal.draft")}
                 </ThemedText>
               </View>
             ) : null}
@@ -87,7 +88,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
               <ScalePressable
                 testID="legal-modal-open-web"
                 accessibilityRole="link"
-                accessibilityLabel="Open web version"
+                accessibilityLabel={t("legal.openWeb")}
                 onPress={openWebVersion}
                 style={[
                   styles.webButton,
@@ -97,7 +98,7 @@ export function LegalDocumentModal({ visible, document, webUrl, onClose }: Legal
               >
                 <MaterialIcons name="open-in-new" size={18} color={colors.tint} />
                 <ThemedText style={[styles.webButtonText, { color: colors.tint }]}>
-                  Open web version
+                  {t("legal.openWeb")}
                 </ThemedText>
               </ScalePressable>
             ) : null}

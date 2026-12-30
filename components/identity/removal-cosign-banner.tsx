@@ -15,14 +15,15 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { IncomingRemoval, RemovalCosignState } from "@/lib/identity/removal-cosign-service";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 const EMPTY_REMOVAL_STORE = createStore<RemovalCosignState>(() => ({ incoming: [] }));
 
 export function removalCosignBannerText(incoming: IncomingRemoval[]): string | null {
   const n = incoming.length;
   if (n === 0) return null;
   return n === 1
-    ? "Another device requested approval to remove a device. Tap to review."
-    : `${n} device removal requests are waiting for your approval. Tap to review.`;
+    ? t("removalBanner.one")
+    : t("removalBanner.many", { count: n });
 }
 
 export function RemovalCosignBanner() {

@@ -184,6 +184,10 @@ export const ROUTE_CLASSIFICATION = Object.freeze({
     access: "internal-only",
     reason: "Internal diagnostics screen.",
   },
+  language: {
+    access: "internal-only",
+    reason: "Language and RTL layout preference; internal navigation only.",
+  },
   "profile-themes": {
     access: "internal-only",
     reason: "Theme customization screen; internal navigation only.",

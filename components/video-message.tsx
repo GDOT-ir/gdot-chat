@@ -22,6 +22,7 @@ import { withExternalActivityLockExemption } from "@/lib/session/external-activi
 import { videoRecordingProfile } from "@/lib/media/video-recording-quality";
 import { useMediaStore } from "@/stores/media-store";
 import { useColors } from "@/stores/theme-store";
+import { t } from "@/lib/i18n";
 /** Visible camera disc */
 const CIRCLE = 212;
 const RING_INSET = 10;
@@ -196,8 +197,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
       <View style={styles.overlayContent} pointerEvents="box-none">
         <View style={styles.column}>
           <Text style={[styles.hint, { color: colors.textMuted }]}>
-            Swipe up on the button to lock · swipe the record button left to
-            cancel · tap send when done
+            {t("composer.videoHint")}
           </Text>
 
           <View
@@ -229,7 +229,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
                     styles.cameraDisc,
                     {
                       marginTop: 3.5,
-                      marginLeft: 5,
+                      marginStart: 5,
                       // borderColor: `${colors.primary}CC`,
                       // backgroundColor: "#000",
                     },
@@ -262,7 +262,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
                       {formatDuration(elapsedMs)}
                     </Text>
                     <Text style={styles.timerSub}>
-                      {formatDuration(remainingMs)} left
+                      {formatDuration(remainingMs)} {t("composer.left")}
                     </Text>
                   </View>
                 </View>

@@ -4,7 +4,8 @@
  */
 import * as Device from "expo-device";
 
-export const FALLBACK_DEVICE_NAME = "Mobile";
+import { t } from "@/lib/i18n";
+export const FALLBACK_DEVICE_NAME = t("devices.defaultName");
 const MAX_LEN = 40;
 
 export function defaultDeviceName(): string {

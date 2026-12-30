@@ -20,6 +20,7 @@ import { readAll } from "@/lib/media/sanitize/segmented-file";
 import { MAX_THUMBNAIL_BYTES, sanitizeFileName } from "@/lib/protocol/payload";
 import type { OutgoingMediaInput } from "@/lib/session/sync-service";
 
+import { t } from "@/lib/i18n";
 export const IMAGE_MAX_EDGE = 2048;
 export const IMAGE_QUALITY = 0.85;
 /** Full-resolution high-quality re-encode used only when a rotated JPEG is sent as a file. */
@@ -28,7 +29,7 @@ export const FILE_IMAGE_QUALITY = 0.95;
 export const THUMBNAIL_MAX_EDGE = 96;
 /** Largest attachment the app sends (the upload keeps the encrypted chunks in memory). */
 export const ATTACHMENT_MAX_BYTES = 100 * 1024 * 1024;
-export const ATTACHMENT_TOO_LARGE_TEXT = "This file is too large to send (max 100 MB).";
+export const ATTACHMENT_TOO_LARGE_TEXT = t("media.fileTooLarge");
 
 export type PreparedAttachment =
   | { status: "ready"; input: OutgoingMediaInput; inspection?: FileInspection }
@@ -128,7 +129,7 @@ export async function prepareAttachment(picked: PickedAttachment, deps: PrepareD
   }
   if (size <= 0) {
     await del(picked.uri).catch(() => undefined);
-    return { status: "rejected", message: "This file is empty." };
+    return { status: "rejected", message: t("media.fileEmpty") };
   }
   if (size > ATTACHMENT_MAX_BYTES) {
     await del(picked.uri).catch(() => undefined);

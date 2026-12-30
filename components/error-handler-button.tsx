@@ -13,6 +13,7 @@ import { ThemedText } from "@/components/themed-text";
 import { withAlpha } from "@/lib/ui/contrast";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 type ErrorHandlerButtonProps = {
   /** Shown when a gesture was too short (e.g. under one second). */
   message: string | null;
@@ -51,7 +52,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
           style={[styles.backdrop, { backgroundColor: colors.overlay }]}
           onPress={onDismiss}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss error"
+          accessibilityLabel={t("headsUp.dismissA11y")}
         />
         <View style={styles.centerWrap} pointerEvents="box-none">
           <View
@@ -97,7 +98,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
                   lightColor={colors.text}
                   darkColor={colors.text}
                 >
-                  Heads up
+                  {t("headsUp.title")}
                 </ThemedText>
                 <ThemedText
                   style={[styles.body, { color: colors.textSecondary }]}
@@ -111,7 +112,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
                   lightColor={colors.tint}
                   darkColor={colors.tint}
                 >
-                  Tap anywhere to dismiss
+                  {t("headsUp.dismiss")}
                 </ThemedText>
               </Pressable>
             </View>

@@ -15,11 +15,10 @@ import type { AppColorScheme } from "@/constants/theme";
 import { matchesConfirmUsername } from "@/lib/account/account-lifecycle";
 import { useColors } from "@/stores/theme-store";
 
-export const DELETE_ACCOUNT_WARNING_TITLE = "Permanently delete your account?";
+import { t } from "@/lib/i18n";
+export const DELETE_ACCOUNT_WARNING_TITLE = t("deleteAccount.title");
 export const DELETE_ACCOUNT_WARNING_BODY =
-  "This permanently deletes your account, devices, keys, pending messages, group memberships, " +
-  "and uploaded media from the server, AND erases all local chats and keys from this phone. " +
-  "Your username stays reserved and this action cannot be undone.";
+  t("deleteAccount.warning");
 
 type Props = {
   visible: boolean;
@@ -68,7 +67,7 @@ export function DeleteAccountModal({
       <Pressable
         style={styles.backdrop}
         onPress={busy ? undefined : onCancel}
-        accessibilityLabel="Dismiss"
+        accessibilityLabel={t("common.dismiss")}
       >
         <Pressable
           style={[
@@ -92,15 +91,15 @@ export function DeleteAccountModal({
           <View style={styles.confirmBlock}>
             <ThemedText style={[styles.prompt, { color: colors.text }]}>
               {loadingUsername
-                ? "Loading your username…"
+                ? t("deleteAccount.loadingUsername")
                 : expectedUsername
-                  ? `Type @${expectedUsername} to confirm:`
-                  : "Type your username to confirm:"}
+                  ? t("deleteAccount.typeToConfirm", { username: expectedUsername })
+                  : t("deleteAccount.typeUsername")}
             </ThemedText>
 
             <TextInput
               testID="delete-account-username-input"
-              accessibilityLabel="Confirm username"
+              accessibilityLabel={t("deleteAccount.confirmA11y")}
               value={typedUsername}
               onChangeText={setTypedUsername}
               onFocus={() => setFocused(true)}
@@ -133,7 +132,7 @@ export function DeleteAccountModal({
           <View style={styles.actions}>
             <ScalePressable
               accessibilityRole="button"
-              accessibilityLabel="Cancel account deletion"
+              accessibilityLabel={t("deleteAccount.cancelA11y")}
               disabled={busy}
               onPress={onCancel}
               style={[
@@ -142,13 +141,13 @@ export function DeleteAccountModal({
               ]}
               contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
-              <ThemedText style={[styles.buttonText, { color: colors.text }]}>Cancel</ThemedText>
+              <ThemedText style={[styles.buttonText, { color: colors.text }]}>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
 
             <ScalePressable
               testID="delete-account-confirm-button"
               accessibilityRole="button"
-              accessibilityLabel="Permanently delete account"
+              accessibilityLabel={t("deleteAccount.deleteA11y")}
               disabled={!canConfirm}
               onPress={() => onConfirm(typedUsername)}
               style={[
@@ -165,7 +164,7 @@ export function DeleteAccountModal({
                 <ActivityIndicator color={colors.error} />
               ) : (
                 <ThemedText style={[styles.dangerText, { color: colors.error }]}>
-                  Delete forever
+                  {t("deleteAccount.deleteForever")}
                 </ThemedText>
               )}
             </ScalePressable>

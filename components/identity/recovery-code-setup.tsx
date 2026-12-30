@@ -12,6 +12,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { expandWord } from "@/lib/identity/recovery-code";
 
+import { t } from "@/lib/i18n";
 export const CONFIRM_WORD_COUNT = 3;
 
 /** Distinct random 0-based positions, ascending. */
@@ -57,7 +58,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
   const onConfirm = () => {
     const wrong = positions.find((pos, i) => expandWord((answers[i] ?? "").trim().toLowerCase()) !== words[pos]);
     if (wrong !== undefined) {
-      setError(`Word #${wrong + 1} does not match. Check what you wrote down.`);
+      setError(t("recovery.wordMismatch", { wrong: wrong + 1 }));
       return;
     }
     onConfirmed();
@@ -72,12 +73,11 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
   if (phase === "show") {
     return (
       <View style={styles.wrap}>
-        <ThemedText type="title">Your recovery code</ThemedText>
+        <ThemedText type="title">{t("recovery.setupTitle")}</ThemedText>
         <ThemedText style={styles.sub}>
-          Write these 24 words down on paper, in order. They are the only way to recover your account if you lose
-          all your devices. Never share them or store them in a screenshot.
+          {t("recovery.setupBody")}
         </ThemedText>
-        <View style={styles.grid} accessibilityLabel="Recovery code words">
+        <View style={styles.grid} accessibilityLabel={t("recovery.wordsA11y")}>
           {words.map((w, i) => (
             <ThemedText key={i} style={styles.word} testID={`recovery-word-${i + 1}`}>
               {`${i + 1}. ${w}`}
@@ -86,7 +86,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
         </View>
         {shareTexts?.length ? (
           <View style={styles.shares}>
-            <ThemedText type="defaultSemiBold">Backup pieces (any 2 restore the code)</ThemedText>
+            <ThemedText type="defaultSemiBold">{t("recovery.sharesTitle")}</ThemedText>
             {shareTexts.map((s, i) => (
               <ThemedText key={i} selectable style={styles.share} testID={`recovery-share-${i + 1}`}>
                 {s}
@@ -95,7 +95,7 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
           </View>
         ) : null}
         <ScalePressable testID="recovery-wrote-down-button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={startConfirm}>
-          <ThemedText style={styles.buttonText}>I wrote it down</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("recovery.wroteDown")}</ThemedText>
         </ScalePressable>
       </View>
     );
@@ -103,14 +103,14 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
 
   return (
     <View style={styles.wrap}>
-      <ThemedText type="title">Confirm your code</ThemedText>
-      <ThemedText style={styles.sub}>Enter these words from your recovery code.</ThemedText>
+      <ThemedText type="title">{t("recovery.confirmTitle")}</ThemedText>
+      <ThemedText style={styles.sub}>{t("recovery.confirmBody")}</ThemedText>
       {positions.map((pos, i) => (
         <TextInput
           key={`${attempt}-${pos}`}
           style={styles.input}
           testID={`recovery-confirm-input-${i}`}
-          placeholder={`Word #${pos + 1}`}
+          placeholder={t("recovery.wordNumber", { pos: pos + 1 })}
           autoCapitalize="none"
           autoCorrect={false}
           autoComplete="off"
@@ -124,10 +124,10 @@ export function RecoveryCodeSetup({ words, shareTexts, onConfirmed, setScreenCap
         </ThemedText>
       ) : null}
       <ScalePressable testID="recovery-confirm-button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={onConfirm}>
-        <ThemedText style={styles.buttonText}>Confirm</ThemedText>
+        <ThemedText style={styles.buttonText}>{t("recovery.confirm")}</ThemedText>
       </ScalePressable>
       <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={showAgain}>
-        <ThemedText>Show the words again</ThemedText>
+        <ThemedText>{t("recovery.showAgain")}</ThemedText>
       </ScalePressable>
     </View>
   );

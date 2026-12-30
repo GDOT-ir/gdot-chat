@@ -20,6 +20,7 @@ import { defaultLockPrefs, loadLockPrefs, type SecretKind } from "@/lib/session/
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export default function DuressPinScreen() {
   const router = useRouter();
   const colors = useColors();
@@ -42,7 +43,7 @@ export default function DuressPinScreen() {
   // A digits-only app PIN shows only the numeric keypad on the lock screen, so a duress code with
   // letters or symbols could never be typed there. A password shows the full keyboard.
   const digitsOnly = secretKind === "pin";
-  const duressNoun = digitsOnly ? "Emergency erase PIN" : secretKind === "passphrase" ? "Emergency erase password" : "Emergency erase PIN";
+  const duressNoun = digitsOnly ? t("nav.duressPin") : secretKind === "passphrase" ? t("duress.titlePassword") : t("nav.duressPin");
 
   useEffect(() => {
     void kekManager.getLockMode().then((m) => setFingerprintOn(m === "pin_biometric"), () => undefined);
@@ -55,11 +56,11 @@ export default function DuressPinScreen() {
       return;
     }
     if (code === "ATTEMPTS_EXHAUSTED") {
-      Alert.alert("Data erased", messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
+      Alert.alert(t("lock.dataErased"), messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
       router.replace("/(auth)/login" as Href);
       return;
     }
-    const msg = code === "AUTH_FAILED" ? "Wrong app PIN." : code === "NATIVE_ARGON2_UNAVAILABLE" ? "This version of the app cannot use an emergency erase PIN yet. Update the app and unlock once with your app PIN." : friendlyErrorMessage(e, "Something went wrong.", "duress-pin");
+    const msg = code === "AUTH_FAILED" ? t("duress.wrongAppPin") : code === "NATIVE_ARGON2_UNAVAILABLE" ? t("duress.unavailable") : friendlyErrorMessage(e, t("common.somethingWrongShort"), "duress-pin");
     Alert.alert(title, msg);
   };
 
@@ -83,53 +84,53 @@ export default function DuressPinScreen() {
     try {
       validateAppPin(duress);
     } catch (e) {
-      Alert.alert(duressNoun, friendlyErrorMessage(e, "Invalid PIN", "duress-pin"));
+      Alert.alert(duressNoun, friendlyErrorMessage(e, t("lock.invalidPinTitle"), "duress-pin"));
       return;
     }
     if (digitsOnly && !/^\d+$/.test(duress)) {
-      Alert.alert(duressNoun, "Your app PIN uses digits only, so the lock screen shows a numeric keypad. Use digits only for the emergency erase PIN.");
+      Alert.alert(duressNoun, t("duress.digitsOnlyAlert"));
       return;
     }
     if (duress !== confirm) {
-      Alert.alert(duressNoun, "The two emergency erase PINs do not match.");
+      Alert.alert(duressNoun, t("duress.mismatch"));
       return;
     }
     if (duress === appPin) {
       Alert.alert(duressNoun, messageForAppAuthCode("DURESS_PIN_INVALID"));
       return;
     }
-    void run(duressNoun, () => kekManager.setDuressPin(appPin, duress), "Emergency erase PIN saved.");
+    void run(duressNoun, () => kekManager.setDuressPin(appPin, duress), t("duress.saved"));
   };
 
   const onRemove = () => {
-    void run(duressNoun, () => kekManager.removeDuressPin(appPin), "Emergency erase PIN removed (if one was set).");
+    void run(duressNoun, () => kekManager.removeDuressPin(appPin), t("duress.removed"));
   };
 
   const input = [styles.input, { borderColor: colors.surfaceBorder, color: colors.text }];
   return (
     <ScrollView contentContainerStyle={[styles.container, { backgroundColor: colors.background }]} keyboardShouldPersistTaps="handled">
       <ThemedText testID="duress-explainer">
-        An emergency erase PIN looks like a normal unlock, but it erases everything Gdot Chat stores on this phone and then shows the start screen, as if the app had just been installed.
+        {t("duress.body")}
       </ThemedText>
       <View style={styles.warnings} testID="duress-consequences">
-        <ThemedText style={styles.muted}>• Your message history on this phone is lost for good (there is no backup).</ThemedText>
-        <ThemedText style={styles.muted}>• Your account stays. Get it back with your recovery code, or link this phone again from another device.</ThemedText>
-        <ThemedText style={styles.muted}>• If the phone is online, it removes itself from your devices first; your contacts see a “device removed” notice.</ThemedText>
-        <ThemedText style={styles.muted}>• For safety the app never shows whether an emergency erase PIN is set. Saving again replaces it.</ThemedText>
+        <ThemedText style={styles.muted}>{t("duress.bulletHistory")}</ThemedText>
+        <ThemedText style={styles.muted}>{t("duress.bulletAccount")}</ThemedText>
+        <ThemedText style={styles.muted}>{t("duress.bulletOnline")}</ThemedText>
+        <ThemedText style={styles.muted}>{t("duress.bulletNeverShows")}</ThemedText>
         {fingerprintOn ? (
           <ThemedText style={[styles.warning, { color: colors.warning }]} testID="duress-fingerprint-warning">
-            {`• ${biometric.capitalized} unlock skips the emergency erase PIN. Consider turning the ${biometric.label} shortcut off in Settings.`}
+            {t("duress.bulletBiometric", { Biometric: biometric.capitalized, biometric: biometric.label })}
           </ThemedText>
         ) : null}
       </View>
-      <TextInput testID="duress-app-pin" style={input} placeholder="Your app PIN" placeholderTextColor={colors.icon} secureTextEntry value={appPin} onChangeText={setAppPin} autoCapitalize="none" />
-      <TextInput testID="duress-new-pin" style={input} placeholder={`${duressNoun} (at least ${APP_PIN_MIN_LENGTH} characters${digitsOnly ? ", digits only" : ""})`} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
-      <TextInput testID="duress-confirm-pin" style={input} placeholder={`${duressNoun} again`} placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
+      <TextInput testID="duress-app-pin" style={input} placeholder={t("backupCreate.pinPlaceholder")} placeholderTextColor={colors.icon} secureTextEntry value={appPin} onChangeText={setAppPin} autoCapitalize="none" />
+      <TextInput testID="duress-new-pin" style={input} placeholder={t("duress.field", { noun: duressNoun, min: APP_PIN_MIN_LENGTH, digitsOnly: digitsOnly ? t("duress.digitsOnly") : "" })} placeholderTextColor={colors.icon} secureTextEntry value={duress} onChangeText={setDuress} autoCapitalize="none" />
+      <TextInput testID="duress-confirm-pin" style={input} placeholder={t("duress.fieldAgain", { noun: duressNoun })} placeholderTextColor={colors.icon} secureTextEntry value={confirm} onChangeText={setConfirm} autoCapitalize="none" />
       <ScalePressable testID="duress-save" disabled={busy || !appPin || !duress} style={[styles.button, { backgroundColor: colors.tint }]} contentStyle={{ alignItems: "center" }} onPress={onSave}>
-        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>{`Save ${duressNoun.toLowerCase()}`}</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={[styles.buttonText, { color: colors.onTint }]}>{t("duress.save", { noun: duressNoun.toLowerCase() })}</ThemedText>}
       </ScalePressable>
       <ScalePressable testID="duress-remove" disabled={busy || !appPin} style={[styles.button, styles.secondary, { borderColor: colors.surfaceBorder }]} contentStyle={{ alignItems: "center" }} onPress={onRemove}>
-        <ThemedText>{`Remove ${duressNoun.toLowerCase()}`}</ThemedText>
+        <ThemedText>{t("serverDetail.removeTitle", { server: duressNoun.toLowerCase() })}</ThemedText>
       </ScalePressable>
     </ScrollView>
   );

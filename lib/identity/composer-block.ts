@@ -15,16 +15,17 @@ import type { AppGateState } from "@/lib/app-gate/app-gate";
 import type { BlockReason } from "./peer-directory";
 import { SEND_BLOCKED_MESSAGE } from "./send-block";
 
+import { t } from "@/lib/i18n";
 export type ComposerBlockReason = "upgrade_required" | "kt_key_missing" | "software_fallback" | "mik_changed" | "identity_changed";
 
 export type ComposerBlock = { reason: ComposerBlockReason; message: string } | null;
 
 export const COMPOSER_BLOCK_MESSAGES: Record<ComposerBlockReason, string> = {
-  upgrade_required: "Sending is turned off: this version of the app is no longer supported. Install the latest version.",
-  kt_key_missing: "Sending is turned off: this build has no key-transparency key.",
+  upgrade_required: t("sendBlocked.upgrade"),
+  kt_key_missing: t("sendBlocked.ktMissing"),
   software_fallback: SEND_BLOCKED_MESSAGE,
-  mik_changed: "Can't send: this contact's identity changed. Check their safety number first.",
-  identity_changed: "Can't send: this contact's devices were re-keyed. Check their safety number first.",
+  mik_changed: t("sendBlocked.identityChanged"),
+  identity_changed: t("sendBlocked.rekeyed"),
 };
 
 export function composerBlock(input: {

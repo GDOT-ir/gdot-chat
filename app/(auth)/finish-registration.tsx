@@ -24,6 +24,7 @@ import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 export default function FinishRegistrationScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -84,12 +85,12 @@ export default function FinishRegistrationScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        Creating your account
+        {t("finishReg.title")}
       </ThemedText>
       {busy ? (
-        <View style={styles.busyRow} accessibilityLabel="Creating your account…">
+        <View style={styles.busyRow} accessibilityLabel={t("finishReg.a11y")}>
           <ActivityIndicator />
-          <ThemedText>Protecting your account on this phone…</ThemedText>
+          <ThemedText>{t("finishReg.protecting")}</ThemedText>
         </View>
       ) : null}
       {error ? (
@@ -97,11 +98,11 @@ export default function FinishRegistrationScreen() {
           <ThemedText style={styles.error}>{error.message}</ThemedText>
           {error.usernameProblem ? (
             <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.replace("/(auth)/register" as Href)}>
-              <ThemedText style={styles.buttonText}>Choose another username</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("finishReg.chooseAnother")}</ThemedText>
             </ScalePressable>
           ) : (
             <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void run()}>
-              <ThemedText style={styles.buttonText}>Try again</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("finishReg.tryAgain")}</ThemedText>
             </ScalePressable>
           )}
         </>

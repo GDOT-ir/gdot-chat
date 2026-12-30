@@ -87,6 +87,6 @@ export const ComposerAttachmentControls = memo(function ComposerAttachmentContro
 
 const styles = StyleSheet.create({
   attachSlot: {
-    marginRight: 52,
+    marginEnd: 52,
   },
 });

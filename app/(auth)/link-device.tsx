@@ -28,6 +28,7 @@ import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { detectSecretKind, saveSecretKind } from "@/lib/session/lock-prefs";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const LINK_POLL_MS = 2000;
 
 type Step = "pin" | "qr" | "expired" | "done";
@@ -71,7 +72,7 @@ export default function LinkDeviceScreen() {
         setStatus("waiting");
         setStep("qr");
       } catch (e) {
-        Alert.alert("Could not start linking", friendlyErrorMessage(e, "Try again", "link-device"));
+        Alert.alert(t("linkDevice.startFailed"), friendlyErrorMessage(e, t("finishReg.tryAgain"), "link-device"));
       } finally {
         endSuppressBackgroundLock();
         setBusy(false);
@@ -84,11 +85,11 @@ export default function LinkDeviceScreen() {
     try {
       validateAppPin(pin);
     } catch (e) {
-      Alert.alert("Invalid PIN or password", friendlyErrorMessage(e, "Check your PIN or password", "link-device"));
+      Alert.alert(t("setPin.invalidTitle"), friendlyErrorMessage(e, t("setPin.invalidBody"), "link-device"));
       return;
     }
     if (pin !== confirm) {
-      Alert.alert("PIN or password mismatch", "The PIN or password and its confirmation do not match");
+      Alert.alert(t("setPin.mismatchTitle"), t("setPin.mismatchBody"));
       return;
     }
     void begin(pin);
@@ -113,7 +114,7 @@ export default function LinkDeviceScreen() {
             setDone(result);
             setStep("done");
           } catch (e) {
-            Alert.alert("Linking failed", friendlyErrorMessage(e, "Try again", "link-device"));
+            Alert.alert(t("linkDevice.failed"), friendlyErrorMessage(e, t("finishReg.tryAgain"), "link-device"));
             setStep("expired");
           } finally {
             endSuppressBackgroundLock();
@@ -159,14 +160,14 @@ export default function LinkDeviceScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <ThemedText type="title">Link this phone</ThemedText>
+          <ThemedText type="title">{t("linkDevice.title")}</ThemedText>
           <ThemedText style={styles.sub}>
-            {`First choose a PIN (digits) or a password (letters and symbols) for this phone (at least ${APP_PIN_MIN_LENGTH} characters). It always unlocks the app; ${biometric.label} is only an optional shortcut you can turn on afterwards. Then scan the code with your other phone.`}
+            {t("linkDevice.intro", { min: APP_PIN_MIN_LENGTH, biometric: biometric.label })}
           </ThemedText>
-          <TextInput style={styles.input} placeholder={`PIN or password (min ${APP_PIN_MIN_LENGTH})`} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
-          <TextInput style={styles.input} placeholder="Confirm PIN or password" secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
+          <TextInput style={styles.input} placeholder={t("setPin.fieldPinOrPassword", { min: APP_PIN_MIN_LENGTH })} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={pin} onChangeText={setPin} />
+          <TextInput style={styles.input} placeholder={t("setPin.confirmPlaceholder")} secureTextEntry autoCapitalize="none" autoCorrect={false} editable={!busy} value={confirm} onChangeText={setConfirm} />
           <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={onStart}>
-            {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Preparing…" /> : <ThemedText style={styles.buttonText}>Show link code</ThemedText>}
+            {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel={t("linkDevice.preparing")} /> : <ThemedText style={styles.buttonText}>{t("linkDevice.showCode")}</ThemedText>}
           </ScalePressable>
         </ScrollView>
       </SafeAreaView>
@@ -177,9 +178,9 @@ export default function LinkDeviceScreen() {
     return (
       <SafeAreaView style={styles.container}>
         <ScrollView contentContainerStyle={styles.scroll}>
-          <ThemedText type="title">Scan with your other phone</ThemedText>
+          <ThemedText type="title">{t("linkDevice.scanTitle")}</ThemedText>
           <ThemedText style={styles.sub}>
-            On your other phone open Settings → Link a new device and scan this code. Check that both phones show the same number.
+            {t("linkDevice.scanBody")}
           </ThemedText>
           <View style={styles.qrBox} testID="link-qr">
             <QRCode value={started.qr} size={240} />
@@ -187,12 +188,12 @@ export default function LinkDeviceScreen() {
           <ThemedText type="subtitle" style={styles.code} testID="link-safety-code">
             {started.safetyCode}
           </ThemedText>
-          <ThemedText style={styles.sub}>{`This phone will be called “${started.deviceName}”.`}</ThemedText>
+          <ThemedText style={styles.sub}>{t("linkDevice.calledName", { name: started.deviceName })}</ThemedText>
           <View style={styles.busyRow}>
             <ActivityIndicator />
-            <ThemedText>{status === "cosign_pending" ? "Waiting for your second device to confirm…" : "Waiting for approval…"}</ThemedText>
+            <ThemedText>{status === "cosign_pending" ? t("linkDevice.waitingSecond") : t("linkDevice.waitingApproval")}</ThemedText>
           </View>
-          <ThemedText style={styles.hint}>{`The code expires at ${new Date(started.expiresAt).toLocaleTimeString()}.`}</ThemedText>
+          <ThemedText style={styles.hint}>{t("linkDevice.expiresAt", { time: new Date(started.expiresAt).toLocaleTimeString() })}</ThemedText>
         </ScrollView>
       </SafeAreaView>
     );
@@ -201,10 +202,10 @@ export default function LinkDeviceScreen() {
   if (step === "expired") {
     return (
       <SafeAreaView style={styles.container}>
-        <ThemedText type="title">Code expired</ThemedText>
-        <ThemedText style={styles.sub}>Link codes are valid for 5 minutes and can be used once. Start again to get a new one.</ThemedText>
+        <ThemedText type="title">{t("linkDevice.expiredTitle")}</ThemedText>
+        <ThemedText style={styles.sub}>{t("linkDevice.expiredBody")}</ThemedText>
         <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void begin(pin)}>
-          <ThemedText style={styles.buttonText}>New code</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("linkDevice.newCode")}</ThemedText>
         </ScalePressable>
       </SafeAreaView>
     );
@@ -212,16 +213,16 @@ export default function LinkDeviceScreen() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <ThemedText type="title">{done?.state === "PENDING" ? "Linked — waiting to become active" : "Linked"}</ThemedText>
+      <ThemedText type="title">{done?.state === "PENDING" ? t("linkDevice.linkedPending") : t("linkDevice.linked")}</ThemedText>
       {done?.state === "PENDING" && done.activatesAt ? (
         <ThemedText style={styles.sub} testID="link-pending-notice">
-          {`For your safety this phone becomes active on ${formatActivation(done.activatesAt)} (after ${formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - renderedAt) / 3_600_000)))}). Until then it receives no messages, and any of your other devices can cancel it. To skip the wait, approve it from your other phone with your recovery code or a second device.`}
+          {t("linkDevice.pendingBody", { date: formatActivation(done.activatesAt), wait: formatWaitHours(done.pendingWindowHours ?? Math.max(1, Math.round((done.activatesAt - renderedAt) / 3_600_000))) })}
         </ThemedText>
       ) : (
-        <ThemedText style={styles.sub}>This phone is active and will receive your new messages.</ThemedText>
+        <ThemedText style={styles.sub}>{t("linkDevice.activeBody")}</ThemedText>
       )}
       <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onContinue()}>
-        <ThemedText style={styles.buttonText}>Continue</ThemedText>
+        <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>
       </ScalePressable>
     </SafeAreaView>
   );

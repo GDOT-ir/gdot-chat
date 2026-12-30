@@ -18,6 +18,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 type PickUser = { userId: string; username: string };
 
 export default function CreateGroupScreen() {
@@ -98,7 +99,7 @@ export default function CreateGroupScreen() {
         params: { id: group.id, name: title },
       });
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "CreateGroup"));
+      setError(friendlyErrorMessage(e, t("common.somethingWrong"), "CreateGroup"));
     } finally {
       setBusy(false);
     }
@@ -106,10 +107,10 @@ export default function CreateGroupScreen() {
 
   return (
     <ThemedView style={styles.root}>
-      <Stack.Screen options={{ title: "Create group" }} />
+      <Stack.Screen options={{ title: t("chats.createGroupA11y") }} />
       <ScreenTopAccent />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
-        <ThemedText style={styles.label}>Group name</ThemedText>
+        <ThemedText style={styles.label}>{t("groups.name")}</ThemedText>
         <TextInput
           testID="create-group-name"
           style={[
@@ -122,11 +123,11 @@ export default function CreateGroupScreen() {
           ]}
           value={groupName}
           onChangeText={setGroupName}
-          placeholder="Friends"
+          placeholder={t("groups.namePlaceholder")}
           placeholderTextColor={colors.textMuted}
         />
 
-        <ThemedText style={styles.label}>Add members</ThemedText>
+        <ThemedText style={styles.label}>{t("groups.addMembers")}</ThemedText>
         <TextInput
           testID="create-group-search"
           style={[
@@ -139,13 +140,13 @@ export default function CreateGroupScreen() {
           ]}
           value={query}
           onChangeText={(t) => void search(t)}
-          placeholder="Search username"
+          placeholder={t("groups.searchPlaceholder")}
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
         />
 
         <ThemedText style={styles.selected}>
-          Selected: {selected.map((s) => s.username).join(", ") || "none"}
+          {t("groups.selected")} {selected.map((s) => s.username).join(", ") || "none"}
         </ThemedText>
 
         <FlashList
@@ -189,7 +190,7 @@ export default function CreateGroupScreen() {
           {busy ? (
             <ActivityIndicator color={colors.onTint} />
           ) : (
-            <ThemedText style={[styles.submitText, { color: colors.onTint }]}>Create group</ThemedText>
+            <ThemedText style={[styles.submitText, { color: colors.onTint }]}>{t("chats.createGroupA11y")}</ThemedText>
           )}
         </ScalePressable>
       </SafeAreaView>

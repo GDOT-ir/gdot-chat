@@ -30,13 +30,14 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useSettingsStore } from "@/stores/settings-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const MEDIA: { mode: MediaMode; title: string }[] = [
-  { mode: "all", title: "All photos, videos, voice notes and files" },
-  { mode: "recent", title: "Media from the last 30 days" },
-  { mode: "previews", title: "No media (messages and small previews only)" },
+  { mode: "all", title: t("backupCreate.mediaAll") },
+  { mode: "recent", title: t("backupCreate.media30") },
+  { mode: "previews", title: t("backupCreate.mediaNone") },
 ];
 
-const STRENGTH_LABEL = { weak: "Weak", fair: "Fair", strong: "Strong" } as const;
+const STRENGTH_LABEL = { weak: t("backupCreate.weak"), fair: t("backupCreate.fair"), strong: t("backupCreate.strong") } as const;
 const strengthColor = (colors: AppColorScheme) => ({ weak: colors.error, fair: colors.warning, strong: colors.success }) as const;
 
 export default function BackupCreateScreen() {
@@ -91,9 +92,9 @@ export default function BackupCreateScreen() {
   );
 
   usePreventRemove(running, () => {
-    Alert.alert("Backup running", "Cancel the backup first.", [
-      { text: "Keep going", style: "cancel" },
-      { text: "Cancel backup", style: "destructive", onPress: () => svc.cancel() },
+    Alert.alert(t("backupCreate.runningTitle"), t("backupCreate.cancelFirst"), [
+      { text: t("common.keepGoing"), style: "cancel" },
+      { text: t("backupCreate.cancelBackup"), style: "destructive", onPress: () => svc.cancel() },
     ]);
   });
 
@@ -112,7 +113,7 @@ export default function BackupCreateScreen() {
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Try again.";
       const shown = friendlyErrorMessage(e, "Try again.", "backup-create");
-      if ((e as { code?: string }).code !== "CANCELLED") Alert.alert("Backup not made", /AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? "Wrong PIN." : shown);
+      if ((e as { code?: string }).code !== "CANCELLED") Alert.alert(t("backupCreate.notMade"), /AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? t("history.wrongPin") : shown);
     } finally {
       setBusy(false);
     }
@@ -125,7 +126,7 @@ export default function BackupCreateScreen() {
       if (kind === "local_save") resultRef.current = { uri: out.uri ?? result.uri, kept: true };
       setDelivered(kind);
     } catch (e) {
-      Alert.alert("Could not save", friendlyErrorMessage(e, "Try again.", "backup-create"));
+      Alert.alert(t("backupCreate.saveFailed"), friendlyErrorMessage(e, "Try again.", "backup-create"));
     }
   };
 
@@ -139,24 +140,22 @@ export default function BackupCreateScreen() {
   if (result) {
     return (
       <ScrollView contentContainerStyle={styles.content} testID="backup-create-done">
-        <ThemedText type="subtitle">Backup ready</ThemedText>
-        <ThemedText testID="backup-create-summary">
-          {result.counts.messages} messages, {result.counts.media} media files, {result.counts.contacts} contacts · {formatBackupSize(result.bytes)}
-        </ThemedText>
-        <ThemedText style={styles.muted}>Now put the file somewhere safe that is not only this phone. Anyone with the file still needs your backup password.</ThemedText>
+        <ThemedText type="subtitle">{t("backupCreate.ready")}</ThemedText>
+        <ThemedText testID="backup-create-summary">{t("backupCreate.summary", { messages: result.counts.messages, media: result.counts.media, contacts: result.counts.contacts, size: formatBackupSize(result.bytes) })}</ThemedText>
+        <ThemedText style={styles.muted}>{t("backupCreate.putSafe")}</ThemedText>
         {policy.allowedDestinations().includes("share") ? (
           <ScalePressable testID="backup-dest-share" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={() => void deliver("share")}>
-            <ThemedText style={styles.primaryText}>Share or save the file…</ThemedText>
+            <ThemedText style={styles.primaryText}>{t("backupCreate.shareOrSave")}</ThemedText>
           </ScalePressable>
         ) : null}
         {policy.allowedDestinations().includes("local_save") && delivered !== "local_save" ? (
           <ScalePressable testID="backup-dest-local" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void deliver("local_save")}>
-            <ThemedText style={styles.buttonText}>Keep it in this app</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("backupCreate.keepHere")}</ThemedText>
           </ScalePressable>
         ) : null}
-        {delivered ? <ThemedText testID="backup-dest-done">{delivered === "local_save" ? "Kept in this app." : "Shared."}</ThemedText> : null}
+        {delivered ? <ThemedText testID="backup-dest-done">{delivered === "local_save" ? t("backupCreate.keptHere") : t("backupCreate.shared")}</ThemedText> : null}
         <ScalePressable testID="backup-create-close" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.back()}>
-          <ThemedText style={styles.buttonText}>Done</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("common.done")}</ThemedText>
         </ScalePressable>
       </ScrollView>
     );
@@ -166,10 +165,10 @@ export default function BackupCreateScreen() {
     return (
       <View style={styles.center} testID="backup-create-progress">
         <ActivityIndicator />
-        <ThemedText>{ui.phase === "writing" ? "Writing backup… " + ui.messages + " messages · " + formatBackupSize(ui.bytes) : "Preparing…"}</ThemedText>
-        <ThemedText style={styles.muted}>Keep the app open. The screen stays on until it is done.</ThemedText>
+        <ThemedText>{ui.phase === "writing" ? t("backupCreate.writingProgress", { count: ui.messages, size: formatBackupSize(ui.bytes) }) : t("linkDevice.preparing")}</ThemedText>
+        <ThemedText style={styles.muted}>{t("backupCreate.keepOpen")}</ThemedText>
         <ScalePressable testID="backup-create-cancel" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => svc.cancel()}>
-          <ThemedText style={styles.buttonText}>Cancel</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("mesh.cancel")}</ThemedText>
         </ScalePressable>
       </View>
     );
@@ -177,52 +176,52 @@ export default function BackupCreateScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" testID="backup-create-form">
-      <ThemedText type="subtitle">Create a backup</ThemedText>
-      <ThemedText type="defaultSemiBold">Media</ThemedText>
+      <ThemedText type="subtitle">{t("backup.create")}</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("backupCreate.media")}</ThemedText>
       {MEDIA.map((m) => (
         <ScalePressable key={m.mode} testID={"backup-media-" + m.mode} accessibilityRole="radio" accessibilityState={{ selected: media === m.mode }} style={[styles.option, media === m.mode && styles.optionOn]} onPress={() => setMedia(m.mode)}>
           <ThemedText>{m.title}</ThemedText>
         </ScalePressable>
       ))}
 
-      <ThemedText type="defaultSemiBold">App PIN</ThemedText>
-      <TextInput testID="backup-pin" value={pin} onChangeText={setPin} secureTextEntry placeholder="Your app PIN" style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <ThemedText type="defaultSemiBold">{t("backupCreate.appPin")}</ThemedText>
+      <TextInput testID="backup-pin" value={pin} onChangeText={setPin} secureTextEntry placeholder={t("backupCreate.pinPlaceholder")} style={styles.input} autoCapitalize="none" autoCorrect={false} />
 
-      <ThemedText type="defaultSemiBold">Backup password</ThemedText>
-      <ThemedText style={styles.muted}>At least 12 characters. Not your app PIN. Several random words are easiest to remember.</ThemedText>
-      <TextInput testID="backup-pass" value={pass} onChangeText={(t) => (setPass(t), setGenerated(null))} secureTextEntry={!generated} placeholder="Password" style={styles.input} autoCapitalize="none" autoCorrect={false} />
-      <TextInput testID="backup-pass-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry={!generated} placeholder="Type it again" style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <ThemedText type="defaultSemiBold">{t("backupCreate.password")}</ThemedText>
+      <ThemedText style={styles.muted}>{t("backupCreate.passwordHelp")}</ThemedText>
+      <TextInput testID="backup-pass" value={pass} onChangeText={(t) => (setPass(t), setGenerated(null))} secureTextEntry={!generated} placeholder={t("backupCreate.passwordPlaceholder")} style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <TextInput testID="backup-pass-confirm" value={confirm} onChangeText={setConfirm} secureTextEntry={!generated} placeholder={t("backupCreate.repeatPlaceholder")} style={styles.input} autoCapitalize="none" autoCorrect={false} />
       {check ? (
         <ThemedText testID="backup-strength" style={{ color: strengthColor(colors)[check.strength] }}>
           {STRENGTH_LABEL[check.strength]}
           {check.reason ? " — " + check.reason : ""}
         </ThemedText>
       ) : null}
-      {pass && confirm && !passphrasesMatch(pass, confirm) ? <ThemedText testID="backup-mismatch" style={styles.error}>The two passwords are not the same.</ThemedText> : null}
+      {pass && confirm && !passphrasesMatch(pass, confirm) ? <ThemedText testID="backup-mismatch" style={styles.error}>{t("backupCreate.notSame")}</ThemedText> : null}
       <ScalePressable testID="backup-generate" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={useGenerated}>
-        <ThemedText style={styles.buttonText}>Suggest a password (6 random words)</ThemedText>
+        <ThemedText style={styles.buttonText}>{t("backupCreate.suggest")}</ThemedText>
       </ScalePressable>
       {generated ? (
         <View style={styles.generated} testID="backup-generated">
           <ThemedText type="defaultSemiBold" selectable>
             {generated}
           </ThemedText>
-          <ThemedText style={styles.muted}>Write these words down on paper, in this order.</ThemedText>
+          <ThemedText style={styles.muted}>{t("backupCreate.writeDown")}</ThemedText>
         </View>
       ) : null}
       {check?.strength === "fair" ? (
         <View style={styles.row}>
           <Switch testID="backup-accept-fair" value={acceptFair} onValueChange={setAcceptFair} />
-          <ThemedText style={styles.rowText}>Use this password anyway</ThemedText>
+          <ThemedText style={styles.rowText}>{t("backupCreate.useAnyway")}</ThemedText>
         </View>
       ) : null}
       <View style={styles.row}>
         <Switch testID="backup-understood" value={understood} onValueChange={setUnderstood} />
-        <ThemedText style={styles.rowText}>I understand: if I forget this password, nobody can open the backup — not even the app team. It cannot be reset.</ThemedText>
+        <ThemedText style={styles.rowText}>{t("backupCreate.understand")}</ThemedText>
       </View>
 
       <ScalePressable testID="backup-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} contentStyle={{ alignItems: "center" }} onPress={() => void start()}>
-        <ThemedText style={styles.primaryText}>Create backup</ThemedText>
+        <ThemedText style={styles.primaryText}>{t("backupCreate.create")}</ThemedText>
       </ScalePressable>
       {ui.phase === "error" && ui.errorCode !== "CANCELLED" && ui.error ? (
         <ThemedText testID="backup-error" style={styles.error}>

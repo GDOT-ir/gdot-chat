@@ -21,18 +21,19 @@ import type { MeshCapabilities, MeshTransportKind } from "@/lib/mesh/mesh-types"
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const TRANSPORT_LABELS: Record<MeshTransportKind, string> = {
-  lan: "Local Wi-Fi / Hotspot LAN",
-  wifi_direct: "Wi-Fi Direct",
-  multipeer: "Apple nearby connection",
-  classic_bt: "Bluetooth (paired)",
-  ble: "Bluetooth (low energy)",
+  lan: t("meshDiag.lan"),
+  wifi_direct: t("mesh.wifiDirect"),
+  multipeer: t("mesh.multipeer"),
+  classic_bt: t("mesh.classicBt"),
+  ble: t("mesh.ble"),
 };
 
 function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  if (n < 1024) return t("units.b", { n: n });
+  if (n < 1024 * 1024) return t("units.kb", { n: (n / 1024).toFixed(1) });
+  return t("units.mb", { n: (n / (1024 * 1024)).toFixed(2) });
 }
 
 export default function MeshDiagnosticsScreen() {
@@ -89,8 +90,8 @@ export default function MeshDiagnosticsScreen() {
     const ok = await meshRelayService.makeBluetoothDiscoverable(120);
     setNotice(
       ok
-        ? "Bluetooth discoverable request sent (2 minutes)."
-        : "Bluetooth discoverable is not supported on this platform.",
+        ? t("meshDiag.discoverableSent")
+        : t("meshDiag.discoverableUnsupported"),
     );
   };
 
@@ -101,7 +102,7 @@ export default function MeshDiagnosticsScreen() {
       const result = await meshRelayService.sendDiagnosticsPing(peerId);
       setLastPing(result);
     } catch (err) {
-      setNotice(`Connection test failed: ${friendlyErrorMessage(err, "Something went wrong. Try again.", "mesh-diagnostics")}`);
+      setNotice(t("meshDiag.testFailed", { error: friendlyErrorMessage(err, "Something went wrong. Try again.", "mesh-diagnostics") }));
     }
   };
 
@@ -123,10 +124,10 @@ export default function MeshDiagnosticsScreen() {
     <ThemedView style={styles.container}>
       <ScrollView contentContainerStyle={styles.scroll}>
         <View style={cardStyle} testID="mesh-diag-capabilities">
-          <ThemedText type="defaultSemiBold">This phone</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("meshDiag.thisPhone")}</ThemedText>
           <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
-            Platform: {caps?.platform ?? "loading..."} · Bluetooth and Wi-Fi:{" "}
-            {snap?.active ? "Running" : "Stopped"}
+            {t("meshDiag.platform")} {caps?.platform ?? t("meshDiag.loading")} {t("meshDiag.radios")}{" "}
+            {snap?.active ? t("meshDiag.running") : t("meshDiag.stopped")}
           </ThemedText>
           {(["lan", "wifi_direct", "classic_bt", "ble"] as MeshTransportKind[]).map(
             (kind) => {
@@ -160,7 +161,7 @@ export default function MeshDiagnosticsScreen() {
         </View>
 
         <View style={cardStyle} testID="mesh-diag-controls">
-          <ThemedText type="defaultSemiBold">Testing</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("meshDiag.testing")}</ThemedText>
           <View style={styles.buttonRow}>
             <ScalePressable
               testID="mesh-diag-override-btn"
@@ -170,8 +171,8 @@ export default function MeshDiagnosticsScreen() {
             >
               <ThemedText style={styles.primaryBtnText}>
                 {snap?.manualOverrideActive
-                  ? "Stop testing"
-                  : "Turn on Bluetooth and Wi-Fi for testing"}
+                  ? t("meshDiag.stopTesting")
+                  : t("meshDiag.turnOnForTesting")}
               </ThemedText>
             </ScalePressable>
             <ScalePressable
@@ -184,7 +185,7 @@ export default function MeshDiagnosticsScreen() {
               contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.secondaryBtnText}>
-                Make Bluetooth Discoverable (2 min)
+                {t("meshDiag.makeDiscoverable")}
               </ThemedText>
             </ScalePressable>
           </View>
@@ -195,20 +196,16 @@ export default function MeshDiagnosticsScreen() {
           ) : null}
           {lastPing ? (
             <ThemedText style={styles.notice} testID="mesh-diag-ping-result">
-              Last connection test to {lastPing.peerId}: {lastPing.sentBytes} B via{" "}
-              {lastPing.transport} in {lastPing.elapsedMs} ms
+              {t("meshDiag.lastPing", { peer: lastPing.peerId, bytes: lastPing.sentBytes, transport: lastPing.transport, ms: lastPing.elapsedMs })}
             </ThemedText>
           ) : null}
         </View>
 
         <View style={cardStyle} testID="mesh-diag-peers">
-          <ThemedText type="defaultSemiBold">
-            Nearby phones ({snap?.peers.length ?? 0})
-          </ThemedText>
+          <ThemedText type="defaultSemiBold">{t("meshDiag.nearbyPhones", { count: snap?.peers.length ?? 0 })}</ThemedText>
           {!snap || snap.peers.length === 0 ? (
             <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
-              No nearby Gdot Chat phones found yet. Connect two phones to the same
-              Wi-Fi/hotspot or turn on Bluetooth and nearby offline messaging on both phones.
+              {t("meshDiag.noneFound")}
             </ThemedText>
           ) : (
             snap.peers.map((peer) => (
@@ -228,9 +225,9 @@ export default function MeshDiagnosticsScreen() {
                     darkColor={colors.textMuted}
                     style={styles.small}
                   >
-                    Connected via: {peer.transports.join(", ")}
-                    {peer.isHotspotHost ? " · Hotspot Host" : ""}
-                    {peer.pairedClassicBt ? " · paired Bluetooth" : ""}
+                    {t("meshDiag.connectedVia")} {peer.transports.join(", ")}
+                    {peer.isHotspotHost ? t("meshDiag.hotspotHost") : ""}
+                    {peer.pairedClassicBt ? t("meshDiag.pairedBt") : ""}
                     {peer.lanAddress ? ` · ${peer.lanAddress}` : ""}
                   </ThemedText>
                 </View>
@@ -239,7 +236,7 @@ export default function MeshDiagnosticsScreen() {
                   onPress={() => void handlePing(peer.peerId)}
                   style={styles.pingBtn}
                 >
-                  <ThemedText style={styles.pingBtnText}>Test connection</ThemedText>
+                  <ThemedText style={styles.pingBtnText}>{t("meshDiag.testConnection")}</ThemedText>
                 </ScalePressable>
               </View>
             ))
@@ -247,28 +244,28 @@ export default function MeshDiagnosticsScreen() {
         </View>
 
         <View style={cardStyle} testID="mesh-diag-stats">
-          <ThemedText type="defaultSemiBold">Waiting messages</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("meshDiag.waitingMessages")}</ThemedText>
           {stats ? (
             <View style={styles.statGrid}>
               <ThemedText style={styles.small}>
-                Your messages waiting: {stats.ownQueuedCount} ({formatBytes(stats.ownQueuedBytes)})
+                {t("meshDiag.yourWaiting")} {stats.ownQueuedCount} ({formatBytes(stats.ownQueuedBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Messages passed on: {stats.relayedTextCount} (
+                {t("meshDiag.passedOn")} {stats.relayedTextCount} (
                 {formatBytes(stats.relayedTextBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Files passed on: {stats.relayedMediaCount} (
+                {t("meshDiag.filesPassedOn")} {stats.relayedMediaCount} (
                 {formatBytes(stats.relayedMediaBytes)})
               </ThemedText>
               <ThemedText style={styles.small}>
-                Messages already seen: {stats.seenCount} · Active media transfers:{" "}
+                {t("meshDiag.alreadySeen")} {stats.seenCount} {t("meshDiag.activeTransfers")}{" "}
                 {stats.activeMediaTransfers}
               </ThemedText>
             </View>
           ) : (
             <ThemedText style={[styles.sub, { color: colors.textMuted }]}>
-              Loading stats...
+              {t("meshDiag.loadingStats")}
             </ThemedText>
           )}
         </View>

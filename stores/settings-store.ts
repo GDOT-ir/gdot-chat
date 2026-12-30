@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { settingsSections } from "@/constants/profile-data";
+import { resolveLocale, setActiveLocale, type LanguagePreference } from "@/lib/i18n";
 
 /** Privacy toggle: send and display 1:1 read receipts (Signal-style mutual opt-out, default on). */
 export const READ_RECEIPTS_TOGGLE_ID = "read-receipts";
@@ -47,6 +48,8 @@ type SettingsState = {
   groupAddPolicy: GroupAddPolicy;
   /** FEAT-29 Option 3: Automatically block someone when auto-leaving a disallowed group add. */
   autoBlockDisallowedGroupAdder: boolean;
+  /** UI language preference ("system" | "en" | "fa"). */
+  languagePreference: LanguagePreference;
 };
 
 type SettingsActions = {
@@ -55,6 +58,7 @@ type SettingsActions = {
   recordLegalAcceptance: (privacyVersion: string, termsVersion: string, acceptedAtMs?: number) => void;
   setGroupAddPolicy: (policy: GroupAddPolicy) => void;
   setAutoBlockDisallowedGroupAdder: (enabled: boolean) => void;
+  setLanguagePreference: (pref: LanguagePreference) => void;
   resetTogglesToDefaults: () => void;
 };
 
@@ -67,6 +71,7 @@ export const useSettingsStore = create<SettingsStore>()(
       acceptedLegalVersions: null,
       groupAddPolicy: "everyone",
       autoBlockDisallowedGroupAdder: false,
+      languagePreference: "system",
 
       setToggle: (id: string, enabled: boolean) => {
         set((state) => ({
@@ -94,12 +99,19 @@ export const useSettingsStore = create<SettingsStore>()(
         set({ autoBlockDisallowedGroupAdder: enabled });
       },
 
+      setLanguagePreference: (pref: LanguagePreference) => {
+        set({ languagePreference: pref });
+        setActiveLocale(resolveLocale(pref));
+      },
+
       resetTogglesToDefaults: () => {
         set({
           toggles: defaultTogglesFromProfile(),
           groupAddPolicy: "everyone",
           autoBlockDisallowedGroupAdder: false,
+          languagePreference: "system",
         });
+        setActiveLocale(resolveLocale("system"));
       },
     }),
     {
@@ -117,6 +129,7 @@ export const useSettingsStore = create<SettingsStore>()(
         acceptedLegalVersions: state.acceptedLegalVersions,
         groupAddPolicy: state.groupAddPolicy,
         autoBlockDisallowedGroupAdder: state.autoBlockDisallowedGroupAdder,
+        languagePreference: state.languagePreference,
       }),
     },
   ),

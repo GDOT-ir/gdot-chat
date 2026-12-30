@@ -21,7 +21,8 @@ import { LEAF_MODE_WARNING, pinFromScan, trustLabel } from "@/lib/servers/server
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
-const errText = (e: unknown) => (friendlyErrorMessage(e, "Unknown error", "server-detail"));
+import { t } from "@/lib/i18n";
+const errText = (e: unknown) => (friendlyErrorMessage(e, t("serverDetail.unknownError"), "server-detail"));
 
 export default function ServerDetailScreen() {
   const colors = useColors();
@@ -56,7 +57,7 @@ export default function ServerDetailScreen() {
   if (!profile) {
     return (
       <View style={ui.container}>
-        <ThemedText>{error ?? "Loading…"}</ThemedText>
+        <ThemedText>{error ?? t("common.loading")}</ThemedText>
       </View>
     );
   }
@@ -81,39 +82,39 @@ export default function ServerDetailScreen() {
   };
 
   const replacePin = (typed: string) =>
-    guard("Replace the server's security code", () =>
+    guard(t("serverDetail.replaceTitle"), () =>
       act(async () => {
         await services.profiles.acceptNewPin(profile.id, typed, seenPins);
         setNewPin("");
         if (active) pinStatus.setState({ block: null });
-      }, "The new security code is saved."),
+      }, t("serverDetail.newCodeSaved")),
     );
 
   const setLeaf = (leaf: boolean) => {
     if (!leaf) {
-      guard("Trust the certificate issuer", () => act(() => services.profiles.setPinMode(profile.id, "anchor")));
+      guard(t("serverDetail.trustIssuer"), () => act(() => services.profiles.setPinMode(profile.id, "anchor")));
       return;
     }
-    Alert.alert("Trust only the server's own certificate?", LEAF_MODE_WARNING, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Trust only the server's own certificate", onPress: () => guard("Trust only the server's own certificate", () => act(() => services.profiles.setPinMode(profile.id, "leaf"))) },
+    Alert.alert(t("serverDetail.ownCertTitle"), LEAF_MODE_WARNING, [
+      { text: t("mesh.cancel"), style: "cancel" },
+      { text: t("serverDetail.ownCertAction"), onPress: () => guard(t("serverDetail.ownCertAction"), () => act(() => services.profiles.setPinMode(profile.id, "leaf"))) },
     ]);
   };
 
   const remove = () =>
     Alert.alert(
-      "Remove " + profile.displayName + "?",
-      "Everything this phone stored for this server — its chats, keys and media — is erased. Your account on the server stays; you can link this phone again later.",
+      t("groupInfo.remove") + profile.displayName + "?",
+      t("serverDetail.removeBody"),
       [
-        { text: "Cancel", style: "cancel" },
+        { text: t("mesh.cancel"), style: "cancel" },
         {
-          text: "Remove",
+          text: t("groupInfo.remove"),
           style: "destructive",
           onPress: () =>
-            guard("Remove this server", () =>
+            guard(t("serverDetail.removeServer"), () =>
               act(async () => {
                 const r = await services.profiles.remove(profile.id);
-                if (r.failures.length) Alert.alert("Removed, with problems", "Some data could not be erased: " + r.failures.join("; "));
+                if (r.failures.length) Alert.alert(t("serverDetail.removedProblems"), t("serverDetail.erasePartial", { items: r.failures.join("; ") }));
                 router.replace("/servers" as Href);
               }),
             ),
@@ -140,31 +141,29 @@ export default function ServerDetailScreen() {
       <ThemedText style={ui.muted}>{profile.baseUrl}</ThemedText>
       <ThemedText testID="server-detail-trust" style={profile.trustMode === "pinned" ? ui.muted : ui.warn}>
         {trustLabel(profile)}
-        {active ? " · in use" : ""}
+        {active ? t("servers.inUse") : ""}
       </ThemedText>
 
-      <Field label="Name" value={name} onChangeText={setName} testID="server-detail-name" />
-      <SecondaryButton label="Save name" testID="server-detail-rename" disabled={!name.trim() || name === profile.displayName} onPress={() => act(() => services.profiles.rename(profile.id, name), "Saved.")} />
+      <Field label={t("serverDetail.name")} value={name} onChangeText={setName} testID="server-detail-name" />
+      <SecondaryButton label={t("serverDetail.saveName")} testID="server-detail-rename" disabled={!name.trim() || name === profile.displayName} onPress={() => act(() => services.profiles.rename(profile.id, name), t("serverDetail.saved"))} />
 
       <View style={ui.card}>
-        <ThemedText type="defaultSemiBold">Server ID</ThemedText>
+        <ThemedText type="defaultSemiBold">{t("serverAdd.id")}</ThemedText>
         <ThemedText style={ui.mono} selectable testID="server-detail-id">
-          {profile.serverId ?? "Not contacted yet"}
+          {profile.serverId ?? t("serverDetail.notContacted")}
         </ThemedText>
-        <ThemedText type="defaultSemiBold">Security codes</ThemedText>
-        {profile.pins.length === 0 ? <ThemedText style={ui.warn}>None.</ThemedText> : null}
+        <ThemedText type="defaultSemiBold">{t("serverDetail.securityCodes")}</ThemedText>
+        {profile.pins.length === 0 ? <ThemedText style={ui.warn}>{t("serverDetail.none")}</ThemedText> : null}
         {profile.pins.map((p) => (
           <View key={"m" + p.sha256}>
-            <ThemedText style={ui.muted}>
-              {p.label} ({p.source}){p.removeAfter ? " · retired " + new Date(p.removeAfter).toLocaleDateString() : ""}
-            </ThemedText>
+            <ThemedText style={ui.muted}>{t("serverDetail.pinLine", { label: p.label, source: p.source, retired: p.removeAfter ? t("serverDetail.retiredOn", { date: new Date(p.removeAfter).toLocaleDateString() }) : ""})}</ThemedText>
             <Fingerprint pin={p.sha256} />
           </View>
         ))}
         {profile.backupPins.map((p) => (
           <View key={"b" + p.sha256}>
             <ThemedText style={ui.muted}>
-              {p.label} (backup){p.removeAfter ? " · retired " + new Date(p.removeAfter).toLocaleDateString() : ""}
+              {p.label} {t("serverDetail.backup")}{p.removeAfter ? t("serverDetail.retiredOn", { date: new Date(p.removeAfter).toLocaleDateString() }) : ""}
             </ThemedText>
             <Fingerprint pin={p.sha256} />
           </View>
@@ -181,29 +180,29 @@ export default function ServerDetailScreen() {
       {profile.baseUrl.startsWith("https://") ? (
         <View style={ui.row}>
           <Switch testID="server-detail-leaf" value={profile.pinMode === "leaf"} onValueChange={setLeaf} />
-          <ThemedText style={{ flex: 1 }}>Trust only the server’s own certificate instead of its issuer</ThemedText>
+          <ThemedText style={{ flex: 1 }}>{t("serverDetail.ownCertInstead")}</ThemedText>
         </View>
       ) : null}
 
-      <ThemedText type="defaultSemiBold">Replace the security code</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("serverDetail.replaceCode")}</ThemedText>
       <ThemedText style={ui.muted}>
-        Only when the server’s admin gave you a new security code. Type it or scan it; the app never accepts a new code from the server itself.
+        {t("serverDetail.replaceHelp")}
       </ThemedText>
       {seenPins.length ? (
         <ThemedText testID="server-detail-mismatch" style={ui.warn}>
-          The last connection was refused: the server’s certificate did not match.
+          {t("serverDetail.lastRefused")}
         </ThemedText>
       ) : null}
-      <Field label="New security code" value={newPin} onChangeText={setNewPin} placeholder="Code from the admin" multiline testID="server-detail-newpin" />
-      <PrimaryButton label="Save the new security code" testID="server-detail-newpin-save" disabled={!newPin.trim()} onPress={() => replacePin(newPin)} />
-      <SecondaryButton label="Scan the new security code" testID="server-detail-newpin-scan" onPress={() => setScan(true)} />
+      <Field label={t("serverDetail.newCode")} value={newPin} onChangeText={setNewPin} placeholder={t("serverAdd.adminPlaceholder")} multiline testID="server-detail-newpin" />
+      <PrimaryButton label={t("serverDetail.saveNewCode")} testID="server-detail-newpin-save" disabled={!newPin.trim()} onPress={() => replacePin(newPin)} />
+      <SecondaryButton label={t("serverDetail.scanNewCode")} testID="server-detail-newpin-scan" onPress={() => setScan(true)} />
 
       <View style={ui.card} testID="server-detail-witnesses">
-        <ThemedText type="defaultSemiBold">Independent checkers</ThemedText>
+        <ThemedText type="defaultSemiBold">{t("serverDetail.checkers")}</ThemedText>
         <ThemedText style={ui.muted}>
           {(profile.ktWitnessQuorum ?? 0) === 0
-            ? "Your server has no independent checkers (private-network mode)."
-            : "Needs " + profile.ktWitnessQuorum + " of " + (profile.ktWitnesses ?? []).length + " independent checkers."}
+            ? t("serverDetail.noCheckers")
+            : t("serverDetail.needsCheckers", { quorum: profile.ktWitnessQuorum ?? 0, total: (profile.ktWitnesses ?? []).length })}
         </ThemedText>
         {(profile.ktWitnesses ?? []).map((w) => (
           <ThemedText key={w.id} style={ui.mono}>
@@ -212,21 +211,21 @@ export default function ServerDetailScreen() {
         ))}
         {(profile.ktWitnessQuorum ?? 0) > 0 ? (
           <SecondaryButton
-            label="Don't use independent checkers (private network only)"
+            label={t("serverDetail.dontUseCheckers")}
             testID="server-detail-witnesses-intranet"
             onPress={() =>
               Alert.alert(
-                "Turn off independent checkers?",
-                "Only for a private server run by one person or organisation. Without checkers, a server that shows different account lists to different people is harder to catch.",
+                t("serverDetail.turnOffTitle"),
+                t("serverDetail.turnOffBody"),
                 [
-                  { text: "Cancel", style: "cancel" },
+                  { text: t("mesh.cancel"), style: "cancel" },
                   {
-                    text: "Turn off",
+                    text: t("serverDetail.turnOff"),
                     onPress: () =>
-                      guard("Turn off independent checkers", () =>
+                      guard(t("serverDetail.turnOffAction"), () =>
                         act(
                           () => services.profiles.acceptWitnessPolicy(profile.id, profile.ktWitnesses ?? [], 0),
-                          "Independent checkers turned off.",
+                          t("serverDetail.turnedOff"),
                         ),
                       ),
                   },
@@ -239,7 +238,7 @@ export default function ServerDetailScreen() {
 
       {serverCode ? (
         <>
-          <SecondaryButton label={showCode ? "Hide server code" : "Show server code"} testID="server-detail-code-toggle" onPress={() => setShowCode(!showCode)} />
+          <SecondaryButton label={showCode ? t("serverDetail.hideCode") : t("serverDetail.showCode")} testID="server-detail-code-toggle" onPress={() => setShowCode(!showCode)} />
           {showCode ? (
             <View style={[ui.card, { alignItems: "center" }]} testID="server-detail-code">
               <View style={{ backgroundColor: colors.qrBackground, padding: 12 }}>
@@ -263,27 +262,27 @@ export default function ServerDetailScreen() {
       {!active ? (
         <>
           <PrimaryButton
-            label="Switch to this server"
+            label={t("servers.switch")}
             testID="server-detail-switch"
             onPress={() =>
               act(async () => {
                 const restarted = await services.profiles.switchTo(profile.id);
-                if (!restarted) Alert.alert("Restart the app", "Close the app completely and open it again to use " + profile.displayName + ".");
+                if (!restarted) Alert.alert(t("common.restartAppTitle"), t("servers.restartToUse", { name: profile.displayName }));
               })
             }
           />
-          <PrimaryButton label="Remove this server" testID="server-detail-remove" danger onPress={remove} />
+          <PrimaryButton label={t("serverDetail.removeServer")} testID="server-detail-remove" danger onPress={remove} />
         </>
       ) : null}
       <QrScanModal
         visible={scan}
-        title="Scan the new security code"
+        title={t("serverDetail.scanNewCode")}
         onClose={() => setScan(false)}
         onCode={(text) => {
           setScan(false);
           try {
             const pin = pinFromScan(text);
-            if (!pin) throw new Error("This code has no server security code.");
+            if (!pin) throw new Error(t("serverDetail.noSecurityCode"));
             replacePin(pin);
           } catch (e) {
             setError(errText(e));

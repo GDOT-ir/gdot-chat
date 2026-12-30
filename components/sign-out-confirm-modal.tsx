@@ -7,10 +7,10 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 
-export const SIGN_OUT_WARNING_TITLE = "Log out and erase this phone?";
+import { t } from "@/lib/i18n";
+export const SIGN_OUT_WARNING_TITLE = t("signOut.title");
 export const SIGN_OUT_WARNING_BODY =
-  "All messages on this phone will be deleted. This also deletes your chats, media and encryption keys " +
-  "from this phone and signs this device out on the server. It cannot be undone.";
+  t("signOut.warning");
 
 type Props = {
   visible: boolean;
@@ -35,7 +35,7 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
       <Pressable
         style={styles.backdrop}
         onPress={busy ? undefined : onCancel}
-        accessibilityLabel="Dismiss"
+        accessibilityLabel={t("common.dismiss")}
       >
         <Pressable
           style={[
@@ -62,7 +62,7 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
           <View style={styles.actions}>
             <ScalePressable
               accessibilityRole="button"
-              accessibilityLabel="Cancel"
+              accessibilityLabel={t("mesh.cancel")}
               disabled={busy}
               onPress={onCancel}
               style={[
@@ -71,11 +71,11 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
               ]}
               contentStyle={{ alignItems: "center", justifyContent: "center" }}
             >
-              <ThemedText style={[styles.buttonText, { color: colors.text }]}>Cancel</ThemedText>
+              <ThemedText style={[styles.buttonText, { color: colors.text }]}>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
             <ScalePressable
               accessibilityRole="button"
-              accessibilityLabel="Delete and log out"
+              accessibilityLabel={t("signOut.deleteAndLogOut")}
               disabled={busy}
               onPress={onConfirm}
               style={[
@@ -91,7 +91,7 @@ export function SignOutConfirmModal({ visible, busy = false, onCancel, onConfirm
                 <ActivityIndicator color={colors.error} />
               ) : (
                 <ThemedText style={[styles.dangerText, { color: colors.error }]}>
-                  Delete and log out
+                  {t("signOut.deleteAndLogOut")}
                 </ThemedText>
               )}
             </ScalePressable>

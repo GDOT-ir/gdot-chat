@@ -2,6 +2,7 @@ import { PROFILE_PREF_KEYS, profilePrefsStorage } from "@/lib/storage/profile-pr
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { t } from "@/lib/i18n";
 /**
  * GC-15 (Telegram-style composer): what holding the action button records while the text box
  * is empty. A quick tap switches it; the last choice is remembered across chats and restarts.
@@ -11,7 +12,7 @@ export type RecordMode = "voice" | "video";
 export type ComposerMode = RecordMode;
 
 export const DEFAULT_RECORD_MODE: RecordMode = "video";
-export const RECORD_HINT_TEXT = "Hold to record, tap to switch";
+export const RECORD_HINT_TEXT = t("composer.recordHint");
 
 type InputState = {
   recordMode: RecordMode;

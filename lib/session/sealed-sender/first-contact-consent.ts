@@ -11,8 +11,9 @@
  */
 import type { IDatabase } from "@/lib/db/database-types";
 
+import { t } from "@/lib/i18n";
 export const FIRST_CONTACT_CONSENT_NOTICE =
-  "For this first message, the server will see it's from you. After they reply, the server can't see who sends messages between you.";
+  t("firstContact.notice");
 
 export interface IFirstContactConsentStore {
   isConsented(conversationId: string): Promise<boolean>;

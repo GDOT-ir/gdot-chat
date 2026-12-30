@@ -11,6 +11,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { t } from "@/lib/i18n";
 function formatDuration(ms: number) {
   const s = Math.max(0, Math.round(ms / 1000));
   const m = Math.floor(s / 60);
@@ -79,8 +80,8 @@ export function RecordingSlideMeter({
         style={styles.row}
         accessibilityLabel={
           variant === "voice"
-            ? "Cancel voice recording"
-            : "Cancel video recording"
+            ? t("composer.cancelVoiceRecording")
+            : t("composer.cancelVideoRecording")
         }
       >
         <Pressable
@@ -101,7 +102,7 @@ export function RecordingSlideMeter({
               cancelGlowStyle,
             ]}
           >
-            Cancel
+            {t("mesh.cancel")}
           </Animated.Text>
         </Pressable>
         {timerBlock}
@@ -114,8 +115,8 @@ export function RecordingSlideMeter({
       style={styles.row}
       accessibilityLabel={
         variant === "voice"
-          ? "Voice recording in progress"
-          : "Video recording in progress"
+          ? t("composer.voiceInProgress")
+          : t("composer.videoInProgress")
       }
     >
       <View style={styles.timerSpacer} />
@@ -130,8 +131,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
     minHeight: 40,
-    paddingLeft: 12,
-    paddingRight: 10,
+    paddingStart: 12,
+    paddingEnd: 10,
     gap: 10,
   },
   timerSpacer: {

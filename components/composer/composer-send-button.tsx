@@ -3,6 +3,7 @@ import { Pressable, StyleSheet } from "react-native";
 
 import { IconSymbol } from "@/components/ui/icon-symbol";
 
+import { t } from "@/lib/i18n";
 /** Opacity of the greyed-out send button. */
 export const COMPOSER_SEND_DISABLED_OPACITY = 0.4;
 
@@ -33,7 +34,7 @@ export function ComposerSendButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel="Send message"
+      accessibilityLabel={t("composer.sendA11y")}
       accessibilityHint={disabled ? disabledReason : undefined}
       accessibilityState={{ disabled }}
       disabled={disabled}

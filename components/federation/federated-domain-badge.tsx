@@ -4,6 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
 
+import { t, ltrIsolate } from "@/lib/i18n";
 export interface FederatedDomainBadgeProps {
   /** Remote peer or group home server domain (null/undefined for local home server). */
   serverDomain?: string | null;
@@ -45,9 +46,9 @@ export function FederatedDomainBadge({
   const a11yLabel =
     accessibilityLabel ??
     (domain
-      ? (labelPrefix ? labelPrefix + " " + domain : "On another server: " + domain)
+      ? (labelPrefix ? labelPrefix + " " + domain : t("federation.onAnotherServer", { domain: ltrIsolate(domain) }))
       : fallbackLabel!) +
-      (unwitnessedWarning ? ", no key transparency witnesses" : "");
+      (unwitnessedWarning ? t("federation.badgeUnwitnessed") : "");
 
   return (
     <View
@@ -87,7 +88,7 @@ export function FederatedDomainBadge({
             darkColor={colors.warning}
             numberOfLines={1}
           >
-            No KT witnesses (M=0)
+            {t("federation.noWitnesses")}
           </ThemedText>
         </View>
       ) : null}

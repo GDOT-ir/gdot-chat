@@ -7,21 +7,22 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { type GroupAddPolicy, useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const POLICY_OPTIONS: { id: GroupAddPolicy; label: string; hint: string }[] = [
   {
     id: "everyone",
-    label: "Everyone",
-    hint: "Strangers' groups go to Requests until you accept.",
+    label: t("groupAdd.everyone"),
+    hint: t("groupAdd.everyoneHint"),
   },
   {
     id: "contacts",
-    label: "Contacts only",
-    hint: "Auto-leave groups created by people you haven't accepted.",
+    label: t("groupAdd.contacts"),
+    hint: t("groupAdd.contactsHint"),
   },
   {
     id: "nobody",
-    label: "Nobody",
-    hint: "Auto-leave any new group someone else adds you to.",
+    label: t("groupAdd.nobody"),
+    hint: t("groupAdd.nobodyHint"),
   },
 ];
 
@@ -49,13 +50,13 @@ export function GroupAddPolicyCard() {
       <View style={styles.header}>
         <MaterialIcons name="group-add" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Who can add me to groups</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("groupAdd.title")}</ThemedText>
           <ThemedText
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
             style={styles.subtitle}
           >
-            Control how new group invites from other users are handled on this device.
+            {t("groupAdd.body")}
           </ThemedText>
         </View>
       </View>
@@ -110,19 +111,19 @@ export function GroupAddPolicyCard() {
         <View style={[styles.toggleRow, { borderTopColor: colors.surfaceBorder }]}>
           <View style={styles.copy}>
             <ThemedText type="defaultSemiBold" style={styles.toggleTitle}>
-              Also block disallowed adders
+              {t("groupAdd.alsoBlock")}
             </ThemedText>
             <ThemedText
               style={styles.subtitle}
               lightColor={colors.textMuted}
               darkColor={colors.textMuted}
             >
-              Block the sender automatically when this device auto-leaves a group.
+              {t("groupAdd.alsoBlockBody")}
             </ThemedText>
           </View>
           <Switch
             testID="settings-group-add-autoblock-switch"
-            accessibilityLabel="Also block disallowed adders"
+            accessibilityLabel={t("groupAdd.alsoBlock")}
             value={autoBlock}
             onValueChange={setAutoBlock}
             trackColor={{ false: colors.surfaceBorder, true: colors.tint }}

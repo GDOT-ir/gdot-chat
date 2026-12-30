@@ -2,6 +2,7 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React from "react";
 import { ActivityIndicator, Pressable, StyleSheet } from "react-native";
 
+import { t } from "@/lib/i18n";
 export const ATTACHMENT_BUTTON_SIZE = 44;
 
 export type AttachmentButtonProps = {
@@ -30,7 +31,7 @@ export function AttachmentButton({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel="Attach a photo, video or file"
+      accessibilityLabel={t("composer.attachA11y")}
       accessibilityHint={disabled ? disabledReason : undefined}
       accessibilityState={{ disabled: inactive, busy }}
       disabled={inactive}

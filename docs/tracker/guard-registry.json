@@ -901,6 +901,16 @@
       "id": "SEC-116",
       "status": "Done",
       "guard": "guard: lib/media/auto-download-policy.test.ts"
+    },
+    {
+      "id": "SEC-117",
+      "status": "Done",
+      "guard": "guard: lib/i18n/i18n-parity.test.ts"
+    },
+    {
+      "id": "SEC-118",
+      "status": "Done",
+      "guard": "guard: lib/security/raw-ui-string-guard.test.ts"
     }
   ]
 }

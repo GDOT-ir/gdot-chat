@@ -14,10 +14,11 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { PushMode, PushTransportState } from "@/lib/push/push-transport";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 const MODES: { id: PushMode; label: string; hint: string }[] = [
-  { id: "auto", label: "Auto", hint: "Uses Google notifications, or connects directly to your server if they aren't available" },
-  { id: "direct", label: "Direct", hint: "Always connects directly to your server (no Google)" },
-  { id: "off", label: "Off", hint: "Syncs only when the app is open" },
+  { id: "auto", label: t("background.auto"), hint: t("background.autoHint") },
+  { id: "direct", label: t("background.direct"), hint: t("background.directHint") },
+  { id: "off", label: t("mesh.off"), hint: t("background.offHint") },
 ];
 
 export function BackgroundDeliveryCard() {
@@ -45,9 +46,9 @@ export function BackgroundDeliveryCard() {
   }, [pushController]);
 
   const activeLabel = (() => {
-    if (state.activeTransport === "direct_ws") return "Now using: direct connection to your server";
-    if (state.activeTransport === "fcm") return "Now using: Google notifications";
-    return "Now using: only while the app is open";
+    if (state.activeTransport === "direct_ws") return t("background.usingDirect");
+    if (state.activeTransport === "fcm") return t("background.usingGoogle");
+    return t("background.usingOpen");
   })();
 
   return (
@@ -64,7 +65,7 @@ export function BackgroundDeliveryCard() {
       <View style={styles.header}>
         <MaterialIcons name="notifications-active" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Background delivery</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("background.title")}</ThemedText>
           <ThemedText
             testID="settings-bg-transport-status"
             lightColor={colors.textMuted}
@@ -127,13 +128,13 @@ export function BackgroundDeliveryCard() {
           <View style={styles.copy}>
             <ThemedText type="defaultSemiBold" style={styles.batteryTitle}>
               {state.batteryExempt
-                ? "Battery optimization: Unrestricted"
-                : "Keep messages arriving reliably (Samsung One UI / Android)"}
+                ? t("background.batteryUnrestricted")
+                : t("background.batteryHint")}
             </ThemedText>
             <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.hint}>
               {state.batteryExempt
-                ? "GDOT-chat is exempted from Android battery sleep."
-                : "Set Battery to Unrestricted (Settings → Apps → GDOT-chat → Battery → Unrestricted) so Android does not pause direct delivery."}
+                ? t("background.exempted")
+                : t("background.setUnrestricted")}
             </ThemedText>
           </View>
           {!state.batteryExempt ? (
@@ -143,7 +144,7 @@ export function BackgroundDeliveryCard() {
               onPress={() => void pushController?.requestBatteryExemption()}
               style={styles.batteryBtn}
             >
-              <ThemedText style={styles.batteryBtnText}>Allow unrestricted battery</ThemedText>
+              <ThemedText style={styles.batteryBtnText}>{t("background.allowUnrestricted")}</ThemedText>
             </ScalePressable>
           ) : null}
         </View>

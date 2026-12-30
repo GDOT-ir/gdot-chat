@@ -6,6 +6,7 @@
 import { activeProfile } from "./active-profile";
 import { qrServerTag, SERVER_TAG_RE } from "./server-tag";
 
+import { t } from "@/lib/i18n";
 export function currentServerIdForQr(): string | null {
   try {
     return activeProfile().serverId;
@@ -46,4 +47,4 @@ export function isOtherServerTag(tag: string | null, serverId: string | null | u
   return tag !== qrServerTag(serverId);
 }
 
-export const OTHER_SERVER_QR_TEXT = "This code is for an account on another server. Switch to that server in Settings → Servers first.";
+export const OTHER_SERVER_QR_TEXT = t("addContact.otherServerQr");

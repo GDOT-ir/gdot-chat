@@ -20,6 +20,7 @@ import {
   suggestWords,
 } from "@/lib/identity/recovery-code";
 
+import { t } from "@/lib/i18n";
 type Props = {
   onRestore: (r: { entropy: Uint8Array; passphrase: string }) => Promise<void> | void;
 };
@@ -34,27 +35,27 @@ function tokenCount(text: string): number {
 }
 
 function messageFor(e: unknown): string {
-  if (!(e instanceof RecoveryCodeError)) return "Could not restore from this code.";
+  if (!(e instanceof RecoveryCodeError)) return t("recovery.errGeneric");
   switch (e.code) {
     case "WRONG_WORD_COUNT":
-      return `The recovery code has ${RECOVERY_WORD_COUNT} words.`;
+      return t("recoveryEntry.wordCount", { count: RECOVERY_WORD_COUNT });
     case "UNKNOWN_WORD":
     case "AMBIGUOUS_WORD":
       return e.message.charAt(0).toUpperCase() + e.message.slice(1) + ".";
     case "BAD_CHECKSUM":
-      return "These words are not a valid recovery code. Check for a typo or a swapped word.";
+      return t("recoveryEntry.invalidWords");
     case "BAD_SHARE_HEADER":
-      return "Each backup piece starts with gdot-s1-…";
+      return t("recoveryEntry.sharePrefix");
     case "NOT_ENOUGH_SHARES": {
       const counts = /^need (\d+) shares, got (\d+)$/.exec(e.message);
-      return counts ? "Enter at least " + counts[1] + " backup pieces (you entered " + counts[2] + ")." : "Enter your backup pieces.";
+      return counts ? t("recoveryEntry.needMoreShares", { needed: counts[1], entered: counts[2] }) : t("recoveryEntry.enterShares");
     }
     case "DUPLICATE_SHARE":
-      return "The same backup piece was entered twice.";
+      return t("recoveryEntry.duplicateShare");
     case "SHARE_MISMATCH":
       return e.message === "shares belong to different recovery codes"
-        ? "These backup pieces belong to different recovery codes."
-        : "These backup pieces do not restore a recovery code.";
+        ? t("recoveryEntry.differentCodes")
+        : t("recoveryEntry.invalidShares");
     default:
       return e.message;
   }
@@ -95,25 +96,25 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
 
   return (
     <View style={styles.wrap}>
-      <ThemedText type="title">Restore your account</ThemedText>
+      <ThemedText type="title">{t("recovery.restoreTitle")}</ThemedText>
       <View style={styles.tabs}>
         <ScalePressable style={[styles.tab, mode === "words" && styles.tabOn]} contentStyle={{ alignItems: "center" }} onPress={() => setMode("words")} accessibilityState={{ selected: mode === "words" }}>
-          <ThemedText>24 words</ThemedText>
+          <ThemedText>{t("recovery.tab24")}</ThemedText>
         </ScalePressable>
         <ScalePressable style={[styles.tab, mode === "shares" && styles.tabOn]} contentStyle={{ alignItems: "center" }} onPress={() => setMode("shares")} accessibilityState={{ selected: mode === "shares" }}>
-          <ThemedText>Backup pieces</ThemedText>
+          <ThemedText>{t("recovery.tabShares")}</ThemedText>
         </ScalePressable>
       </View>
       <WhatsThis
         testID="recovery-backup-pieces-help"
-        text="When you created your recovery code, the app could also show backup pieces. Any 2 pieces together restore your 24 words."
+        text={t("recovery.sharesHelp")}
       />
 
       {mode === "words" ? (
         <>
           <TextInput
             style={[styles.input, styles.multi]}
-            placeholder="Recovery code (24 words)"
+            placeholder={t("recovery.codePlaceholder")}
             multiline
             autoCapitalize="none"
             autoCorrect={false}
@@ -121,9 +122,9 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
             value={phrase}
             onChangeText={setPhrase}
           />
-          <ThemedText style={styles.sub}>{`${tokenCount(phrase)} / ${RECOVERY_WORD_COUNT} words`}</ThemedText>
+          <ThemedText style={styles.sub}>{t("recovery.wordCount", { count: tokenCount(phrase), total: RECOVERY_WORD_COUNT })}</ThemedText>
           {suggestions.length ? (
-            <View style={styles.suggestRow} accessibilityLabel="Word suggestions">
+            <View style={styles.suggestRow} accessibilityLabel={t("recovery.suggestionsA11y")}>
               {suggestions.map((w) => (
                 <ScalePressable key={w} style={styles.chip} onPress={() => applySuggestion(w)}>
                   <ThemedText>{w}</ThemedText>
@@ -138,7 +139,7 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
             <TextInput
               key={i}
               style={[styles.input, styles.multi]}
-              placeholder={`Backup piece ${i + 1}`}
+              placeholder={t("recovery.shareN", { n: i + 1 })}
               multiline
               autoCapitalize="none"
               autoCorrect={false}
@@ -148,14 +149,14 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
             />
           ))}
           <ScalePressable style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={() => setShares((all) => [...all, ""])}>
-            <ThemedText>Add another backup piece</ThemedText>
+            <ThemedText>{t("recovery.addShare")}</ThemedText>
           </ScalePressable>
         </>
       )}
 
       <TextInput
         style={styles.input}
-        placeholder="Extra recovery password (only if you set one)"
+        placeholder={t("common.extraRecoveryPasswordPlaceholder")}
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}
@@ -168,7 +169,7 @@ export function RecoveryCodeEntry({ onRestore }: Props) {
         </ThemedText>
       ) : null}
       <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void submit()}>
-        {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel="Restoring…" /> : <ThemedText style={styles.buttonText}>Restore</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} accessibilityLabel={t("recovery.restoring")} /> : <ThemedText style={styles.buttonText}>{t("recovery.restore")}</ThemedText>}
       </ScalePressable>
     </View>
   );

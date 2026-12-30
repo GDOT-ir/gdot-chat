@@ -7,6 +7,7 @@ import { type Href, useRouter } from 'expo-router';
 
 import { ThemedText } from '@/components/themed-text';
 
+import { t } from "@/lib/i18n";
 export function SecuritySummaryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -29,10 +30,10 @@ export function SecuritySummaryCard() {
       </View>
       <View style={styles.copy}>
         <ThemedText type="defaultSemiBold" style={styles.title}>
-          Safety checkup
+          {t("nav.safetyCheckup")}
         </ThemedText>
         <ThemedText style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Check app lock, backups, your devices, and contacts.
+          {t("checkup.cardSub")}
         </ThemedText>
       </View>
       <MaterialIcons name="chevron-right" size={24} color={colors.success} />

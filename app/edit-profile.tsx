@@ -18,6 +18,7 @@ import { useProfilePrefs } from "@/hooks/use-profile-prefs";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function EditProfileScreen() {
   const router = useRouter();
   const colors = useColors();
@@ -74,8 +75,8 @@ export default function EditProfileScreen() {
       <ScreenTopAccent />
       <Stack.Screen
         options={{
-          title: "Edit profile",
-          headerBackTitle: "Profile",
+          title: t("nav.editProfile"),
+          headerBackTitle: t("nav.profile"),
           headerStyle: { backgroundColor: colors.surfaceElevated },
           headerTintColor: colors.text,
           headerShadowVisible: false,
@@ -90,36 +91,33 @@ export default function EditProfileScreen() {
           style={[styles.hint, { color: colors.textMuted }]}
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
-        >
-          Username (@{username}) is set at registration and cannot be changed
-          here yet.
-        </ThemedText>
+        >{t("editProfile.usernameNote", { username: username })}</ThemedText>
 
         <Field
-          label="Display name"
+          label={t("editProfile.displayName")}
           value={displayName}
           onChangeText={setDisplayName}
-          placeholder="How your name appears on profile"
+          placeholder={t("editProfile.displayNamePlaceholder")}
         />
         <Field
-          label="Bio"
+          label={t("profile.bio")}
           value={bio}
           onChangeText={setBio}
-          placeholder="A short bio"
+          placeholder={t("editProfile.bioPlaceholder")}
           multiline
         />
         <Field
-          label="Phone"
+          label={t("profile.phone")}
           value={phoneE164}
           onChangeText={setPhoneE164}
           placeholder="+1 555 000 0000"
           keyboardType="phone-pad"
         />
         <Field
-          label="Birthday"
+          label={t("profile.birthday")}
           value={birthday}
           onChangeText={setBirthday}
-          placeholder="May 12, 1998"
+          placeholder={t("editProfile.birthdayPlaceholder")}
         />
 
         <ScalePressable
@@ -132,19 +130,19 @@ export default function EditProfileScreen() {
             lightColor={colors.onPrimary}
             darkColor={colors.onPrimary}
           >
-            Save
+            {t("common.save")}
           </ThemedText>
         </ScalePressable>
 
         <ScalePressable
           onPress={() =>
             Alert.alert(
-              "Reset local profile",
-              "Clear display name, bio, phone, and birthday on this device?",
+              t("editProfile.resetTitle"),
+              t("editProfile.resetBody"),
               [
-                { text: "Cancel", style: "cancel" },
+                { text: t("mesh.cancel"), style: "cancel" },
                 {
-                  text: "Reset",
+                  text: t("editProfile.reset"),
                   style: "destructive",
                   onPress: () => {
                     void prefs.resetPrefs();
@@ -163,7 +161,7 @@ export default function EditProfileScreen() {
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            Reset optional fields
+            {t("editProfile.resetOptional")}
           </ThemedText>
         </ScalePressable>
       </ScrollView>

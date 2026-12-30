@@ -20,6 +20,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 type Props = {
   items: Record<string, SettingsItem>;
   onToggle: (id: string, enabled: boolean) => void;
@@ -69,11 +70,11 @@ function AccountIds() {
   }, [identityStore]);
   return (
     <View style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]} testID="settings-advanced-ids">
-      <ThemedText type="defaultSemiBold">Account IDs</ThemedText>
-      <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>User ID: {shortId(ids.userId)}</ThemedText>
-      <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>Device ID: {shortId(ids.deviceId)}</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("advanced.accountIds")}</ThemedText>
+      <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>{t("advanced.userId")} {shortId(ids.userId)}</ThemedText>
+      <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>{t("advanced.deviceId")} {shortId(ids.deviceId)}</ThemedText>
       {ids.registrationId != null ? (
-        <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>Registration ID: {String(ids.registrationId)}</ThemedText>
+        <ThemedText style={styles.sub} lightColor={colors.textMuted} darkColor={colors.textMuted}>{t("advanced.registrationId")} {String(ids.registrationId)}</ThemedText>
       ) : null}
     </View>
   );
@@ -102,16 +103,16 @@ export function AdvancedSection({ items, onToggle }: Props) {
     setNotice(null);
     try {
       await sealedSenderService.rotateDeliveryAccessKey();
-      setNotice("Old invite links no longer work. Your contacts get the new code automatically.");
+      setNotice(t("advanced.cancelled"));
     } catch (e) {
-      setNotice(friendlyErrorMessage(e, "Could not cancel old invite links. Try again.", "advanced-cancel-invite-links"));
+      setNotice(friendlyErrorMessage(e, t("advanced.cancelFailed"), "advanced-cancel-invite-links"));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <SettingsSection section={{ id: "advanced", title: "Advanced", items: [] }}>
+    <SettingsSection section={{ id: "advanced", title: t("advanced.title"), items: [] }}>
       <ScalePressable
         testID="settings-advanced-toggle"
         accessibilityRole="button"
@@ -121,12 +122,12 @@ export function AdvancedSection({ items, onToggle }: Props) {
         contentStyle={styles.headerContent}
       >
         <View style={styles.headerCopy}>
-          <ThemedText type="defaultSemiBold">Advanced settings</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("advanced.heading")}</ThemedText>
           <ThemedText style={[styles.sub, { color: colors.textMuted }]} lightColor={colors.textMuted} darkColor={colors.textMuted}>
-            Technical options most people never need. Safe defaults already apply.
+            {t("advanced.subtitle")}
           </ThemedText>
         </View>
-        <ThemedText style={{ color: colors.tint }}>{open ? "Hide" : "Show"}</ThemedText>
+        <ThemedText style={{ color: colors.tint }}>{open ? t("advanced.hide") : t("advanced.show")}</ThemedText>
       </ScalePressable>
 
       {open ? (
@@ -134,9 +135,9 @@ export function AdvancedSection({ items, onToggle }: Props) {
           <FederationStatusCard />
 
           <View style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}>
-            <ThemedText type="defaultSemiBold">Invite links</ThemedText>
+            <ThemedText type="defaultSemiBold">{t("advanced.inviteLinks")}</ThemedText>
             <ThemedText style={[styles.sub, { color: colors.textMuted }]} lightColor={colors.textMuted} darkColor={colors.textMuted}>
-              Make QR codes and invite links you shared before stop working.
+              {t("advanced.inviteLinksBody")}
             </ThemedText>
             <ScalePressable
               testID="settings-sealed-rotate-key"
@@ -146,7 +147,7 @@ export function AdvancedSection({ items, onToggle }: Props) {
               style={[styles.action, { borderColor: colors.surfaceBorder, opacity: busy || !(sealedSenderService?.isConfigured() ?? false) ? 0.5 : 1 }]}
               contentStyle={styles.actionContent}
             >
-              <ThemedText type="defaultSemiBold">Cancel old invite links</ThemedText>
+              <ThemedText type="defaultSemiBold">{t("advanced.cancelOldLinks")}</ThemedText>
             </ScalePressable>
             {notice ? (
               <ThemedText testID="settings-sealed-notice" style={styles.sub} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>
@@ -156,26 +157,26 @@ export function AdvancedSection({ items, onToggle }: Props) {
           </View>
 
           <LinkRow
-            label="Rules for adding and removing devices"
+            label={t("nav.devicePolicy")}
             testID="settings-advanced-device-rules"
             onPress={() => router.push("/device-policy" as Href)}
           />
           <LinkRow
-            label="Replace account key"
+            label={t("advanced.replaceAccountKey")}
             testID="settings-advanced-rotate-account-key"
             onPress={() => router.push("/devices?advancedAction=rotate-usk" as Href)}
           />
           <WhatsThis
             testID="settings-advanced-account-key-help"
-            text="The account key protects your device names and verified contacts. Replacing it needs your 24 recovery words. Your recovery code itself does not change."
+            text={t("advanced.accountKeyHelp")}
           />
           <LinkRow
-            label="Replace this phone's security key"
+            label={t("advanced.replaceSecurityKey")}
             testID="settings-advanced-rotate-device-key"
             onPress={() => router.push("/devices?advancedAction=rotate-key" as Href)}
           />
           <LinkRow
-            label="Server security details"
+            label={t("advanced.serverSecurityDetails")}
             testID="settings-advanced-server-details"
             onPress={() => router.push(("/server-detail?id=" + encodeURIComponent(serverId) + "&advanced=1") as Href)}
           />

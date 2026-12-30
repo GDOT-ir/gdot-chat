@@ -17,6 +17,7 @@ import type { KtWitnessStatus } from "@/lib/identity/kt-witness-verifier";
 import type { KtWitnessConfig } from "@/lib/servers/profile-types";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 export type PendingWitnessChange = {
   witnesses: KtWitnessConfig[];
   quorum: number;
@@ -94,15 +95,15 @@ export function KtWitnessCard({
 
   let summary: string;
   if (status.state === "verified") {
-    summary = `Verified by ${status.freshCount} of ${status.configuredCount} witnesses (quorum ${status.quorum})`;
+    summary = t("checkers.verified", { fresh: status.freshCount, configured: status.configuredCount, quorum: status.quorum });
   } else if (status.state === "no_witnesses") {
-    summary = "Key log: no independent witnesses (M = 0 intranet mode)";
+    summary = t("checkers.noWitnesses");
   } else if (status.state === "stale") {
-    summary = "Key log not confirmed by witnesses (cosignatures are stale)";
+    summary = t("checkers.stale");
   } else if (status.state === "quorum_failed") {
-    summary = `Key log not confirmed by witnesses (${status.freshCount}/${status.quorum} valid)`;
+    summary = t("checkers.quorumFailed", { fresh: status.freshCount, quorum: status.quorum });
   } else {
-    summary = "Key transparency checks are disabled for this build";
+    summary = t("checkers.disabledBuild");
   }
 
   return (
@@ -124,7 +125,7 @@ export function KtWitnessCard({
       <View style={styles.header}>
         <MaterialIcons name={iconName} size={24} color={iconColor} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Key Transparency Witnesses</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("checkers.title")}</ThemedText>
           <ThemedText
             testID="settings-kt-witness-status"
             lightColor={isWarning ? colors.warning : colors.textMuted}
@@ -143,7 +144,7 @@ export function KtWitnessCard({
           lightColor={colors.warning}
           darkColor={colors.warning}
         >
-          Existing chats keep working, but adding new contacts or verifying new devices is paused until witnesses confirm the key log.
+          {t("checkers.paused")}
         </ThemedText>
       ) : null}
 
@@ -159,11 +160,9 @@ export function KtWitnessCard({
           ]}
         >
           <ThemedText type="defaultSemiBold" style={styles.changeTitle}>
-            Server witness list changed
+            {t("checkers.listChanged")}
           </ThemedText>
-          <ThemedText style={styles.changeDetail} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>
-            The server advertised {pendingChange.witnesses.length} witness(es) with quorum M = {pendingChange.quorum}. Confirm only if your server admin announced this change.
-          </ThemedText>
+          <ThemedText style={styles.changeDetail} lightColor={colors.textSecondary} darkColor={colors.textSecondary}>{t("checkers.advertised", { count: pendingChange.witnesses.length, quorum: pendingChange.quorum })}</ThemedText>
           <View style={styles.changeActions}>
             <ScalePressable
               testID="settings-kt-witness-confirm-change"
@@ -173,7 +172,7 @@ export function KtWitnessCard({
               style={[styles.btnPrimary, { opacity: busy ? 0.5 : 1 }]}
               contentStyle={{ alignItems: "center" }}
             >
-              <ThemedText style={styles.btnPrimaryText}>Confirm change</ThemedText>
+              <ThemedText style={styles.btnPrimaryText}>{t("checkers.confirmChange")}</ThemedText>
             </ScalePressable>
             {onDismissChange ? (
               <ScalePressable
@@ -184,7 +183,7 @@ export function KtWitnessCard({
                 style={[styles.btnSecondary, { borderColor: colors.surfaceBorder }]}
                 contentStyle={{ alignItems: "center" }}
               >
-                <ThemedText style={styles.btnSecondaryText}>Keep current</ThemedText>
+                <ThemedText style={styles.btnSecondaryText}>{t("checkers.keepCurrent")}</ThemedText>
               </ScalePressable>
             ) : null}
           </View>
@@ -207,7 +206,7 @@ export function KtWitnessCard({
           contentStyle={{ alignItems: "center" }}
         >
           <ThemedText type="defaultSemiBold" style={styles.refreshLabel}>
-            {busy ? "Checking witnesses..." : "Check witness checkpoint"}
+            {busy ? t("checkers.checking") : t("checkers.check")}
           </ThemedText>
         </ScalePressable>
       ) : null}

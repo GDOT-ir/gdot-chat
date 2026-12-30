@@ -25,21 +25,22 @@ import { HistoryKeepAwake } from "@/lib/history/keep-awake";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 type Chosen = { uri: string; name: string; size: number; created: number | null; picked: boolean };
 
 const ERROR_TEXT: Record<string, string> = {
-  WRONG_PASSPHRASE: "Wrong password, or the file was changed.",
-  NOT_A_BACKUP: "This is not a gdot backup file.",
-  UNSUPPORTED_VERSION: "This backup was made by a newer version of the app. Update the app first.",
-  BAD_PARAMS: "This backup file has unsafe settings and was refused.",
-  CORRUPT: "The backup file is damaged. Nothing was changed.",
-  TRUNCATED: "The backup file is incomplete (cut off). Nothing was changed.",
-  WRONG_ACCOUNT: "This backup belongs to a different account.",
-  WRONG_SERVER: "This backup belongs to an account on another server. Switch to that server to restore it.",
-  NO_SERVER_ID: "The app has not reached this server yet. Connect once, then try again.",
-  BUSY: "Another copy or backup is running. Try again when it is done.",
-  NO_SPACE: "Not enough free space on this phone.",
-  RATE_LIMITED: "Too many wrong tries. Wait a little and try again.",
+  WRONG_PASSPHRASE: t("backupRestore.errWrongPassword"),
+  NOT_A_BACKUP: t("backupRestore.errNotBackup"),
+  UNSUPPORTED_VERSION: t("backupRestore.errNewer"),
+  BAD_PARAMS: t("backupRestore.errUnsafe"),
+  CORRUPT: t("backupRestore.errCorrupt"),
+  TRUNCATED: t("backupRestore.errTruncated"),
+  WRONG_ACCOUNT: t("backupRestore.errAccount"),
+  WRONG_SERVER: t("backupRestore.errServer"),
+  NO_SERVER_ID: t("backupRestore.errNoServer"),
+  BUSY: t("backupRestore.errBusy"),
+  NO_SPACE: t("backupRestore.errNoSpace"),
+  RATE_LIMITED: t("backupRestore.errRateLimited"),
 };
 
 export default function BackupRestoreScreen() {
@@ -98,9 +99,9 @@ export default function BackupRestoreScreen() {
   useEffect(() => () => void keepAwake.set(false), [keepAwake]);
 
   usePreventRemove(running, () => {
-    Alert.alert("Restore running", "Cancel the restore first. Nothing is changed if you cancel.", [
-      { text: "Keep going", style: "cancel" },
-      { text: "Cancel restore", style: "destructive", onPress: () => svc.cancel() },
+    Alert.alert(t("backupRestore.runningTitle"), t("backupRestore.cancelFirst"), [
+      { text: t("common.keepGoing"), style: "cancel" },
+      { text: t("backupRestore.cancelRestore"), style: "destructive", onPress: () => svc.cancel() },
     ]);
   });
 
@@ -114,7 +115,7 @@ export default function BackupRestoreScreen() {
     } catch (e) {
       const code = (e as { code?: string }).code;
       setChosen(null);
-      setError((code && ERROR_TEXT[code]) || "This file cannot be opened as a backup.");
+      setError((code && ERROR_TEXT[code]) || t("backupRestore.cannotOpen"));
     }
   };
 
@@ -123,7 +124,7 @@ export default function BackupRestoreScreen() {
       const f = await pickBackupFile();
       if (f) await choose(f, true);
     } catch {
-      setError("Could not open the file.");
+      setError(t("backupRestore.openFailed"));
     }
   };
 
@@ -143,7 +144,7 @@ export default function BackupRestoreScreen() {
       const code = (e as { code?: string }).code;
       const msg = e instanceof Error ? e.message : "";
       const shown = friendlyErrorMessage(e, "", "backup-restore");
-      if (code !== "CANCELLED") setError((code && ERROR_TEXT[code]) || (/AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? "Wrong PIN." : shown || "Restore failed. Nothing was changed."));
+      if (code !== "CANCELLED") setError((code && ERROR_TEXT[code]) || (/AUTH_FAILED|PIN_|wrong pin/i.test(msg) ? t("history.wrongPin") : shown || t("backupRestore.failed")));
       setRetryAt(await svc.retryAt());
       setNow(Date.now());
     } finally {
@@ -159,28 +160,20 @@ export default function BackupRestoreScreen() {
   if (report) {
     return (
       <ScrollView contentContainerStyle={styles.content} testID="backup-restore-report">
-        <ThemedText type="subtitle">Chats restored</ThemedText>
-        <ThemedText testID="backup-report-counts">
-          {report.messages} messages in {report.chats} chats · {report.media} media files · {report.contactsRestored} contacts
-        </ThemedText>
-        {report.merged > 0 ? <ThemedText style={styles.muted}>{report.merged} messages were already on this phone and were kept once.</ThemedText> : null}
+        <ThemedText type="subtitle">{t("backupRestore.done")}</ThemedText>
+        <ThemedText testID="backup-report-counts">{t("backupRestore.counts", { messages: report.messages, chats: report.chats, media: report.media, contacts: report.contactsRestored })}</ThemedText>
+        {report.merged > 0 ? <ThemedText style={styles.muted}>{t("backupRestore.merged", { count: report.merged })}</ThemedText> : null}
         {report.verifyAgain.length > 0 ? (
-          <ThemedText testID="backup-report-verify-again">
-            {report.verifyAgain.length} contact(s) were verified before. Verify them again when you can.
-          </ThemedText>
+          <ThemedText testID="backup-report-verify-again">{t("backupRestore.verifyAgain", { count: report.verifyAgain.length })}</ThemedText>
         ) : null}
         {report.identityConflicts.length > 0 ? (
-          <ThemedText testID="backup-report-conflicts" style={styles.error}>
-            {report.identityConflicts.length} contact(s) have a different identity in the backup than on this phone. The one on this phone was kept — check the alert.
-          </ThemedText>
+          <ThemedText testID="backup-report-conflicts" style={styles.error}>{t("backupRestore.conflicts", { count: report.identityConflicts.length })}</ThemedText>
         ) : null}
         {report.membershipsSkipped.length > 0 ? (
-          <ThemedText testID="backup-report-groups-skipped" style={styles.muted}>
-            Member lists of {report.membershipsSkipped.length} group(s) could not be checked and will be fetched again from the group.
-          </ThemedText>
+          <ThemedText testID="backup-report-groups-skipped" style={styles.muted}>{t("backupRestore.groupsSkipped", { count: report.membershipsSkipped.length })}</ThemedText>
         ) : null}
         <ScalePressable testID="backup-restore-done" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={finish}>
-          <ThemedText style={styles.primaryText}>Done</ThemedText>
+          <ThemedText style={styles.primaryText}>{t("common.done")}</ThemedText>
         </ScalePressable>
       </ScrollView>
     );
@@ -191,12 +184,12 @@ export default function BackupRestoreScreen() {
       <View style={styles.center} testID="backup-restore-progress">
         <ActivityIndicator />
         <ThemedText>
-          {ui.phase === "restoring" ? "Restoring… " + ui.messages + " messages" : ui.phase === "rolling_back" ? "Undoing changes…" : "Checking the backup…"}
+          {ui.phase === "restoring" ? t("backupRestore.restoringProgress", { prefix: t("recovery.restoring") + " ", count: ui.messages }) : ui.phase === "rolling_back" ? t("backup.restoreUndoing") : t("backup.restoreChecking")}
         </ThemedText>
-        <ThemedText style={styles.muted}>Keep the app open. The screen stays on until it is done.</ThemedText>
+        <ThemedText style={styles.muted}>{t("backupCreate.keepOpen")}</ThemedText>
         {ui.phase !== "rolling_back" ? (
           <ScalePressable testID="backup-restore-cancel" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => svc.cancel()}>
-            <ThemedText style={styles.buttonText}>Cancel</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("mesh.cancel")}</ThemedText>
           </ScalePressable>
         ) : null}
       </View>
@@ -205,10 +198,10 @@ export default function BackupRestoreScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" testID="backup-restore-form">
-      <ThemedText type="subtitle">{fresh ? "Restore your chats?" : "Restore from a backup"}</ThemedText>
-      {fresh ? <ThemedText style={styles.muted}>If you made a backup file before, you can bring your old chats back now. You can also skip this.</ThemedText> : null}
+      <ThemedText type="subtitle">{fresh ? t("backupRestore.titleFresh") : t("backup.restore")}</ThemedText>
+      {fresh ? <ThemedText style={styles.muted}>{t("backupRestore.freshBody")}</ThemedText> : null}
 
-      <ThemedText type="defaultSemiBold">Backup file</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("backupRestore.file")}</ThemedText>
       {saved.map((s) => (
         <ScalePressable key={s.uri} testID="backup-restore-saved" accessibilityRole="radio" accessibilityState={{ selected: chosen?.uri === s.uri }} style={[styles.option, chosen?.uri === s.uri && styles.optionOn]} contentStyle={{ gap: 2 }} onPress={() => void choose(s, false)}>
           <ThemedText>{s.name}</ThemedText>
@@ -216,29 +209,27 @@ export default function BackupRestoreScreen() {
         </ScalePressable>
       ))}
       <ScalePressable testID="backup-restore-pick" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void pick()}>
-        <ThemedText style={styles.buttonText}>Choose a file…</ThemedText>
+        <ThemedText style={styles.buttonText}>{t("backupRestore.chooseFile")}</ThemedText>
       </ScalePressable>
       {chosen ? (
         <ThemedText testID="backup-restore-chosen">
           {chosen.name}
-          {chosen.created ? " · made " + formatBackupDate(chosen.created) : ""}
+          {chosen.created ? t("backupRestore.madeOn", { date: formatBackupDate(chosen.created) }) : ""}
         </ThemedText>
       ) : null}
 
-      <ThemedText type="defaultSemiBold">App PIN</ThemedText>
-      <TextInput testID="backup-restore-pin" value={pin} onChangeText={setPin} secureTextEntry placeholder="Your app PIN" style={styles.input} autoCapitalize="none" autoCorrect={false} />
-      <ThemedText type="defaultSemiBold">Backup password</ThemedText>
-      <TextInput testID="backup-restore-pass" value={pass} onChangeText={setPass} secureTextEntry placeholder="The password you chose for the backup" style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <ThemedText type="defaultSemiBold">{t("backupCreate.appPin")}</ThemedText>
+      <TextInput testID="backup-restore-pin" value={pin} onChangeText={setPin} secureTextEntry placeholder={t("backupCreate.pinPlaceholder")} style={styles.input} autoCapitalize="none" autoCorrect={false} />
+      <ThemedText type="defaultSemiBold">{t("backupCreate.password")}</ThemedText>
+      <TextInput testID="backup-restore-pass" value={pass} onChangeText={setPass} secureTextEntry placeholder={t("backupRestore.passwordPlaceholder")} style={styles.input} autoCapitalize="none" autoCorrect={false} />
 
       <View style={styles.row}>
         <Switch testID="backup-restore-settings" value={withSettings} onValueChange={setWithSettings} />
-        <ThemedText style={styles.rowText}>Also restore app settings (theme, chat options). Security settings are never turned off.</ThemedText>
+        <ThemedText style={styles.rowText}>{t("backupRestore.settings")}</ThemedText>
       </View>
 
       {waitMs > 0 ? (
-        <ThemedText testID="backup-restore-wait" style={styles.error}>
-          Too many wrong tries. Try again in {Math.ceil(waitMs / 1000)} s.
-        </ThemedText>
+        <ThemedText testID="backup-restore-wait" style={styles.error}>{t("backupRestore.wait", { seconds: Math.ceil(waitMs / 1000) })}</ThemedText>
       ) : null}
       {error ? (
         <ThemedText testID="backup-restore-error" style={styles.error}>
@@ -247,11 +238,11 @@ export default function BackupRestoreScreen() {
       ) : null}
 
       <ScalePressable testID="backup-restore-start" accessibilityRole="button" accessibilityState={{ disabled: !canStart }} disabled={!canStart} style={[styles.button, styles.primary, !canStart && styles.disabled]} contentStyle={{ alignItems: "center" }} onPress={() => void start()}>
-        <ThemedText style={styles.primaryText}>Restore</ThemedText>
+        <ThemedText style={styles.primaryText}>{t("recovery.restore")}</ThemedText>
       </ScalePressable>
       {fresh ? (
         <ScalePressable testID="backup-restore-skip" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={finish}>
-          <ThemedText style={styles.buttonText}>Skip</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("backupRestore.skip")}</ThemedText>
         </ScalePressable>
       ) : null}
     </ScrollView>

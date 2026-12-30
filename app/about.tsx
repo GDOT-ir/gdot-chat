@@ -24,6 +24,7 @@ import {
 import licensesData from "@/lib/legal/licenses.json";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const LICENSE_ENTRIES: OpenSourceLicenseEntry[] = licensesData.entries as OpenSourceLicenseEntry[];
 
 function resolveBuildLabel(): string {
@@ -57,7 +58,7 @@ export default function AboutScreen() {
   const openSupport = () => {
     if (!supportHref) return;
     void Linking.openURL(supportHref).catch(() => {
-      Alert.alert("Could not open link", "Open this address in your browser: " + supportHref);
+      Alert.alert(t("common.couldNotOpenLink"), t("about.openInBrowser", { url: supportHref }));
     });
   };
 
@@ -70,14 +71,14 @@ export default function AboutScreen() {
             { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder },
           ]}
         >
-          <ThemedText type="subtitle">GDOT Chat</ThemedText>
+          <ThemedText type="subtitle">{t("about.appName")}</ThemedText>
           <ThemedText
             testID="about-version"
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
             style={styles.versionText}
           >
-            {"Version " + buildLabel}
+            {t("about.versionLabel", { version: buildLabel })}
           </ThemedText>
         </View>
 
@@ -91,16 +92,16 @@ export default function AboutScreen() {
           <ScalePressable
             testID="about-privacy-row"
             accessibilityRole="button"
-            accessibilityLabel="Privacy Policy"
+            accessibilityLabel={t("register.privacy")}
             onPress={() => setActiveDoc(PRIVACY_POLICY)}
             style={[styles.row, { borderBottomColor: colors.surfaceBorder, borderBottomWidth: StyleSheet.hairlineWidth }]}
             contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="privacy-tip" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
-              <ThemedText type="defaultSemiBold">Privacy Policy</ThemedText>
+              <ThemedText type="defaultSemiBold">{t("register.privacy")}</ThemedText>
               <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.rowSub}>
-                {"v" + PRIVACY_POLICY.version + " · Effective " + PRIVACY_POLICY.effectiveDate}
+                {t("about.versionEffective", { version: PRIVACY_POLICY.version, date: PRIVACY_POLICY.effectiveDate })}
               </ThemedText>
             </View>
             <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
@@ -109,16 +110,16 @@ export default function AboutScreen() {
           <ScalePressable
             testID="about-terms-row"
             accessibilityRole="button"
-            accessibilityLabel="Terms of Use"
+            accessibilityLabel={t("register.terms")}
             onPress={() => setActiveDoc(TERMS_OF_USE)}
             style={[styles.row, { borderBottomColor: colors.surfaceBorder, borderBottomWidth: StyleSheet.hairlineWidth }]}
             contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="description" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
-              <ThemedText type="defaultSemiBold">Terms of Use</ThemedText>
+              <ThemedText type="defaultSemiBold">{t("register.terms")}</ThemedText>
               <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.rowSub}>
-                {"v" + TERMS_OF_USE.version + " · Effective " + TERMS_OF_USE.effectiveDate}
+                {t("about.versionEffective", { version: TERMS_OF_USE.version, date: TERMS_OF_USE.effectiveDate })}
               </ThemedText>
             </View>
             <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
@@ -127,16 +128,16 @@ export default function AboutScreen() {
           <ScalePressable
             testID="about-licenses-row"
             accessibilityRole="button"
-            accessibilityLabel="Open-source licenses"
+            accessibilityLabel={t("about.licenses")}
             onPress={() => setLicensesVisible(true)}
             style={styles.row}
             contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}
           >
             <MaterialIcons name="code" size={22} color={colors.tint} />
             <View style={styles.rowCopy}>
-              <ThemedText type="defaultSemiBold">Open-source licenses</ThemedText>
+              <ThemedText type="defaultSemiBold">{t("about.licenses")}</ThemedText>
               <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.rowSub}>
-                {LICENSE_ENTRIES.length + " open-source parts used by the app"}
+                {t("about.openSourceCount", { count: LICENSE_ENTRIES.length })}
               </ThemedText>
             </View>
             <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />
@@ -150,13 +151,13 @@ export default function AboutScreen() {
           ]}
         >
           <ThemedText type="defaultSemiBold" style={styles.supportHeading}>
-            Support
+            {t("about.support")}
           </ThemedText>
           {supportHref ? (
             <ScalePressable
               testID="about-support-link"
               accessibilityRole="link"
-              accessibilityLabel={"Open support on " + SUPPORT_CONTACT.label}
+              accessibilityLabel={t("about.openSupportOn", { host: SUPPORT_CONTACT.label })}
               onPress={openSupport}
               style={styles.supportRow}
               contentStyle={{ flexDirection: "row", alignItems: "center", gap: 12 }}

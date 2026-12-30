@@ -12,6 +12,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { activeProfile } from "@/lib/servers/active-profile";
 import { trustLabel } from "@/lib/servers/server-ui-text";
 
+import { t } from "@/lib/i18n";
 export function ServersCard() {
   const colors = useColors();
   const router = useRouter();
@@ -26,7 +27,7 @@ export function ServersCard() {
       <View style={styles.header}>
         <MaterialIcons name="dns" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Servers</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("servers.cardTitle")}</ThemedText>
           <ThemedText testID="settings-servers-active" style={[styles.subtitle, { color: colors.textMuted }]}>
             {p.displayName} · {trustLabel(p)}
           </ThemedText>

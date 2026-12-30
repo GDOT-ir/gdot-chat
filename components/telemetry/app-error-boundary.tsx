@@ -6,6 +6,7 @@ import { ThemedText } from "@/components/themed-text";
 import { crashReporter } from "@/lib/telemetry/crash-reporter";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 interface CrashFallbackProps {
   onRetry: () => void;
 }
@@ -36,20 +37,19 @@ function CrashFallbackView({ onRetry }: CrashFallbackProps) {
           <MaterialIcons name="error-outline" size={32} color={colors.error} />
         </View>
         <ThemedText type="subtitle" style={styles.title}>
-          Something went wrong
+          {t("errorBoundary.title")}
         </ThemedText>
         <ThemedText
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
           style={styles.body}
         >
-          A scrubbed crash report was saved locally. No messages, keys, or
-          personal data were included.
+          {t("errorBoundary.body")}
         </ThemedText>
         <Pressable
           testID="app-error-boundary-retry"
           accessibilityRole="button"
-          accessibilityLabel="Try again"
+          accessibilityLabel={t("finishReg.tryAgain")}
           onPress={onRetry}
           style={[styles.button, { backgroundColor: colors.tint }]}
         >
@@ -57,7 +57,7 @@ function CrashFallbackView({ onRetry }: CrashFallbackProps) {
             type="defaultSemiBold"
             style={[styles.buttonText, { color: colors.onTint }]}
           >
-            Try again
+            {t("finishReg.tryAgain")}
           </ThemedText>
         </Pressable>
       </View>

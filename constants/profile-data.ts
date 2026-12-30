@@ -1,6 +1,8 @@
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import type { ComponentProps } from "react";
 
+import { t } from "@/lib/i18n";
+
 export type SettingsItem = {
   id: string;
   title: string;
@@ -9,7 +11,14 @@ export type SettingsItem = {
   value?: string;
   hasToggle?: boolean;
   enabled?: boolean;
-  href?: "/edit-profile" | "/devices" | "/profile-themes" | "/video-quality" | "/privacy" | "/auto-download";
+  href?:
+    | "/edit-profile"
+    | "/devices"
+    | "/profile-themes"
+    | "/language"
+    | "/video-quality"
+    | "/privacy"
+    | "/auto-download";
 };
 
 export type SettingsSection = {
@@ -18,116 +27,130 @@ export type SettingsSection = {
   items: SettingsItem[];
 };
 
-export const settingsSections: SettingsSection[] = [
-  {
-    id: "account",
-    title: "Account",
-    items: [
-      {
-        id: "edit-profile",
-        href: "/edit-profile",
-        title: "Edit profile",
-        subtitle: "Display name, bio, phone, and birthday",
-        icon: "person",
-      },
-      {
-        id: "group-unverified-block",
-        title: "Don't send to groups with unverified new members",
-        subtitle: "Off by default. When on, this phone sends nothing to a group with a new member until you verify that member's safety number.",
-        icon: "verified-user",
-        hasToggle: true,
-        enabled: false,
-      },
-      {
-        id: "privacy",
-        href: "/privacy",
-        title: "Privacy and safety",
-        subtitle: "Blocked contacts, who can message you, and invite links",
-        icon: "shield",
-      },
-      {
-        id: "devices",
-        href: "/devices",
-        title: "Your devices",
-        subtitle: "Phones linked to your account",
-        icon: "devices",
+export function getSettingsSections(): SettingsSection[] {
+  return [
+    {
+      id: "account",
+      title: t("settings.sectionAccount"),
+      items: [
+        {
+          id: "edit-profile",
+          href: "/edit-profile",
+          title: t("settings.editProfile"),
+          subtitle: t("settings.editProfileSub"),
+          icon: "person",
+        },
+        {
+          id: "group-unverified-block",
+          title: t("settings.unverifiedGroups"),
+          subtitle: t("settings.unverifiedGroupsSub"),
+          icon: "verified-user",
+          hasToggle: true,
+          enabled: false,
+        },
+        {
+          id: "privacy",
+          href: "/privacy",
+          title: t("settings.privacy"),
+          subtitle: t("settings.privacySub"),
+          icon: "shield",
+        },
+        {
+          id: "devices",
+          href: "/devices",
+          title: t("settings.devices"),
+          subtitle: t("settings.devicesSub"),
+          icon: "devices",
+        },
+      ],
+    },
+    {
+      id: "experience",
+      title: t("settings.sectionExperience"),
+      items: [
+        {
+          id: "notifications",
+          title: t("settings.notifications"),
+          subtitle: t("settings.notificationsSub"),
+          icon: "notifications",
+          hasToggle: true,
+          enabled: true,
+        },
+        {
+          id: "fast-mode",
+          title: t("settings.lighterMode"),
+          subtitle: t("settings.lighterModeSub"),
+          icon: "bolt",
+          hasToggle: true,
+          enabled: false,
+        },
+        {
+          id: "appearance",
+          href: "/profile-themes",
+          title: t("settings.appearance"),
+          subtitle: t("settings.appearanceSub"),
+          icon: "palette",
+        },
+        {
+          id: "language",
+          href: "/language",
+          title: t("settings.language"),
+          subtitle: t("settings.languageSub"),
+          icon: "language",
+        },
+      ],
+    },
+    {
+      id: "media",
+      title: t("settings.sectionMedia"),
+      items: [
+        {
+          id: "auto-download",
+          href: "/auto-download",
+          title: t("settings.autoDownload"),
+          subtitle: t("settings.autoDownloadSub"),
+          icon: "download",
+        },
+        {
+          id: "voice-video",
+          title: t("settings.videoQuality"),
+          subtitle: t("settings.videoQualitySub"),
+          icon: "mic",
+          href: "/video-quality",
+        },
+      ],
+    },
+    {
+      id: "intranet",
+      title: t("settings.sectionIntranet"),
+      items: [
+        {
+          id: "intranet-local-backup-only",
+          title: t("settings.localBackups"),
+          subtitle: t("settings.localBackupsSub"),
+          icon: "phonelink-lock",
+          hasToggle: true,
+          enabled: false,
+        },
+      ],
+    },
+  ];
+}
 
-      },
-    ],
-  },
-  {
-    id: "experience",
-    title: "Experience",
-    items: [
-      {
-        id: "notifications",
-        title: "Smart notifications",
-        subtitle: "Show notifications for new messages",
-        icon: "notifications",
-        hasToggle: true,
-        enabled: true,
-      },
-      {
-        id: "fast-mode",
-        title: "Lighter mode",
-        subtitle: "Fewer animations and effects, for slower phones",
-        icon: "bolt",
-        hasToggle: true,
-        enabled: false,
-      },
-      {
-        id: "appearance",
-        href: "/profile-themes",
-        title: "Appearance",
-        subtitle: "Choose the color theme",
-        icon: "palette",
-      },
-    ],
-  },
-  {
-    id: "media",
-    title: "Media and storage",
-    items: [
-      {
-        id: "auto-download",
-        href: "/auto-download",
-        title: "Auto-download media",
-        subtitle: "Photos, videos, voice notes, and files from accepted contacts and groups",
-        icon: "download",
-      },
-      {
-        id: "voice-video",
-        title: "Voice and video messages",
-        subtitle: "Video recording quality",
-        icon: "mic",
-        href: "/video-quality",
-      },
-    ],
-  },
-  {
-    id: "intranet",
-    title: "Intranet & local-only",
-    items: [
-      {
-        id: "intranet-local-backup-only",
-        title: "Keep backups on this phone only",
-        subtitle: "Off by default. When on, backups can only be saved on this phone, not shared to other apps.",
-        icon: "phonelink-lock",
-        hasToggle: true,
-        enabled: false,
-      },
-    ],
-  },
-];
+export const settingsSections: SettingsSection[] = getSettingsSections();
+
+export function getSettingsCategories() {
+  return {
+    account: { id: "account", title: t("settings.groupAccount") },
+    privacy: { id: "privacy", title: t("settings.groupPrivacy") },
+    security: { id: "security", title: t("settings.groupSecurity") },
+    appearance: { id: "appearance", title: t("settings.groupAppearance") },
+    network: { id: "network", title: t("settings.groupServers") },
+    data: { id: "data", title: t("settings.groupData") },
+    about: { id: "about", title: t("settings.groupAbout") },
+    "account-management": { id: "account-management", title: t("settings.groupDanger") },
+  } as const;
+}
 
 /** Presentation categories for the Settings screen. Preference definitions stay in settingsSections. */
-export const settingsCategories = {
-  account: { id: "account", title: "Account" },
-  privacy: { id: "privacy", title: "Privacy" },
-  security: { id: "security", title: "Security" },
-  appearance: { id: "appearance", title: "Appearance & notifications" },
-  network: { id: "network", title: "Servers & offline messaging" },
-  data: { id: "data", title: "Chats, data & backup" },
-  about: { id: "about", title: "About & help" },
-  "account-management": { id: "account-management", title: "Account management & danger zone" },
-} as const;
+export const settingsCategories = getSettingsCategories();

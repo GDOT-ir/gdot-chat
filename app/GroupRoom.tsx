@@ -64,6 +64,7 @@ import { useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t, tPlural } from "@/lib/i18n";
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
 const GROUP_COMPOSER_TEST_IDS: RoomComposerTestIDs = {
@@ -87,7 +88,7 @@ export default function GroupRoomScreen() {
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const groupId = id || "";
   const [localTitle, setLocalTitle] = useState<string | null>(null);
-  const title = localTitle || name || "Group";
+  const title = localTitle || name || t("groupRoom.fallbackTitle");
 
   const {
     syncService,
@@ -228,7 +229,7 @@ export default function GroupRoomScreen() {
     const first = withAlerts[0]!;
     const alerts = memberAlerts[first.userId]!;
     const text = identityBannerText(
-      first.username || "A member",
+      first.username || t("groupRoom.aMember"),
       alerts,
       alerts.some((x) => x.kind === "contact_mik_changed"),
       "group",
@@ -240,7 +241,7 @@ export default function GroupRoomScreen() {
       others: withAlerts.map((m) => m.userId),
       text:
         more > 0
-          ? { ...text, body: text.body + " (" + more + " more " + (more === 1 ? "member" : "members") + " also changed.)" }
+          ? { ...text, body: tPlural(more, { one: "groupRoom.moreAlerts.one", other: "groupRoom.moreAlerts.other" }, { body: text.body }) }
           : text,
     };
   }, [memberAlerts, memberList]);
@@ -269,7 +270,7 @@ export default function GroupRoomScreen() {
         if (!status?.verified) {
           if (!cancelled) {
             setUnverifiedBlock(
-              `Review ${m.username || "the new member"} before sending. You haven't verified their safety number.`,
+              t("groupRoom.reviewNewMember", { name: m.username || "the new member" }),
             );
           }
           return;
@@ -299,7 +300,7 @@ export default function GroupRoomScreen() {
       if (!changed) continue;
       void groupSenderKeyService.insertSystemNotice(
         groupId,
-        `${m.username || "A member"}'s safety number changed.`,
+        t("groupRoom.memberSafetyChanged", { name: m.username || "A member" }),
         `keychg:${groupId}:${m.userId}:${changed.key}`,
       );
     }
@@ -330,9 +331,9 @@ export default function GroupRoomScreen() {
         localMessageToUi(
           m,
           m.direction === "outgoing"
-            ? "You"
+            ? t("common.you")
             : m.senderDeviceId === "system"
-              ? "System"
+              ? t("common.system")
               : (m.senderUserId ?? m.senderDeviceId).slice(0, 8),
           c.reactionsByMessageId[m.id] ?? NO_REACTIONS,
           m.attachmentId ? c.attachments[m.attachmentId] : undefined,
@@ -389,8 +390,8 @@ export default function GroupRoomScreen() {
           members.length > 0 &&
           members.every((mem) => agg.deliveredUserIds.includes(mem.userId));
         const label = deliveredAll
-          ? `Delivered to all · Read by ${agg.readUserIds.length}`
-          : `Delivered ${agg.deliveredUserIds.length}/${members.length} · Read ${agg.readUserIds.length}`;
+          ? t("groupRoom.deliveredAllRead", { count: agg.readUserIds.length })
+          : t("groupRoom.deliveredRead", { delivered: agg.deliveredUserIds.length, total: members.length, read: agg.readUserIds.length });
         const nameFor = (uid: string) => {
           const mem = members.find((x) => x.userId === uid);
           return resolveGroupMemberDisplay({ userId: uid, memberUsername: mem?.username, usernameSource: mem?.usernameSource, serverDomain: mem?.serverDomain, local1to1Username: memberList.find((x) => x.userId === uid)?.username }).label;
@@ -399,11 +400,11 @@ export default function GroupRoomScreen() {
           label,
           info: [
             agg.deliveredUserIds.length
-              ? `Delivered: ${agg.deliveredUserIds.map(nameFor).join(", ")}`
-              : "Delivered: —",
+              ? t("groupRoom.deliveredList", { names: agg.deliveredUserIds.map(nameFor).join(", ") })
+              : t("groupRoom.deliveredNone"),
             agg.readUserIds.length
-              ? `Read: ${agg.readUserIds.map(nameFor).join(", ")}`
-              : "Read: —",
+              ? t("groupRoom.readList", { names: agg.readUserIds.map(nameFor).join(", ") })
+              : t("groupRoom.readNone"),
           ].join("\n"),
         };
       }
@@ -492,7 +493,7 @@ export default function GroupRoomScreen() {
       void sendReaction(
         messageId,
         emoji,
-        "group",
+        t("disappearing.group"),
         msg?.serverEnvelopeId,
         msg?.clientId,
       );
@@ -533,7 +534,7 @@ export default function GroupRoomScreen() {
         .then(() => reloadMessages())
         .catch((e: unknown) => {
           composerRef.current?.setError(
-            friendlyErrorMessage(e, "Download failed.", "GroupRoom"),
+            friendlyErrorMessage(e, t("chatRoom.downloadFailed"), "GroupRoom"),
           );
         });
     },
@@ -586,7 +587,7 @@ export default function GroupRoomScreen() {
   const listEmptyComponent = useMemo(
     () =>
       messagesLoading ? null : (
-        <ThemedText style={styles.emptyText}>No messages yet</ThemedText>
+        <ThemedText style={styles.emptyText}>{t("chats.noMessagesYet")}</ThemedText>
       ),
     [messagesLoading],
   );
@@ -627,7 +628,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void acceptGroup(groupId)
                       .then(() => setInviteState("accepted"))
-                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not accept invite", "GroupRoom")))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, t("groupRoom.acceptInviteFailed"), "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                   onLeave={() => {
@@ -635,7 +636,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void leaveGroup(groupId)
                       .then(() => router.replace("/(tabs)/chats"))
-                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not leave group", "GroupRoom")))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, t("groupRoom.leaveFailed"), "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                   onLeaveAndBlock={() => {
@@ -643,7 +644,7 @@ export default function GroupRoomScreen() {
                     setInviteError(null);
                     void leaveAndBlockGroup(groupId, invitedByUserId)
                       .then(() => router.replace("/(tabs)/chats"))
-                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, "Could not leave and block", "GroupRoom")))
+                      .catch((e: unknown) => setInviteError(friendlyErrorMessage(e, t("groupRoom.leaveBlockFailed"), "GroupRoom")))
                       .finally(() => setInviteBusy(false));
                   }}
                 />
@@ -658,7 +659,7 @@ export default function GroupRoomScreen() {
                   <ThemedText
                     style={[styles.confirmBannerText, { color: colors.error }]}
                   >
-                    Confirm who is in this group. Unverified members are highlighted before you confirm.
+                    {t("groupRoom.confirmWho")}
                   </ThemedText>
                 </ScalePressable>
               ) : null}
@@ -683,7 +684,7 @@ export default function GroupRoomScreen() {
               <DisappearingTimerBar
                 conversationId={groupId}
                 isGroup={true}
-                testIDPrefix="group"
+                testIDPrefix={t("disappearing.group")}
               />
 
               <RoomMessageListArea hold={!inviteResolved}>

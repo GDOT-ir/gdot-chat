@@ -12,6 +12,7 @@ import { Modal, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 
+import { t } from "@/lib/i18n";
 export interface BleMediaSpeedupModalProps {
   visible: boolean;
   peerLabel?: string;
@@ -52,7 +53,7 @@ export function BleMediaSpeedupModal({
           <View style={styles.header}>
             <MaterialIcons name="bluetooth-searching" size={24} color={colors.tint} />
             <ThemedText type="defaultSemiBold" style={styles.title}>
-              Faster media transfer available
+              {t("speedup.title")}
             </ThemedText>
           </View>
 
@@ -62,8 +63,8 @@ export function BleMediaSpeedupModal({
             style={styles.body}
           >
             {peerLabel
-              ? `${peerLabel} is connected over Bluetooth in a slower way for photos, voice notes, and files. Pair the phones in Bluetooth settings for faster sending, or continue anyway.`
-              : "The other phone is connected over Bluetooth in a slower way for photos, voice notes, and files. Pair the phones in Bluetooth settings for faster sending, or continue anyway."}
+              ? t("speedup.bodyNamed", { peer: peerLabel })
+              : t("speedup.body")}
           </ThemedText>
 
           <View style={styles.actions}>
@@ -76,7 +77,7 @@ export function BleMediaSpeedupModal({
               contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.primaryBtnText}>
-                {pairing ? "Pairing..." : "Pair for faster transfer"}
+                {pairing ? t("speedup.pairing") : t("speedup.pair")}
               </ThemedText>
             </ScalePressable>
 
@@ -95,7 +96,7 @@ export function BleMediaSpeedupModal({
               contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.secondaryBtnText}>
-                Continue anyway
+                {t("speedup.continueAnyway")}
               </ThemedText>
             </ScalePressable>
           </View>

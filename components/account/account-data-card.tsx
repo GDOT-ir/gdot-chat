@@ -22,6 +22,7 @@ import type { DestructiveSignOutResult } from "@/lib/session/destructive-sign-ou
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export type AccountDataCardProps = {
   accountsApi?: Pick<AccountsApi, "exportMyAccountData" | "deleteMyAccount">;
   fileIo?: AccountExportFileIo;
@@ -59,8 +60,8 @@ export function AccountDataCard({
     void exportAndShareAccountData({ accountsApi, fileIo })
       .catch((err) => {
         Alert.alert(
-          "Export failed",
-          friendlyErrorMessage(err, "Could not export your account data. Try again.", "account-data-card"),
+          t("account.exportFailed"),
+          friendlyErrorMessage(err, t("account.exportFailedBody"), "account-data-card"),
         );
       })
       .finally(() => setExporting(false));
@@ -112,16 +113,14 @@ export function AccountDataCard({
         setModalVisible(false);
         if (local.failures.length > 0) {
           Alert.alert(
-            "Account deleted",
-            "Your account was deleted from the server, but some local data could not be removed: " +
-              local.failures.map((f) => f.step).join(", ") +
-              ". It is encrypted and its key was deleted.",
+            t("account.deletedTitle"),
+            t("accountData.partialErase", { items: local.failures.map((f) => f.step).join(", ") }),
           );
         }
       })
       .catch((err) => {
         setDeleteError(
-          friendlyErrorMessage(err, "Could not delete your account. Your local data has not been wiped.", "account-data-card"),
+          friendlyErrorMessage(err, t("account.deleteFailed"), "account-data-card"),
         );
       })
       .finally(() => setDeleting(false));
@@ -141,19 +140,18 @@ export function AccountDataCard({
       <View style={styles.header}>
         <MaterialIcons name="privacy-tip" size={20} color={colors.primary} />
         <ThemedText type="subtitle" style={[styles.title, { color: colors.text }]}>
-          Account &amp; Privacy Data
+          {t("account.title")}
         </ThemedText>
       </View>
 
       <ThemedText style={[styles.subtitle, { color: colors.textMuted }]}>
-        Download a copy of the account details stored on the server, or permanently delete your
-        account from both the server and this phone.
+        {t("account.body")}
       </ThemedText>
 
       <ScalePressable
         testID="settings-export-data-button"
         accessibilityRole="button"
-        accessibilityLabel="Export my data"
+        accessibilityLabel={t("account.exportA11y")}
         disabled={exporting}
         onPress={handleExportPress}
         contentStyle={styles.actionContent}
@@ -171,14 +169,14 @@ export function AccountDataCard({
           <MaterialIcons name="download" size={20} color={colors.primary} />
         )}
         <ThemedText style={[styles.actionText, { color: colors.text }]}>
-          {exporting ? "Preparing export…" : "Export My Data"}
+          {exporting ? t("account.preparing") : t("account.export")}
         </ThemedText>
       </ScalePressable>
 
       <ScalePressable
         testID="settings-delete-account-button"
         accessibilityRole="button"
-        accessibilityLabel="Delete account"
+        accessibilityLabel={t("account.deleteA11y")}
         disabled={deleting}
         onPress={handleOpenDelete}
         contentStyle={styles.actionContent}
@@ -192,7 +190,7 @@ export function AccountDataCard({
       >
         <MaterialIcons name="delete-forever" size={20} color={colors.error} />
         <ThemedText style={[styles.dangerText, { color: colors.error }]}>
-          Delete Account
+          {t("account.delete")}
         </ThemedText>
       </ScalePressable>
 

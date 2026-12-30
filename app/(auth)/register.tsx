@@ -36,6 +36,7 @@ import {
 import { useBiometricLabel } from "@/lib/session/biometric-label";
 import { useSettingsStore } from "@/stores/settings-store";
 
+import { t } from "@/lib/i18n";
 export default function RegisterScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -51,7 +52,7 @@ export default function RegisterScreen() {
   const onContinue = async () => {
     const name = normalizeUsername(username);
     if (!isValidUsername(name)) {
-      Alert.alert("Choose a username", USERNAME_RULE_MESSAGE);
+      Alert.alert(t("register.chooseUsername"), USERNAME_RULE_MESSAGE);
       return;
     }
     setChecking(true);
@@ -59,18 +60,18 @@ export default function RegisterScreen() {
       const r = await accountsApi.usernameAvailable(name);
       if (!r.available) {
         Alert.alert(
-          r.reason === "invalid" ? "Choose a username" : "Username taken",
+          r.reason === "invalid" ? t("register.chooseUsername") : t("register.usernameTaken"),
           r.reason === "invalid"
             ? USERNAME_RULE_MESSAGE
-            : `"${name}" is already taken. Try another one.`,
+            : t("register.takenBody", { name: name }),
         );
         return;
       }
     } catch (e) {
       const status = (e as { status?: number })?.status;
       Alert.alert(
-        "Could not check the username",
-        status === 429 ? "Too many tries. Wait a minute and try again." : "Check your connection and try again.",
+        t("register.checkFailed"),
+        status === 429 ? t("register.tooManyTries") : t("register.checkConnection"),
       );
       return;
     } finally {
@@ -94,15 +95,15 @@ export default function RegisterScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        Create account
+        {t("welcome.createAccount")}
       </ThemedText>
       <ThemedText style={styles.sub}>
-        {`No password: your account lives on this phone, protected by your phone's secure chip and your ${biometric.label} or app PIN. Next you get a 24-word recovery code — the only way back in if you lose all your phones.`}
+        {t("register.body", { biometric: biometric.label })}
       </ThemedText>
       <TextInput
         style={styles.input}
         testID="register-username-input"
-        placeholder="Username"
+        placeholder={t("register.usernamePlaceholder")}
         autoCapitalize="none"
         autoCorrect={false}
         maxLength={MAX_USERNAME_LENGTH}
@@ -110,38 +111,38 @@ export default function RegisterScreen() {
         onChangeText={setUsername}
       />
       <ThemedText style={styles.legalNotice} testID="register-legal-consent">
-        By creating an account you agree to the{" "}
+        {t("register.agree")}{" "}
         <ThemedText
           type="link"
           testID="register-terms-link"
           accessibilityRole="link"
           onPress={() => setLegalDoc(TERMS_OF_USE)}
         >
-          Terms of Use
+          {t("register.terms")}
         </ThemedText>{" "}
-        and{" "}
+        {t("register.and")}{" "}
         <ThemedText
           type="link"
           testID="register-privacy-link"
           accessibilityRole="link"
           onPress={() => setLegalDoc(PRIVACY_POLICY)}
         >
-          Privacy Policy
+          {t("register.privacy")}
         </ThemedText>
         .
       </ThemedText>
       <ScalePressable testID="register-continue-button" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={checking} onPress={() => void onContinue()}>
         {checking ? (
-          <View accessibilityLabel="Checking username…">
+          <View accessibilityLabel={t("register.checkingUsername")}>
             <ActivityIndicator color={colors.onTint} />
           </View>
         ) : (
-          <ThemedText style={styles.buttonText}>Continue</ThemedText>
+          <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>
         )}
       </ScalePressable>
       <Link href={"/(auth)/login" as Href} asChild>
         <ScalePressable style={styles.link} contentStyle={{ alignItems: "center" }}>
-          <ThemedText type="link">Already have an account?</ThemedText>
+          <ThemedText type="link">{t("register.haveAccount")}</ThemedText>
         </ScalePressable>
       </Link>
       <LegalDocumentModal

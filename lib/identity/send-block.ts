@@ -7,8 +7,9 @@
  */
 import type { HardwareFailure, HardwareKeys } from "./hardware-keys";
 
+import { t } from "@/lib/i18n";
 export const SEND_BLOCKED_MESSAGE =
-  "Sending is turned off on this phone: its keys are stored in software although it has secure hardware. Set this phone up again (link it from another device or use your recovery code).";
+  t("sendBlocked.software");
 
 export class SendBlockedError extends Error {
   readonly code = "SOFTWARE_FALLBACK" as const;

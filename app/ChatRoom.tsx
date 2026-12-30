@@ -56,6 +56,7 @@ import {
 } from "@/stores/settings-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const NO_REACTIONS: never[] = [];
 const keyExtractor = (item: Message) => item.id;
 const CHAT_COMPOSER_TEST_IDS: RoomComposerTestIDs = {
@@ -148,7 +149,7 @@ export default function ChatRoomScreen() {
       name ||
       requestUsername ||
       matchingRequest?.displayName ||
-      "Chat",
+      t("chatRoom.fallbackTitle"),
     [acceptedContactName, name, requestUsername, matchingRequest],
   );
 
@@ -264,9 +265,7 @@ export default function ChatRoomScreen() {
         ? identityBannerText(
             contactName,
             trustStatus.unseenAlerts,
-            trustStatus.mikChanged,
-            "chat",
-          )
+            trustStatus.mikChanged, "chat")
         : null,
     [contactName, trustStatus],
   );
@@ -384,7 +383,7 @@ export default function ChatRoomScreen() {
         .then(() => reloadMessages())
         .catch((e: unknown) => {
           composerRef.current?.setError(
-            friendlyErrorMessage(e, "Download failed.", "ChatRoom"),
+            friendlyErrorMessage(e, t("chatRoom.downloadFailed"), "ChatRoom"),
           );
         });
     },
@@ -452,10 +451,10 @@ export default function ChatRoomScreen() {
         setAcceptedChatId(conv.id);
         setAcceptedContactName(conv.peerUsername || contactName);
       } else {
-        setRequestActionError("Could not open conversation for this request.");
+        setRequestActionError(t("chatRoom.requestOpenFailed"));
       }
     } catch {
-      setRequestActionError("Could not accept message request. Try again.");
+      setRequestActionError(t("chatRoom.requestAcceptFailed"));
     } finally {
       setRequestActionBusy(null);
     }
@@ -472,7 +471,7 @@ export default function ChatRoomScreen() {
       }
       router.back();
     } catch {
-      setRequestActionError("Could not reject message request. Try again.");
+      setRequestActionError(t("chatRoom.requestRejectFailed"));
     } finally {
       setRequestActionBusy(null);
     }
@@ -495,7 +494,7 @@ export default function ChatRoomScreen() {
       });
       router.back();
     } catch {
-      setRequestActionError("Could not block sender. Try again.");
+      setRequestActionError(t("chatRoom.requestBlockFailed"));
     } finally {
       setRequestActionBusy(null);
     }
@@ -560,7 +559,7 @@ export default function ChatRoomScreen() {
                   <DisappearingTimerBar
                     conversationId={chatId}
                     isGroup={false}
-                    testIDPrefix="chat"
+                    testIDPrefix={t("disappearing.chat")}
                   />
 
                   <RoomMessageListArea>

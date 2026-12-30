@@ -1,12 +1,13 @@
+import { t } from "@/lib/i18n";
 /** User-visible stages of account setup on this phone. */
 export type RegistrationStage = "securing-pin" | "creating-keys" | "registering-account";
 
 export type RegistrationStageListener = (stage: RegistrationStage) => void;
 
 export const REGISTRATION_STAGE_LABELS: Record<RegistrationStage, string> = {
-  "securing-pin": "Securing your PIN…",
-  "creating-keys": "Creating your keys…",
-  "registering-account": "Registering account…",
+  "securing-pin": t("setPin.stageSecuring"),
+  "creating-keys": t("setPin.stageKeys"),
+  "registering-account": t("setPin.stageRegistering"),
 };
 
 /** Fixed step names only: timing logs can never carry a PIN, key, username or error text. */

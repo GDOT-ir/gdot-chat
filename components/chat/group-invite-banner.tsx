@@ -5,6 +5,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type GroupInviteBannerProps = {
   invitedByUserId?: string | null;
   busy?: boolean;
@@ -45,7 +46,7 @@ export function GroupInviteBanner({
         lightColor={colors.text}
         darkColor={colors.text}
       >
-        Group invite request
+        {t("chats.groupInviteRequest")}
       </ThemedText>
       <ThemedText
         style={[styles.body, { color: colors.textSecondary }]}
@@ -53,8 +54,8 @@ export function GroupInviteBanner({
         darkColor={colors.textSecondary}
       >
         {invitedByUserId
-          ? "Someone you haven't accepted added you to this group. Notifications and replies stay paused until you accept."
-          : "You were added to this group by someone you haven't accepted. Notifications and replies stay paused until you accept."}
+          ? t("groupInvite.bodySomeone")
+          : t("groupInvite.bodyBy")}
       </ThemedText>
       {error ? (
         <ThemedText
@@ -71,7 +72,7 @@ export function GroupInviteBanner({
           testID="group-invite-accept"
           contentStyle={styles.buttonContent}
           accessibilityRole="button"
-          accessibilityLabel="Accept group invite"
+          accessibilityLabel={t("groupInvite.acceptA11y")}
           disabled={busy}
           onPress={onAccept}
           style={[styles.button, { backgroundColor: colors.primary, borderColor: colors.primary }]}
@@ -84,14 +85,14 @@ export function GroupInviteBanner({
             lightColor={colors.onPrimary}
             darkColor={colors.onPrimary}
           >
-            {busy ? "Working..." : "Accept"}
+            {busy ? t("groupInvite.working") : t("requests.accept")}
           </ThemedText>
         </ScalePressable>
         <ScalePressable
           testID="group-invite-leave"
           contentStyle={styles.buttonContent}
           accessibilityRole="button"
-          accessibilityLabel="Leave group"
+          accessibilityLabel={t("groupInfo.leave")}
           disabled={busy}
           onPress={onLeave}
           style={[
@@ -107,14 +108,14 @@ export function GroupInviteBanner({
             lightColor={colors.text}
             darkColor={colors.text}
           >
-            Leave
+            {t("groupInvite.leave")}
           </ThemedText>
         </ScalePressable>
         <ScalePressable
           testID="group-invite-leave-block"
           contentStyle={styles.buttonContent}
           accessibilityRole="button"
-          accessibilityLabel="Leave and block adder"
+          accessibilityLabel={t("groupInvite.leaveBlockA11y")}
           disabled={busy || !invitedByUserId}
           onPress={onLeaveAndBlock}
           style={[
@@ -130,7 +131,7 @@ export function GroupInviteBanner({
             lightColor={colors.error}
             darkColor={colors.error}
           >
-            Leave &amp; block
+            {t("groupInvite.leaveBlock")}
           </ThemedText>
         </ScalePressable>
       </View>

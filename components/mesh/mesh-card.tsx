@@ -21,25 +21,26 @@ import {
 } from "@/lib/mesh/mesh-types";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t, tPlural } from "@/lib/i18n";
 const MB = 1024 * 1024;
 
 const RELAY_MEDIA_CAPS: { label: string; bytes: number; id: string }[] = [
-  { id: "25mb", label: "25 MB", bytes: 25 * MB },
-  { id: "50mb", label: "50 MB", bytes: 50 * MB },
-  { id: "200mb", label: "200 MB", bytes: 200 * MB },
-  { id: "unlimited", label: "Unlimited", bytes: 0 },
+  { id: "25mb", label: t("mesh.limit25"), bytes: 25 * MB },
+  { id: "50mb", label: t("mesh.limit50"), bytes: 50 * MB },
+  { id: "200mb", label: t("mesh.limit200"), bytes: 200 * MB },
+  { id: "unlimited", label: t("mesh.unlimited"), bytes: 0 },
 ];
 
 const MODES: { id: MeshMode; label: string; hint: string }[] = [
   {
     id: "auto_fallback",
-    label: "Only when offline",
-    hint: "Bluetooth and Wi-Fi stay off while your server can be reached",
+    label: t("mesh.onlyOffline"),
+    hint: t("mesh.onlyOfflineHint"),
   },
   {
     id: "always_on",
-    label: "Always on",
-    hint: "Keep Bluetooth and Wi-Fi on to pass on nearby messages all the time",
+    label: t("mesh.alwaysOn"),
+    hint: t("mesh.alwaysOnHint"),
   },
 ];
 
@@ -53,11 +54,11 @@ const TRANSPORTS: {
   id: string;
   label: string;
 }[] = [
-  { key: "enableLanHotspot", id: "lan", label: "Local Wi-Fi / Hotspot" },
-  { key: "enableWifiDirect", id: "wifi_direct", label: "Wi-Fi Direct" },
-  { key: "enableMultipeer", id: "multipeer", label: "Apple nearby connection" },
-  { key: "enableClassicBt", id: "classic_bt", label: "Bluetooth (paired)" },
-  { key: "enableBle", id: "ble", label: "Bluetooth (low energy)" },
+  { key: "enableLanHotspot", id: "lan", label: t("mesh.lan") },
+  { key: "enableWifiDirect", id: "wifi_direct", label: t("mesh.wifiDirect") },
+  { key: "enableMultipeer", id: "multipeer", label: t("mesh.multipeer") },
+  { key: "enableClassicBt", id: "classic_bt", label: t("mesh.classicBt") },
+  { key: "enableBle", id: "ble", label: t("mesh.ble") },
 ];
 
 export type MeshCardProps = {
@@ -132,21 +133,21 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
       ]}
     >
       {part === "advanced" ? (
-        <ThemedText type="defaultSemiBold">Nearby offline messaging options</ThemedText>
+        <ThemedText type="defaultSemiBold">{t("mesh.options")}</ThemedText>
       ) : null}
       {part === "advanced" && !settings.enabled ? (
         <ThemedText lightColor={colors.textMuted} darkColor={colors.textMuted} style={styles.hint}>
-          Turn on nearby offline messaging in Settings to change these options.
+          {t("mesh.turnOnFirst")}
         </ThemedText>
       ) : null}
       {part !== "advanced" ? (
       <View style={styles.header}>
         <MaterialIcons name="hub" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Nearby offline messaging</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("mesh.title")}</ThemedText>
           <WhatsThis
             testID="settings-mesh-help"
-            text="Lets nearby phones pass messages to each other over Bluetooth or Wi-Fi when your server cannot be reached."
+            text={t("mesh.help")}
           />
           <ThemedText
             testID="settings-mesh-status"
@@ -155,10 +156,10 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
             style={styles.subtitle}
           >
             {!settings.enabled
-              ? "Off (recommended when you're online)"
+              ? t("mesh.offRecommended")
               : snap?.active
-                ? `On · ${activeCount} connection type${activeCount === 1 ? "" : "s"}, ${peerCount} nearby phone${peerCount === 1 ? "" : "s"}`
-                : "Ready · turns on only if your server can't be reached"}
+                ? t("mesh.activeSummary", { transports: tPlural(activeCount, { one: "mesh.connectionType.one", other: "mesh.connectionType.other" }), peers: tPlural(peerCount, { one: "mesh.nearbyPhone.one", other: "mesh.nearbyPhone.other" }) })
+                : t("mesh.ready")}
           </ThemedText>
         </View>
         <ScalePressable
@@ -189,7 +190,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
               },
             ]}
           >
-            {settings.enabled ? "On" : "Off"}
+            {settings.enabled ? t("mesh.on") : t("mesh.off")}
           </ThemedText>
         </ScalePressable>
       </View>
@@ -208,16 +209,14 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
           ]}
         >
           <ThemedText type="defaultSemiBold" style={styles.warningTitle}>
-            Radio visibility notice
+            {t("mesh.visibilityTitle")}
           </ThemedText>
           <ThemedText
             lightColor={colors.warning}
             darkColor={colors.warning}
             style={styles.warningText}
           >
-            Enabling Mesh lets nearby Bluetooth and Wi-Fi scanners detect that a GDOT-chat
-            device is nearby while radios are active. Messages stay end-to-end encrypted with
-            hourly rotating routing tags.
+            {t("mesh.visibilityBody")}
           </ThemedText>
           <View style={styles.warningActions} testID="settings-mesh-warning-actions">
             <ScalePressable
@@ -226,7 +225,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
               onPress={handleConfirmEnable}
               style={styles.confirmBtn}
             >
-              <ThemedText style={styles.confirmBtnText}>Enable Mesh</ThemedText>
+              <ThemedText style={styles.confirmBtnText}>{t("mesh.enable")}</ThemedText>
             </ScalePressable>
             <ScalePressable
               testID="settings-mesh-warning-cancel"
@@ -237,7 +236,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
                 { borderColor: colors.surfaceBorder },
               ]}
             >
-              <ThemedText style={styles.cancelBtnText}>Cancel</ThemedText>
+              <ThemedText style={styles.cancelBtnText}>{t("mesh.cancel")}</ThemedText>
             </ScalePressable>
           </View>
         </View>
@@ -246,7 +245,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
       {settings.enabled && part !== "main" ? (
         <>
           <View style={styles.section}>
-            <ThemedText style={styles.sectionLabel}>When to turn on</ThemedText>
+            <ThemedText style={styles.sectionLabel}>{t("mesh.whenToTurnOn")}</ThemedText>
             <View style={styles.rowWrap}>
               {MODES.map((m) => {
                 const selected = settings.mode === m.id;
@@ -289,17 +288,17 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
           </View>
 
           <View style={styles.section}>
-            <ThemedText style={styles.sectionLabel}>Connection types</ThemedText>
+            <ThemedText style={styles.sectionLabel}>{t("mesh.connectionTypes")}</ThemedText>
             <View style={styles.transportList}>
-              {TRANSPORTS.map((t) => {
-                const checked = settings[t.key];
+              {TRANSPORTS.map((tr) => {
+                const checked = settings[tr.key];
                 return (
                   <ScalePressable
-                    key={t.id}
-                    testID={"settings-mesh-transport-" + t.id}
+                    key={tr.id}
+                    testID={"settings-mesh-transport-" + tr.id}
                     accessibilityRole="switch"
                     accessibilityState={{ checked }}
-                                        onPress={() => void applyPatch({ [t.key]: !checked })}
+                                        onPress={() => void applyPatch({ [tr.key]: !checked })}
                     style={[
                       styles.transportRow,
                       {
@@ -309,14 +308,14 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
                     ]}
                     contentStyle={styles.transportContent}
                   >
-                    <ThemedText style={styles.transportLabel}>{t.label}</ThemedText>
+                    <ThemedText style={styles.transportLabel}>{tr.label}</ThemedText>
                     <ThemedText
                       style={[
                         styles.transportState,
                         { color: checked ? colors.tint : colors.textMuted },
                       ]}
                     >
-                      {checked ? "Enabled" : "Off"}
+                      {checked ? t("mesh.enabled") : t("mesh.off")}
                     </ThemedText>
                   </ScalePressable>
                 );
@@ -326,7 +325,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
 
           <View style={styles.section}>
             <ThemedText style={styles.sectionLabel}>
-              Space for files passed on for others
+              {t("mesh.spaceForOthers")}
             </ThemedText>
             <View style={styles.rowWrap}>
               {RELAY_MEDIA_CAPS.map((cap) => {
@@ -372,8 +371,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
               darkColor={colors.textMuted}
               style={styles.hint}
             >
-              Only for files this phone passes on for other people. Your own direct media sends
-              and receives have no file size limit.
+              {t("mesh.spaceBody")}
             </ThemedText>
           </View>
         </>
@@ -391,7 +389,7 @@ export function MeshCard({ part = "all" }: MeshCardProps = {}) {
         contentStyle={styles.diagContent}
       >
         <MaterialIcons name="speed" size={18} color={colors.tint} />
-        <ThemedText style={styles.diagBtnText}>Nearby messaging details</ThemedText>
+        <ThemedText style={styles.diagBtnText}>{t("mesh.details")}</ThemedText>
       </ScalePressable>
       ) : null}
     </View>

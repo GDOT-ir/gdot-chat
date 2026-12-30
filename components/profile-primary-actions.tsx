@@ -5,6 +5,7 @@ import { Pressable, StyleSheet, View } from "react-native";
 import { ThemedText } from "@/components/themed-text";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 type ProfilePrimaryActionsProps = {
   onSetPhoto: () => void;
   onEditInfo: () => void;
@@ -29,9 +30,9 @@ export function ProfilePrimaryActions({
   const colors = useColors();
 
   const actions: ActionDef[] = [
-    { id: "photo", label: "Set photo", icon: "photo-camera", onPress: onSetPhoto },
-    { id: "edit", label: "Edit info", icon: "edit", onPress: onEditInfo },
-    { id: "settings", label: "Settings", icon: "settings", onPress: onSettings },
+    { id: "photo", label: t("profile.setPhotoTitle"), icon: "photo-camera", onPress: onSetPhoto },
+    { id: "edit", label: t("profile.editInfo"), icon: "edit", onPress: onEditInfo },
+    { id: "settings", label: t("nav.settings"), icon: "settings", onPress: onSettings },
   ];
 
   return (

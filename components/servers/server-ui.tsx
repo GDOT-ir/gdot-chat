@@ -15,6 +15,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export function Fingerprint({ pin, testID }: { pin: string; testID?: string }) {
   const ui = useServerUi();
   let text: string;
@@ -107,7 +108,7 @@ export function AppPinPrompt(p: { visible: boolean; title: string; onCancel: () 
       setPin("");
       p.onConfirmed();
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Wrong PIN.", "server-ui"));
+      setError(friendlyErrorMessage(e, t("history.wrongPin"), "server-ui"));
     } finally {
       setBusy(false);
     }
@@ -117,16 +118,16 @@ export function AppPinPrompt(p: { visible: boolean; title: string; onCancel: () 
       <View style={ui.backdrop}>
         <View style={[ui.sheet, { backgroundColor: colors.background }]} testID="server-pin-prompt">
           <ThemedText type="subtitle">{p.title}</ThemedText>
-          <ThemedText style={ui.muted}>Enter your app PIN to continue.</ThemedText>
-          <Field label="App PIN" value={pin} onChangeText={setPin} secure keyboardType="number-pad" testID="server-pin-input" />
+          <ThemedText style={ui.muted}>{t("serverPin.enterAppPin")}</ThemedText>
+          <Field label={t("backupCreate.appPin")} value={pin} onChangeText={setPin} secure keyboardType="number-pad" testID="server-pin-input" />
           {error ? (
             <ThemedText testID="server-pin-error" style={ui.error}>
               {error}
             </ThemedText>
           ) : null}
-          <PrimaryButton label="Confirm" testID="server-pin-confirm" busy={busy} disabled={!pin} onPress={() => void confirm()} />
+          <PrimaryButton label={t("recovery.confirm")} testID="server-pin-confirm" busy={busy} disabled={!pin} onPress={() => void confirm()} />
           <SecondaryButton
-            label="Cancel"
+            label={t("mesh.cancel")}
             testID="server-pin-cancel"
             onPress={() => {
               setPin("");
@@ -189,9 +190,9 @@ export function QrScanModal(p: { visible: boolean; title: string; onCode: (text:
             />
           </View>
         ) : (
-          <PrimaryButton label="Allow camera" onPress={() => void requestPermission()} />
+          <PrimaryButton label={t("serverPin.allowCamera")} onPress={() => void requestPermission()} />
         )}
-        <SecondaryButton label="Close" testID="server-qr-close" onPress={p.onClose} />
+        <SecondaryButton label={t("common.close")} testID="server-qr-close" onPress={p.onClose} />
       </View>
     </Modal>
   );
@@ -199,7 +200,7 @@ export function QrScanModal(p: { visible: boolean; title: string; onCode: (text:
 
 const createServerUi = (colors: AppColorScheme) => StyleSheet.create({
   container: { padding: 20, gap: 14, paddingBottom: 48 },
-  mono: { fontFamily: "monospace", fontSize: 13, lineHeight: 19 },
+  mono: { writingDirection: "ltr", fontFamily: "monospace", fontSize: 13, lineHeight: 19 },
   muted: { opacity: 0.75 },
   warn: { color: colors.warning },
   error: { color: colors.error },

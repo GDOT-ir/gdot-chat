@@ -17,6 +17,7 @@ import type { ComposerDraftHandle } from "@/hooks/use-composer-draft";
 import { MAX_MESSAGE_TEXT_CHARS } from "@/lib/protocol/message-limits";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type ComposerInputShellProps = {
   mode: "direct" | "group";
   draft: ComposerDraftHandle;
@@ -180,7 +181,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
             ref={inputRef}
             testID={inputTestID}
             style={[styles.input, { color: colors.text }]}
-            placeholder="Type a message..."
+            placeholder={t("composer.placeholder")}
             placeholderTextColor={colors.textMuted}
             draft={draft}
             editable={!recordingLive}
@@ -198,7 +199,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
 const styles = StyleSheet.create({
   inputShell: {
     flex: 1,
-    marginRight: 6,
+    marginEnd: 6,
     minHeight: 44,
     justifyContent: "center",
     borderWidth: 1.5,
@@ -207,7 +208,7 @@ const styles = StyleSheet.create({
     position: "relative",
   },
   inputShellRecording: {
-    marginRight: 52,
+    marginEnd: 52,
   },
   neonClip: {
     ...StyleSheet.absoluteFill,

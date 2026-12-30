@@ -7,6 +7,7 @@ import { Modal, Pressable, StyleSheet, View } from "react-native";
 
 import { ThemedText } from "@/components/themed-text";
 
+import { t } from "@/lib/i18n";
 export type ImageViewerModalProps = {
   /** In-memory data URI of the decrypted photo (never a plaintext file). */
   uri: string | null;
@@ -43,7 +44,7 @@ export function ImageViewerModal({ uri, title, onClose, testID = "image-viewer" 
           <Pressable
             onPress={onClose}
             accessibilityRole="button"
-            accessibilityLabel="Close photo"
+            accessibilityLabel={t("bubbles.closePhotoA11y")}
             hitSlop={12}
             testID={`${testID}-close`}
             style={styles.close}
@@ -67,6 +68,6 @@ const createStyles = (colors: AppColorScheme) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
   },
-  title: { flex: 1, color: colors.mediaText, fontSize: 15, marginRight: 12 },
+  title: { flex: 1, color: colors.mediaText, fontSize: 15, marginEnd: 12 },
   close: { padding: 4 },
 });

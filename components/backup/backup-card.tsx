@@ -13,6 +13,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { formatBackupDate } from "@/lib/backup/backup-ui-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 export function BackupCard() {
   const colors = useColors();
   const router = useRouter();
@@ -43,9 +44,9 @@ export function BackupCard() {
       <View style={styles.header}>
         <MaterialIcons name="backup" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Chat backup</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("backup.title")}</ThemedText>
           <ThemedText testID="settings-backup-last" style={[styles.subtitle, { color: colors.textMuted }]}>
-            {last ? "Last backup: " + formatBackupDate(last) : "No backup yet. Make an encrypted backup file of your chats."}
+            {last ? t("backup.lastBackup", { date: formatBackupDate(last) }) : t("backup.noneCard")}
           </ThemedText>
         </View>
         <MaterialIcons name="chevron-right" size={22} color={colors.textMuted} />

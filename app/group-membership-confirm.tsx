@@ -16,7 +16,8 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
-type Row = GroupMember & { state: "Verified" | "Not verified" | "Key changed"; checked: boolean };
+import { t } from "@/lib/i18n";
+type Row = GroupMember & { state: string; checked: boolean };
 
 export default function GroupMembershipConfirmScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -36,7 +37,7 @@ export default function GroupMembershipConfirmScreen() {
       const next: Row[] = [];
       for (const m of list) {
         const status = await contactTrust.status(m.userId).catch(() => null);
-        const state = status?.mikChanged ? "Key changed" : status?.verified ? "Verified" : "Not verified";
+        const state = status?.mikChanged ? t("common.keyChanged") : status?.verified ? t("common.verified") : t("common.notVerified");
         const self = m.userId === own?.userId;
         next.push({ ...m, state, checked: self || state === "Verified" });
       }
@@ -53,9 +54,9 @@ export default function GroupMembershipConfirmScreen() {
     setError(null);
     try {
       const own = await ownIdentityStore.get();
-      if (!own) throw new Error("This phone cannot confirm the group yet");
+      if (!own) throw new Error(t("confirmMembers.cannotConfirm"));
       const chosen = rows.filter((r) => r.checked);
-      if (!chosen.some((r) => r.userId === own.userId)) throw new Error("You stay in the group");
+      if (!chosen.some((r) => r.userId === own.userId)) throw new Error(t("confirmMembers.stayInGroup"));
       const signed = await signGenesis(
         {
           own,
@@ -66,7 +67,7 @@ export default function GroupMembershipConfirmScreen() {
           mikOf: async (userId) => {
             await peerDirectory.verifiedDevices(userId, { force: true });
             const row = await deviceListStore.latest(userId);
-            if (!row) throw new Error("A member's devices could not be confirmed");
+            if (!row) throw new Error(t("confirmMembers.devicesUnconfirmed"));
             return row.signed.list.mikPublic;
           },
         },
@@ -77,7 +78,7 @@ export default function GroupMembershipConfirmScreen() {
       await groupSyncService.syncGroup(id);
       router.back();
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Could not confirm members", "group-membership-confirm"));
+      setError(friendlyErrorMessage(e, t("confirmMembers.failed"), "group-membership-confirm"));
     } finally {
       setBusy(false);
     }
@@ -85,11 +86,11 @@ export default function GroupMembershipConfirmScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ title: "Confirm members" }} />
+      <Stack.Screen options={{ title: t("confirmMembers.title") }} />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
         <ScrollView>
           <ThemedText style={styles.lead}>
-            Check the people who belong in this group. Members who are not verified are highlighted and are left out unless you check them.
+            {t("confirmMembers.body")}
           </ThemedText>
           {rows.map((row) => {
             const warn = row.state !== "Verified";
@@ -115,7 +116,7 @@ export default function GroupMembershipConfirmScreen() {
           })}
           {error ? <ThemedText style={{ color: colors.error }}>{error}</ThemedText> : null}
           <ScalePressable testID="confirm-membership" disabled={busy} onPress={() => void confirm()} style={[styles.go, { backgroundColor: colors.primary }]} contentStyle={{ alignItems: "center" }}>
-            <ThemedText style={{ color: colors.onPrimary, fontWeight: "700" }}>{busy ? "Confirming…" : "Confirm these members"}</ThemedText>
+            <ThemedText style={{ color: colors.onPrimary, fontWeight: "700" }}>{busy ? t("firstContact.confirming") : t("confirmMembers.confirm")}</ThemedText>
           </ScalePressable>
         </ScrollView>
       </SafeAreaView>

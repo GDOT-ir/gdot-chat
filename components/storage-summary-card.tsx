@@ -8,6 +8,7 @@ import { useFocusEffect } from "expo-router";
 import { ThemedText } from "@/components/themed-text";
 import { formatStorageSize, measureAppStorage, type StorageUsage } from "@/lib/storage/app-storage-usage";
 
+import { t } from "@/lib/i18n";
 export function StorageSummaryCard() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -56,14 +57,14 @@ export function StorageSummaryCard() {
         </View>
         <View style={styles.copy}>
           <ThemedText type="defaultSemiBold" style={styles.title}>
-            Media storage
+            {t("storage.title")}
           </ThemedText>
           <ThemedText
             style={styles.subtitle}
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            Space used by Gdot Chat on this phone, including chats and media
+            {t("storage.subtitle")}
           </ThemedText>
         </View>
         <ThemedText
@@ -73,7 +74,7 @@ export function StorageSummaryCard() {
           lightColor={colors.tint}
           darkColor={colors.tint}
         >
-          {percent == null ? (failed ? "Not checked" : "…") : percent + "%"}
+          {percent == null ? (failed ? t("common.notChecked") : "…") : percent + "%"}
         </ThemedText>
       </View>
 
@@ -93,7 +94,7 @@ export function StorageSummaryCard() {
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          {checked ? formatStorageSize(usage.appBytes) + " used by this app" : failed ? "Not checked" : "Checking…"}
+          {checked ? t("storage.usedByApp", { size: formatStorageSize(usage.appBytes) }) : failed ? t("common.notChecked") : t("updates.checking")}
         </ThemedText>
         <ThemedText
           testID="settings-storage-free"
@@ -101,7 +102,7 @@ export function StorageSummaryCard() {
           lightColor={colors.textMuted}
           darkColor={colors.textMuted}
         >
-          {checked ? formatStorageSize(usage.freeBytes) + " free of " + formatStorageSize(usage.totalBytes) : failed ? "Not checked" : ""}
+          {checked ? t("storage.freeOf", { free: formatStorageSize(usage.freeBytes), total: formatStorageSize(usage.totalBytes) }) : failed ? t("common.notChecked") : ""}
         </ThemedText>
       </View>
     </View>

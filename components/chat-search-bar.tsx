@@ -19,6 +19,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import { t } from "@/lib/i18n";
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const h = hex.replace("#", "");
   const full =
@@ -161,7 +162,7 @@ export function ChatSearchBar({
         <TextInput
           value={value}
           onChangeText={onChangeText}
-          placeholder="Search chats"
+          placeholder={t("chats.searchPlaceholder")}
           placeholderTextColor={colors.textMuted}
           style={[styles.input, { color: colors.text }]}
           onFocus={onFocus}
@@ -204,13 +205,13 @@ const styles = StyleSheet.create({
     borderRadius: 2,
   },
   searchIcon: {
-    marginLeft: 14,
+    marginStart: 14,
   },
   input: {
     flex: 1,
     fontSize: 15,
     paddingVertical: 9,
     paddingHorizontal: 10,
-    paddingRight: 14,
+    paddingEnd: 14,
   },
 });

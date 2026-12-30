@@ -4,6 +4,7 @@
 import { parsePin, type ServerProfile } from "./profile-types";
 import { isServerQr, parseServerQr } from "./server-qr";
 
+import { t } from "@/lib/i18n";
 export function trustLabel(p: Pick<ServerProfile, "trustMode" | "pinMode">): string {
   switch (p.trustMode) {
     case "pinned":
@@ -24,13 +25,13 @@ export function defaultAnchorIndex(chain: readonly { isCa: boolean }[]): number 
 }
 
 export const LEAF_MODE_WARNING =
-  "Leaf pinning trusts only the server's current certificate. Servers that use a public certificate authority (such as Let's Encrypt) get a new certificate every few weeks — then this phone refuses to connect until you enter the new pin. Use it only if the server's admin publishes each new pin.";
+  t("leafWarning");
 
 export const SERVER_CHANGED_TEXT =
-  "This address now answers as a different server. Your chats on this phone belong to the old one, so the app will not use them with this server. Someone may be redirecting your connection, or the server was replaced. Ask the server's admin.";
+  t("trustGate.serverChanged");
 
 export const PIN_MISMATCH_TEXT =
-  "The server presented a certificate this phone does not trust. Someone may be intercepting your connection — or the server's admin changed its certificate without a signed update. Nothing was sent.";
+  t("trustGate.pinMismatch");
 
 /** A scanned pin code: a plain pin, or a server code whose first pin is taken. */
 export function pinFromScan(text: string): string {

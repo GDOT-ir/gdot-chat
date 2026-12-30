@@ -6,6 +6,7 @@ import { idleLockLabel, lockTimeoutLabel, type LockPrefs } from "@/lib/session/l
 import type { LockMode } from "@/lib/db/kek/types";
 import type { SealedDeliveryPolicy } from "@/lib/session/sealed-sender/types";
 
+import { t } from "@/lib/i18n";
 export type CheckTone = "ok" | "warn" | "info" | "unknown";
 
 export type CheckItem = {
@@ -29,8 +30,8 @@ export type CheckupFacts = {
 
 export function backupAgeLabel(lastBackupAt: number, now: number): string {
   const days = Math.max(0, Math.floor((now - lastBackupAt) / 86_400_000));
-  if (days === 0) return "today";
-  if (days === 1) return "1 day ago";
+  if (days === 0) return t("checkup.today");
+  if (days === 1) return t("checkup.dayAgo");
   return days + " days ago";
 }
 
@@ -40,23 +41,23 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
   if (facts.lockMode == null || facts.lockPrefs == null) {
     items.push({
       id: "app-lock",
-      title: "App lock",
-      detail: "Not checked",
+      title: t("checkup.appLock"),
+      detail: t("common.notChecked"),
       tone: "unknown",
       href: "/change-pin",
     });
   } else if (facts.lockMode === "none") {
     items.push({
       id: "app-lock",
-      title: "App lock",
-      detail: "App lock is off.",
+      title: t("checkup.appLock"),
+      detail: t("checkup.lockOff"),
       tone: "warn",
       href: "/change-pin",
     });
   } else {
     items.push({
       id: "app-lock",
-      title: "App lock",
+      title: t("checkup.appLock"),
       detail:
         "On. Locks after leaving: " +
         lockTimeoutLabel(facts.lockPrefs.timeoutMs) +
@@ -70,8 +71,8 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
 
   items.push({
     id: "recovery",
-    title: "Recovery code",
-    detail: "Not checked. This phone does not keep a record of whether you saved your recovery code.",
+    title: t("recovery.alertTitle"),
+    detail: t("checkup.recoveryDetail"),
     tone: "unknown",
     href: null,
   });
@@ -79,23 +80,23 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
   if (facts.lastBackupAt === undefined) {
     items.push({
       id: "backup",
-      title: "Chat backup",
-      detail: "Not checked",
+      title: t("backup.title"),
+      detail: t("common.notChecked"),
       tone: "unknown",
       href: "/backup",
     });
   } else if (facts.lastBackupAt == null) {
     items.push({
       id: "backup",
-      title: "Chat backup",
-      detail: "No backup made on this phone yet.",
+      title: t("backup.title"),
+      detail: t("backup.none"),
       tone: "warn",
       href: "/backup",
     });
   } else {
     items.push({
       id: "backup",
-      title: "Chat backup",
+      title: t("backup.title"),
       detail: "Last backup " + backupAgeLabel(facts.lastBackupAt, facts.now) + ".",
       tone: "ok",
       href: "/backup",
@@ -105,16 +106,16 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
   if (facts.deviceCount == null) {
     items.push({
       id: "devices",
-      title: "Your devices",
-      detail: "Not checked",
+      title: t("nav.devices"),
+      detail: t("common.notChecked"),
       tone: "unknown",
       href: "/devices",
     });
   } else {
     items.push({
       id: "devices",
-      title: "Your devices",
-      detail: facts.deviceCount === 1 ? "1 device on your account." : facts.deviceCount + " devices on your account.",
+      title: t("nav.devices"),
+      detail: facts.deviceCount === 1 ? t("checkup.devicesOne") : facts.deviceCount + " devices on your account.",
       tone: "ok",
       href: "/devices",
     });
@@ -123,34 +124,34 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
   if (facts.unverifiedContacts == null || facts.contactCount == null) {
     items.push({
       id: "contacts",
-      title: "Contacts not yet verified",
-      detail: "Not checked",
+      title: t("checkup.unverified"),
+      detail: t("common.notChecked"),
       tone: "unknown",
       href: "/privacy",
     });
   } else if (facts.contactCount === 0) {
     items.push({
       id: "contacts",
-      title: "Contacts not yet verified",
-      detail: "No 1:1 chats to check yet.",
+      title: t("checkup.unverified"),
+      detail: t("checkup.noChats"),
       tone: "ok",
       href: "/privacy",
     });
   } else if (facts.unverifiedContacts === 0) {
     items.push({
       id: "contacts",
-      title: "Contacts not yet verified",
-      detail: "Every contact in your 1:1 chats is verified with a safety number.",
+      title: t("checkup.unverified"),
+      detail: t("checkup.allVerified"),
       tone: "ok",
       href: "/privacy",
     });
   } else {
     items.push({
       id: "contacts",
-      title: "Contacts not yet verified",
+      title: t("checkup.unverified"),
       detail:
         facts.unverifiedContacts === 1
-          ? "1 contact is not verified with a safety number."
+          ? t("checkup.unverifiedOne")
           : facts.unverifiedContacts + " contacts are not verified with a safety number.",
       tone: "warn",
       href: "/privacy",
@@ -159,8 +160,8 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
 
   items.push({
     id: "emergency-erase",
-    title: "Emergency erase PIN",
-    detail: "Optional. For safety, this phone never shows whether an emergency erase PIN is set.",
+    title: t("nav.duressPin"),
+    detail: t("checkup.duressDetail"),
     tone: "info",
     href: "/duress-pin",
   });
@@ -168,19 +169,19 @@ export function buildCheckupItems(facts: CheckupFacts): CheckItem[] {
   if (facts.messagePolicy == null) {
     items.push({
       id: "who-can-message",
-      title: "Who can message you",
-      detail: "Not checked",
+      title: t("checkup.whoCanMessage"),
+      detail: t("common.notChecked"),
       tone: "unknown",
       href: "/privacy",
     });
   } else {
     items.push({
       id: "who-can-message",
-      title: "Who can message you",
+      title: t("checkup.whoCanMessage"),
       detail:
         facts.messagePolicy === "anyone"
-          ? "Anyone can send you a message request, even without your invite code."
-          : "Contacts only. Other people need your invite code.",
+          ? t("checkup.anyone")
+          : t("checkup.contactsOnly"),
       tone: "info",
       href: "/privacy",
     });

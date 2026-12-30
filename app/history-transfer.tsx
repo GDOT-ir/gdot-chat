@@ -29,22 +29,23 @@ import { HistoryKeepAwake, isTransferRunning, shouldKeepAwake } from "@/lib/hist
 import { appLockStore } from "@/lib/session/app-lock-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const MEDIA_CHOICES: { mode: MediaMode; title: string; detail: string }[] = [
-  { mode: "all", title: "All photos, videos, voice notes and files", detail: "Everything, including media this phone never opened if it is still on the server. Can be large." },
-  { mode: "recent", title: "Media from the last 30 days", detail: "Older media shows as a preview and can be downloaded later if the sender's copy still exists." },
-  { mode: "previews", title: "Previews only", detail: "Only messages and small previews. The quickest option." },
+  { mode: "all", title: t("backupCreate.mediaAll"), detail: t("history.allMediaDetail") },
+  { mode: "recent", title: t("backupCreate.media30"), detail: t("history.media30Detail") },
+  { mode: "previews", title: t("history.previews"), detail: t("history.previewsDetail") },
 ];
 
 export function formatBytes(n: number): string {
-  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
-  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (n < 1024 * 1024) return t("units.kb", { n: Math.max(1, Math.round(n / 1024)) });
+  if (n < 1024 * 1024 * 1024) return t("units.mb", { n: (n / (1024 * 1024)).toFixed(1) });
+  return t("units.gb", { n: (n / (1024 * 1024 * 1024)).toFixed(2) });
 }
 
 export function progressText(s: Pick<HistoryUiState, "messages" | "bytes" | "estimateBytes" | "role">): string {
-  const verb = s.role === "source" ? "Sent" : "Received";
-  const est = s.estimateBytes > 0 ? ` of about ${formatBytes(s.estimateBytes)}` : "";
-  return `${verb} ${s.messages} messages · ${formatBytes(s.bytes)}${est}`;
+  const verb = s.role === "source" ? t("history.sent") : t("history.received");
+  const est = s.estimateBytes > 0 ? " " + t("history.ofAbout", { size: formatBytes(s.estimateBytes) }) : "";
+  return t("history.progress", { verb: verb, messages: s.messages, bytes: formatBytes(s.bytes), estimate: est });
 }
 
 export default function HistoryTransferScreen() {
@@ -57,7 +58,7 @@ export default function HistoryTransferScreen() {
   const ui = useStore(svc.ui);
   const devices = useStore(services.deviceLinkService.store, (s) => s.devices);
   const mode: "receive" | "send" = params.mode === "send" ? "send" : "receive";
-  const deviceName = (id: string | null | undefined) => devices.find((d) => d.deviceId === id)?.name ?? "your other phone";
+  const deviceName = (id: string | null | undefined) => devices.find((d) => d.deviceId === id)?.name ?? t("common.yourOtherPhone");
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -128,7 +129,7 @@ export default function HistoryTransferScreen() {
       // Let the guard drop first, then leave (see the effect below).
       setAllowLeave(true);
     } catch {
-      setLeaveError("Wrong PIN.");
+      setLeaveError(t("history.wrongPin"));
       setLeavePin("");
     } finally {
       setLeaveBusy(false);
@@ -148,7 +149,7 @@ export default function HistoryTransferScreen() {
       try {
         await svc.startReceive();
       } catch (e: unknown) {
-        if (!gone) setError(friendlyErrorMessage(e, "Could not start.", "history-transfer"));
+        if (!gone) setError(friendlyErrorMessage(e, t("history.startFailed"), "history-transfer"));
       } finally {
         if (!gone) setBusy(false);
       }
@@ -184,13 +185,13 @@ export default function HistoryTransferScreen() {
         const r = await svc.inspectQr(text.trim());
         if (params.device && r.deviceId !== params.device) {
           svc.discardScan();
-          throw new Error(`This QR code is from a different device, not “${deviceName(params.device)}”.`);
+          throw new Error(t("history.differentDevice", { name: deviceName(params.device) }));
         }
         scannedRef.current = true;
         setScannedDevice(r.deviceId);
         setError(null);
       } catch (e) {
-        Alert.alert("Can't use this code", friendlyErrorMessage(e, "This code is not valid.", "history-transfer"));
+        Alert.alert(t("history.cantUseTitle"), friendlyErrorMessage(e, t("history.invalidCode"), "history-transfer"));
       } finally {
         setBusy(false);
         handling.current = false;
@@ -208,7 +209,7 @@ export default function HistoryTransferScreen() {
       setPin("");
     } catch (e) {
       const msg = friendlyErrorMessage(e, "Try again.", "history-transfer");
-      Alert.alert("Could not start", /AUTH_FAILED|PIN|wrong/i.test(msg) ? "Wrong PIN." : msg);
+      Alert.alert(t("history.couldNotStart"), /AUTH_FAILED|PIN|wrong/i.test(msg) ? t("history.wrongPin") : msg);
       setPin("");
     } finally {
       setBusy(false);
@@ -216,9 +217,9 @@ export default function HistoryTransferScreen() {
   };
 
   const onCancel = () =>
-    Alert.alert("Stop copying chats?", "Chats already copied to the new phone are removed again. You can start over later.", [
-      { text: "Keep going", style: "cancel" },
-      { text: "Stop", style: "destructive", onPress: () => void svc.cancel() },
+    Alert.alert(t("history.stopTitle"), t("history.stopBody"), [
+      { text: t("common.keepGoing"), style: "cancel" },
+      { text: t("common.stop"), style: "destructive", onPress: () => void svc.cancel() },
     ]);
 
   const close = () => {
@@ -233,56 +234,56 @@ export default function HistoryTransferScreen() {
       <ScrollView contentContainerStyle={styles.container} testID="history-progress">
         {ui.phase === "waiting" ? (
           <>
-            <ThemedText type="subtitle">Waiting for {peer}</ThemedText>
-            <ThemedText style={styles.sub}>Keep the app open on both phones.</ThemedText>
+            <ThemedText type="subtitle">{t("history.waitingFor", { peer: peer })}</ThemedText>
+            <ThemedText style={styles.sub}>{t("history.keepOpenBoth")}</ThemedText>
             <ActivityIndicator />
           </>
         ) : null}
         {ui.phase === "sending" || ui.phase === "receiving" || ui.phase === "finishing" ? (
           <>
-            <ThemedText type="subtitle">{ui.role === "source" ? `Copying your chats to ${peer}` : `Copying your chats from ${peer}`}</ThemedText>
+            <ThemedText type="subtitle">{ui.role === "source" ? t("history.copyingTo", { peer: peer }) : t("history.copyingFrom", { peer: peer })}</ThemedText>
             <ThemedText testID="history-progress-text">{progressText(ui)}</ThemedText>
             <ActivityIndicator />
-            <ThemedText style={styles.sub}>Keep the app open on both phones and stay online. The screen stays on while copying. If the connection drops it continues where it stopped.</ThemedText>
+            <ThemedText style={styles.sub}>{t("history.copyingBody")}</ThemedText>
           </>
         ) : null}
         {ui.phase === "paused" ? (
           <View style={styles.notice} testID="history-paused">
-            <ThemedText type="defaultSemiBold">Paused</ThemedText>
-            <ThemedText style={styles.sub}>{ui.error ?? "The other phone stopped answering."} {progressText(ui)}</ThemedText>
+            <ThemedText type="defaultSemiBold">{t("history.paused")}</ThemedText>
+            <ThemedText style={styles.sub}>{ui.error ?? t("history.stoppedAnswering")} {progressText(ui)}</ThemedText>
             <ScalePressable testID="history-resume" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void svc.resume()}>
-              <ThemedText style={styles.buttonText}>Continue</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>
             </ScalePressable>
           </View>
         ) : null}
         {ui.phase === "done" ? (
           <>
-            <ThemedText type="subtitle" testID="history-done">All chats copied</ThemedText>
+            <ThemedText type="subtitle" testID="history-done">{t("history.allCopied")}</ThemedText>
             <ThemedText>{progressText(ui)}</ThemedText>
             <ScalePressable testID="history-close" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={close}>
-              <ThemedText style={styles.buttonText}>Done</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("common.done")}</ThemedText>
             </ScalePressable>
           </>
         ) : null}
         {ui.phase === "failed" || ui.phase === "cancelled" ? (
           <>
-            <ThemedText type="subtitle" testID="history-ended">{ui.phase === "failed" ? "Copying failed" : "Copying stopped"}</ThemedText>
+            <ThemedText type="subtitle" testID="history-ended">{ui.phase === "failed" ? t("history.failed") : t("history.stopped")}</ThemedText>
             {ui.error ? <ThemedText style={styles.error}>{ui.error}</ThemedText> : null}
-            <ThemedText style={styles.sub}>Nothing half-copied stays on the new phone. You can start again from Devices.</ThemedText>
+            <ThemedText style={styles.sub}>{t("history.nothingHalf")}</ThemedText>
             <ScalePressable testID="history-close" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={close}>
-              <ThemedText style={styles.buttonText}>Close</ThemedText>
+              <ThemedText style={styles.buttonText}>{t("common.close")}</ThemedText>
             </ScalePressable>
           </>
         ) : null}
         <Modal visible={leaveAsk} transparent animationType="fade" onRequestClose={() => setLeaveAsk(false)}>
           <View style={styles.modalBg}>
             <View style={styles.modalCard} testID="history-leave-dialog">
-              <ThemedText type="defaultSemiBold">Enter your PIN to leave</ThemedText>
-              <ThemedText style={styles.sub}>Copying keeps going while this screen is open. Leaving does not stop it; you can come back from Devices.</ThemedText>
-              <TextInput testID="history-leave-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={leavePin} onChangeText={setLeavePin} />
+              <ThemedText type="defaultSemiBold">{t("history.enterPinToLeave")}</ThemedText>
+              <ThemedText style={styles.sub}>{t("history.leaveBody")}</ThemedText>
+              <TextInput testID="history-leave-pin" style={styles.input} placeholder={t("common.pinPlaceholder")} secureTextEntry keyboardType="number-pad" autoComplete="off" value={leavePin} onChangeText={setLeavePin} />
               {leaveError ? <ThemedText style={styles.error} testID="history-leave-error">{leaveError}</ThemedText> : null}
               <ScalePressable testID="history-leave-confirm" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={leaveBusy || leavePin.length < 4} onPress={() => void confirmLeave()}>
-                {leaveBusy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Leave</ThemedText>}
+                {leaveBusy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("groupInvite.leave")}</ThemedText>}
               </ScalePressable>
               <ScalePressable
                 testID="history-leave-stay"
@@ -295,14 +296,14 @@ export default function HistoryTransferScreen() {
                   setLeavePin("");
                 }}
               >
-                <ThemedText>Stay</ThemedText>
+                <ThemedText>{t("common.stay")}</ThemedText>
               </ScalePressable>
             </View>
           </View>
         </Modal>
         {ui.phase === "waiting" || ui.phase === "sending" || ui.phase === "receiving" || ui.phase === "paused" ? (
           <ScalePressable testID="history-cancel" style={styles.secondary} contentStyle={{ alignItems: "center" }} onPress={onCancel}>
-            <ThemedText style={styles.danger}>Stop</ThemedText>
+            <ThemedText style={styles.danger}>{t("common.stop")}</ThemedText>
           </ScalePressable>
         ) : null}
       </ScrollView>
@@ -314,9 +315,9 @@ export default function HistoryTransferScreen() {
     const left = ui.qrExpiresAt ? Math.max(0, Math.ceil((ui.qrExpiresAt - now) / 1000)) : 0;
     return (
       <ScrollView contentContainerStyle={styles.container}>
-        <ThemedText type="subtitle">Get your chats on this phone</ThemedText>
+        <ThemedText type="subtitle">{t("history.getTitle")}</ThemedText>
         <ThemedText style={styles.sub}>
-          On your old phone open Devices, tap “Send chats” next to this phone and scan this code. The old phone asks for its PIN. Keep both phones next to each other.
+          {t("history.getBody")}
         </ThemedText>
         {error ? <ThemedText style={styles.error} testID="history-error">{error}</ThemedText> : null}
         {ui.error ? <ThemedText style={styles.error} testID="history-error">{ui.error}</ThemedText> : null}
@@ -325,7 +326,7 @@ export default function HistoryTransferScreen() {
             <View style={styles.qr} testID="history-qr">
               <QRCode value={ui.qrText} size={240} />
             </View>
-            <ThemedText style={styles.sub} testID="history-qr-expiry">{`This code works once and expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}.`}</ThemedText>
+            <ThemedText style={styles.sub} testID="history-qr-expiry">{t("historyTransfer.qrExpiry", { minutes: Math.floor(left / 60), seconds: String(left % 60).padStart(2, "0") })}</ThemedText>
           </>
         ) : busy ? (
           <ActivityIndicator />
@@ -337,10 +338,10 @@ export default function HistoryTransferScreen() {
             contentStyle={{ alignItems: "center" }}
             onPress={() => {
               svc.stopReceive();
-              void svc.startReceive().catch((e: unknown) => setError(friendlyErrorMessage(e, "Could not start.", "history-transfer")));
+              void svc.startReceive().catch((e: unknown) => setError(friendlyErrorMessage(e, t("history.startFailed"), "history-transfer")));
             }}
           >
-            <ThemedText style={styles.buttonText}>Show a new code</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("history.showNewCode")}</ThemedText>
           </ScalePressable>
         ) : null}
         <ScalePressable
@@ -352,7 +353,7 @@ export default function HistoryTransferScreen() {
             router.back();
           }}
         >
-          <ThemedText>Not now</ThemedText>
+          <ThemedText>{t("history.notNow")}</ThemedText>
         </ScalePressable>
       </ScrollView>
     );
@@ -362,8 +363,8 @@ export default function HistoryTransferScreen() {
   if (!scannedDevice) {
     return (
       <ScrollView contentContainerStyle={styles.container}>
-        <ThemedText type="subtitle">Scan the code on {deviceName(params.device)}</ThemedText>
-        <ThemedText style={styles.sub}>On the other phone open Devices and tap “Get chats from another phone”. It shows a QR code.</ThemedText>
+        <ThemedText type="subtitle">{t("history.scanOn", { device: deviceName(params.device) })}</ThemedText>
+        <ThemedText style={styles.sub}>{t("history.scanBody")}</ThemedText>
         {permission?.granted ? (
           <View style={styles.camera}>
             <CameraView
@@ -375,13 +376,13 @@ export default function HistoryTransferScreen() {
           </View>
         ) : (
           <ScalePressable style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => void requestPermission()}>
-            <ThemedText style={styles.buttonText}>Allow camera</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("serverPin.allowCamera")}</ThemedText>
           </ScalePressable>
         )}
-        <ThemedText style={styles.sub}>Or paste the code text:</ThemedText>
-        <TextInput testID="history-manual-input" style={styles.input} placeholder="gdot-hist:v1:…" autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
+        <ThemedText style={styles.sub}>{t("history.pasteLabel")}</ThemedText>
+        <TextInput testID="history-manual-input" style={styles.input} placeholder={t("history.pastePlaceholder")} autoCapitalize="none" autoCorrect={false} value={manual} onChangeText={setManual} />
         <ScalePressable testID="history-manual-continue" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || !manual.trim()} onPress={() => void onCode(manual)}>
-          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Continue</ThemedText>}
+          {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("register.continue")}</ThemedText>}
         </ScalePressable>
       </ScrollView>
     );
@@ -389,11 +390,11 @@ export default function HistoryTransferScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <ThemedText type="subtitle">Copy all your chats to “{deviceName(scannedDevice)}”?</ThemedText>
+      <ThemedText type="subtitle">{t("history.copyAllTitle", { device: deviceName(scannedDevice) })}</ThemedText>
       <ThemedText style={styles.sub}>
-        Every 1:1 chat and group on this phone is copied, end-to-end encrypted. The server only passes on scrambled pieces and deletes each one as soon as the other phone has it (at most after 24 hours).
+        {t("history.copyAllBody")}
       </ThemedText>
-      <ThemedText type="defaultSemiBold">Media</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("backupCreate.media")}</ThemedText>
       {MEDIA_CHOICES.map((c) => (
         <ScalePressable
           key={c.mode}
@@ -408,10 +409,10 @@ export default function HistoryTransferScreen() {
           <ThemedText style={styles.sub}>{c.detail}</ThemedText>
         </ScalePressable>
       ))}
-      <ThemedText type="defaultSemiBold">Your app PIN</ThemedText>
-      <TextInput testID="history-pin" style={styles.input} placeholder="PIN" secureTextEntry keyboardType="number-pad" autoComplete="off" value={pin} onChangeText={setPin} />
+      <ThemedText type="defaultSemiBold">{t("backupCreate.pinPlaceholder")}</ThemedText>
+      <TextInput testID="history-pin" style={styles.input} placeholder={t("common.pinPlaceholder")} secureTextEntry keyboardType="number-pad" autoComplete="off" value={pin} onChangeText={setPin} />
       <ScalePressable testID="history-send" style={styles.button} contentStyle={{ alignItems: "center" }} disabled={busy || pin.length < 4} onPress={() => void onSend()}>
-        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Copy chats</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("history.copyButton")}</ThemedText>}
       </ScalePressable>
       <ScalePressable
         testID="history-rescan"
@@ -425,7 +426,7 @@ export default function HistoryTransferScreen() {
           setPin("");
         }}
       >
-        <ThemedText>Scan again</ThemedText>
+        <ThemedText>{t("history.scanAgain")}</ThemedText>
       </ScalePressable>
     </ScrollView>
   );

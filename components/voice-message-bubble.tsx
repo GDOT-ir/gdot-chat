@@ -21,6 +21,7 @@ import Animated, {
 import { VoiceWaveformSkia } from "@/components/voice-waveform-skia";
 import { useThemeStore, useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const ICON_MS = 200;
 const ICON_EASE = Easing.out(Easing.cubic);
 
@@ -375,7 +376,7 @@ function VoiceChrome({
           onPress={onToggle}
           accessibilityRole="button"
           accessibilityLabel={
-            playing ? "Pause voice message" : "Play voice message"
+            playing ? t("bubbles.pauseVoice") : t("bubbles.playVoice")
           }
           style={[
             styles.playButton,

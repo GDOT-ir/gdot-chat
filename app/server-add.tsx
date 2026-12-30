@@ -19,7 +19,8 @@ import type { CheckedDraft, ServerDraft } from "@/lib/servers/profile-service";
 import { defaultAnchorIndex, LEAF_MODE_WARNING } from "@/lib/servers/server-ui-text";
 import { useAppServices } from "@/lib/services/app-services-context";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : "Unknown error");
+import { t } from "@/lib/i18n";
+const errText = (e: unknown) => (e instanceof Error ? e.message : t("serverDetail.unknownError"));
 
 export default function ServerAddScreen() {
   const colors = useColors();
@@ -75,7 +76,7 @@ export default function ServerAddScreen() {
     run(async () => {
       if (!checked) return;
       const r = await services.profiles.saveChecked(checked, { switchNow });
-      if (switchNow && !r.restarted) Alert.alert("Restart the app", "Close the app completely and open it again to use " + r.profile.displayName + ".");
+      if (switchNow && !r.restarted) Alert.alert(t("common.restartAppTitle"), t("servers.restartToUse", { name: r.profile.displayName }));
       if (!switchNow) router.replace("/servers" as Href);
     });
 
@@ -86,15 +87,15 @@ export default function ServerAddScreen() {
         <ThemedText type="subtitle">{p.displayName}</ThemedText>
         <ThemedText style={ui.muted}>{p.baseUrl}</ThemedText>
         <View style={ui.card}>
-          <ThemedText type="defaultSemiBold">Server ID</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("serverAdd.id")}</ThemedText>
           <ThemedText testID="server-add-id" style={ui.mono} selectable>
             {p.serverId}
           </ThemedText>
-          {p.pins.length ? <ThemedText type="defaultSemiBold">Server security code</ThemedText> : null}
+          {p.pins.length ? <ThemedText type="defaultSemiBold">{t("serverAdd.securityCode")}</ThemedText> : null}
           {p.pins.map((x) => (
             <Fingerprint key={x.sha256} pin={x.sha256} />
           ))}
-          {p.trustMode !== "pinned" ? <ThemedText style={ui.warn}>Not pinned — development builds only.</ThemedText> : null}
+          {p.trustMode !== "pinned" ? <ThemedText style={ui.warn}>{t("serverAdd.notPinned")}</ThemedText> : null}
         </View>
         <ServerLegalLinks
           privacyPolicyUrl={p.privacyPolicyUrl}
@@ -103,14 +104,12 @@ export default function ServerAddScreen() {
           testIDPrefix="server-add-legal"
         />
         {checked.needsUpdate ? (
-          <ThemedText testID="server-add-update" style={ui.warn}>
-            This server needs a newer version of the app ({checked.info.minClientVersion}). Update the app before using it.
-          </ThemedText>
+          <ThemedText testID="server-add-update" style={ui.warn}>{t("serverAdd.needsNewer", { version: checked.info.minClientVersion ?? "" })}</ThemedText>
         ) : null}
         {error ? <ThemedText style={ui.error}>{error}</ThemedText> : null}
-        <PrimaryButton label="Add and switch to it" testID="server-add-switch" busy={busy} onPress={() => void save(true)} />
-        <SecondaryButton label="Add, keep using this server" testID="server-add-save" disabled={busy} onPress={() => void save(false)} />
-        <SecondaryButton label="Cancel" onPress={() => setChecked(null)} />
+        <PrimaryButton label={t("serverAdd.addAndSwitch")} testID="server-add-switch" busy={busy} onPress={() => void save(true)} />
+        <SecondaryButton label={t("serverAdd.addKeep")} testID="server-add-save" disabled={busy} onPress={() => void save(false)} />
+        <SecondaryButton label={t("mesh.cancel")} onPress={() => setChecked(null)} />
       </ScrollView>
     );
   }
@@ -119,9 +118,9 @@ export default function ServerAddScreen() {
     const cert = probe.chain[probe.pick]!;
     return (
       <ScrollView contentContainerStyle={ui.container} testID="server-add-probe">
-        <ThemedText type="subtitle">Check the server’s fingerprint</ThemedText>
+        <ThemedText type="subtitle">{t("serverAdd.checkFingerprint")}</ThemedText>
         <ThemedText style={ui.muted}>
-          Compare this fingerprint with the one the server’s admin gave you (in person, or over a channel you already trust). Continue only if every group matches.
+          {t("serverAdd.compareFingerprint")}
         </ThemedText>
         {probe.chain.map((c, i) => (
           <ScalePressable
@@ -132,7 +131,7 @@ export default function ServerAddScreen() {
             contentStyle={{ gap: 6 }}
             onPress={() => setProbe({ ...probe, pick: i })}
           >
-            <ThemedText type="defaultSemiBold">{i === 0 ? "Server certificate" : c.isCa ? "Certificate authority" : "Certificate"}</ThemedText>
+            <ThemedText type="defaultSemiBold">{i === 0 ? t("serverAdd.serverCertificate") : c.isCa ? t("serverAdd.certificateAuthority") : t("serverAdd.certificate")}</ThemedText>
             <ThemedText style={ui.muted}>{c.subject}</ThemedText>
             <Fingerprint pin={c.pin} testID={"server-probe-fp-" + i} />
           </ScalePressable>
@@ -140,46 +139,46 @@ export default function ServerAddScreen() {
         {probe.pick === 0 ? <ThemedText style={ui.warn}>{LEAF_MODE_WARNING}</ThemedText> : null}
         {error ? <ThemedText style={ui.error}>{error}</ThemedText> : null}
         <PrimaryButton
-          label="The fingerprint matches — trust it"
+          label={t("serverAdd.matches")}
           testID="server-probe-trust"
           busy={busy}
           onPress={() => void check(services.profiles.withConfirmedPin(probe.draft, cert.pin, probe.pick === 0 ? "leaf" : "anchor"))}
         />
-        <SecondaryButton label="It doesn't match — cancel" testID="server-probe-cancel" onPress={() => setProbe(null)} />
+        <SecondaryButton label={t("serverAdd.noMatch")} testID="server-probe-cancel" onPress={() => setProbe(null)} />
       </ScrollView>
     );
   }
 
   return (
     <ScrollView contentContainerStyle={ui.container} testID="server-add-screen">
-      <ThemedText type="subtitle">Scan the server’s code</ThemedText>
-      <ThemedText style={ui.muted}>The server’s admin can show a code with its address and security code.</ThemedText>
-      <PrimaryButton label="Scan code" testID="server-add-scan" disabled={busy} onPress={() => setScan(true)} />
-      <Field label="Or paste the code" value={code} onChangeText={setCode} placeholder="gdot-server:v1:…" testID="server-add-code" />
-      <SecondaryButton label="Use this code" testID="server-add-code-go" disabled={busy || !code.trim()} onPress={() => fromCode(code)} />
+      <ThemedText type="subtitle">{t("serverAdd.scanTitle")}</ThemedText>
+      <ThemedText style={ui.muted}>{t("serverAdd.scanBody")}</ThemedText>
+      <PrimaryButton label={t("serverAdd.scanCode")} testID="server-add-scan" disabled={busy} onPress={() => setScan(true)} />
+      <Field label={t("serverAdd.pasteCode")} value={code} onChangeText={setCode} placeholder={t("serverAdd.codePlaceholder")} testID="server-add-code" />
+      <SecondaryButton label={t("serverAdd.useCode")} testID="server-add-code-go" disabled={busy || !code.trim()} onPress={() => fromCode(code)} />
 
       <ThemedText type="subtitle" style={{ marginTop: 12 }}>
-        Or enter it yourself
+        {t("serverAdd.enterYourself")}
       </ThemedText>
-      <Field label="Address" value={url} onChangeText={setUrl} placeholder="https://chat.example.org" keyboardType="url" testID="server-add-url" />
-      <Field label="Name (optional)" value={name} onChangeText={setName} placeholder="Work" testID="server-add-name" />
-      <Field label="Security code (from the server's admin)" value={pins} onChangeText={setPins} placeholder="Code from the admin" multiline testID="server-add-pins" />
-      <Field label="Backup security code (optional)" value={backupPins} onChangeText={setBackupPins} placeholder="Code from the admin" multiline testID="server-add-backup" />
+      <Field label={t("serverAdd.address")} value={url} onChangeText={setUrl} placeholder="https://chat.example.org" keyboardType="url" testID="server-add-url" />
+      <Field label={t("serverAdd.nameOptional")} value={name} onChangeText={setName} placeholder={t("serverAdd.namePlaceholder")} testID="server-add-name" />
+      <Field label={t("serverAdd.codeFromAdmin")} value={pins} onChangeText={setPins} placeholder={t("serverAdd.adminPlaceholder")} multiline testID="server-add-pins" />
+      <Field label={t("serverAdd.backupCode")} value={backupPins} onChangeText={setBackupPins} placeholder={t("serverAdd.adminPlaceholder")} multiline testID="server-add-backup" />
       <View style={ui.row}>
         <Switch testID="server-add-leaf" value={leaf} onValueChange={setLeaf} />
-        <ThemedText style={{ flex: 1 }}>This code is for the server’s own certificate</ThemedText>
+        <ThemedText style={{ flex: 1 }}>{t("serverAdd.ownCertificate")}</ThemedText>
       </View>
       {leaf ? <ThemedText style={ui.warn}>{LEAF_MODE_WARNING}</ThemedText> : null}
       <ThemedText style={ui.muted}>
-        No security code? The app shows the server’s security code next, for you to compare.{isDevBuild() ? " (Development build: http addresses are allowed.)" : ""}
+        {t("serverAdd.noCode")}{isDevBuild() ? t("serverAdd.devHttp") : ""}
       </ThemedText>
       {error ? (
         <ThemedText testID="server-add-error" style={ui.error}>
           {error}
         </ThemedText>
       ) : null}
-      <PrimaryButton label="Check server" testID="server-add-check" busy={busy} disabled={!url.trim()} onPress={() => void fromManual()} />
-      <QrScanModal visible={scan} title="Scan the server's code" onCode={fromCode} onClose={() => setScan(false)} />
+      <PrimaryButton label={t("serverAdd.checkServer")} testID="server-add-check" busy={busy} disabled={!url.trim()} onPress={() => void fromManual()} />
+      <QrScanModal visible={scan} title={t("serverAdd.scanTitleShort")} onCode={fromCode} onClose={() => setScan(false)} />
     </ScrollView>
   );
 }

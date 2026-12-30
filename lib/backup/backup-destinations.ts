@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 /**
  * Phase 3 round 3 — where a finished backup file may go.
  *
@@ -27,7 +28,7 @@ export function makeDestinationPolicy(allowed: readonly BackupDestinationKind[] 
 
 export const defaultDestinationPolicy: BackupDestinationPolicy = makeDestinationPolicy();
 export const INTRANET_LOCAL_BACKUP_ONLY_TOGGLE_ID = "intranet-local-backup-only";
-export const INTRANET_LOCAL_ONLY_REASON = "Local-only backup mode is enabled. Turn off 'Keep backups on this phone only' in Settings → Advanced to share backups to other apps.";
+export const INTRANET_LOCAL_ONLY_REASON = t("backup.localOnlyReason");
 
 /**
  * Dynamic backup destination policy backed by a live local-only/Intranet toggle.

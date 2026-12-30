@@ -54,3 +54,9 @@ export const KeyboardAvoidingView = "KeyboardAvoidingView";
 export const Alert = { alert: () => {} };
 
 export const Share = { share: async (_content: unknown) => ({ action: "dismissedAction" }) };
+
+export const I18nManager = {
+  isRTL: false,
+  allowRTL: (_allow: boolean) => {},
+  forceRTL: (_force: boolean) => {},
+};

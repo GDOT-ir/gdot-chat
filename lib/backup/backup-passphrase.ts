@@ -11,6 +11,7 @@ import { randomBytes } from "@noble/hashes/utils";
 
 import { EFF_SHORT_WORDLIST } from "./eff-short-wordlist";
 
+import { t } from "@/lib/i18n";
 /** NFKC + trim, so the same passphrase typed on two keyboards derives the same key. (No crypto imports here: screens use this file.) */
 export function normalizePassphrase(p: string): string {
   return p.normalize("NFKC").trim();
@@ -30,7 +31,7 @@ const COMMON = [
   "qwerty",
   "letmein",
   "iloveyou",
-  "admin",
+  t("common.admin"),
   "welcome",
   "monkey",
   "dragon",
@@ -121,13 +122,13 @@ export function checkBackupPassphrase(raw: string, opts: { pin?: string | null }
   const len = [...s].length;
   if (len < BACKUP_PASSPHRASE_MIN) return weak("Use at least " + BACKUP_PASSPHRASE_MIN + " characters.");
   if (len > BACKUP_PASSPHRASE_MAX) return weak("Use at most " + BACKUP_PASSPHRASE_MAX + " characters.");
-  if (opts.pin && normalizePassphrase(opts.pin).toLowerCase() === s.toLowerCase()) return weak("Do not use your app PIN. Pick a different password.");
-  if (/^[0-9\s]+$/.test(s)) return weak("Only digits is too easy to guess. Use words or letters too.");
-  if (new Set([...s]).size <= 2 || isRepeated(s)) return weak("A repeated character or pattern is too easy to guess.");
-  if (isRunLike(s)) return weak("Keyboard or alphabet sequences are too easy to guess.");
+  if (opts.pin && normalizePassphrase(opts.pin).toLowerCase() === s.toLowerCase()) return weak(t("backupPassword.notPin"));
+  if (/^[0-9\s]+$/.test(s)) return weak(t("backupPassword.onlyDigits"));
+  if (new Set([...s]).size <= 2 || isRepeated(s)) return weak(t("backupPassword.repeated"));
+  if (isRunLike(s)) return weak(t("backupPassword.sequence"));
   const core = s.toLowerCase().replace(/[^a-z]/g, "");
   if (COMMON.some((c) => core === c || (core.startsWith(c) && core.length - c.length <= 4) || core === c + c)) {
-    return weak("This is a well-known password. Pick something less common.");
+    return weak(t("backupPassword.wellKnown"));
   }
   let bits = entropyBits(s);
   // A generated passphrase (or one made the same way): distinct words from the EFF list.
@@ -135,8 +136,8 @@ export function checkBackupPassphrase(raw: string, opts: { pin?: string | null }
   if (ws.length >= GENERATED_WORDS && new Set(ws).size === ws.length && ws.every((w) => EFF_SET.has(w))) {
     bits = Math.max(bits, Math.floor(ws.length * Math.log2(EFF_SHORT_WORDLIST.length)));
   }
-  if (bits < 40) return weak("Too easy to guess. Add more words or characters.", bits);
-  if (bits < 60) return { strength: "fair", ok: true, reason: "Fair. A longer password (for example 5 or 6 random words) is safer.", bits };
+  if (bits < 40) return weak(t("backupPassword.tooEasy"), bits);
+  if (bits < 60) return { strength: "fair", ok: true, reason: t("backupPassword.fair"), bits };
   return { strength: "strong", ok: true, reason: null, bits };
 }
 

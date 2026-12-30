@@ -35,6 +35,7 @@ import { useComposerMediaSend } from "./composer/use-composer-media-send";
 import { useComposerRecording } from "./composer/use-composer-recording";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export { RoomVideoOverlay };
 export type {
   RoomComposerHandle,
@@ -138,7 +139,7 @@ export const RoomComposer = memo(
       setConsentBusy(true);
       void syncService.confirmFirstContactIdentified(conversationId).then(
         () => setNeedsFirstContactConsent(false),
-        (e: unknown) => setComposerError(friendlyErrorMessage(e, "Could not confirm first message.", "room-composer")),
+        (e: unknown) => setComposerError(friendlyErrorMessage(e, t("firstContact.failed"), "room-composer")),
       ).finally(() => setConsentBusy(false));
     }, [conversationId, mode, syncService]);
 
@@ -184,7 +185,7 @@ export const RoomComposer = memo(
       getDraft,
       setDraft,
       clearDraft,
-      sendBlockMessage: sendBlockMessage ?? (needsFirstContactConsent ? "Confirm the notice above before sending your first message." : null),
+      sendBlockMessage: sendBlockMessage ?? (needsFirstContactConsent ? t("firstContact.confirmFirst") : null),
       onReloadMessages,
       onError,
       resetComposerAfterSend: recording.resetComposerAfterSend,

@@ -15,15 +15,16 @@ import type { DeviceLinkState } from "@/lib/identity/device-link-service";
 import { formatActivation } from "@/lib/identity/device-name";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 export function devicePendingBannerText(s: DeviceLinkState): string | null {
   if (s.thisDevice?.state === "PENDING" && s.thisDevice.activatesAt)
-    return `This phone becomes active on ${formatActivation(s.thisDevice.activatesAt)}. Until then you won't receive messages here.`;
-  if (s.cosignRequests.length > 0) return "A new device is waiting for your approval. Tap to review.";
+    return t("pendingBanner.thisPhone", { date: formatActivation(s.thisDevice.activatesAt) });
+  if (s.cosignRequests.length > 0) return t("pendingBanner.newWaiting");
   if (s.thisDevice?.state === "ACTIVE" && s.pendingOthers.length > 0) {
     const n = s.pendingOthers.length;
     return n === 1
-      ? "A new device was added to your account and becomes active after its waiting time. Not you? Tap to cancel it."
-      : `${n} new devices were added to your account. Not you? Tap to cancel them.`;
+      ? t("pendingBanner.addedOne")
+      : t("pendingBanner.addedMany", { count: n });
   }
   return null;
 }

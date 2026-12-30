@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 /** Control plaintext carried over 1:1 Signal sessions for Sender Keys. */
 
 export type SenderKeyRequestWire = {
@@ -61,6 +62,6 @@ export function formatGroupSystemMessage(
     case "left":
       return `${actorLabel} left the group`;
     default:
-      return `Group updated`;
+      return t("system.groupUpdated");
   }
 }

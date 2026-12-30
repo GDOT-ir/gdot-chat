@@ -1,3 +1,4 @@
+import { t } from "@/lib/i18n";
 export type DeliveryTickTone = "none" | "pending" | "waiting" | "default" | "read" | "failed";
 
 export type DeliveryIndicator = {
@@ -35,22 +36,22 @@ export function deliveryIndicatorForStatus(
     deliveryStatus === "sending" ||
     deliveryStatus === "uploading"
   ) {
-    return { text: " ◷", tone: "pending", label: "Sending" };
+    return { text: " ◷", tone: "pending", label: t("status.sending") };
   }
   if (deliveryStatus === "sent") {
-    return { text: " ✓", tone: "default", label: "Sent" };
+    return { text: " ✓", tone: "default", label: t("history.sent") };
   }
   if (deliveryStatus === "delivered") {
-    return { text: " ✓✓", tone: "default", label: "Delivered" };
+    return { text: " ✓✓", tone: "default", label: t("status.delivered") };
   }
   if (deliveryStatus === "read") {
-    return { text: " ✓✓", tone: "read", label: "Read" };
+    return { text: " ✓✓", tone: "read", label: t("status.read") };
   }
   if (deliveryStatus === "waiting_for_group_key" || deliveryStatus === "waiting_for_peer_key") {
-    return { text: " ◷ Waiting to send securely", tone: "waiting", label: "Waiting to send securely" };
+    return { text: " " + t("delivery.waitingSecure"), tone: "waiting", label: t("bubbles.waitingSecurely") };
   }
   if (deliveryStatus === "failed") {
-    return { text: " !", tone: "failed", label: "Failed to send" };
+    return { text: " !", tone: "failed", label: t("status.failed") };
   }
   return EMPTY_INDICATOR;
 }
@@ -76,5 +77,5 @@ export function deliveryTicksForStatus(
 export function deliveryTransportBadgeLabel(
   deliveryTransport: "server" | "mesh" | string | undefined,
 ): string {
-  return deliveryTransport === "mesh" ? "Nearby" : "";
+  return deliveryTransport === "mesh" ? t("common.nearby") : "";
 }

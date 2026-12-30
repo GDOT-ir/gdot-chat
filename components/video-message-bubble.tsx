@@ -20,6 +20,7 @@ import { CircularProgressRing } from "@/components/circular-progress-ring";
 import { EncryptedVideo } from "gdot-encrypted-media";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export const VIDEO_BUBBLE_SIZE = 160;
 const PLAY_SCALE = 1.7;
 export const VIDEO_BUBBLE_PLAY_SCALE = PLAY_SCALE;
@@ -196,7 +197,7 @@ function EncryptedVideoBubble({
       translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
       setPlaying(false);
       setProgress(0);
-      setErrorMessage(message || "playback error");
+      setErrorMessage(message || t("video.playbackError"));
       onDeactivate();
     },
     [onDeactivate, scale, translateX],
@@ -239,10 +240,10 @@ function EncryptedVideoBubble({
       accessibilityRole="button"
       accessibilityLabel={
         errorMessage !== null
-          ? "Video message could not be played. Tap to retry"
+          ? t("bubbles.videoPlayFailed")
           : playing
-            ? "Pause video message"
-            : "Play video message"
+            ? t("bubbles.pauseVideo")
+            : t("bubbles.playVideo")
       }
       style={({ pressed }) => [styles.pressable, pressed && { opacity: 0.92 }]}
     >
@@ -315,7 +316,7 @@ function EncryptedVideoBubble({
           />
           {errorMessage !== null ? (
             <View style={styles.errorOverlay} testID="video-bubble-error">
-              <Text style={styles.errorText}>Can&apos;t play{"\n"}Tap to retry</Text>
+              <Text style={styles.errorText}>{t("bubbles.cantPlay")}{"\n"}{t("bubbles.tapRetry")}</Text>
             </View>
           ) : null}
         </View>
@@ -432,7 +433,7 @@ function PlainVideoBubble({
       onPress={togglePlayback}
       accessibilityRole="button"
       accessibilityLabel={
-        playing ? "Pause video message" : "Play video message"
+        playing ? t("bubbles.pauseVideo") : t("bubbles.playVideo")
       }
       style={({ pressed }) => [styles.pressable, pressed && { opacity: 0.92 }]}
     >

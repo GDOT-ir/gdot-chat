@@ -5,6 +5,7 @@ import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type RoomHeaderOptionsProps = {
   title: string;
   backTitle?: string;
@@ -18,7 +19,7 @@ export type RoomHeaderOptionsProps = {
  */
 export const RoomHeaderOptions = memo(function RoomHeaderOptions({
   title,
-  backTitle = "Chats",
+  backTitle = t("chats.title"),
   infoButtonLabel = "Info",
   infoButtonTestID,
   onPressInfo,

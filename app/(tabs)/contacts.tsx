@@ -14,6 +14,7 @@ import { useConversations } from "@/hooks/use-conversations";
 import { filterConversations } from "@/lib/chat/filter-conversations";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const AVATAR = 46;
 
 export default function ContactsTabScreen() {
@@ -41,20 +42,20 @@ export default function ContactsTabScreen() {
             lightColor={colors.text}
             darkColor={colors.text}
           >
-            Contacts
+            {t("contacts.title")}
           </ThemedText>
           <ThemedText
             style={[styles.sub, { color: colors.textMuted }]}
             lightColor={colors.textMuted}
             darkColor={colors.textMuted}
           >
-            People you have started a chat with.
+            {t("contacts.subtitle")}
           </ThemedText>
         </View>
         <ScalePressable
           accessibilityRole="button"
           testID="contacts-add-button"
-          accessibilityLabel="Add contact"
+          accessibilityLabel={t("chats.addContactA11y")}
           style={[
             styles.iconButton,
             {
@@ -96,7 +97,7 @@ export default function ContactsTabScreen() {
                 lightColor={colors.text}
                 darkColor={colors.text}
               >
-                {searchQuery.trim() ? "No matching contacts" : "No contacts yet"}
+                {searchQuery.trim() ? t("contacts.noMatching") : t("contacts.noContacts")}
               </ThemedText>
               <ThemedText
                 style={[styles.emptyHint, { color: colors.textMuted }]}
@@ -104,8 +105,8 @@ export default function ContactsTabScreen() {
                 darkColor={colors.textMuted}
               >
                 {searchQuery.trim()
-                  ? "Try a different search."
-                  : "Add someone by username to start a secure chat."}
+                  ? t("chats.tryDifferentSearch")
+                  : t("contacts.addSomeone")}
               </ThemedText>
               {!searchQuery.trim() ? (
                 <ScalePressable
@@ -117,7 +118,7 @@ export default function ContactsTabScreen() {
                     lightColor={colors.onPrimary}
                     darkColor={colors.onPrimary}
                   >
-                    Add contact
+                    {t("chats.addContactA11y")}
                   </ThemedText>
                 </ScalePressable>
               ) : null}

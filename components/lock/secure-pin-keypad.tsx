@@ -7,6 +7,7 @@ import type { AppColorScheme } from "@/constants/theme";
 import { APP_PIN_MAX_LENGTH, APP_PIN_MIN_LENGTH } from "@/lib/crypto/pin-kek";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type SecurePinKeypadProps = {
   minLength?: number;
   maxLength?: number;
@@ -44,8 +45,8 @@ export function SecurePinKeypad({
   maxLength = APP_PIN_MAX_LENGTH,
   disabled = false,
   busy = false,
-  submitLabel = "Unlock",
-  busyLabel = "Securing your PIN…",
+  submitLabel = t("setPin.unlock"),
+  busyLabel = t("setPin.stageSecuring"),
   submitTestID = "pin-unlock-button",
   onSubmit,
   onTooShort,
@@ -118,7 +119,7 @@ export function SecurePinKeypad({
       <View
         style={styles.dotsRow}
         testID="pin-dots"
-        accessibilityLabel={`${length} digits entered`}
+        accessibilityLabel={t("keypad.digitsEntered", { length: length })}
       >
         {Array.from({ length: dotSlots }, (_, i) => (
           <View
@@ -145,7 +146,7 @@ export function SecurePinKeypad({
                 disabled={disabled || busy}
                 testID={`pin-key-${digit}`}
                 accessibilityRole="button"
-                accessibilityLabel={`Digit ${digit}`}
+                accessibilityLabel={t("keypad.digit", { digit: digit })}
                 onPress={() => appendDigit(digit)}
               >
                 <ThemedText style={styles.keyText}>{String(digit)}</ThemedText>
@@ -161,10 +162,10 @@ export function SecurePinKeypad({
             disabled={disabled || busy || length === 0}
             testID="pin-key-clear"
             accessibilityRole="button"
-            accessibilityLabel="Clear PIN"
+            accessibilityLabel={t("keypad.clearA11y")}
             onPress={clear}
           >
-            <ThemedText style={styles.actionKeyText}>Clear</ThemedText>
+            <ThemedText style={styles.actionKeyText}>{t("keypad.clear")}</ThemedText>
           </ScalePressable>
 
           <ScalePressable
@@ -173,7 +174,7 @@ export function SecurePinKeypad({
             disabled={disabled || busy}
             testID="pin-key-0"
             accessibilityRole="button"
-            accessibilityLabel="Digit 0"
+            accessibilityLabel={t("keypad.digit0")}
             onPress={() => appendDigit(0)}
           >
             <ThemedText style={styles.keyText}>0</ThemedText>
@@ -185,7 +186,7 @@ export function SecurePinKeypad({
             disabled={disabled || busy || length === 0}
             testID="pin-key-backspace"
             accessibilityRole="button"
-            accessibilityLabel="Backspace"
+            accessibilityLabel={t("keypad.backspace")}
             onPress={backspace}
           >
             <ThemedText style={styles.actionKeyText}>⌫</ThemedText>
@@ -218,10 +219,10 @@ export function SecurePinKeypad({
           disabled={busy}
           testID="biometric-unlock-button"
           accessibilityRole="button"
-          accessibilityLabel={`Unlock with ${biometricLabel}`}
+          accessibilityLabel={t("lock.unlockWith", { biometric: biometricLabel })}
           onPress={onBiometricPress}
         >
-          <ThemedText style={styles.secondaryText}>{`Unlock with ${biometricLabel}`}</ThemedText>
+          <ThemedText style={styles.secondaryText}>{t("lock.unlockWith", { biometric: biometricLabel })}</ThemedText>
         </ScalePressable>
       ) : null}
     </View>
@@ -262,7 +263,7 @@ const createStyles = (colors: AppColorScheme) =>
       color: colors.textSecondary,
       fontSize: 13,
       fontWeight: "600",
-      marginLeft: 4,
+      marginStart: 4,
     },
     grid: {
       gap: 12,

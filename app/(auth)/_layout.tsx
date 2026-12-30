@@ -2,6 +2,7 @@ import { Stack } from "expo-router";
 
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function AuthLayout() {
   const colors = useColors();
   return (
@@ -16,15 +17,15 @@ export default function AuthLayout() {
         headerTintColor: colors.text,
       }}
     >
-      <Stack.Screen name="login" options={{ title: "Sign in" }} />
-      <Stack.Screen name="register" options={{ title: "Create account" }} />
-      <Stack.Screen name="set-app-pin" options={{ title: "PIN or password" }} />
-      <Stack.Screen name="link-device" options={{ title: "Link this phone" }} />
+      <Stack.Screen name="login" options={{ title: t("nav.signIn") }} />
+      <Stack.Screen name="register" options={{ title: t("welcome.createAccount") }} />
+      <Stack.Screen name="set-app-pin" options={{ title: t("nav.pinOrPassword") }} />
+      <Stack.Screen name="link-device" options={{ title: t("linkDevice.title") }} />
       {/* Registration (Phase 1 step 7): username → recovery code → finish (app lock + account). */}
-      <Stack.Screen name="recovery-code" options={{ title: "Recovery code", headerBackVisible: false, gestureEnabled: false }} />
-      <Stack.Screen name="finish-registration" options={{ title: "Create account", headerBackVisible: false, gestureEnabled: false }} />
+      <Stack.Screen name="recovery-code" options={{ title: t("recovery.alertTitle"), headerBackVisible: false, gestureEnabled: false }} />
+      <Stack.Screen name="finish-registration" options={{ title: t("welcome.createAccount"), headerBackVisible: false, gestureEnabled: false }} />
       {/* Restore from a recovery code (also step 10 account recovery: ?mode=recover). */}
-      <Stack.Screen name="enter-recovery-code" options={{ title: "Restore account" }} />
+      <Stack.Screen name="enter-recovery-code" options={{ title: t("nav.restoreAccount") }} />
     </Stack>
   );
 }

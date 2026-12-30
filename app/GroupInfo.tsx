@@ -18,10 +18,11 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
-function verificationLabel(status: ContactTrustStatus | undefined): "Verified" | "Not verified" | "Key changed" {
-  if (!status) return "Not verified";
-  if (status.mikChanged) return "Key changed";
-  return status.verified ? "Verified" : "Not verified";
+import { t, ltrIsolate } from "@/lib/i18n";
+function verificationLabel(status: ContactTrustStatus | undefined): string {
+  if (!status) return t("common.notVerified");
+  if (status.mikChanged) return t("common.keyChanged");
+  return status.verified ? t("common.verified") : t("common.notVerified");
 }
 
 export default function GroupInfoScreen() {
@@ -84,7 +85,7 @@ export default function GroupInfoScreen() {
         setMismatched(new Set());
       }
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
+      setError(friendlyErrorMessage(e, t("common.somethingWrong"), "GroupInfo"));
     }
   }, [groupsApi, contactTrust, groupStore, conversationStore, groupMemberKtVerifier, id]);
 
@@ -142,7 +143,7 @@ export default function GroupInfoScreen() {
           setMismatched(new Set());
         }
       } catch (e) {
-        if (alive) setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
+        if (alive) setError(friendlyErrorMessage(e, t("common.somethingWrong"), "GroupInfo"));
       }
     })();
     return () => {
@@ -152,7 +153,7 @@ export default function GroupInfoScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ title: (localTitle || name) ? `${localTitle || name} info` : "Group info" }} />
+      <Stack.Screen options={{ title: (localTitle || name) ? t("groupInfo.titleNamed", { name: localTitle || name || "" }) : t("groupInfo.title") }} />
       <SafeAreaView style={styles.safe} edges={["bottom"]}>
         <FederatedDomainBadge
           serverDomain={groupFederation.homeServerDomain}
@@ -162,7 +163,7 @@ export default function GroupInfoScreen() {
           accessibilityLabel={groupFederation.accessibilityLabel}
           testID="group-info-federated-badge"
         />
-        <ThemedText style={styles.heading}>Members</ThemedText>
+        <ThemedText style={styles.heading}>{t("groupInfo.members")}</ThemedText>
         <FlashList
           drawDistance={listDrawDistance(lighterInterface)}
           testID="group-members-list"
@@ -190,7 +191,7 @@ export default function GroupInfoScreen() {
                     <FederatedDomainBadge
                       serverDomain={normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]}
                       compact
-                      accessibilityLabel={(memberDisplays[item.userId]?.label ?? item.username) + " on server " + (normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId])}
+                      accessibilityLabel={t("groupInfo.onServer", { name: memberDisplays[item.userId]?.label ?? item.username, domain: ltrIsolate(normalizeServerDomain(item.serverDomain ?? null) ?? memberDomains[item.userId]) })}
                       testID={`member-federated-${item.username}`}
                     />
                   ) : null}
@@ -200,16 +201,16 @@ export default function GroupInfoScreen() {
                     testID={`member-kt-failed-${item.userId}`}
                     style={[styles.ktWarn, { color: colors.warning, backgroundColor: colors.warningSurface, borderColor: colors.warningBorder }]}
                   >
-                    Name not confirmed by the server&apos;s public record
+                    {t("groupInfo.nameNotConfirmed")}
                   </ThemedText>
                 ) : null}
                 {unauthorized.has(item.userId) ? (
                   <ThemedText testID={`member-unauthorized-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
-                    Not approved by an admin · gets no messages
+                    {t("groupInfo.notApproved")}
                   </ThemedText>
                 ) : mismatched.has(item.userId) ? (
                   <ThemedText testID={`member-mik-changed-${item.username}`} style={{ color: colors.error, fontWeight: "700" }}>
-                    Identity key changed · messages paused until you check the safety number
+                    {t("groupInfo.keyChangedPaused")}
                   </ThemedText>
                 ) : (
                   <ThemedText
@@ -239,12 +240,12 @@ export default function GroupInfoScreen() {
                       void groupSyncService?.syncGroup(id!).catch(() => undefined);
                       await refresh();
                     } catch (e) {
-                      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
+                      setError(friendlyErrorMessage(e, t("common.somethingWrong"), "GroupInfo"));
                     }
                   })();
                 }}
               >
-                <ThemedText style={{ color: colors.error }}>Remove</ThemedText>
+                <ThemedText style={{ color: colors.error }}>{t("groupInfo.remove")}</ThemedText>
               </ScalePressable>}
             </View>
           )}
@@ -264,7 +265,7 @@ export default function GroupInfoScreen() {
                 await groupsApi.leave(id!);
               } catch (e) {
                 // e.g. the members are not confirmed yet → stay here and say why.
-                setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "GroupInfo"));
+                setError(friendlyErrorMessage(e, t("common.somethingWrong"), "GroupInfo"));
                 return;
               }
               void groupSyncService?.syncGroup(id!).catch(() => undefined);
@@ -275,7 +276,7 @@ export default function GroupInfoScreen() {
           contentStyle={{ alignItems: "center" }}
         >
           <ThemedText style={{ color: colors.error, fontWeight: "700" }}>
-            Leave group
+            {t("groupInfo.leave")}
           </ThemedText>
         </ScalePressable>
       </SafeAreaView>

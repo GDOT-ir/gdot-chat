@@ -12,6 +12,7 @@ import type { BlockedSender } from "@/lib/db/blocked-sender-store";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export default function BlockedUsersScreen() {
   const { lighterInterface } = useLighterMode();
   const colors = useColors();
@@ -69,7 +70,7 @@ export default function BlockedUsersScreen() {
     >
       <Stack.Screen
         options={{
-          title: "Blocked users",
+          title: t("nav.blockedUsers"),
           headerStyle: { backgroundColor: colors.surfaceElevated },
           headerTintColor: colors.text,
           headerShadowVisible: false,
@@ -92,15 +93,14 @@ export default function BlockedUsersScreen() {
                 lightColor={colors.text}
                 darkColor={colors.text}
               >
-                No blocked users
+                {t("blocked.none")}
               </ThemedText>
               <ThemedText
                 style={styles.emptySub}
                 lightColor={colors.textMuted}
                 darkColor={colors.textMuted}
               >
-                Blocked people are saved only on this phone, encrypted.
-                Their future messages are silently dropped without notifying them.
+                {t("blocked.explainer")}
               </ThemedText>
             </View>
           }
@@ -152,7 +152,7 @@ export default function BlockedUsersScreen() {
                     lightColor={colors.text}
                     darkColor={colors.text}
                   >
-                    {busy ? "Unblocking..." : "Unblock"}
+                    {busy ? t("blocked.unblocking") : t("common.unblock")}
                   </ThemedText>
                 </ScalePressable>
               </View>

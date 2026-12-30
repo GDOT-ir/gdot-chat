@@ -20,6 +20,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useSettingsStore } from "@/stores/settings-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export default function BackupScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -45,21 +46,21 @@ export default function BackupScreen() {
   const share = async (b: SavedBackup) => {
     const c = services.backupDestinationPolicy.check("share");
     if (!c.ok) {
-      Alert.alert("Not allowed", c.reason);
+      Alert.alert(t("backup.notAllowed"), c.reason);
       return;
     }
     try {
       await backupDestinationIo.share(b.uri, b.name);
     } catch (e) {
-      Alert.alert("Could not share", friendlyErrorMessage(e, "Try again.", "backup"));
+      Alert.alert(t("backup.shareFailed"), friendlyErrorMessage(e, "Try again.", "backup"));
     }
   };
 
   const remove = (b: SavedBackup) => {
-    Alert.alert("Delete this backup?", "The file kept in this app is deleted. Copies you shared elsewhere are not affected.", [
-      { text: "Cancel", style: "cancel" },
+    Alert.alert(t("backup.deleteTitle"), t("backup.deleteBody"), [
+      { text: t("mesh.cancel"), style: "cancel" },
       {
-        text: "Delete",
+        text: t("backup.delete"),
         style: "destructive",
         onPress: () => void deleteBackupFile(b.uri).then(reload),
       },
@@ -68,12 +69,12 @@ export default function BackupScreen() {
 
   return (
     <ScrollView contentContainerStyle={styles.content} testID="backup-screen">
-      <ThemedText type="subtitle">Chat backup</ThemedText>
+      <ThemedText type="subtitle">{t("backup.title")}</ThemedText>
       <ThemedText style={styles.muted}>
-        A backup is one encrypted file with your chats, media you choose, contacts and their safety settings. It is locked with a password only you know. Disappearing messages are never included.
+        {t("backup.intro")}
       </ThemedText>
       <ThemedText testID="backup-last" style={styles.muted}>
-        {last?.lastBackupAt ? "Last backup: " + formatBackupDate(last.lastBackupAt) + (last.lastBackupBytes ? " · " + formatBackupSize(last.lastBackupBytes) : "") : "No backup made on this phone yet."}
+        {last?.lastBackupAt ? last.lastBackupBytes ? t("backup.lastBackupWithSize", { date: formatBackupDate(last.lastBackupAt), size: formatBackupSize(last.lastBackupBytes) }) : t("backup.lastBackup", { date: formatBackupDate(last.lastBackupAt) }) : t("backup.none")}
       </ThemedText>
 
       {!shareCheck.ok ? (
@@ -83,15 +84,15 @@ export default function BackupScreen() {
       ) : null}
 
       <ScalePressable testID="backup-create" accessibilityRole="button" style={[styles.button, styles.primary]} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/backup-create" as Href)}>
-        <ThemedText style={styles.primaryText}>Create a backup</ThemedText>
+        <ThemedText style={styles.primaryText}>{t("backup.create")}</ThemedText>
       </ScalePressable>
       <ScalePressable testID="backup-restore" accessibilityRole="button" style={styles.button} contentStyle={{ alignItems: "center" }} onPress={() => router.push("/backup-restore" as Href)}>
-        <ThemedText style={styles.buttonText}>Restore from a backup</ThemedText>
+        <ThemedText style={styles.buttonText}>{t("backup.restore")}</ThemedText>
       </ScalePressable>
 
       {saved.length > 0 ? (
         <View style={styles.section}>
-          <ThemedText type="defaultSemiBold">Kept in this app</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("backup.keptHere")}</ThemedText>
           {saved.map((b) => (
             <View key={b.uri} style={styles.savedRow} testID="backup-saved-row">
               <View style={styles.savedText}>
@@ -100,15 +101,15 @@ export default function BackupScreen() {
               </View>
               {services.backupDestinationPolicy.allowedDestinations().includes("share") ? (
                 <ScalePressable testID="backup-saved-share" accessibilityRole="button" style={styles.small} onPress={() => void share(b)}>
-                  <ThemedText style={styles.buttonText}>Share</ThemedText>
+                  <ThemedText style={styles.buttonText}>{t("backup.share")}</ThemedText>
                 </ScalePressable>
               ) : null}
               <ScalePressable testID="backup-saved-delete" accessibilityRole="button" style={styles.small} onPress={() => remove(b)}>
-                <ThemedText style={styles.danger}>Delete</ThemedText>
+                <ThemedText style={styles.danger}>{t("backup.delete")}</ThemedText>
               </ScalePressable>
             </View>
           ))}
-          <ThemedText style={styles.muted}>A backup kept only in this app is lost with this phone. Share a copy somewhere safe too.</ThemedText>
+          <ThemedText style={styles.muted}>{t("backup.onlyHereWarning")}</ThemedText>
         </View>
       ) : null}
     </ScrollView>

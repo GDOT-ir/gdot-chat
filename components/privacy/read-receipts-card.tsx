@@ -6,6 +6,7 @@ import { ThemedText } from "@/components/themed-text";
 import { READ_RECEIPTS_TOGGLE_ID, useSettingsStore } from "@/stores/settings-store";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 /**
  * Privacy toggle for 1:1 E2EE read receipts (N4-14).
  * Signal-style mutual opt-out: when disabled, you stop sending 1:1 read receipts
@@ -32,7 +33,7 @@ export function ReadReceiptsCard() {
       <View style={styles.row}>
         <MaterialIcons name="done-all" size={24} color={colors.tint} />
         <View style={styles.copy}>
-          <ThemedText type="defaultSemiBold">Read receipts</ThemedText>
+          <ThemedText type="defaultSemiBold">{t("readReceipts.title")}</ThemedText>
           <ThemedText
             testID="settings-read-receipts-subtitle"
             lightColor={colors.textMuted}
@@ -40,13 +41,13 @@ export function ReadReceiptsCard() {
             style={styles.subtitle}
           >
             {enabled
-              ? "Send and see read receipts in 1:1 chats."
-              : "Off. You won't send 1:1 read receipts or see when your contacts read your messages."}
+              ? t("readReceipts.on")
+              : t("readReceipts.off")}
           </ThemedText>
         </View>
         <Switch
           testID="settings-read-receipts-switch"
-          accessibilityLabel="Read receipts"
+          accessibilityLabel={t("readReceipts.title")}
           value={enabled}
           onValueChange={(next) => setToggle(READ_RECEIPTS_TOGGLE_ID, next)}
           trackColor={{ false: colors.surfaceBorder, true: colors.tint }}

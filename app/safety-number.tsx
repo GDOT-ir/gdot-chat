@@ -22,6 +22,7 @@ import type { PolicyHistoryEntry } from "@/lib/identity/policy-history";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t, tPlural } from "@/lib/i18n";
 export default function SafetyNumberScreen() {
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -80,7 +81,7 @@ export default function SafetyNumberScreen() {
       await reload();
       after?.();
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Something went wrong. Try again.", "safety-number"));
+      setError(friendlyErrorMessage(e, t("common.somethingWrong"), "safety-number"));
     } finally {
       setBusy(false);
     }
@@ -138,41 +139,41 @@ export default function SafetyNumberScreen() {
   const alerts = status?.unseenAlerts ?? [];
   return (
     <SafeAreaView style={styles.container}>
-      <Stack.Screen options={{ title: "Safety number" }} />
+      <Stack.Screen options={{ title: t("nav.safetyNumber") }} />
       <ScrollView contentContainerStyle={styles.content}>
         {status?.mikChanged ? (
           <ThemedText type="subtitle" style={styles.warn} testID="safety-mik-changed">
-            This contact&apos;s identity changed. The number below is for their new identity. Compare it with them in person before you accept it.
+            {t("safetyNumber.identityChanged")}
           </ThemedText>
         ) : (
-          <ThemedText type="subtitle">Compare this number with your contact in person</ThemedText>
+          <ThemedText type="subtitle">{t("safetyNumber.compare")}</ThemedText>
         )}
         <View style={styles.codeBox}>
           <ThemedText style={styles.code} testID="safety-number-code">
-            {status?.safetyNumber ? formatSafetyNumber(status.safetyNumber) : status ? "Not available yet" : "…"}
+            {status?.safetyNumber ? formatSafetyNumber(status.safetyNumber) : status ? t("safetyNumber.notAvailable") : "…"}
           </ThemedText>
         </View>
         <WhatsThis
           testID="safety-number-help"
-          text="This safety number is unique to you and this contact. If you both see the same number, nobody is secretly in the middle."
+          text={t("safetyNumber.whatsThis")}
         />
         {status && !status.mikChanged ? (
           <ThemedText testID="safety-verified-state" style={status.verified ? styles.ok : undefined}>
-            {status.verified ? "✓ Verified — stays verified when they add or remove devices." : "Not verified"}
+            {status.verified ? t("safetyNumber.verifiedStays") : t("common.notVerified")}
           </ThemedText>
         ) : null}
         {uskStale && !status?.mikChanged ? (
           <View style={styles.staleNote} testID="safety-stale-usk-note">
             <ThemedText style={styles.staleNoteText}>
-              This phone is still getting your latest account key. Verifications made here stay saved on this phone and will sync to your other devices once this phone&apos;s key finishes syncing.
+              {t("safetyNumber.keySyncing")}
             </ThemedText>
           </View>
         ) : null}
         {status ? (
           <ThemedText testID="safety-device-count" style={styles.muted}>
-            {status.deviceCount === 1 ? "1 device gets your messages." : `${status.deviceCount} devices get your messages.`}
+            {status.deviceCount === 1 ? t("safetyNumber.devicesOne") : t("safetyNumber.devicesMany", { count: status.deviceCount })}
             {status.withheldCount > 0
-              ? ` ${status.withheldCount === 1 ? "1 new device is" : `${status.withheldCount} new devices are`} waiting for your approval.`
+              ? tPlural(status.withheldCount, { one: "safetyNumber.newDeviceWaiting.one", other: "safetyNumber.newDeviceWaiting.other" })
               : ""}
           </ThemedText>
         ) : null}
@@ -187,7 +188,7 @@ export default function SafetyNumberScreen() {
             ))}
             {!status?.mikChanged ? (
               <ScalePressable testID="safety-acknowledge" style={styles.secondary} disabled={busy} onPress={() => void run(() => contactTrust.acknowledge(peerUserId!))}>
-                <ThemedText style={styles.secondaryText}>{status?.withheldCount ? "Approve new devices" : "OK, I've seen this"}</ThemedText>
+                <ThemedText style={styles.secondaryText}>{status?.withheldCount ? t("safetyNumber.approveNewDevices") : t("safetyNumber.seenThis")}</ThemedText>
               </ScalePressable>
             ) : null}
           </View>
@@ -195,11 +196,11 @@ export default function SafetyNumberScreen() {
 
         {status?.mikChanged ? (
           <ScalePressable testID="safety-accept-identity" style={[styles.button, styles.accept]} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void onAccept()}>
-            <ThemedText style={styles.buttonText}>Accept new identity</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("safetyNumber.acceptNewIdentity")}</ThemedText>
           </ScalePressable>
         ) : status?.verified ? (
           <ScalePressable testID="safety-unverify" style={[styles.button, styles.neutral]} contentStyle={{ alignItems: "center" }} disabled={busy} onPress={() => void run(() => contactTrust.unverify(peerUserId!))}>
-            <ThemedText style={styles.buttonText}>Remove verification</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("safetyNumber.removeVerification")}</ThemedText>
           </ScalePressable>
         ) : (
           <ScalePressable
@@ -209,20 +210,20 @@ export default function SafetyNumberScreen() {
             disabled={busy || !status?.safetyNumber}
             onPress={() => void run(() => contactTrust.markVerified(peerUserId!))}
           >
-            <ThemedText style={styles.buttonText}>Mark verified</ThemedText>
+            <ThemedText style={styles.buttonText}>{t("safetyNumber.markVerified")}</ThemedText>
           </ScalePressable>
         )}
 
         {status && !status.mikChanged ? (
           <View style={styles.strictRow}>
             <View style={styles.strictText}>
-              <ThemedText style={styles.strictTitle}>Ask me before their new devices get my messages</ThemedText>
+              <ThemedText style={styles.strictTitle}>{t("safetyNumber.askBeforeNewDevices")}</ThemedText>
               <ThemedText style={styles.muted}>
-                New devices of this contact get your messages only after you approve them here. You are always told about device changes.
+                {t("safetyNumber.askBeforeBody")}
               </ThemedText>
               <WhatsThis
                 testID="safety-strict-help"
-                text="Off by default. When on, if this contact adds a new phone, your messages are not sent to that phone until you approve it here."
+                text={t("safetyNumber.askBeforeHelp")}
               />
             </View>
             <Switch
@@ -237,7 +238,7 @@ export default function SafetyNumberScreen() {
         {conversationId ? (
           <View style={styles.strictRow}>
             <View style={styles.strictText}>
-              <ThemedText style={styles.strictTitle}>Let the server see who sends messages in this chat</ThemedText>
+              <ThemedText style={styles.strictTitle}>{t("safetyNumber.letServerSee")}</ThemedText>
               <ThemedText style={styles.muted} testID="allow-identified-delivery-warning">
                 {IDENTIFIED_DELIVERY_WARNING}
               </ThemedText>
@@ -254,8 +255,8 @@ export default function SafetyNumberScreen() {
         {status && !status.mikChanged ? (
           <PolicyHistoryList
             entries={policyHistory}
-            title="History of device approvals"
-            emptyText="No rule changes recorded."
+            title={t("safetyNumber.approvalsHistory")}
+            emptyText={t("safetyNumber.noRuleChanges")}
             testIDPrefix="contact-policy-history"
             compact
           />

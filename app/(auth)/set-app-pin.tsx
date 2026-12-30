@@ -34,6 +34,7 @@ import { useAuth } from "@/lib/providers/auth-provider";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 /** Let the spinner paint before the (still-heavy) registration work starts. */
 function yieldToUi(): Promise<void> {
   return new Promise((resolve) => {
@@ -101,21 +102,21 @@ export default function SetAppPinScreen() {
       if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
         // Username problem: back to the username (the recovery code stays the same).
         zeroize(pendingAuth.recoveryEntropy);
-        Alert.alert("Registration failed", registrationErrorMessage(e));
+        Alert.alert(t("setPin.registrationFailed"), registrationErrorMessage(e));
         router.replace("/(auth)/register" as Href);
         return;
       }
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
-        "Invalid PIN or password",
-        friendlyErrorMessage(e, "Check your PIN or password", "set-app-pin"),
+        t("setPin.invalidTitle"),
+        friendlyErrorMessage(e, t("setPin.invalidBody"), "set-app-pin"),
       );
       return;
     }
 
     if (isCreate && pin !== confirm) {
       setPendingAppPinAuth(pendingAuth);
-      Alert.alert("PIN or password mismatch", "The PIN or password and its confirmation do not match");
+      Alert.alert(t("setPin.mismatchTitle"), t("setPin.mismatchBody"));
       return;
     }
 
@@ -189,20 +190,20 @@ export default function SetAppPinScreen() {
       if (pendingAuth.kind === "register" && (status === 409 || status === 400)) {
         // Username problem: back to the username (the recovery code stays the same).
         zeroize(pendingAuth.recoveryEntropy);
-        Alert.alert("Registration failed", registrationErrorMessage(e));
+        Alert.alert(t("setPin.registrationFailed"), registrationErrorMessage(e));
         router.replace("/(auth)/register" as Href);
         return;
       }
       setPendingAppPinAuth(pendingAuth);
       Alert.alert(
-        pendingAuth.kind === "register" ? "Registration failed" : pendingAuth.kind === "recover" ? "Recovery failed" : "Sign-in failed",
+        pendingAuth.kind === "register" ? t("setPin.registrationFailed") : pendingAuth.kind === "recover" ? t("setPin.recoveryFailed") : t("welcome.failed"),
         e instanceof AppAuthError
           ? e.message
           : pendingAuth.kind === "register"
             ? registrationErrorMessage(e)
             : e instanceof Error
               ? e.message
-              : "Unknown error",
+              : t("serverDetail.unknownError"),
       );
     } finally {
       if (registrationController.current === controller) registrationController.current = null;
@@ -215,17 +216,17 @@ export default function SetAppPinScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <ThemedText type="title" style={styles.title}>
-        {isCreate ? "Set PIN or password" : "Enter app PIN"}
+        {isCreate ? t("setPin.titleSet") : t("setPin.titleEnter")}
       </ThemedText>
       <ThemedText style={styles.sub}>
         {isCreate
-          ? `Choose a PIN (digits) or a password (letters and symbols), at least ${APP_PIN_MIN_LENGTH} characters. It protects your chats on this phone and always unlocks the app — ${biometric.label} is only an optional shortcut you can turn on next.`
-          : "Enter the app PIN that protects your chats on this phone."}
+          ? t("setPin.bodySet", { min: APP_PIN_MIN_LENGTH, biometric: biometric.label })
+          : t("setPin.bodyEnter")}
       </ThemedText>
       <TextInput
         style={styles.input}
         testID="set-pin-input"
-        placeholder={isCreate ? `PIN or password (min ${APP_PIN_MIN_LENGTH})` : `App PIN (min ${APP_PIN_MIN_LENGTH})`}
+        placeholder={isCreate ? t("setPin.fieldPinOrPassword", { min: APP_PIN_MIN_LENGTH }) : t("setPin.fieldAppPin", { min: APP_PIN_MIN_LENGTH })}
         secureTextEntry
         autoCapitalize="none"
         autoCorrect={false}
@@ -237,7 +238,7 @@ export default function SetAppPinScreen() {
         <TextInput
           style={styles.input}
           testID="set-pin-confirm-input"
-          placeholder="Confirm PIN or password"
+          placeholder={t("setPin.confirmPlaceholder")}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -260,7 +261,7 @@ export default function SetAppPinScreen() {
           </View>
         ) : (
           <ThemedText style={styles.buttonText}>
-            {isCreate ? "Continue" : "Unlock"}
+            {isCreate ? t("register.continue") : t("setPin.unlock")}
           </ThemedText>
         )}
       </ScalePressable>

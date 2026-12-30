@@ -19,8 +19,9 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 const BIOMETRIC_DISABLED_MESSAGE =
-  "Biometric unlock was turned off because it could not be renewed after changing your PIN or password. Unlock the app with your new PIN or password. To turn biometric unlock back on, open Settings and enable the fingerprint or Face ID unlock option under App lock & devices.";
+  t("changePin.biometricOff");
 
 export default function ChangePinScreen() {
   const router = useRouter();
@@ -49,21 +50,21 @@ export default function ChangePinScreen() {
     setError(null);
     setSuccess(false);
     if (!current) {
-      setError("Enter your current PIN or password.");
+      setError(t("changePin.enterCurrent"));
       return;
     }
     try {
       validateAppPin(next);
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Invalid PIN or password.", "change-pin").replace(/App PIN/g, "PIN or password"));
+      setError(friendlyErrorMessage(e, t("changePin.invalid"), "change-pin").replace(/App PIN/g, t("nav.pinOrPassword")));
       return;
     }
     if (next !== confirm) {
-      setError("The new PIN or password and its confirmation do not match.");
+      setError(t("changePin.mismatch"));
       return;
     }
     if (next === current) {
-      setError("Choose a new PIN or password that is different from the current one.");
+      setError(t("changePin.sameAsCurrent"));
       return;
     }
     setBusy(true);
@@ -80,9 +81,9 @@ export default function ChangePinScreen() {
       setSuccess(true);
       const disabled = wasBiometric && result.biometricEnabled === false;
       if (wasBiometric) setBiometricDisabled(disabled);
-      const message = "Your new PIN or password unlocks the app from now on.";
+      const message = t("changePin.newUnlocks");
       Alert.alert(
-        "PIN or password changed",
+        t("changePin.changedTitle"),
         disabled ? message + "\n\n" + BIOMETRIC_DISABLED_MESSAGE : message,
       );
     } catch (e) {
@@ -93,16 +94,16 @@ export default function ChangePinScreen() {
         return;
       }
       if (code === "ATTEMPTS_EXHAUSTED") {
-        Alert.alert("Data erased", messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
+        Alert.alert(t("lock.dataErased"), messageForAppAuthCode("ATTEMPTS_EXHAUSTED"));
         router.replace("/(auth)/login" as Href);
         return;
       }
       setError(
         code === "AUTH_FAILED" || code === "PIN_INVALID"
-          ? "Wrong current PIN or password."
+          ? t("changePin.wrongCurrent")
           : e instanceof Error
             ? e.message
-            : "Could not change your PIN or password.",
+            : t("changePin.failed"),
       );
     } finally {
       setBusy(false);
@@ -116,15 +117,15 @@ export default function ChangePinScreen() {
       testID="change-pin-screen"
     >
       <ThemedText>
-        Enter your current PIN or password, then choose a new one. You can use digits only (a PIN) or letters and symbols (a password). Your chats stay on this phone.
+        {t("changePin.intro")}
       </ThemedText>
       <ThemedText style={styles.muted} testID="change-pin-duress-note">
-        If you switch between a digits-only PIN and a password, and you use an emergency erase PIN, update it afterwards so you can still type it on the lock screen.
+        {t("changePin.duressNote")}
       </ThemedText>
       <TextInput
         testID="change-pin-current"
         style={styles.input}
-        placeholder="Current PIN or password"
+        placeholder={t("changePin.currentPlaceholder")}
         placeholderTextColor={colors.icon}
         secureTextEntry
         autoCapitalize="none"
@@ -136,7 +137,7 @@ export default function ChangePinScreen() {
       <TextInput
         testID="change-pin-new"
         style={styles.input}
-        placeholder={`New PIN or password (min ${APP_PIN_MIN_LENGTH})`}
+        placeholder={t("changePin.newField", { min: APP_PIN_MIN_LENGTH })}
         placeholderTextColor={colors.icon}
         secureTextEntry
         autoCapitalize="none"
@@ -148,7 +149,7 @@ export default function ChangePinScreen() {
       <TextInput
         testID="change-pin-confirm"
         style={styles.input}
-        placeholder="Confirm new PIN or password"
+        placeholder={t("changePin.confirmPlaceholder")}
         placeholderTextColor={colors.icon}
         secureTextEntry
         autoCapitalize="none"
@@ -161,7 +162,7 @@ export default function ChangePinScreen() {
         <ThemedText style={styles.error} testID="change-pin-error">{error}</ThemedText>
       ) : null}
       {success ? (
-        <ThemedText style={styles.success} testID="change-pin-success">PIN or password changed.</ThemedText>
+        <ThemedText style={styles.success} testID="change-pin-success">{t("changePin.changedInline")}</ThemedText>
       ) : null}
       {biometricDisabled ? (
         <ThemedText
@@ -181,7 +182,7 @@ export default function ChangePinScreen() {
         accessibilityRole="button"
         onPress={() => void onSubmit()}
       >
-        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>Change PIN or password</ThemedText>}
+        {busy ? <ActivityIndicator color={colors.onTint} /> : <ThemedText style={styles.buttonText}>{t("nav.changePin")}</ThemedText>}
       </ScalePressable>
     </ScrollView>
   );

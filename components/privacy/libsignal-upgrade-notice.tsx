@@ -8,6 +8,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import type { LibSignalCutoverService } from "@/lib/session/libsignal-cutover";
 import { useAppServices } from "@/lib/services/app-services-context";
 
+import { t } from "@/lib/i18n";
 export function LibSignalUpgradeNoticeCard({
   cutover,
 }: {
@@ -19,9 +20,9 @@ export function LibSignalUpgradeNoticeCard({
   if (!state.showNotice) return null;
   return (
     <View testID="libsignal-upgrade-notice" style={styles.banner}>
-      <ThemedText style={styles.title}>Encryption upgraded</ThemedText>
+      <ThemedText style={styles.title}>{t("upgradeNotice.title")}</ThemedText>
       <ThemedText style={styles.body}>
-        Your chats and groups now use stronger, quantum-safe encryption. Your safety numbers did not change.
+        {t("upgradeNotice.body")}
       </ThemedText>
       <ScalePressable
         testID="libsignal-upgrade-notice-dismiss"
@@ -29,7 +30,7 @@ export function LibSignalUpgradeNoticeCard({
         style={styles.dismissBtn}
         onPress={() => void cutover.dismissNotice()}
       >
-        <ThemedText style={styles.dismissText}>Dismiss</ThemedText>
+        <ThemedText style={styles.dismissText}>{t("common.dismiss")}</ThemedText>
       </ScalePressable>
     </View>
   );

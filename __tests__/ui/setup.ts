@@ -322,3 +322,8 @@ afterEach(() => {
   jest.useRealTimers();
   jest.clearAllMocks();
 });
+
+jest.mock("expo-localization", () => ({
+  getLocales: () => [{ languageCode: "en", languageTag: "en-US", textDirection: "ltr" }],
+  getCalendars: () => [{ calendar: "gregory", uses24hourClock: false }],
+}));

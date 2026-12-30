@@ -7,6 +7,7 @@ import { ScalePressable } from "@/components/ui/scale-pressable";
 import { operatorContactHref, sanitizeOperatorContact, validateHttpsUrl } from "@/lib/legal";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 export type ServerLegalLinksProps = {
   privacyPolicyUrl?: string | null;
   termsUrl?: string | null;
@@ -16,7 +17,7 @@ export type ServerLegalLinksProps = {
 
 function openSafe(url: string) {
   void Linking.openURL(url).catch(() => {
-    Alert.alert("Could not open link", "Open this address manually: " + url);
+    Alert.alert(t("common.couldNotOpenLink"), t("legal.openAddressManually", { url: url }));
   });
 }
 
@@ -42,7 +43,7 @@ export function ServerLegalLinks({
         { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder },
       ]}
     >
-      <ThemedText type="defaultSemiBold">Server policies &amp; operator</ThemedText>
+      <ThemedText type="defaultSemiBold">{t("serverLegal.title")}</ThemedText>
       {privacy ? (
         <ScalePressable
           testID={testIDPrefix + "-privacy"}
@@ -53,7 +54,7 @@ export function ServerLegalLinks({
         >
           <MaterialIcons name="privacy-tip" size={18} color={colors.tint} />
           <ThemedText style={[styles.linkText, { color: colors.tint }]} numberOfLines={1}>
-            Privacy policy
+            {t("serverLegal.privacy")}
           </ThemedText>
           <MaterialIcons name="open-in-new" size={16} color={colors.textMuted} />
         </ScalePressable>
@@ -68,7 +69,7 @@ export function ServerLegalLinks({
         >
           <MaterialIcons name="description" size={18} color={colors.tint} />
           <ThemedText style={[styles.linkText, { color: colors.tint }]} numberOfLines={1}>
-            Terms of use
+            {t("serverLegal.terms")}
           </ThemedText>
           <MaterialIcons name="open-in-new" size={16} color={colors.textMuted} />
         </ScalePressable>

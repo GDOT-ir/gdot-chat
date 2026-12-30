@@ -23,6 +23,7 @@ import Animated, {
 
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const FAB = 44;
 const LOCK_SIZE = 40;
 const LOCK_LIFT = 72;
@@ -234,7 +235,7 @@ export const HoldRecordControls = forwardRef<
           <MaterialIcons name="chevron-left" size={22} color={accentColor} />
           <View style={styles.slideHintGap} />
           <Text style={[styles.slideHintCancel, { color: colors.textMuted }]}>
-            cancel
+            {t("meshDiag.cancel")}
           </Text>
         </View>
       ) : null}
@@ -244,7 +245,7 @@ export const HoldRecordControls = forwardRef<
           {locked ? (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Send recording"
+              accessibilityLabel={t("composer.sendRecordingA11y")}
               style={[
                 styles.actionFab,
                 styles.actionFabLocked,
@@ -260,11 +261,11 @@ export const HoldRecordControls = forwardRef<
               accessibilityRole="button"
               accessibilityLabel={
                 mode === "voice"
-                  ? "Hold to record voice message"
-                  : "Hold to record video message"
+                  ? t("composer.holdVoice")
+                  : t("composer.holdVideo")
               }
-              accessibilityHint={mode === "voice" ? "Tap to switch to video" : "Tap to switch to voice"}
-              accessibilityActions={onSwitchMode ? [{ name: "activate", label: "Switch mode" }] : undefined}
+              accessibilityHint={mode === "voice" ? t("composer.switchToVideo") : t("composer.switchToVoice")}
+              accessibilityActions={onSwitchMode ? [{ name: "activate", label: t("composer.switchMode") }] : undefined}
               onAccessibilityAction={
                 onSwitchMode
                   ? (e) => {

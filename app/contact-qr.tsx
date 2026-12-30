@@ -37,37 +37,38 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 type TabMode = "my" | "scan";
 
 function rejectReasonMessage(reason: ContactInviteRejectReason): string {
   switch (reason) {
     case "expired":
-      return "This contact invite link has expired. Ask your contact for a fresh QR code.";
+      return t("contactQr.errExpired");
     case "not_yet_valid":
-      return "This invite link's date is in the future. Check your phone's clock.";
+      return t("contactQr.errFuture");
     case "ttl_too_long":
-      return "This invite link isn't valid. Ask your contact for a new one.";
+      return t("contactQr.errInvalid");
     case "query_forbidden":
-      return "This invite link isn't valid. Ask your contact for a new one.";
+      return t("contactQr.errInvalid");
     case "too_long":
-      return "This invite link is too long to be valid.";
+      return t("contactQr.errTooLong");
     case "unsupported_version":
-      return "This invite link isn't valid. Ask your contact for a new one.";
+      return t("contactQr.errInvalid");
     case "invalid_devices":
-      return "This invite link isn't valid. Ask your contact for a new one.";
+      return t("contactQr.errInvalid");
     case "self_invite":
-      return "This is your own contact invite link.";
+      return t("contactQr.errOwn");
     case "unverified_identity":
-      return "Could not confirm this contact with your server's public record.";
+      return t("contactQr.errDirectory");
     case "mik_mismatch":
-      return "Security warning: the master identity key fingerprint does not match the verified device list.";
+      return t("contactQr.errMikMismatch");
     case "device_not_active":
-      return "Security warning: the link lists a device that is not active for this account.";
+      return t("contactQr.errDeviceInactive");
     case "invalid_signature":
-      return "Security warning: the signature on this invite link is invalid or tampered.";
+      return t("contactQr.errTampered");
     case "invalid_format":
     default:
-      return "This does not look like a valid Gdot Chat contact invite link.";
+      return t("contactQr.errNotGdot");
   }
 }
 
@@ -104,12 +105,12 @@ export default function ContactQrScreen() {
       const own = await services.ownIdentityStore.get();
       const local = await services.identityStore.getLocalIdentity();
       if (!own || !local) {
-        setError("Finish setting up your account before creating a contact QR code.");
+        setError(t("contactQr.finishSetup"));
         return;
       }
       const latestList = await services.deviceListStore.latest(own.userId);
       if (!latestList) {
-        setError("Your devices aren't loaded yet. Try again in a moment.");
+        setError(t("contactQr.devicesNotLoaded"));
         return;
       }
       const activeDeviceIds = latestList.signed.list.devices
@@ -140,7 +141,7 @@ export default function ContactQrScreen() {
       setPayload(next);
       setInviteLink(encodeContactInviteLink(next));
     } catch (e) {
-      setError(friendlyErrorMessage(e, "Could not generate contact QR.", "contact-qr"));
+      setError(friendlyErrorMessage(e, t("contactQr.generateFailed"), "contact-qr"));
     } finally {
       if (uskSeed) zeroize(uskSeed);
       setLoading(false);
@@ -170,7 +171,7 @@ export default function ContactQrScreen() {
     async (raw: string) => {
       const trimmed = raw.trim();
       if (!trimmed) {
-        setAcceptError("Paste a contact invite link or scan a QR code.");
+        setAcceptError(t("contactQr.pasteOrScan"));
         return;
       }
       setAccepting(true);
@@ -212,13 +213,13 @@ export default function ContactQrScreen() {
           return;
         }
         const openId = targetConversationId ?? "conv:" + result.userId;
-        setAcceptStatus("Contact verified. The server can't see who sends messages between you.");
+        setAcceptStatus(t("contactQr.verifiedStatus"));
         Alert.alert(
-          "Contact added",
-          "Contact verified. The server can't see who sends messages between you.",
+          t("contactQr.addedTitle"),
+          t("contactQr.verifiedStatus"),
           [
             {
-              text: "Open chat",
+              text: t("contactQr.openChat"),
               onPress: () =>
                 router.replace({
                   pathname: "/ChatRoom",
@@ -228,7 +229,7 @@ export default function ContactQrScreen() {
           ],
         );
       } catch (e) {
-        setAcceptError(friendlyErrorMessage(e, "Could not verify invite link.", "contact-qr"));
+        setAcceptError(friendlyErrorMessage(e, t("contactQr.verifyFailed"), "contact-qr"));
         scanLockedRef.current = false;
       } finally {
         setAccepting(false);
@@ -242,7 +243,7 @@ export default function ContactQrScreen() {
     try {
       await Share.share({
         message: inviteLink,
-        title: "Gdot Chat contact invite",
+        title: t("contactQr.shareTitle"),
       });
     } catch {
       // User dismissed share sheet.
@@ -264,7 +265,7 @@ export default function ContactQrScreen() {
     <SafeAreaView style={styles.safeArea} edges={["bottom"]}>
       <Stack.Screen
         options={{
-          title: "Contact QR",
+          title: t("contactQr.title"),
           headerStyle: { backgroundColor: colors.background },
           headerTintColor: colors.text,
           headerShadowVisible: false,
@@ -275,19 +276,19 @@ export default function ContactQrScreen() {
           <Pressable
             testID="contact-qr-tab-my"
             accessibilityRole="button"
-            accessibilityLabel="Show my contact QR code"
+            accessibilityLabel={t("contactQr.myTabA11y")}
             accessibilityState={{ selected: tab === "my" }}
             onPress={() => setTab("my")}
             style={[styles.tabBtn, tab === "my" && styles.tabBtnActive]}
           >
             <ThemedText style={[styles.tabText, tab === "my" && styles.tabTextActive]}>
-              My QR & Link
+              {t("contactQr.myTab")}
             </ThemedText>
           </Pressable>
           <Pressable
             testID="contact-qr-tab-scan"
             accessibilityRole="button"
-            accessibilityLabel="Scan a contact QR code or paste an invite link"
+            accessibilityLabel={t("contactQr.scanTabA11y")}
             accessibilityState={{ selected: tab === "scan" }}
             onPress={() => {
               scanLockedRef.current = false;
@@ -296,7 +297,7 @@ export default function ContactQrScreen() {
             style={[styles.tabBtn, tab === "scan" && styles.tabBtnActive]}
           >
             <ThemedText style={[styles.tabText, tab === "scan" && styles.tabTextActive]}>
-              Scan / Paste
+              {t("contactQr.scanTab")}
             </ThemedText>
           </Pressable>
         </View>
@@ -314,26 +315,25 @@ export default function ContactQrScreen() {
                 <View
                   testID="contact-qr-code-container"
                   accessible
-                  accessibilityLabel="Your contact QR code"
+                  accessibilityLabel={t("contactQr.qrA11y")}
                   style={styles.qrFrame}
                 >
                   <QRCode value={inviteLink} size={220} />
                 </View>
                 <ThemedText style={styles.metaLabel}>
-                  Security ID: {mikPreview}
+                  {t("contactQr.securityId")} {mikPreview}
                 </ThemedText>
                 <ThemedText testID="contact-qr-device-count" style={styles.metaLabel}>
-                  Included devices: {payload.devices.length}
+                  {t("contactQr.includedDevices")} {payload.devices.length}
                 </ThemedText>
-                <ThemedText style={styles.metaLabel}>Expires: {expiresLabel}</ThemedText>
+                <ThemedText style={styles.metaLabel}>{t("contactQr.expires")} {expiresLabel}</ThemedText>
                 <ThemedText style={styles.note}>
-                  Anyone with this QR code or link can add you. To make QR codes and links you
-                  shared before stop working, open Settings → Advanced → Cancel old invite links.
+                  {t("contactQr.anyoneCanAdd")}
                 </ThemedText>
                 <ThemedText
                   testID="contact-qr-link-text"
                   selectable
-                  accessibilityLabel="Your contact invite link"
+                  accessibilityLabel={t("contactQr.linkA11y")}
                   style={styles.linkBox}
                   numberOfLines={3}
                 >
@@ -342,12 +342,12 @@ export default function ContactQrScreen() {
                 <ScalePressable
                   testID="contact-qr-share-button"
                   accessibilityRole="button"
-                  accessibilityLabel="Share contact invite link"
+                  accessibilityLabel={t("contactQr.shareA11y")}
                   onPress={() => void handleShare()}
                   style={styles.primaryBtn}
                   contentStyle={{ alignItems: "center" }}
                 >
-                  <ThemedText style={styles.primaryBtnText}>Share invite link</ThemedText>
+                  <ThemedText style={styles.primaryBtnText}>{t("contactQr.share")}</ThemedText>
                 </ScalePressable>
               </>
             ) : null}
@@ -370,19 +370,19 @@ export default function ContactQrScreen() {
             ) : Platform.OS !== "web" ? (
               <ScalePressable
                 accessibilityRole="button"
-                accessibilityLabel="Enable camera to scan contact QR code"
+                accessibilityLabel={t("contactQr.enableCameraA11y")}
                 onPress={() => void requestPermission()}
                 style={styles.secondaryBtn}
                 contentStyle={{ alignItems: "center" }}
               >
-                <ThemedText style={styles.secondaryBtnText}>Enable camera to scan</ThemedText>
+                <ThemedText style={styles.secondaryBtnText}>{t("contactQr.enableCamera")}</ThemedText>
               </ScalePressable>
             ) : null}
 
-            <ThemedText style={styles.metaLabel}>Or paste a contact invite link:</ThemedText>
+            <ThemedText style={styles.metaLabel}>{t("contactQr.orPaste")}</ThemedText>
             <TextInput
               testID="contact-qr-paste-input"
-              accessibilityLabel="Contact invite link input"
+              accessibilityLabel={t("contactQr.inputA11y")}
               placeholder="gdotchat://contact#..."
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
@@ -411,14 +411,14 @@ export default function ContactQrScreen() {
             <ScalePressable
               testID="contact-qr-verify-button"
               accessibilityRole="button"
-              accessibilityLabel="Verify and add contact"
+              accessibilityLabel={t("contactQr.verifyA11y")}
               disabled={accepting}
               onPress={() => void handleAccept(linkInput)}
               style={styles.primaryBtn}
               contentStyle={{ alignItems: "center" }}
             >
               <ThemedText style={styles.primaryBtnText}>
-                {accepting ? "Verifying…" : "Verify & add contact"}
+                {accepting ? t("contactQr.verifying") : t("contactQr.verifyAdd")}
               </ThemedText>
             </ScalePressable>
           </View>

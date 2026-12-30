@@ -25,6 +25,7 @@ import {
 } from "@/components/reactions/types";
 import { useColors } from "@/stores/theme-store";
 
+import { t } from "@/lib/i18n";
 const PICKER_W = 280;
 const PICKER_H = 52;
 const EMOJI_SIZE = 28;
@@ -116,7 +117,7 @@ export function ReactionPicker({
                   e.stopPropagation?.();
                   setShowAll(true);
                 }}
-                accessibilityLabel="More reactions"
+                accessibilityLabel={t("bubbles.moreReactions")}
               >
                 <Ionicons
                   name="chevron-down"

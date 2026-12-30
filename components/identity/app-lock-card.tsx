@@ -23,6 +23,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 
+import { t } from "@/lib/i18n";
 export function AppLockCard() {
   const router = useRouter();
   const { kekManager } = useAppServices();
@@ -67,7 +68,7 @@ export function AppLockCard() {
       if (on) await kekManager.enableBiometric();
       else await kekManager.disableBiometric();
     } catch (e) {
-      Alert.alert("Fingerprint", friendlyErrorMessage(e, "Could not change the fingerprint setting.", "app-lock-card"));
+      Alert.alert(t("appLock.fingerprintTitle"), friendlyErrorMessage(e, t("appLock.fingerprintFailed"), "app-lock-card"));
     } finally {
       endSuppressBackgroundLock();
       await load();
@@ -80,7 +81,7 @@ export function AppLockCard() {
     try {
       await kekManager.setPinAttemptLimit(n);
     } catch (e) {
-      Alert.alert("Wrong-PIN limit", friendlyErrorMessage(e, "Could not change the limit.", "app-lock-card"));
+      Alert.alert(t("appLock.limitTitle"), friendlyErrorMessage(e, t("appLock.limitFailed"), "app-lock-card"));
     } finally {
       await load();
       setBusy(false);
@@ -90,26 +91,26 @@ export function AppLockCard() {
   const bioOn = mode === "pin_biometric";
   return (
     <View style={[styles.card, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]} testID="app-lock-card">
-      <ThemedText type="subtitle" style={styles.title}>App lock & devices</ThemedText>
+      <ThemedText type="subtitle" style={styles.title}>{t("appLock.title")}</ThemedText>
       <View style={styles.row}>
-        <ThemedText style={styles.label}>App PIN</ThemedText>
-        <ThemedText style={styles.muted} testID="app-lock-pin-state">{mode === "pin" || mode === "pin_biometric" ? "On (required)" : "Not set"}</ThemedText>
+        <ThemedText style={styles.label}>{t("backupCreate.appPin")}</ThemedText>
+        <ThemedText style={styles.muted} testID="app-lock-pin-state">{mode === "pin" || mode === "pin_biometric" ? t("appLock.onRequired") : t("appLock.notSet")}</ThemedText>
       </View>
       {protection === "software" ? (
         <ThemedText style={styles.muted} testID="app-lock-weak-protection">
-          This phone has no secure hardware for keys, so your local chats are protected by your app PIN only (weaker protection). Use a long PIN.
+          {t("appLock.noSecureHardware")}
         </ThemedText>
       ) : null}
       {canBio ? (
         <View style={styles.row}>
-          <ThemedText style={styles.label}>Unlock with fingerprint</ThemedText>
+          <ThemedText style={styles.label}>{t("appLock.unlockFingerprint")}</ThemedText>
           <Switch testID="app-lock-biometric-switch" value={bioOn} disabled={busy || mode === null || mode === "none"} onValueChange={(v) => void onToggle(v)} />
         </View>
       ) : null}
       {limit !== null ? (
         <View style={styles.limitBlock}>
           <View style={[styles.row, styles.limitRow]} testID="app-lock-limit-row">
-            <ThemedText style={[styles.label, styles.limitLabel]}>Erase data after wrong PINs</ThemedText>
+            <ThemedText style={[styles.label, styles.limitLabel]}>{t("appLock.eraseAfterWrong")}</ThemedText>
             <View style={styles.chips}>
               {PIN_ATTEMPT_LIMITS.map((n) => (
                 <ScalePressable
@@ -126,13 +127,13 @@ export function AppLockCard() {
             </View>
           </View>
           <ThemedText style={styles.muted} testID="app-lock-limit-note">
-            {`After ${limit} wrong app PINs in a row, everything Gdot Chat stores on this phone is erased (delays start at the 5th). You can get your account back with your recovery code.`}
+            {t("appLock.eraseAfterWrongBody", { limit: limit })}
           </ThemedText>
         </View>
       ) : null}
       {lockPrefs ? (
         <View style={styles.limitBlock} testID="auto-lock-settings">
-          <ThemedText style={styles.label}>Lock when I leave the app</ThemedText>
+          <ThemedText style={styles.label}>{t("appLock.lockOnLeave")}</ThemedText>
           <View style={styles.chips}>
             {LOCK_TIMEOUT_OPTIONS_MS.map((ms) => (
               <ScalePressable
@@ -147,9 +148,9 @@ export function AppLockCard() {
             ))}
           </View>
           <ThemedText style={styles.muted}>
-            After you leave the app, it locks after this time. Immediately is the safest.
+            {t("appLock.lockOnLeaveBody")}
           </ThemedText>
-          <ThemedText style={styles.label}>Lock when idle</ThemedText>
+          <ThemedText style={styles.label}>{t("appLock.lockIdle")}</ThemedText>
           <View style={styles.chips}>
             {IDLE_LOCK_OPTIONS_MS.map((ms) => (
               <ScalePressable
@@ -164,42 +165,42 @@ export function AppLockCard() {
             ))}
           </View>
           <View style={styles.row}>
-            <ThemedText style={styles.label}>Hide content in app switcher</ThemedText>
+            <ThemedText style={styles.label}>{t("appLock.hideSwitcher")}</ThemedText>
             <Switch testID="privacy-switcher-switch" value={lockPrefs.hideInSwitcher} onValueChange={(v) => void setLockPrefs({ hideInSwitcher: v })} />
           </View>
           <View style={styles.row}>
-            <ThemedText style={styles.label}>Block screenshots</ThemedText>
+            <ThemedText style={styles.label}>{t("appLock.blockScreenshots")}</ThemedText>
             <Switch testID="privacy-screenshots-switch" value={lockPrefs.screenSecurity} onValueChange={(v) => void setLockPrefs({ screenSecurity: v })} />
           </View>
           <ThemedText style={styles.muted}>
-            Stops screenshots and screen recording of your chats. On iPhone, the app also covers the screen while it is being recorded.
+            {t("appLock.blockScreenshotsBody")}
           </ThemedText>
         </View>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
         <ScalePressable testID="settings-change-pin-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/change-pin" as Href)}>
-          <ThemedText style={styles.label}>Change PIN or password</ThemedText>
+          <ThemedText style={styles.label}>{t("nav.changePin")}</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>
         </ScalePressable>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
         <ScalePressable testID="settings-duress-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/duress-pin" as Href)}>
-          <ThemedText style={styles.label}>Emergency erase PIN</ThemedText>
+          <ThemedText style={styles.label}>{t("nav.duressPin")}</ThemedText>
           <ThemedText style={styles.muted}>›</ThemedText>
         </ScalePressable>
       ) : null}
       {mode === "pin" || mode === "pin_biometric" ? (
         <WhatsThis
           testID="settings-duress-help"
-          text="A second PIN that looks like a normal unlock but erases Gdot Chat data on this phone."
+          text={t("appLock.duressHelp")}
         />
       ) : null}
       <ScalePressable testID="settings-devices-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/devices" as Href)}>
-        <ThemedText style={styles.label}>Your devices</ThemedText>
+        <ThemedText style={styles.label}>{t("nav.devices")}</ThemedText>
         <ThemedText style={styles.muted}>›</ThemedText>
       </ScalePressable>
       <ScalePressable testID="settings-link-device-row" style={styles.row} contentStyle={styles.rowContent} onPress={() => router.push("/link-approve" as Href)}>
-        <ThemedText style={styles.label}>Link a new device</ThemedText>
+        <ThemedText style={styles.label}>{t("nav.linkNewDevice")}</ThemedText>
         <ThemedText style={styles.muted}>›</ThemedText>
       </ScalePressable>
     </View>
