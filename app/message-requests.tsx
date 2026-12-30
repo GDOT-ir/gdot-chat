@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { Stack, useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { FlashList } from "@shopify/flash-list";
@@ -18,6 +19,7 @@ import {
 import { useColors } from "@/stores/theme-store";
 
 export default function MessageRequestsScreen() {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const router = useRouter();
@@ -93,6 +95,7 @@ export default function MessageRequestsScreen() {
         </View>
       ) : (
         <FlashList
+          drawDistance={listDrawDistance(lighterInterface)}
           data={groupedRequests}
           keyExtractor={(item) => item.senderKey}
           contentContainerStyle={styles.list}

@@ -84,7 +84,7 @@ const categories: { id: string; title: string; entries: Entry[] }[] = [
     entries: [
       card("settings-themes-card", "Themes"),
       row("appearance", "Appearance"),
-      row("fast-mode", "Fast mode"),
+      row("fast-mode", "Lighter mode"),
       row("notifications", "Smart notifications"),
       card("settings-background-delivery-card", "Background delivery"),
     ],

@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import { useEventListener } from "expo";
 import { useVideoPlayer, VideoView } from "expo-video";
@@ -95,6 +96,7 @@ function EncryptedVideoBubble({
   onDeactivate: () => void;
 }) {
   const colors = useColors();
+  const { lighterInterface } = useLighterMode();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -255,6 +257,7 @@ function EncryptedVideoBubble({
             shadowOffset: { width: 0, height: playing ? 6 : 3 },
             elevation: playing ? 8 : 3,
           },
+          lighterInterface && NO_SHADOW,
         ]}
       >
         {(playing || progress > 0) && (
@@ -337,6 +340,7 @@ function PlainVideoBubble({
   onDeactivate: () => void;
 }) {
   const colors = useColors();
+  const { lighterInterface } = useLighterMode();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -443,6 +447,7 @@ function PlainVideoBubble({
             shadowOffset: { width: 0, height: playing ? 6 : 3 },
             elevation: playing ? 8 : 3,
           },
+          lighterInterface && NO_SHADOW,
         ]}
       >
         {(playing || progress > 0) && (

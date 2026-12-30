@@ -1,3 +1,4 @@
+import { useLighterMode } from "@/lib/ui/lighter-mode";
 import React, { useEffect } from "react";
 import {
   Modal,
@@ -23,6 +24,7 @@ type ErrorHandlerButtonProps = {
  * Modal-style error surface for the chat composer (backdrop + card).
  */
 export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonProps) {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const { width } = useWindowDimensions();
   const cardMax = Math.min(360, width - 48);
@@ -59,7 +61,7 @@ export function ErrorHandlerButton({ message, onDismiss }: ErrorHandlerButtonPro
               styles.shadowWrapper,
               {
                 maxWidth: cardMax,
-                ...(supportsBoxShadow
+                ...(supportsBoxShadow && !lighterInterface
                   ? {
                       boxShadow: [
                         {

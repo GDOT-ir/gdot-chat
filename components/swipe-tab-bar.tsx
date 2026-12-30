@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { MaterialTopTabBarProps } from "expo-router/js-top-tabs";
 import * as Haptics from "expo-haptics";
 import React, { useEffect } from "react";
@@ -34,6 +35,7 @@ const FLOAT_INNER_PAD = 6;
 const PILL_GAP = 8;
 
 export function SwipeTabBar({ state, descriptors, emitter, navigateToTab }: MaterialTopTabBarProps) {
+  const { lighterInterface } = useLighterMode();
   const insets = useSafeAreaInsets();
   const colors = useColors();
   const bottomPad = Math.max(insets.bottom, Platform.OS === "ios" ? 18 : 12);
@@ -86,6 +88,7 @@ export function SwipeTabBar({ state, descriptors, emitter, navigateToTab }: Mate
             borderColor: colors.surfaceBorder,
             shadowColor: colors.shadow,
           },
+          lighterInterface && NO_SHADOW,
         ]}
       >
         <View style={styles.trackClip} onLayout={onTrackLayout}>

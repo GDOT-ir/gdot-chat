@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import { ThemedText } from "@/components/themed-text";
 import { ThemedView } from "@/components/themed-view";
 import { APP_THEMES, type ThemeId } from "@/constants/theme";
@@ -7,6 +8,7 @@ import { Stack } from "expo-router";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 
 export default function ProfileThemesScreen() {
+  const { lighterInterface } = useLighterMode();
   const themeId = useThemeStore((state) => state.themeId);
   const setThemeId = useThemeStore((state) => state.setThemeId);
   const colors = useColors();
@@ -45,6 +47,7 @@ export default function ProfileThemesScreen() {
                     opacity: pressed ? 0.88 : 1,
                   },
                   active && { shadowColor: swatch.tint, shadowOpacity: 0.35 },
+                  lighterInterface && NO_SHADOW,
                 ]}
               >
                 <View style={styles.themeSwatches}>

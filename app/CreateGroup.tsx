@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { FlashList } from "@shopify/flash-list";
 import { Stack, useRouter } from "expo-router";
 import React, { useState } from "react";
@@ -20,6 +21,7 @@ import { friendlyErrorMessage } from "@/lib/ui/friendly-error";
 type PickUser = { userId: string; username: string };
 
 export default function CreateGroupScreen() {
+  const { lighterInterface } = useLighterMode();
   const [groupName, setGroupName] = useState("");
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<PickUser[]>([]);
@@ -147,6 +149,7 @@ export default function CreateGroupScreen() {
         </ThemedText>
 
         <FlashList
+          drawDistance={listDrawDistance(lighterInterface)}
           data={results}
           keyExtractor={(i) => i.userId}
           style={styles.list}

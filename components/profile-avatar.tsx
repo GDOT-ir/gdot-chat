@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import { useMemo } from "react";
 import type { AppColorScheme } from "@/constants/theme";
 import { useColors } from "@/stores/theme-store";
@@ -21,11 +22,12 @@ export function ProfileAvatar({
   source,
   size = 86,
 }: ProfileAvatarProps) {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const dim = { width: size, height: size, borderRadius: size / 2 };
   return (
-    <View style={[styles.avatar, dim]}>
+    <View style={[styles.avatar, dim, lighterInterface && NO_SHADOW]}>
       {source ? (
         <Image source={source} style={[styles.image, dim]} resizeMode="cover" />
       ) : (

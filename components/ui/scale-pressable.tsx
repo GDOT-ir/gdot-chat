@@ -1,4 +1,5 @@
 import React from "react";
+import { useLighterMode } from "@/lib/ui/lighter-mode";
 import {
   Pressable,
   type PressableProps,
@@ -34,6 +35,7 @@ export function ScalePressable({
   ...rest
 }: ScalePressableProps) {
   const scale = useSharedValue(1);
+  const { reduceAnimations } = useLighterMode();
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.value }],
@@ -45,13 +47,13 @@ export function ScalePressable({
       disabled={disabled}
       style={style}
       onPressIn={(e) => {
-        if (!disabled) {
+        if (!disabled && !reduceAnimations) {
           scale.set(withSpring(0.96, SPRING));
         }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        if (!disabled) {
+        if (!disabled && !reduceAnimations) {
           scale.set(withSpring(1, SPRING));
         }
         onPressOut?.(e);

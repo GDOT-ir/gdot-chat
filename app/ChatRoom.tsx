@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { FlashList } from "@shopify/flash-list";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, {
@@ -72,6 +73,7 @@ type ChatUiMapContext = {
 };
 
 export default function ChatRoomScreen() {
+  const { lighterInterface } = useLighterMode();
   const {
     id,
     name,
@@ -568,7 +570,7 @@ export default function ChatRoomScreen() {
                       data={messages}
                       keyExtractor={keyExtractor}
                       getItemType={getMessageItemType}
-                      drawDistance={280}
+                      drawDistance={listDrawDistance(lighterInterface)}
                       onStartReached={onEndReachedOlder}
                       onStartReachedThreshold={0.4}
                       ListHeaderComponent={listHeaderComponent}

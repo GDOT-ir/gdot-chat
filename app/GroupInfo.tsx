@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useState } from "react";
 import { FlashList } from "@shopify/flash-list";
@@ -24,6 +25,7 @@ function verificationLabel(status: ContactTrustStatus | undefined): "Verified" |
 }
 
 export default function GroupInfoScreen() {
+  const { lighterInterface } = useLighterMode();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const { syncService, groupsApi, groupSyncService, contactTrust, groupStore, conversationStore, federatedTrustStore, groupMemberKtVerifier } = useAppServices();
   const groupFederation = useGroupFederation(id ?? "", groupStore, federatedTrustStore);
@@ -162,6 +164,7 @@ export default function GroupInfoScreen() {
         />
         <ThemedText style={styles.heading}>Members</ThemedText>
         <FlashList
+          drawDistance={listDrawDistance(lighterInterface)}
           testID="group-members-list"
           data={members.filter((m) => !m.leftAt)}
           keyExtractor={(m) => m.userId}

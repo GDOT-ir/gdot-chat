@@ -69,8 +69,8 @@ export const settingsSections: SettingsSection[] = [
       },
       {
         id: "fast-mode",
-        title: "Fast mode",
-        subtitle: "Reduce animations on slower devices",
+        title: "Lighter mode",
+        subtitle: "Fewer animations and effects, for slower phones",
         icon: "bolt",
         hasToggle: true,
         enabled: false,

@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { FlashList } from "@shopify/flash-list";
 import { type Href, Stack, useRouter } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -31,6 +32,7 @@ const SEARCH_DEBOUNCE_MS = 350;
 const MIN_QUERY_LEN = 2;
 
 export default function AddContactScreen() {
+  const { lighterInterface } = useLighterMode();
   const router = useRouter();
   const colors = useColors();
   const services = useAppServices();
@@ -331,6 +333,7 @@ export default function AddContactScreen() {
         ) : null}
 
         <FlashList
+          drawDistance={listDrawDistance(lighterInterface)}
           data={results}
           keyExtractor={(item) => item.id}
           keyboardShouldPersistTaps="handled"

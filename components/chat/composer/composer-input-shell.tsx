@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import React, { memo, useCallback, useEffect, useRef, useState } from "react";
 import { LayoutChangeEvent, StyleSheet, View } from "react-native";
 import Animated, {
@@ -52,6 +53,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
   onVideoSlideCancel,
 }: ComposerInputShellProps) {
   const colors = useColors();
+  const { lighterInterface } = useLighterMode();
   const [inputFocused, setInputFocused] = useState(false);
   const inputRef = useRef<TextInput>(null);
   const shellW = useSharedValue(260);
@@ -171,7 +173,7 @@ export const ComposerInputShell = memo(function ComposerInputShell({
         <>
           {inputFocused ? (
             <View pointerEvents="none" style={styles.neonClip} testID="composer-neon-overlay">
-              <Animated.View style={neonBarStyle} />
+              <Animated.View style={[neonBarStyle, lighterInterface && NO_SHADOW]} />
             </View>
           ) : null}
           <ComposerDraftInput

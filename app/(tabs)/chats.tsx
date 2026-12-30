@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
@@ -27,6 +28,7 @@ const ROW_HEIGHT = 56;
 const AVATAR = 46;
 
 export default function ChatsScreen() {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const mode = useThemeStore((state) => state.mode);
   const isDark = mode === "dark";
@@ -211,7 +213,7 @@ export default function ChatsScreen() {
             data={mergedRows}
             keyExtractor={(item) => item.id}
             getItemType={getChatRowItemType}
-            drawDistance={280}
+            drawDistance={listDrawDistance(lighterInterface)}
             keyboardShouldPersistTaps="handled"
             alwaysBounceVertical={false}
             overScrollMode="never"

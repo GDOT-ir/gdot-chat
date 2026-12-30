@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import { useColors } from "@/stores/theme-store";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import React, { useEffect, useMemo, useState } from "react";
@@ -51,6 +52,7 @@ export function ChatSearchBar({
   style,
 }: ChatSearchBarProps) {
   const colors = useColors();
+  const { lighterInterface } = useLighterMode();
   const accentHex = accentHexProp ?? colors.tint;
   const glowHex = glowHexProp ?? colors.accentGlow;
   const rgb = useMemo(() => hexToRgb(accentHex), [accentHex]);
@@ -142,6 +144,7 @@ export function ChatSearchBar({
             backgroundColor: colors.inputFill,
             shadowColor: accentHex,
           },
+          lighterInterface && NO_SHADOW,
         ]}
       >
         <View style={styles.neonClip} pointerEvents="none">

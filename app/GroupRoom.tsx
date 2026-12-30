@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { FlashList } from "@shopify/flash-list";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import React, {
@@ -82,6 +83,7 @@ type GroupUiMapContext = {
 };
 
 export default function GroupRoomScreen() {
+  const { lighterInterface } = useLighterMode();
   const { id, name } = useLocalSearchParams<{ id: string; name?: string }>();
   const groupId = id || "";
   const [localTitle, setLocalTitle] = useState<string | null>(null);
@@ -691,7 +693,7 @@ export default function GroupRoomScreen() {
                   data={messages}
                   keyExtractor={keyExtractor}
                   getItemType={getMessageItemType}
-                  drawDistance={280}
+                  drawDistance={listDrawDistance(lighterInterface)}
                   onStartReached={onEndReachedOlder}
                   onStartReachedThreshold={0.4}
                   ListEmptyComponent={listEmptyComponent}

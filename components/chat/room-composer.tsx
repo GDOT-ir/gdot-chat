@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import React, {
   forwardRef,
   memo,
@@ -70,6 +71,7 @@ export const RoomComposer = memo(
     ref,
   ) {
     const { hardwareKeys, syncService } = useAppServices();
+  const { lighterInterface } = useLighterMode();
     const [needsFirstContactConsent, setNeedsFirstContactConsent] = useState(false);
     const [needsIdentifiedOptIn, setNeedsIdentifiedOptIn] = useState(false);
     const [consentBusy, setConsentBusy] = useState(false);
@@ -215,6 +217,7 @@ export const RoomComposer = memo(
               borderTopColor: colors.surfaceBorder,
               backgroundColor: colors.surfaceElevated,
             },
+            lighterInterface && NO_SHADOW,
           ]}
         >
           <ErrorHandlerButton message={composerError} onDismiss={dismissError} />

@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import { Ionicons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -43,6 +44,7 @@ export function ReactionPicker({
   onSelect,
   onClose,
 }: ReactionPickerProps) {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { width: screenW } = useWindowDimensions();
@@ -102,6 +104,7 @@ export function ReactionPicker({
               backgroundColor: colors.surfaceElevated,
               borderColor: colors.surfaceBorder,
             },
+            lighterInterface && NO_SHADOW,
           ]}
         >
           {QUICK_REACTIONS.map((emoji) =>

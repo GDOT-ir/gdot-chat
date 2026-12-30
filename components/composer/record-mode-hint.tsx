@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import React, { useMemo } from "react";
 import { Pressable, StyleSheet } from "react-native";
@@ -8,6 +9,7 @@ import { useColors } from "@/stores/theme-store";
 
 /** GC-15: one-time hint above the record button; tap (or any use of the button) dismisses it. */
 export function RecordModeHint({ onDismiss, testID = "composer-record-hint" }: { onDismiss: () => void; testID?: string }) {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   return (
@@ -16,7 +18,7 @@ export function RecordModeHint({ onDismiss, testID = "composer-record-hint" }: {
       accessibilityRole="text"
       accessibilityLabel={RECORD_HINT_TEXT}
       onPress={onDismiss}
-      style={[styles.pill, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }]}
+      style={[styles.pill, { backgroundColor: colors.surfaceElevated, borderColor: colors.surfaceBorder }, lighterInterface && NO_SHADOW]}
     >
       <ThemedText style={[styles.text, { color: colors.text }]}>{RECORD_HINT_TEXT}</ThemedText>
     </Pressable>

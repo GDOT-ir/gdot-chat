@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import { DualIconCrossfade } from "@/components/dual-icon-crossfade";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
@@ -79,6 +80,7 @@ export const HoldRecordControls = forwardRef<
   ref,
 ) {
   const colors = useColors();
+  const { lighterInterface } = useLighterMode();
   const accentColor = accentColorProp ?? colors.accentGlow;
   const iconColor = iconColorProp ?? colors.onPrimary;
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -175,6 +177,7 @@ export const HoldRecordControls = forwardRef<
               backgroundColor: `${colors.surfaceElevated}F2`,
               borderColor: colors.surfaceBorder,
             },
+          lighterInterface && NO_SHADOW,
           ]}
           pointerEvents="none"
         >
@@ -210,6 +213,7 @@ export const HoldRecordControls = forwardRef<
               borderColor: colors.surfaceBorder,
             },
             lockAnimStyle,
+            lighterInterface && NO_SHADOW,
           ]}
           pointerEvents="none"
         >
@@ -245,6 +249,7 @@ export const HoldRecordControls = forwardRef<
                 styles.actionFab,
                 styles.actionFabLocked,
                 { backgroundColor: accentColor },
+                lighterInterface && NO_SHADOW,
               ]}
               onPress={onSendLocked}
             >
@@ -268,7 +273,7 @@ export const HoldRecordControls = forwardRef<
                   : undefined
               }
               testID={mode === "voice" ? "composer-record-voice" : "composer-record-video"}
-              style={[styles.actionFab, { backgroundColor: accentColor }]}
+              style={[styles.actionFab, { backgroundColor: accentColor }, lighterInterface && NO_SHADOW]}
             >
               <DualIconCrossfade
                 active={mode === "voice" ? "mic" : "video"}

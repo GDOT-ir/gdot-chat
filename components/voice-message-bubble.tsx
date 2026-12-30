@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import {
   setAudioModeAsync,
@@ -347,6 +348,7 @@ function VoiceChrome({
   onToggle: () => void;
   onSeek: (n: number) => void;
 }) {
+  const { lighterInterface } = useLighterMode();
   const playIconStyle = useAnimatedStyle(() => ({
     opacity: playOpacity.value,
     transform: [{ scale: 0.85 + playOpacity.value * 0.15 }],
@@ -381,6 +383,7 @@ function VoiceChrome({
               backgroundColor: colors.primary,
               shadowColor: colors.primary,
             },
+            lighterInterface && NO_SHADOW,
           ]}
         >
           <Animated.View style={[styles.iconLayer, playIconStyle]}>
@@ -422,9 +425,16 @@ function VoiceChrome({
           shadowOffset: { width: 0, height: 4 },
           elevation: 3,
         },
+        lighterInterface && NO_SHADOW,
       ]}
     >
       {Platform.OS === "web" ? (
+        <View
+          style={[styles.webGlass, { backgroundColor: colors.surfaceElevated }]}
+        >
+          {glass}
+        </View>
+      ) : lighterInterface ? (
         <View
           style={[styles.webGlass, { backgroundColor: colors.surfaceElevated }]}
         >

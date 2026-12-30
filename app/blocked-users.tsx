@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { Stack, useFocusEffect } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FlashList } from "@shopify/flash-list";
@@ -12,6 +13,7 @@ import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
 
 export default function BlockedUsersScreen() {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { syncService, blockedSenderStore } = useAppServices();
@@ -79,6 +81,7 @@ export default function BlockedUsersScreen() {
         </View>
       ) : (
         <FlashList
+          drawDistance={listDrawDistance(lighterInterface)}
           data={items}
           keyExtractor={(item) => item.senderKey}
           contentContainerStyle={styles.list}

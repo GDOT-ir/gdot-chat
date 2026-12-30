@@ -1,3 +1,4 @@
+import { NO_SHADOW, useLighterMode } from "@/lib/ui/lighter-mode";
 import type { AppColorScheme } from "@/constants/theme";
 import {
   Camera,
@@ -58,6 +59,7 @@ function formatDuration(ms: number) {
 export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
   function VideoMessage({ active, elapsedMs = 0 }, ref) {
     const colors = useColors();
+    const { lighterInterface } = useLighterMode();
     const styles = useMemo(() => createStyles(colors), [colors]);
     const recordingQuality = useMediaStore((s) => s.videoRecordingQuality);
     const recordingProfile = useMemo(() => videoRecordingProfile(recordingQuality), [recordingQuality]);
@@ -210,6 +212,7 @@ export const VideoMessage = forwardRef<VideoMessageHandle, VideoMessageProps>(
 
                 shadowColor: colors.text,
               },
+              lighterInterface && NO_SHADOW,
             ]}
           >
             <View style={styles.orbInner}>

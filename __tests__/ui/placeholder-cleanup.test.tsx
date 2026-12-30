@@ -80,7 +80,8 @@ describe("settings descriptions and appearance", () => {
     expect(byId.appearance.subtitle).toBe("Choose the color theme");
     expect(byId.appearance.value).toBeUndefined();
     expect(byId["voice-video"].subtitle).toBe("Video recording quality");
-    expect(byId["fast-mode"].subtitle).toBe("Reduce animations on slower devices");
+    expect(byId["fast-mode"].title).toBe("Lighter mode");
+    expect(byId["fast-mode"].subtitle).toBe("Fewer animations and effects, for slower phones");
 
     await renderWithServices(<SettingsScreen />, mockAppServices());
     expect(screen.getByTestId("settings-row-appearance")).not.toHaveTextContent(/System/);

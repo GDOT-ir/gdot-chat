@@ -7,7 +7,8 @@ import React, { useEffect, useMemo } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
-import "react-native-reanimated";
+import { ReduceMotion, ReducedMotionConfig } from "react-native-reanimated";
+import { useLighterMode } from "@/lib/ui/lighter-mode";
 
 import { AppGate } from "@/components/app-gate";
 import { HardwareKeyWarning } from "@/components/identity/hardware-key-warning";
@@ -50,6 +51,7 @@ function ThemeInitializer({ children }: { children: React.ReactNode }) {
 function RootNavigation() {
   const mode = useThemeStore((state) => state.mode);
   const colors = useColors();
+  const { reduceAnimations } = useLighterMode();
   useSyncSystemBackground(colors.background);
   const navigationTheme = useMemo(
     () => buildNavigationTheme(mode, colors),
@@ -58,9 +60,10 @@ function RootNavigation() {
 
   return (
     <ThemeProvider value={navigationTheme}>
+      <ReducedMotionConfig mode={reduceAnimations ? ReduceMotion.Always : ReduceMotion.System} />
       <Stack
         screenOptions={{
-          animation: Platform.OS === "web" ? "fade" : "slide_from_right",
+          animation: reduceAnimations ? "none" : Platform.OS === "web" ? "fade" : "slide_from_right",
           fullScreenGestureEnabled: true,
           contentStyle: { backgroundColor: colors.background },
           // buildNavigationTheme maps card -> colors.surface; keep headers on the same token.

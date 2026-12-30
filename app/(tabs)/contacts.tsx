@@ -1,3 +1,4 @@
+import { listDrawDistance, useLighterMode } from "@/lib/ui/lighter-mode";
 import { useRouter } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
@@ -16,6 +17,7 @@ import { useColors, useThemeStore } from "@/stores/theme-store";
 const AVATAR = 46;
 
 export default function ContactsTabScreen() {
+  const { lighterInterface } = useLighterMode();
   const colors = useColors();
   const mode = useThemeStore((state) => state.mode);
   const isDark = mode === "dark";
@@ -84,7 +86,7 @@ export default function ContactsTabScreen() {
           style={styles.list}
           data={filteredContacts}
           keyExtractor={(item) => item.id}
-          drawDistance={280}
+          drawDistance={listDrawDistance(lighterInterface)}
           contentContainerStyle={styles.listContent}
           ListEmptyComponent={
             <View style={styles.empty}>
