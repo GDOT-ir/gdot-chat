@@ -18,7 +18,6 @@ export const SENDER_CERT_SIG_LENGTH = 64;
 export const SENDER_CERT_TOTAL_LENGTH = SENDER_CERT_BODY_LENGTH + SENDER_CERT_SIG_LENGTH; // 187
 
 export const SEALED_ENVELOPE_VERSION = 0x01;
-export const SEALED_PADDING_BUCKET_BYTES = 256;
 export const DELIVERY_ACCESS_KEY_BYTES = 16;
 export const DEFAULT_CERT_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
@@ -234,14 +233,6 @@ export function hashDeliveryAccessKey(rawKey: Uint8Array): Uint8Array {
   return sha256(concatBytes(DELIVERY_DOMAIN_BYTES, rawKey));
 }
 
-function padToBucket(plain: Uint8Array, bucket = SEALED_PADDING_BUCKET_BYTES): Uint8Array {
-  const paddedLen = Math.max(bucket, Math.ceil(plain.length / bucket) * bucket);
-  if (paddedLen === plain.length) return plain;
-  const out = new Uint8Array(paddedLen);
-  out.set(plain, 0);
-  return out;
-}
-
 export function sealEnvelope(params: {
   serverId: string;
   recipientDeviceId: string;
@@ -272,8 +263,7 @@ export function sealEnvelope(params: {
   unpadded[o++] = params.innerMessageType & 0xff;
   dv.setUint32(o, ctLen, false); o += 4;
   unpadded.set(params.signalCiphertext, o);
-  const padded = padToBucket(unpadded, SEALED_PADDING_BUCKET_BYTES);
-  const encrypted = gcm(aesKey, nonce, aad).encrypt(padded);
+  const encrypted = gcm(aesKey, nonce, aad).encrypt(unpadded);
   return concatBytes(new Uint8Array([SEALED_ENVELOPE_VERSION]), ephPub, nonce, encrypted);
 }
 

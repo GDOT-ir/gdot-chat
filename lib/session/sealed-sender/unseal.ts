@@ -1,3 +1,4 @@
+import { MessagePaddingError, unpadMessagePlaintext } from "@/lib/crypto/message-padding";
 import type { MessageEnvelopeDto } from "@/lib/api/api-types";
 import { base64ToBytes, bytesToBase64, bytesToText } from "@/lib/crypto/encoding";
 import {
@@ -70,6 +71,15 @@ export async function unsealInboundEnvelopeImpl(
         throw new SealedSenderError("IDENTITY_MISMATCH", "Sender certificate identity key does not match verified device list");
       }
     }
+    let unpaddedPlaintext: Uint8Array;
+    try {
+      unpaddedPlaintext = unpadMessagePlaintext(dec.plaintext);
+    } catch (e) {
+      if (e instanceof MessagePaddingError) {
+        throw new SealedSenderError("BAD_SEALED_FORMAT", e.message);
+      }
+      throw e;
+    }
     return {
       envelope: {
         ...env,
@@ -80,7 +90,7 @@ export async function unsealInboundEnvelopeImpl(
         sealed: true,
       },
       isOwnGroupEcho,
-      decryptedPlaintext: bytesToText(dec.plaintext),
+      decryptedPlaintext: bytesToText(unpaddedPlaintext),
     };
   }
   if (!cfg || !cfg.serverId || !cfg.senderCertPublicKey) {

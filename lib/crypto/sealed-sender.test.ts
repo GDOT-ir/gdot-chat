@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { ed25519, x25519 } from "@noble/curves/ed25519";
 import { randomBytes } from "@noble/hashes/utils.js";
 import {
-  SEALED_PADDING_BUCKET_BYTES,
   SENDER_CERT_TOTAL_LENGTH,
   SealedSenderError,
   generateDeliveryAccessKey,
@@ -81,7 +80,7 @@ describe("sealed-sender crypto (gdot/sender-cert/v1 & gdot/sealed-sender/v1)", (
       innerMessageType: 3,
       signalCiphertext: signalCt,
     });
-    expect((sealed.length - 61) % SEALED_PADDING_BUCKET_BYTES).toBe(0);
+    expect(sealed.length).toBeGreaterThan(61);
     const opened = unsealEnvelope({
       sealedBytes: sealed,
       serverId: SERVER_ID,

@@ -1,3 +1,4 @@
+import { padMessagePlaintext, unpadMessagePlaintext } from "@/lib/crypto/message-padding";
 import {
   base64ToBytes,
   bytesToBase64,
@@ -47,7 +48,7 @@ export async function encryptAndSendGroupPlaintext(
   if (blocked) throw new Error(blocked);
   await ensureOwnSendingKey(host, groupId, boundDistribute);
   const head = await membershipHead(host, groupId).catch(() => null);
-  const payloadBytes = textToBytes(withMembershipHead(plaintext, head));
+  const payloadBytes = padMessagePlaintext(textToBytes(withMembershipHead(plaintext, head)));
 
   let ctBase64: string;
   let sealedInnerType: number = SENDER_KEY_MESSAGE_TYPE;
@@ -195,7 +196,7 @@ export async function tryDecryptGroupCiphertext(
         { name: args.senderDeviceId, deviceId: 1 },
         ctBytes,
       );
-      const text = bytesToText(pt);
+      const text = bytesToText(unpadMessagePlaintext(pt));
       notifyDecryptedGroupPlaintext(host, args.groupId, args.senderUserId, text);
       return { text };
     } catch (e) {
@@ -253,7 +254,7 @@ export async function tryDecryptGroupCiphertext(
       chainKey: nextState.chainKey,
       updatedAt: host.clock(),
     });
-    const text = bytesToText(plaintext);
+    const text = bytesToText(unpadMessagePlaintext(plaintext));
     notifyDecryptedGroupPlaintext(host, args.groupId, args.senderUserId, text);
     return { text };
   } catch (e) {

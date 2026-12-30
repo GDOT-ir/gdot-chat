@@ -1,3 +1,4 @@
+import { padMessagePlaintext, unpadMessagePlaintext } from "./message-padding";
 import type { PreKeyBundleDto } from "@/lib/api/api-types";
 import type { ICryptoKeyStore, StoredKyberPreKey } from "@/lib/db/crypto-key-store";
 import type { IIdentityStore } from "@/lib/db/identity-store";
@@ -229,7 +230,7 @@ export class LibSignalEngine {
         this.stores,
         remote,
         local,
-        textToBytes(plaintext),
+        padMessagePlaintext(textToBytes(plaintext)),
       );
       return {
         ciphertext: res.body,
@@ -256,7 +257,7 @@ export class LibSignalEngine {
           body: ciphertext,
         },
       );
-      return bytesToText(pt);
+      return bytesToText(unpadMessagePlaintext(pt));
     });
   }
 
