@@ -13,13 +13,11 @@ const MEDIA_TMP_DIR = activeNames().mediaTmpDir;
 export type { RandomAccessFile } from "./random-access-file";
 export { MemoryRandomAccessFile, extensionForMime } from "./random-access-file";
 
-type NativeFsDirectory = {
-  uri?: string;
-  exists: boolean;
-  create(): void;
-  delete?: () => void;
-  list?: () => ({ uri: string; delete?: () => void } | string)[];
-};
+/** Creates the directory when missing and returns the real Expo Directory (no hand-written type cast). */
+function ensureDir(dir: Directory): Directory {
+  if (!dir.exists) dir.create();
+  return dir;
+}
 
 class ExpoRandomAccessFile implements RandomAccessFile {
   constructor(
@@ -50,20 +48,12 @@ class ExpoRandomAccessFile implements RandomAccessFile {
   async close(): Promise<void> {}
 }
 
-function mediaDir(): NativeFsDirectory {
-  const dir = new Directory(Paths.document, MEDIA_DIR) as unknown as NativeFsDirectory;
-  if (!dir.exists) {
-    dir.create();
-  }
-  return dir;
+function mediaDir(): Directory {
+  return ensureDir(new Directory(Paths.document, MEDIA_DIR));
 }
 
-function mediaTmpDir(): NativeFsDirectory {
-  const dir = new Directory(Paths.cache, MEDIA_TMP_DIR) as unknown as NativeFsDirectory;
-  if (!dir.exists) {
-    dir.create();
-  }
-  return dir;
+function mediaTmpDir(): Directory {
+  return ensureDir(new Directory(Paths.cache, MEDIA_TMP_DIR));
 }
 
 export async function openExistingFile(uri: string): Promise<RandomAccessFile> {
@@ -143,7 +133,7 @@ export async function deleteLocalFile(uri: string): Promise<void> {
 export async function wipeMediaPlaybackTemp(): Promise<number> {
   try {
     const dir = mediaTmpDir();
-    const list = dir.list?.() ?? [];
+    const list = dir.list();
     let n = 0;
     for (const entry of list) {
       try {
@@ -229,12 +219,12 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
     async listDurableFiles(): Promise<string[]> {
       const dir = mediaDir();
-      const list = dir.list?.() ?? [];
+      const list = dir.list();
       return list.map((e) => (typeof e === "string" ? e : e.uri));
     },
     async listTmpFiles(): Promise<string[]> {
       const dir = mediaTmpDir();
-      const list = dir.list?.() ?? [];
+      const list = dir.list();
       return list.map((e) => (typeof e === "string" ? e : e.uri));
     },
     async wipeTmp(): Promise<number> {
@@ -242,8 +232,7 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
     },
     async writeTmpNamedFile(attachmentId: string, fileName: string, bytes: Uint8Array): Promise<string> {
       mediaTmpDir();
-      const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId) as unknown as NativeFsDirectory;
-      if (!dir.exists) dir.create();
+      ensureDir(new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId));
       const file = new File(Paths.cache, MEDIA_TMP_DIR, attachmentId, fileName);
       if (file.exists) file.delete();
       file.create();
@@ -257,8 +246,8 @@ export function createNativeVaultFileAccess(): VaultFileAccess {
       return file.uri;
     },
     async deleteTmpForAttachment(attachmentId: string): Promise<void> {
-      const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId) as unknown as NativeFsDirectory;
-      if (dir.exists) dir.delete?.();
+      const dir = new Directory(Paths.cache, MEDIA_TMP_DIR, attachmentId);
+      if (dir.exists) dir.delete();
     },
   };
 }

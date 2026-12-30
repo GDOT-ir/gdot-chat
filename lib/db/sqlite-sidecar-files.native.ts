@@ -3,8 +3,6 @@ import * as SQLite from "expo-sqlite";
 
 import { sqliteSidecarUris, type SqliteSidecarRemover } from "./sqlite-sidecar-paths";
 
-type NativeFsFile = { exists: boolean; delete: () => void };
-
 /** Delete `-wal` / `-shm` / `-journal` of `dbName` in expo-sqlite's default directory. */
 export const removeSqliteSidecarFiles: SqliteSidecarRemover = async (dbName) => {
   const dir: unknown = (SQLite as { defaultDatabaseDirectory?: unknown }).defaultDatabaseDirectory;
@@ -12,7 +10,7 @@ export const removeSqliteSidecarFiles: SqliteSidecarRemover = async (dbName) => 
   let removed = 0;
   for (const uri of sqliteSidecarUris(dir, dbName)) {
     try {
-      const f = new File(uri) as unknown as NativeFsFile;
+      const f = new File(uri);
       if (f.exists) {
         f.delete();
         removed++;

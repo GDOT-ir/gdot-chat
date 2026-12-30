@@ -23,8 +23,7 @@ export function profileWipeIo(hw: { deleteAll(aliases: readonly string[]): Promi
     },
     deleteHardwareKey: (alias) => hw.deleteAll([alias]),
     async deleteDirectory(root, name) {
-      // expo-file-system's Directory typing lacks exists/delete in this SDK (same cast as chunk-file).
-      const dir = new Directory(root === "document" ? Paths.document : Paths.cache, name) as unknown as { exists: boolean; delete(): void };
+      const dir = new Directory(root === "document" ? Paths.document : Paths.cache, name);
       if (dir.exists) dir.delete();
     },
     secureDelete: (key) => SecureStore.deleteItemAsync(key),

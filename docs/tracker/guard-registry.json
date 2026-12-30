@@ -876,6 +876,16 @@
       "status": "Done",
       "guard": "guard: server/GdotChat.Tests/Integration/LogoutCredentialCleanupSec112Tests.cs",
       "commit": "f3ef6d2"
+    },
+    {
+      "id": "SEC-113",
+      "status": "Done",
+      "guard": "guard: lib/security/expo-file-system-cast-guard.test.ts"
+    },
+    {
+      "id": "PERF-51",
+      "status": "Done",
+      "guard": "guard: __tests__/ui/scale-pressable-alignment.test.tsx"
     }
   ]
 }

@@ -4,15 +4,6 @@ import { Share } from "react-native";
 
 import type { AccountExportFileIo } from "./account-lifecycle";
 
-type FsFile = {
-  uri: string;
-  exists: boolean;
-  create(): void;
-  write(contents: string): void;
-  delete(): void;
-};
-type FsDir = { uri: string; exists: boolean; create(): void; delete(): void };
-
 export const ACCOUNT_EXPORT_TMP_DIR = "gdot-account-export";
 
 /**
@@ -21,23 +12,23 @@ export const ACCOUNT_EXPORT_TMP_DIR = "gdot-account-export";
  * so destructive sign-out can record them; callers that must not fail (startup sweep) catch.
  */
 export async function clearAccountExportCache(): Promise<void> {
-  const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR) as unknown as FsDir;
+  const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR);
   if (!dir.exists) return;
   dir.delete();
 }
 
 /** Best-effort removal of one shared export file, then of the temp dir once it is empty. */
-function deleteSharedExportFile(file: FsFile): void {
+function deleteSharedExportFile(file: File): void {
   try {
     if (file.exists) file.delete();
   } catch {
     /* best-effort: never mask the share result */
   }
   try {
-    const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR) as unknown as FsDir & { list?: () => unknown[] };
+    const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR);
     if (!dir.exists) return;
     // Only remove the directory when nothing else is left in it.
-    if (typeof dir.list === "function" && dir.list().length > 0) return;
+    if (dir.list().length > 0) return;
     dir.delete();
   } catch {
     /* best-effort */
@@ -60,15 +51,16 @@ export const accountExportFileIo: AccountExportFileIo = {
       return;
     }
 
-    const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR) as unknown as FsDir;
+    const dir = new Directory(Paths.cache, ACCOUNT_EXPORT_TMP_DIR);
     if (!dir.exists) dir.create();
 
     const safe = filename.replace(/[^A-Za-z0-9._-]/g, "_");
-    const file = new File(Paths.cache, ACCOUNT_EXPORT_TMP_DIR, safe) as unknown as FsFile;
+    const file = new File(Paths.cache, ACCOUNT_EXPORT_TMP_DIR, safe);
     try {
       if (file.exists) file.delete();
       file.create();
-      file.write(json);
+      // Expo 58 File.write is asynchronous: finish writing before the share sheet reads the file.
+      await file.write(json);
 
       await Sharing.shareAsync(file.uri, {
         mimeType: "application/json",
