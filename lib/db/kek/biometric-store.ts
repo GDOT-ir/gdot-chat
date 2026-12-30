@@ -1,6 +1,7 @@
 import type { NativeKeyVaultBridge } from "gdot-hardware-keys";
 
 import { AppAuthError } from "@/lib/auth/app-auth-error";
+import { withBiometricPromptSuppression } from "@/lib/session/app-lock-store";
 import {
   assertStrongBiometricForSecureStore,
   mapSecureStoreAuthError,
@@ -35,7 +36,8 @@ export class KekBiometricStore {
     if (!this.nativeVault) throw new AppAuthError("PIN_REQUIRED");
     await assertStrongBiometricForSecureStore();
     try {
-      await this.nativeVault.saveVaultBiometricSecret(vaultHandle, BIO_SECRET_ALIAS, AUTH_PROMPT);
+      const vault = this.nativeVault;
+      await withBiometricPromptSuppression(() => vault.saveVaultBiometricSecret(vaultHandle, BIO_SECRET_ALIAS, AUTH_PROMPT));
     } catch (error) {
       throw mapSecureStoreAuthError(error);
     }
@@ -63,7 +65,8 @@ export class KekBiometricStore {
     if (this.bioByteStore) {
       const copy = Uint8Array.from(pinKey);
       try {
-        await this.bioByteStore.saveBiometricSecret(BIO_SECRET_ALIAS, copy, AUTH_PROMPT);
+        const byteStore = this.bioByteStore;
+        await withBiometricPromptSuppression(() => byteStore.saveBiometricSecret(BIO_SECRET_ALIAS, copy, AUTH_PROMPT));
       } catch (error) {
         throw mapSecureStoreAuthError(error);
       } finally {
@@ -75,10 +78,12 @@ export class KekBiometricStore {
       return;
     }
     try {
-      await secureSet(SECURE_STORE_KEK_KEY, BIO_PREFIX + bytesToHex(pinKey), {
-        requireAuthentication: true,
-        authenticationPrompt: AUTH_PROMPT,
-      });
+      await withBiometricPromptSuppression(() =>
+        secureSet(SECURE_STORE_KEK_KEY, BIO_PREFIX + bytesToHex(pinKey), {
+          requireAuthentication: true,
+          authenticationPrompt: AUTH_PROMPT,
+        }),
+      );
     } catch (error) {
       throw mapSecureStoreAuthError(error);
     }
@@ -123,9 +128,11 @@ export class KekBiometricStore {
   }
 
   async readLegacyBiometricSecret(): Promise<string | null> {
-    return secureGet(SECURE_STORE_KEK_KEY, {
-      requireAuthentication: true,
-      authenticationPrompt: AUTH_PROMPT,
-    });
+    return withBiometricPromptSuppression(() =>
+      secureGet(SECURE_STORE_KEK_KEY, {
+        requireAuthentication: true,
+        authenticationPrompt: AUTH_PROMPT,
+      }),
+    );
   }
 }

@@ -2,6 +2,7 @@ import * as LocalAuthentication from "expo-local-authentication";
 import * as SecureStore from "expo-secure-store";
 
 import { AppAuthError, type AppAuthErrorCode } from "@/lib/auth/app-auth-error";
+import { withBiometricPromptSuppression } from "@/lib/session/app-lock-store";
 
 export type BiometricCapability = {
   hasHardware: boolean;
@@ -81,12 +82,14 @@ export async function authenticateWithDeviceFallback(
     await assertStrongBiometricForSecureStore();
   }
 
-  const result = await LocalAuthentication.authenticateAsync({
-    promptMessage,
-    disableDeviceFallback: false,
-    biometricsSecurityLevel: "strong",
-    cancelLabel: "Cancel",
-  });
+  const result = await withBiometricPromptSuppression(() =>
+    LocalAuthentication.authenticateAsync({
+      promptMessage,
+      disableDeviceFallback: false,
+      biometricsSecurityLevel: "strong",
+      cancelLabel: "Cancel",
+    }),
+  );
 
   if (result.success) return;
   throw new AppAuthError(mapLocalAuthError(result.error));

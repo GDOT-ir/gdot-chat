@@ -132,7 +132,10 @@ export function useGroups() {
       // BUG-01: copy server membership into SQLCipher; 2A skips groups whose summary is unchanged.
       if (groupSyncService?.syncFromSummaries) {
         await groupSyncService
-          .syncFromSummaries(page.items, { skipUnchanged: true })
+          .syncFromSummaries(page.items, {
+            skipUnchanged: true,
+            page: { nextCursor: page.nextCursor },
+          })
           .catch(() => undefined);
       }
       if (!current()) return;
@@ -153,13 +156,14 @@ export function useGroups() {
 
   const loadMore = useCallback(async () => {
     if (loadingMoreRef.current || !nextCursorRef.current) return;
+    const requestedCursor = nextCursorRef.current;
     const generation = getListSessionGeneration();
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const page = await groupsApi.listMine({
         limit: DEFAULT_GROUP_LIST_PAGE_SIZE,
-        after: nextCursorRef.current,
+        after: requestedCursor,
       });
       if (!mountedRef.current || generation !== getListSessionGeneration() || isListSessionLocked()) return;
       serverGroupsRef.current = mergeGroupsById(serverGroupsRef.current, page.items);
@@ -167,7 +171,10 @@ export function useGroups() {
       setHasMore(page.nextCursor != null);
       if (groupSyncService?.syncFromSummaries) {
         await groupSyncService
-          .syncFromSummaries(page.items, { skipUnchanged: true })
+          .syncFromSummaries(page.items, {
+            skipUnchanged: true,
+            page: { nextCursor: page.nextCursor, after: requestedCursor },
+          })
           .catch(() => undefined);
       }
       if (!mountedRef.current || generation !== getListSessionGeneration() || isListSessionLocked()) return;

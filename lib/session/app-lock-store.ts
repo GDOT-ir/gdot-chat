@@ -85,3 +85,13 @@ export class AppLockStore {
 }
 
 export const appLockStore = new AppLockStore();
+
+/** Keep background auto-lock paused only while an OS biometric / device-auth prompt is open. */
+export async function withBiometricPromptSuppression<T>(prompt: () => Promise<T>): Promise<T> {
+  appLockStore.beginSuppressBackgroundLock();
+  try {
+    return await prompt();
+  } finally {
+    appLockStore.endSuppressBackgroundLock();
+  }
+}

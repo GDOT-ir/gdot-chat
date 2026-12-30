@@ -27,12 +27,37 @@ export function groupSummarySyncKey(s: GroupSummary): string {
   ]);
 }
 
+export type GroupSyncPageInfo = {
+  /** Cursor returned by GET /groups; null only on the final page. */
+  nextCursor: string | null | undefined;
+  /** Cursor used to fetch this page; omitted for the first page. */
+  after?: string;
+};
+
+type PageChain = {
+  generation: number;
+  cycle: number;
+  startedAt: number;
+  full: boolean;
+  ok: boolean;
+  pending: boolean;
+  nextCursor: string | null;
+};
+
+export type GroupListSyncRun = {
+  readonly fullDue: boolean;
+  readonly chain: PageChain;
+};
+
 export class GroupListSyncMarkers {
-  private readonly markers = new Map<string, string>();
+  private readonly markers = new Map<string, { key: string; cycle: number }>();
   private lastFullSyncAt: number | null = null;
   private forceNext = true;
   private sawDisconnect = false;
   private generation = 0;
+  private cycle = 0;
+  private cycleStartedAt: number | null = null;
+  private pageChain: PageChain | null = null;
   private readonly groupGenerations = new Map<string, number>();
 
   constructor(private readonly fullSyncIntervalMs = GROUP_LIST_FULL_SYNC_INTERVAL_MS) {}
@@ -40,6 +65,10 @@ export class GroupListSyncMarkers {
   /** Realtime reconnect (or any gap where events may have been missed). */
   invalidateAll(): void {
     this.forceNext = true;
+    this.generation += 1;
+    this.cycle += 1;
+    this.cycleStartedAt = null;
+    this.pageChain = null;
   }
 
   /** Feed realtime connection state; a connect that follows a disconnect forces the next sync. */
@@ -47,7 +76,7 @@ export class GroupListSyncMarkers {
     if (!connected) this.sawDisconnect = true;
     else if (this.sawDisconnect) {
       this.sawDisconnect = false;
-      this.forceNext = true;
+      this.invalidateAll();
     }
   }
 
@@ -61,11 +90,14 @@ export class GroupListSyncMarkers {
     return this.generation + ":" + (this.groupGenerations.get(groupId) ?? 0);
   }
 
+  currentGeneration(): number {
+    return this.generation;
+  }
+
   clear(): void {
     this.markers.clear();
-    this.generation += 1;
+    this.invalidateAll();
     this.lastFullSyncAt = null;
-    this.forceNext = true;
   }
 
   /** True when every listed group must be synced regardless of its marker. */
@@ -74,19 +106,82 @@ export class GroupListSyncMarkers {
     return now - this.lastFullSyncAt >= this.fullSyncIntervalMs;
   }
 
-  needsSync(s: GroupSummary, fullDue: boolean): boolean {
-    if (fullDue) return true;
+  needsSync(s: GroupSummary, fullDue: boolean, paged = false): boolean {
     const prev = this.markers.get(s.id);
-    return prev === undefined || prev !== groupSummarySyncKey(s);
+    if (fullDue && !paged) return true;
+    if (prev === undefined || prev.key !== groupSummarySyncKey(s)) return true;
+    // A paginated full sync may reuse groups already verified in the same full-sync cycle.
+    return fullDue && prev.cycle !== this.cycle;
   }
 
   recordSynced(s: GroupSummary): void {
-    this.markers.set(s.id, groupSummarySyncKey(s));
+    this.markers.set(s.id, { key: groupSummarySyncKey(s), cycle: this.cycle });
   }
 
-  noteFullSync(now: number, fullDue: boolean): void {
-    if (!fullDue) return;
+  noteFullSync(now: number, fullDue: boolean, startGeneration: number = this.generation): void {
+    if (!fullDue || startGeneration !== this.generation) return;
     this.forceNext = false;
     this.lastFullSyncAt = now;
+    this.cycleStartedAt = null;
+  }
+
+  /** Start tracking one complete list or one page of a paginated list. */
+  beginListSync(now: number, page?: GroupSyncPageInfo): GroupListSyncRun {
+    const fullDue = this.fullSyncDue(now);
+    if (fullDue) {
+      const expired =
+        this.cycleStartedAt === null ||
+        now < this.cycleStartedAt ||
+        now - this.cycleStartedAt >= this.fullSyncIntervalMs;
+      if (!page || expired) {
+        this.cycle += 1;
+        this.cycleStartedAt = now;
+      }
+    }
+
+    let chain: PageChain;
+    if (page?.after != null) {
+      const prev = this.pageChain;
+      const continues =
+        prev !== null &&
+        !prev.pending &&
+        prev.nextCursor === page.after &&
+        prev.generation === this.generation &&
+        prev.cycle === this.cycle;
+      chain = {
+        generation: this.generation,
+        cycle: this.cycle,
+        startedAt: continues ? prev.startedAt : now,
+        full: continues && prev.full,
+        ok: continues && prev.ok,
+        pending: true,
+        nextCursor: page.nextCursor ?? null,
+      };
+    } else {
+      chain = {
+        generation: this.generation,
+        cycle: this.cycle,
+        startedAt: now,
+        full: fullDue,
+        ok: true,
+        pending: true,
+        nextCursor: page?.nextCursor ?? null,
+      };
+    }
+    this.pageChain = chain;
+    return { fullDue, chain };
+  }
+
+  /** Only the final page of a successful, uninterrupted sequence completes a full sync. */
+  finishListSync(run: GroupListSyncRun, ok: boolean): void {
+    const chain = run.chain;
+    chain.pending = false;
+    chain.ok = chain.ok && ok;
+    if (this.pageChain !== chain) return;
+    if (chain.nextCursor !== null) return;
+    this.pageChain = null;
+    if (chain.ok && chain.cycle === this.cycle) {
+      this.noteFullSync(chain.startedAt, chain.full, chain.generation);
+    }
   }
 }

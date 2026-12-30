@@ -25,7 +25,7 @@ import {
 } from "@/lib/identity/group-membership-verify";
 import type { GroupMikGuard } from "@/lib/session/group-mik-guard";
 import { appLockStore } from "@/lib/session/app-lock-store";
-import { GroupListSyncMarkers } from "@/lib/session/group-list-sync-markers";
+import { GroupListSyncMarkers, type GroupSyncPageInfo } from "@/lib/session/group-list-sync-markers";
 import type { Clock } from "@/lib/session/inbound/constants";
 import { systemClock } from "@/lib/session/inbound/constants";
 
@@ -203,7 +203,7 @@ export class GroupSyncService {
    */
   async syncFromSummaries(
     summaries: GroupSummary[],
-    opts?: { reconcileMissing?: boolean; skipUnchanged?: boolean },
+    opts?: { reconcileMissing?: boolean; skipUnchanged?: boolean; page?: GroupSyncPageInfo },
   ): Promise<GroupSyncResult[]> {
     const results: GroupSyncResult[] = [];
     const seen = new Set<string>();
@@ -212,11 +212,12 @@ export class GroupSyncService {
     const markers = this.listSyncMarkers;
     const selective = opts?.skipUnchanged === true && !opts?.reconcileMissing;
     const now = this.clock();
-    const fullDue = selective ? markers.fullSyncDue(now) : true;
+    const listRun = selective ? markers.beginListSync(now, opts?.page) : null;
+    const fullDue = listRun ? listRun.fullDue : true;
     let allOk = true;
     for (const s of summaries) {
       seen.add(s.id);
-      if (selective && !markers.needsSync(s, fullDue)) continue;
+      if (selective && !markers.needsSync(s, fullDue, opts?.page !== undefined)) continue;
       try {
         const revision = markers.revision(s.id);
         const r = await this.syncGroup(s.id, s);
@@ -235,7 +236,7 @@ export class GroupSyncService {
         if (!selective) throw e;
       }
     }
-    if (selective && allOk) markers.noteFullSync(now, fullDue);
+    if (listRun) markers.finishListSync(listRun, allOk);
     if (opts?.reconcileMissing) {
       const me = await this.deps.localUserId();
       for (const g of await this.deps.groupStore.listGroups()) {

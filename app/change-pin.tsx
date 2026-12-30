@@ -13,21 +13,27 @@ import { TextInput } from "@/components/ui/activity-text-input";
 import { ThemedText } from "@/components/themed-text";
 import { ScalePressable } from "@/components/ui/scale-pressable";
 import { AppAuthError, messageForAppAuthCode } from "@/lib/auth/app-auth-error";
+import { useAppLock } from "@/lib/providers/app-lock-provider";
 import { APP_PIN_MIN_LENGTH, validateAppPin } from "@/lib/crypto/pin-kek";
 import { useAppServices } from "@/lib/services/app-services-context";
 import { useColors } from "@/stores/theme-store";
+
+const BIOMETRIC_DISABLED_MESSAGE =
+  "Biometric unlock was turned off because it could not be renewed after changing your PIN or password. Unlock the app with your new PIN or password. To turn biometric unlock back on, open Settings and enable the fingerprint or Face ID unlock option under App lock & devices.";
 
 export default function ChangePinScreen() {
   const router = useRouter();
   const colors = useColors();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { kekManager } = useAppServices();
+  const { beginSuppressBackgroundLock, endSuppressBackgroundLock } = useAppLock();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [biometricDisabled, setBiometricDisabled] = useState(false);
 
   const clearAll = () => {
     setCurrent("");
@@ -61,10 +67,23 @@ export default function ChangePinScreen() {
     }
     setBusy(true);
     try {
-      await kekManager.changePin(current, next);
+      const wasBiometric = (await kekManager.getLockMode()) === "pin_biometric";
+      let result: { biometricEnabled: boolean };
+      beginSuppressBackgroundLock();
+      try {
+        result = await kekManager.changePin(current, next);
+      } finally {
+        endSuppressBackgroundLock();
+      }
       clearAll();
       setSuccess(true);
-      Alert.alert("PIN or password changed", "Your new PIN or password unlocks the app from now on.");
+      const disabled = wasBiometric && result.biometricEnabled === false;
+      if (wasBiometric) setBiometricDisabled(disabled);
+      const message = "Your new PIN or password unlocks the app from now on.";
+      Alert.alert(
+        "PIN or password changed",
+        disabled ? message + "\n\n" + BIOMETRIC_DISABLED_MESSAGE : message,
+      );
     } catch (e) {
       clearAll();
       const code = e instanceof AppAuthError ? e.code : null;
@@ -143,6 +162,16 @@ export default function ChangePinScreen() {
       {success ? (
         <ThemedText style={styles.success} testID="change-pin-success">PIN or password changed.</ThemedText>
       ) : null}
+      {biometricDisabled ? (
+        <ThemedText
+          style={styles.biometricDisabled}
+          testID="change-pin-biometric-disabled"
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+        >
+          {BIOMETRIC_DISABLED_MESSAGE}
+        </ThemedText>
+      ) : null}
       <ScalePressable
         testID="change-pin-submit"
         disabled={busy}
@@ -172,6 +201,14 @@ const createStyles = (colors: AppColorScheme) =>
     },
     error: { color: colors.error, fontWeight: "600" },
     success: { color: colors.success, fontWeight: "600" },
+    biometricDisabled: {
+      color: colors.warning,
+      backgroundColor: colors.surfaceElevated,
+      borderColor: colors.surfaceBorder,
+      borderWidth: 1,
+      borderRadius: 10,
+      padding: 12,
+    },
     button: { backgroundColor: colors.tint, borderRadius: 10, paddingVertical: 12, alignItems: "center" },
     buttonText: { color: colors.onTint, fontWeight: "600" },
   });

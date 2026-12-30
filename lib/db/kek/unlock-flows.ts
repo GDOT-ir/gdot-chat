@@ -1,6 +1,7 @@
 import type { NativeKeyVaultBridge } from "gdot-hardware-keys";
 
 import { AppAuthError } from "@/lib/auth/app-auth-error";
+import { withBiometricPromptSuppression } from "@/lib/session/app-lock-store";
 import {
   assertStrongBiometricForSecureStore,
   mapSecureStoreAuthError,
@@ -244,7 +245,7 @@ export async function tryUnwrapWithBiometricViaVault(
   if (hasNativeBio) {
     let res: Awaited<ReturnType<NativeKeyVaultBridge["unlockWithBiometric"]>>;
     try {
-      res = await vault.unlockWithBiometric(BIO_SECRET_ALIAS, AUTH_PROMPT, envRaw);
+      res = await withBiometricPromptSuppression(() => vault.unlockWithBiometric(BIO_SECRET_ALIAS, AUTH_PROMPT, envRaw));
     } catch (error) {
       if (isInvalidatedBiometricError(error)) {
         await ctx.bioStore.fallBackToPinOnly();
@@ -311,7 +312,8 @@ export async function unwrapWithBiometricBytes(
   if (useNativeByteStore && ctx.bioByteStore) {
     let raw: Uint8Array | null;
     try {
-      raw = await ctx.bioByteStore.readBiometricSecret(BIO_SECRET_ALIAS, AUTH_PROMPT);
+      const byteStore = ctx.bioByteStore;
+      raw = await withBiometricPromptSuppression(() => byteStore.readBiometricSecret(BIO_SECRET_ALIAS, AUTH_PROMPT));
     } catch (error) {
       if (isInvalidatedBiometricError(error)) {
         await ctx.bioStore.fallBackToPinOnly();
