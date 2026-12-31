@@ -138,4 +138,22 @@ describe("profile-payload", () => {
     expect(isNewerProfileRevision({ rev: 2, dev: "b" }, { rev: 2, dev: "a" })).toBe(true);
     expect(isNewerProfileRevision({ rev: 2, dev: "a" }, { rev: 2, dev: "b" })).toBe(false);
   });
+
+  it("rejects photo descriptor without downloadToken", () => {
+    const key = bytesToBase64(new Uint8Array(32).fill(1));
+    const sha256 = bytesToBase64(new Uint8Array(32).fill(2));
+    const dev = crypto.randomUUID();
+    const versionId = crypto.randomUUID();
+    const blobId = crypto.randomUUID();
+
+    const missingTok = JSON.stringify({
+      type: PROFILE_CONTROL_TYPE,
+      rev: 1,
+      dev,
+      versionId,
+      key,
+      photo: { blobId, sha256, size: 32792 },
+    });
+    expect(parseProfileControl(missingTok)).toBeNull();
+  });
 });

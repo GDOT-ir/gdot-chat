@@ -110,6 +110,7 @@ public sealed class S2SAttachmentStreamingPerf10Tests
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", reg.AccessToken);
 
         var plainSize = (long)ChunkSize * (chunkCount - 1) + ChunkSize / 2;
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var createResp = await client.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(
             RecipientUserId: Guid.NewGuid(),
             SizeBytes: plainSize,

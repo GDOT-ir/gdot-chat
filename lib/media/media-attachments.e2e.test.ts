@@ -67,7 +67,7 @@ function relayApi() {
       status: "ready",
       expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
     }),
-    getChunk: async (id: string, i: number) => relay.get(id)!.get(i)!,
+    getAnonymousChunk: async (id: string, i: number) => relay.get(id)!.get(i)!,
     downloadComplete: async () => undefined,
     delete: async () => undefined,
   } as unknown as AttachmentsApi;
@@ -337,7 +337,7 @@ describe("resumed uploads keep the user's choice", () => {
     const bytes = patternBytes(3_000, seed());
     const uri = `mem://picked/${crypto.randomUUID()}`;
     p.sources.set(uri, bytes);
-    const created = await p.api.create({ recipientUserId: p.bob.userId, sizeBytes: bytes.length });
+    const created = await p.api.create({ recipientUserId: p.bob.userId, sizeBytes: bytes.length }, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
     const messageId = crypto.randomUUID();
     await p.aliceMessages.insert({ id: messageId, clientId: crypto.randomUUID(), conversationId: p.aliceConvId, direction: "outgoing", kind: "file", plaintext: "", status: "uploading", senderDeviceId: "d", createdAt: 1, attachmentId: created.attachmentId });
     await p.aliceAttachments.upsert({

@@ -263,6 +263,9 @@ public sealed class ExceptionHandlingMidStreamSec39Tests
         var authA = await setup.RegisterAsync(TestData.CreateRegisterRequest(userA));
         var authB = await setup.RegisterAsync(TestData.CreateRegisterRequest(userB));
 
+        var dlTokRaw = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var dlTok = Convert.ToBase64String(dlTokRaw);
+        var dlTokHash = System.Security.Cryptography.SHA256.HashData(dlTokRaw);
         var now = DateTimeOffset.UtcNow;
         using (var scope = factory.Services.CreateScope())
         {
@@ -271,6 +274,7 @@ public sealed class ExceptionHandlingMidStreamSec39Tests
             {
                 Id = faultId,
                 SenderDeviceId = authA.DeviceId,
+                DownloadTokenHash = dlTokHash,
                 RecipientUserId = authB.UserId,
                 PlainSizeBytes = 1024,
                 ChunkSizeBytes = 1024,
@@ -287,7 +291,9 @@ public sealed class ExceptionHandlingMidStreamSec39Tests
         string? bodyText = null;
         try
         {
-            using var res = await clientB.GetAsync($"/v1/attachments/{faultId}/chunks/0", HttpCompletionOption.ResponseHeadersRead);
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{faultId}/chunks/0/anonymous");
+            req.Headers.Add("X-Gdot-Download-Token", dlTok);
+            using var res = await factory.CreateClient().SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
             bodyText = await res.Content.ReadAsStringAsync();
         }
         catch (Exception ex)

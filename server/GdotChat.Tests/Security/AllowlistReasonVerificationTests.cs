@@ -72,7 +72,7 @@ public sealed class AllowlistReasonVerificationTests : IClassFixture<EndpointSec
         var entries = EndpointSecurityGuardsTests.PublicEndpointAllowlist
             .Where(kv => kv.Value.TrackerId == "PUBLIC-BY-DESIGN")
             .ToList();
-        Assert.Equal(26, entries.Count); // SEC-96: GET /v1/sealed/attachments/{id}
+        Assert.Equal(28, entries.Count); // SEC-96: GET /v1/sealed/attachments/{id}
 
         var rateLimitOpts = _factory.Services.GetRequiredService<IOptions<RateLimiterOptions>>().Value;
         Assert.NotNull(rateLimitOpts.GlobalLimiter);
@@ -190,7 +190,7 @@ public sealed class AllowlistReasonVerificationTests : IClassFixture<EndpointSec
         var entries = WriteEndpointLimitsTests.KnownGaps
             .Where(kv => kv.Value.TrackerId == "GLOBAL-CAP-COVERED")
             .ToList();
-        Assert.Equal(40, entries.Count);
+        Assert.Equal(39, entries.Count);
 
         var failures = new List<string>();
         foreach (var (key, _) in entries)

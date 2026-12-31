@@ -192,7 +192,7 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
         putChunk: vi.fn(async () => { throw new Error("FORBIDDEN identified putChunk"); }),
         complete: vi.fn(async () => { throw new Error("FORBIDDEN identified complete"); }),
         getStatus: vi.fn(async () => { throw new Error("FORBIDDEN identified getStatus"); }),
-        getChunk: vi.fn(async () => { throw new Error("FORBIDDEN downloadAttachment"); }),
+        getAnonymousChunk: vi.fn(async () => { throw new Error("FORBIDDEN downloadAttachment"); }),
       } as unknown as AttachmentsApi;
 
       const sealedApi = {
@@ -231,7 +231,7 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
       expect(sealedApi.putAnonymousAttachmentChunk).toHaveBeenCalledTimes(2);
       expect(sealedApi.completeAnonymousAttachment).toHaveBeenCalledTimes(2);
       expect(attachmentsApi.getStatus).not.toHaveBeenCalled();
-      expect(attachmentsApi.getChunk).not.toHaveBeenCalled();
+      expect(attachmentsApi.getAnonymousChunk).not.toHaveBeenCalled();
 
       // Persisted tokens cleared on completion; messages never became download_failed!
       expect((await attStore2.get(attUploadingId))?.anonymousUploadToken).toBeUndefined();
@@ -377,6 +377,7 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
       expect(sealedApi.createAnonymousAttachment).toHaveBeenCalledWith(
         "fresh-tok",
         expect.objectContaining({ federated: true }),
+        expect.any(String),
       );
       expect((await attStore.get(newId))?.anonymousUploadToken).toBeUndefined();
       expect(attachmentsApi.create).not.toHaveBeenCalled();
@@ -413,6 +414,7 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
       expect(sealedApi.createAnonymousAttachment).toHaveBeenLastCalledWith(
         "fresh-tok",
         expect.objectContaining({ federated: true }),
+        expect.any(String),
       );
 
     } finally {
@@ -560,7 +562,8 @@ describe("FEAT-48 durable anonymous upload tokens & restart resume", () => {
       const migrated = await attStore.get(newId);
       expect(migrated).not.toBeNull();
       expect(migrated!.serverDomain).toBeUndefined();
-      expect(migrated!.downloadToken).toBeUndefined();
+      expect(migrated!.downloadToken).toBeTruthy();
+      expect(migrated!.downloadToken).not.toBe("stale-tok");
     } finally {
       await db.deleteDatabase();
     }

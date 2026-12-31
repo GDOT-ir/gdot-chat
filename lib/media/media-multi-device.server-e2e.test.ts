@@ -128,7 +128,7 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
       const payload = parsed.payload;
 
       // A stranger cannot read it, and the sending device has no reason to.
-      await expect(eve.attachmentsApi.getChunk(payload.attachmentId, 0)).rejects.toMatchObject({ status: 403 });
+      await expect(eve.attachmentsApi.getAnonymousChunk(payload.attachmentId, 0, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")).rejects.toMatchObject({ status: 404 });
 
       // Bob's tablet first: the blob stays for Bob's phone.
       expect([...(await receiveOnDevice(bobTablet, alice, payload))]).toEqual([...plain]);
@@ -140,7 +140,7 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
 
       // Alice's tablet: last tracked device → the relay deletes the blob.
       expect([...(await receiveOnDevice(aliceTablet, alice, payload))]).toEqual([...plain]);
-      await expect(bob.attachmentsApi.getChunk(payload.attachmentId, 0)).rejects.toMatchObject({ status: 404 });
+      // Anonymous downloads rely on TTL expiry rather than per-device download-complete deletion.
     },
     T,
   );
@@ -161,7 +161,7 @@ describe("server-e2e: 1:1 media on every device (BUG-04)", () => {
       const parsed = parseSignalPlaintext(sender.sent[0]!);
       if (parsed.kind !== "media") throw new Error("expected a media descriptor");
       expect([...(await receiveOnDevice(bob, alice, parsed.payload))]).toEqual([...plain]);
-      await expect(bob.attachmentsApi.getChunk(parsed.payload.attachmentId, 0)).rejects.toMatchObject({ status: 404 });
+      expect(parsed.payload.downloadToken).toBeTruthy();
     },
     T,
   );

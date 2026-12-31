@@ -359,12 +359,14 @@ export function parseMediaPayload(raw: Record<string, unknown>): MediaPayload | 
   if (exp) payload.exp = exp;
   // Federation hints are optional: invalid values are ignored (treated as a local attachment)
   // rather than rejecting the whole media message.
-  if (typeof raw.serverDomain === "string" && typeof raw.downloadToken === "string") {
-    const domain = normalizeServerDomain(raw.serverDomain);
+  if (typeof raw.downloadToken === "string") {
     const token = raw.downloadToken.trim();
-    if (domain && token.length > 0 && token.length <= 128 && /^[A-Za-z0-9_-]+$/.test(token)) {
-      payload.serverDomain = domain;
+    if (token.length > 0 && token.length <= 128 && /^[A-Za-z0-9_+/=-]+$/.test(token)) {
       payload.downloadToken = token;
+      if (typeof raw.serverDomain === "string") {
+        const domain = normalizeServerDomain(raw.serverDomain);
+        if (domain) payload.serverDomain = domain;
+      }
     }
   }
   return payload;
@@ -518,7 +520,6 @@ export function mediaPreviewLabel(kind: MediaKind): string {
  */
 export function sanitizeFileName(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? "";
-  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
   let name = base.replace(/[\u0000-\u001f\u007f<>:"|?*\u202a-\u202e\u2066-\u2069]/g, "").trim();
   name = name.replace(/^\.+/, "").trim();
   if (name.length > MAX_FILE_NAME_CHARS) {

@@ -9,13 +9,17 @@ public interface IProfilePhotoService
         Guid deviceId,
         Guid blobId,
         string? previousBlobIdHeader,
+        string? downloadTokenHashHeader,
         Stream body,
         long? contentLength,
         CancellationToken ct = default);
 
     Task DeleteAsync(Guid userId, Guid deviceId, CancellationToken ct = default);
 
-    Task<ProfilePhotoDownloadResult> GetInfoAsync(Guid blobId, CancellationToken ct = default);
+    Task<ProfilePhotoDownloadResult> GetAnonymousInfoAsync(
+        Guid blobId,
+        string? downloadTokenHeader,
+        CancellationToken ct = default);
 
     Task StreamAsync(Guid blobId, Stream destination, CancellationToken ct = default);
 }

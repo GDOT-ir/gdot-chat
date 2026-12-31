@@ -45,7 +45,7 @@ async function incomingFixture() {
       calls.status++;
       return { attachmentId, sizeBytes: plain.length, chunkSizeBytes: chunkSize, chunkCount, uploadedChunks: [...relay.keys()], status: "ready", expiresAt: new Date(Date.now() + 1000).toISOString() };
     },
-    getChunk: async (_id: string, index: number) => {
+    getAnonymousChunk: async (_id: string, index: number) => {
       calls.chunks.push(index);
       await gate.promise;
       if (calls.fail) throw new Error("network down");
@@ -59,7 +59,7 @@ async function incomingFixture() {
   const attachmentStore = new MemoryAttachmentStore();
   const messageId = crypto.randomUUID();
   await messageStore.insert({ id: messageId, clientId: crypto.randomUUID(), conversationId: crypto.randomUUID(), direction: "incoming", kind: "video", plaintext: "", status: "delivered", senderDeviceId: crypto.randomUUID(), createdAt: 1, attachmentId });
-  await attachmentStore.upsert({ attachmentId, messageId, kind: "video", mimeType: "video/mp4", plainSizeBytes: plain.length, chunkSize, chunkCount, mediaKey: key, noncePrefix, transferState: "pending", uploadedChunks: [], downloadedChunks: [], createdAt: 1, updatedAt: 1 });
+  await attachmentStore.upsert({ attachmentId, messageId, kind: "video", mimeType: "video/mp4", plainSizeBytes: plain.length, chunkSize, chunkCount, mediaKey: key, noncePrefix, downloadToken: "test-download-token", transferState: "pending", uploadedChunks: [], downloadedChunks: [], createdAt: 1, updatedAt: 1 });
   const media = new MediaTransferService(
     attachmentsApi, messageStore, attachmentStore, new MemoryConversationStore(), new MemoryIdentityStore(),
     async () => ({ envelopeId: crypto.randomUUID() }),
@@ -80,7 +80,7 @@ describe("single-flight media downloads", () => {
     f.gate.resolve();
     await Promise.all([a, b, c]);
     expect([...f.calls.chunks].sort((a, b) => a - b)).toEqual(Array.from({ length: f.chunkCount }, (_, i) => i));
-    expect(f.calls.complete).toBe(1);
+    expect(f.calls.complete).toBe(0);
     expect((await f.attachmentStore.get(f.attachmentId))?.transferState).toBe("available");
   });
 

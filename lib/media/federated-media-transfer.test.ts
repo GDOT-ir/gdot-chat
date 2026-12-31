@@ -95,7 +95,7 @@ function senderRelay(fed: { token: string; domain: string } | null) {
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       };
     },
-    getChunk: async (id: string, i: number) => {
+    getAnonymousChunk: async (id: string, i: number) => {
       const c = relay.get(id)?.get(i);
       if (!c) throw new ApiError("not found", 404);
       return c;
@@ -377,7 +377,7 @@ describe.each([
     const requested = proxy.requests.map((r) => r.chunk);
     expect(requested).toEqual([...expectedChunks.slice(0, k + 1), ...expectedChunks.slice(k)]);
     expect(proxy.requests.every((r) => r.path.includes("/federation/attachments/" + DOMAIN_A + "/"))).toBe(true);
-    expect(bob.localCalls.filter((c) => c.startsWith("getChunk") || c.startsWith("downloadComplete"))).toEqual([]);
+    expect(bob.localCalls.filter((c) => c.startsWith("getAnonymousChunk"))).toEqual([]);
 
     const row = (await bob.attachments.get(payload.attachmentId))!;
     expect(row.transferState).toBe("available");
@@ -421,8 +421,8 @@ describe.each([
         const chunks = alice.relay.get(id)!;
         return { attachmentId: id, sizeBytes: payload.size, chunkSizeBytes: payload.chunkSize, chunkCount: payload.chunkCount, uploadedChunks: [...chunks.keys()], status: "ready", expiresAt: "" };
       },
-      getChunk: async (id: string, i: number) => {
-        localCalls.push("getChunk:" + i);
+      getAnonymousChunk: async (id: string, i: number) => {
+        localCalls.push("getAnonymousChunk:" + i);
         return alice.relay.get(id)!.get(i)!;
       },
       downloadComplete: async () => {
@@ -432,7 +432,7 @@ describe.each([
     const bob = await receiver({ localDomain: DOMAIN_A, fed: null, localApi });
     await bob.ingest(payload, group);
     await bob.svc.downloadAttachment(payload.attachmentId);
-    expect(localCalls.filter((c) => c.startsWith("getChunk")).length).toBe(payload.chunkCount);
+    expect(localCalls.filter((c) => c.startsWith("getAnonymousChunk")).length).toBe(payload.chunkCount);
     expect((await bob.attachments.get(payload.attachmentId))!.transferState).toBe("available");
     expect(bob.plainOf(payload).subarray(0, plain.length)).toEqual(plain);
   });
@@ -442,7 +442,7 @@ describe.each([
     const plain = cleanRecording({ seed: 13 });
     const sent = await alice.send(plain);
     expect(sent.raw.serverDomain).toBeUndefined();
-    expect(sent.raw.downloadToken).toBeUndefined();
+    expect(typeof sent.raw.downloadToken).toBe("string");
     const payload = parseDescriptor(sent.signal);
 
     const localCalls: string[] = [];
@@ -451,8 +451,8 @@ describe.each([
         localCalls.push("getStatus");
         return { attachmentId: id, sizeBytes: payload.size, chunkSizeBytes: payload.chunkSize, chunkCount: payload.chunkCount, uploadedChunks: [], status: "ready", expiresAt: "" };
       },
-      getChunk: async (id: string, i: number) => {
-        localCalls.push("getChunk:" + i);
+      getAnonymousChunk: async (id: string, i: number) => {
+        localCalls.push("getAnonymousChunk:" + i);
         return alice.relay.get(id)!.get(i)!;
       },
       downloadComplete: async () => undefined,
@@ -461,9 +461,9 @@ describe.each([
     await bob.ingest(payload, group);
     const row = (await bob.attachments.get(payload.attachmentId))!;
     expect(row.serverDomain).toBeUndefined();
-    expect(row.downloadToken).toBeUndefined();
+    expect(typeof row.downloadToken).toBe("string");
     await bob.svc.downloadAttachment(payload.attachmentId);
-    expect(localCalls.filter((c) => c.startsWith("getChunk")).length).toBe(payload.chunkCount);
+    expect(localCalls.filter((c) => c.startsWith("getAnonymousChunk")).length).toBe(payload.chunkCount);
     expect(bob.plainOf(payload).subarray(0, plain.length)).toEqual(plain);
   });
 });

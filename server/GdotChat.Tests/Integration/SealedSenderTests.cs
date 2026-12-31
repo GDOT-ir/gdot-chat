@@ -244,7 +244,11 @@ public sealed class SealedSenderTests
         Assert.False(string.IsNullOrWhiteSpace(tokenDto?.UploadTokenBase64));
 
         var anon = _factory.CreateClient();
+        var dlTokRaw = RandomNumberGenerator.GetBytes(32);
+        var dlTok = Convert.ToBase64String(dlTokRaw);
+        var dlTokHash = Convert.ToBase64String(SHA256.HashData(dlTokRaw));
         anon.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, tokenDto!.UploadTokenBase64);
+        anon.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, dlTokHash);
 
         // Create anonymously
         var createRes = await anon.PostAsJsonAsync("/v1/sealed/attachments",
@@ -279,8 +283,11 @@ public sealed class SealedSenderTests
             Assert.Null(att.UploadTokenHash);
         }
 
-        // Bob downloads chunk 0 normally via authenticated endpoint.
-        var dlRes = await bobClient.GetAsync($"/v1/attachments/{created.AttachmentId}/chunks/0");
+        // Anonymous download with valid capability token succeeds without Authorization header.
+        using var dlAnonClient = _factory.CreateClient();
+        using var dlReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous");
+        dlReq.Headers.Add(AttachmentsController.DownloadTokenHeader, dlTok);
+        var dlRes = await dlAnonClient.SendAsync(dlReq);
         Assert.Equal(HttpStatusCode.OK, dlRes.StatusCode);
         Assert.Equal(chunkBytes, await dlRes.Content.ReadAsByteArrayAsync());
     }
@@ -299,6 +306,7 @@ public sealed class SealedSenderTests
         var tokA = (await tokARes.Content.ReadFromJsonAsync<IssueUploadTokenResponse>())!.UploadTokenBase64;
         var anonA = _factory.CreateClient();
         anonA.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, tokA);
+        anonA.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var createdA = (await (await anonA.PostAsJsonAsync("/v1/sealed/attachments",
             new CreateAttachmentRequest(bob.UserId, plainSize, null))).Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
@@ -308,6 +316,7 @@ public sealed class SealedSenderTests
         var tokB = (await tokBRes.Content.ReadFromJsonAsync<IssueUploadTokenResponse>())!.UploadTokenBase64;
         var anonB = _factory.CreateClient();
         anonB.DefaultRequestHeaders.Add(SealedSenderController.UploadTokenHeader, tokB);
+        anonB.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var createdB = (await (await anonB.PostAsJsonAsync("/v1/sealed/attachments",
             new CreateAttachmentRequest(bob.UserId, plainSize, null))).Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 

@@ -243,6 +243,7 @@ public sealed class FederationMediaAndGroupsTests
 
         // Create a federated attachment (remote recipient does not exist locally)
         var plainSize = 1024L;
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var createResp = await client.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(
             RecipientUserId: Guid.NewGuid(),
             SizeBytes: plainSize,

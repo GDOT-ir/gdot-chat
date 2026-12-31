@@ -191,7 +191,7 @@ describe("own-device sync (server E2E)", () => {
       expect(row.transferState).toBe("available");
       expect(row.fileName).toBe("data.bin");
       // Everyone tracked is done → the relay deleted the blob.
-      await expect(x.bob.attachmentsApi.getChunk(mine.attachmentId!, 0)).rejects.toMatchObject({ status: 404 });
+      await expect(x.bob.attachmentsApi.getAnonymousChunk(mine.attachmentId!, 0, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")).rejects.toMatchObject({ status: 404 });
     },
     T,
   );

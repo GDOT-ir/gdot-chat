@@ -17,6 +17,7 @@ import {
   type MediaPayload,
 } from "@/lib/protocol/payload";
 import type { AttachmentStatusDto } from "@/lib/api/attachments-api";
+import { generateProfileDownloadToken, hashProfileDownloadToken } from "@/lib/crypto/profile-photo-crypto";
 import { federationFieldsFromCreate } from "./federation";
 import type { MediaTransferCtx } from "./types";
 
@@ -93,9 +94,9 @@ export function buildMediaDescriptor(
   if (row.thumbnail && row.thumbnail.byteLength > 0) descriptor.thumb = bytesToBase64Url(row.thumbnail);
   // PERF-10 follow-up: tell recipients (remote peers, federated group members) where the blob
   // lives and the capability token. Inside E2EE; recipients on our own server ignore it.
-  if (row.serverDomain && row.downloadToken) {
-    descriptor.serverDomain = row.serverDomain;
+  if (row.downloadToken) {
     descriptor.downloadToken = row.downloadToken;
+    if (row.serverDomain) descriptor.serverDomain = row.serverDomain;
   }
   return descriptor;
 }
@@ -115,13 +116,15 @@ export async function createAttachmentMaybeAnonymous(
     | { recipientUserId: string; sizeBytes: number; federated?: boolean }
     | { groupId: string; sizeBytes: number; federated?: boolean },
 ) {
+  const localDownloadToken = generateProfileDownloadToken();
+  const downloadTokenHash = hashProfileDownloadToken(localDownloadToken);
   const sealedApi = ctx.getSealedSenderApi();
   if (sealedApi && ctx.isSealedSenderEnabled()) {
     try {
       const { uploadTokenBase64 } = await sealedApi.issueAttachmentUploadToken(req);
-      const created = await sealedApi.createAnonymousAttachment(uploadTokenBase64, req);
+      const created = await sealedApi.createAnonymousAttachment(uploadTokenBase64, req, downloadTokenHash);
       ctx.anonymousUploadTokens.set(created.attachmentId, uploadTokenBase64);
-      return created;
+      return { ...created, localDownloadToken };
     } catch (e) {
       throw new AnonymousAttachmentUploadPendingError(
         e instanceof Error ? e.message : "Anonymous attachment upload failed; refusing identified fallback.",
@@ -129,7 +132,21 @@ export async function createAttachmentMaybeAnonymous(
     }
   }
   // sealed-fallback-allow: user-chosen-identified
-  return ctx.attachmentsApi.create(req);
+  const created = await ctx.attachmentsApi.create(req, downloadTokenHash);
+  return { ...created, localDownloadToken };
+}
+
+export function downloadFieldsFromCreate(
+  federationEnabled: boolean,
+  created: {
+    federationDownloadToken?: string | null;
+    serverDomain?: string | null;
+    localDownloadToken: string;
+  },
+): { serverDomain?: string; downloadToken?: string } {
+  const fed = federationFieldsFromCreate(federationEnabled, created);
+  if (fed.serverDomain && fed.downloadToken) return fed;
+  return { downloadToken: created.localDownloadToken };
 }
 
 /** FEAT-48: resolve anonymous upload token from memory cache or durable SQLCipher row. */
@@ -494,11 +511,9 @@ export async function reuploadFromCachedCiphertext(
     // The blob moved to a new attachment id: the old capability token no longer matches it.
     delete next.serverDomain;
     delete next.downloadToken;
-    const fresh = federationFieldsFromCreate(ctx.federation !== null, created);
-    if (fresh.serverDomain && fresh.downloadToken) {
-      next.serverDomain = fresh.serverDomain;
-      next.downloadToken = fresh.downloadToken;
-    }
+    const fresh = downloadFieldsFromCreate(ctx.federation !== null, created);
+    if (fresh.serverDomain) next.serverDomain = fresh.serverDomain;
+    if (fresh.downloadToken) next.downloadToken = fresh.downloadToken;
     return next;
   } catch (e) {
     const sealedApi = ctx.getSealedSenderApi();

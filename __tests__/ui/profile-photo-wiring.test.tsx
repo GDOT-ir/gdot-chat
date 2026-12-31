@@ -368,7 +368,7 @@ describe("Profile photo top-level wiring (#1)", () => {
         api: {
           upload: async (blobId: string, bytes: Uint8Array) => ({ blobId, sizeBytes: bytes.length, updatedAt: new Date().toISOString() }),
           deleteOwn: async () => undefined,
-          download: async () => new Uint8Array(0),
+          downloadAnonymous: async () => new Uint8Array(0),
           downloadFederated: async () => new Uint8Array(0),
         },
         files,

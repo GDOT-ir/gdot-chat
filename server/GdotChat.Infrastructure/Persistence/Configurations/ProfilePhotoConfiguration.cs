@@ -13,6 +13,7 @@ public class ProfilePhotoConfiguration : IEntityTypeConfiguration<ProfilePhoto>
         builder.Property(p => p.UserId).IsRequired();
         builder.Property(p => p.UploadedByDeviceId).IsRequired();
         builder.Property(p => p.SizeBytes).IsRequired();
+        builder.Property(p => p.DownloadTokenHash).HasMaxLength(32);
         builder.Property(p => p.CreatedAt).IsRequired();
         builder.Property(p => p.UpdatedAt).IsRequired();
         builder.HasIndex(p => p.UserId).IsUnique();

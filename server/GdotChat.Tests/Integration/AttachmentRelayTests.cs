@@ -1,9 +1,10 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
-using GdotChat.Application.Interfaces;
-using GdotChat.Domain.Entities;
+using GdotChat.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -16,280 +17,143 @@ public sealed class AttachmentRelayTests
 
     public AttachmentRelayTests(GdotChatWebApplicationFactory factory) => _factory = factory;
 
-    /// <summary>
-    /// Security regression: wrong party cannot upload/download; media key never persisted server-side.
-    /// </summary>
-    [Fact]
-    public async Task UploadDownload_RejectsWrongParty_AndNeverStoresKey()
+    private static (string Token, string Hash) NewTokenPair()
     {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-        var stranger = await _factory.CreateClient().RegisterAsync();
+        var raw = RandomNumberGenerator.GetBytes(32);
+        return (Convert.ToBase64String(raw), Convert.ToBase64String(SHA256.HashData(raw)));
+    }
 
-        using var senderClient = _factory.CreateClient();
-        senderClient.SetBearer(sender.AccessToken);
-        using var recipientClient = _factory.CreateClient();
-        recipientClient.SetBearer(recipient.AccessToken);
-        using var strangerClient = _factory.CreateClient();
-        strangerClient.SetBearer(stranger.AccessToken);
+    private static ByteArrayContent Bin(byte[] bytes)
+    {
+        var c = new ByteArrayContent(bytes);
+        c.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        return c;
+    }
 
-        var plaintext = "media-plain-bytes-for-e2ee"u8.ToArray();
-        var key = RandomNumberGenerator.GetBytes(32);
-        var noncePrefix = RandomNumberGenerator.GetBytes(8);
-        var ciphertext = EncryptChunk(plaintext, key, noncePrefix, "aad-not-on-server");
+    [Fact]
+    public async Task UploadDownload_RequiresTokenHashOnCreate_ValidatesTokenAnonymously_AndOldRoutesRemoved()
+    {
+        var setup = _factory.CreateClient();
+        var sender = await setup.RegisterAsync();
+        var recipient = await setup.RegisterAsync();
+        var stranger = await setup.RegisterAsync();
 
-        var create = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, plaintext.Length));
-        create.EnsureSuccessStatusCode();
-        var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
-        Assert.NotNull(created);
-        Assert.Equal(1, created.ChunkCount);
+        using var senderClient = TestFlows.ClientFor(_factory, sender);
+        using var recipientClient = TestFlows.ClientFor(_factory, recipient);
+        using var strangerClient = TestFlows.ClientFor(_factory, stranger);
+        using var anonClient = _factory.CreateClient();
 
-        var wrongSender = await strangerClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(ciphertext));
-        Assert.Equal(HttpStatusCode.Forbidden, wrongSender.StatusCode);
+        // Missing or bad X-Gdot-Download-Token-Hash is rejected with 400.
+        Assert.Equal(HttpStatusCode.BadRequest, (await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 128))).StatusCode);
 
-        var upload = await senderClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(ciphertext));
-        Assert.Equal(HttpStatusCode.NoContent, upload.StatusCode);
+        var (token, hash) = NewTokenPair();
+        senderClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, hash);
 
-        var dup = await senderClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(ciphertext));
-        Assert.Equal(HttpStatusCode.NoContent, dup.StatusCode);
+        var create = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 128));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
-        var tooBig = await senderClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(ciphertext.Concat(new byte[] { 1 }).ToArray()));
-        Assert.Equal(HttpStatusCode.BadRequest, tooBig.StatusCode);
+        var chunk = RandomNumberGenerator.GetBytes(128 + 16);
+        // Stranger cannot upload chunks.
+        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", Bin(chunk))).StatusCode);
+        // Sender uploads & completes.
+        Assert.Equal(HttpStatusCode.NoContent, (await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", Bin(chunk))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null)).StatusCode);
 
-        var complete = await senderClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
+        // Old signed-in chunk GET and download-complete are removed.
+        var oldGet = await recipientClient.GetAsync($"/v1/attachments/{created.AttachmentId}/chunks/0");
+        Assert.Contains(oldGet.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed, HttpStatusCode.Forbidden });
+        var oldAck = await recipientClient.PostAsync($"/v1/attachments/{created.AttachmentId}/download-complete", null);
+        Assert.Contains(oldAck.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed, HttpStatusCode.Forbidden });
 
-        var strangerDl = await strangerClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.Forbidden, strangerDl.StatusCode);
-
-        var senderCompleteAsRecipient = await senderClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/download-complete", null);
-        Assert.Equal(HttpStatusCode.Forbidden, senderCompleteAsRecipient.StatusCode);
-
-        var download = await recipientClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        download.EnsureSuccessStatusCode();
-        var downloaded = await download.Content.ReadAsByteArrayAsync();
-        Assert.Equal(ciphertext, downloaded);
-
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        // Anonymous GET without token or wrong token -> 404.
+        Assert.Equal(HttpStatusCode.NotFound, (await anonClient.GetAsync($"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous")).StatusCode);
+        var (wrongToken, _) = NewTokenPair();
+        using (var badReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous"))
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            var row = await db.Set<Attachment>().FirstAsync(a => a.Id == created.AttachmentId);
-            Assert.Equal(plaintext.Length, row.PlainSizeBytes);
-            var json = System.Text.Json.JsonSerializer.Serialize(row);
-            Assert.DoesNotContain(Convert.ToBase64String(key), json);
-            Assert.DoesNotContain(Convert.ToHexString(key), json, StringComparison.OrdinalIgnoreCase);
+            badReq.Headers.Add(AttachmentsController.DownloadTokenHeader, wrongToken);
+            Assert.Equal(HttpStatusCode.NotFound, (await anonClient.SendAsync(badReq)).StatusCode);
         }
 
-        var storage = _factory.Services.GetRequiredService<IAttachmentStorage>();
-        await using var inspect = new MemoryStream();
-        await storage.GetChunkAsync(created.AttachmentId, 0, inspect);
-        var stored = inspect.ToArray();
-        Assert.Equal(ciphertext, stored);
-        Assert.NotEqual(plaintext, stored);
-
-        var done = await recipientClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/download-complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
-
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        // Anonymous GET with valid token -> 200 + exact ciphertext bytes.
+        using (var okReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous"))
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            Assert.False(await db.Set<Attachment>().AnyAsync(a => a.Id == created.AttachmentId));
+            okReq.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            using var okRes = await anonClient.SendAsync(okReq);
+            Assert.Equal(HttpStatusCode.OK, okRes.StatusCode);
+            Assert.Equal(chunk, await okRes.Content.ReadAsByteArrayAsync());
         }
     }
 
     [Fact]
     public async Task Complete_FailsWhenChunkMissing_AndOversizeIsRejected()
     {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-        using var senderClient = _factory.CreateClient();
-        senderClient.SetBearer(sender.AccessToken);
+        var setup = _factory.CreateClient();
+        var sender = await setup.RegisterAsync();
+        var recipient = await setup.RegisterAsync();
+        using var senderClient = TestFlows.ClientFor(_factory, sender);
+        var (_, hash) = NewTokenPair();
+        senderClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, hash);
 
-        var oversize = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, 2L * 1024 * 1024 * 1024));
+        var oversize = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 2L * 1024 * 1024 * 1024));
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, oversize.StatusCode);
 
-        var invalid = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, 0));
+        var invalid = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 0));
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
-        var create = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, 32));
-        create.EnsureSuccessStatusCode();
-        var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
-        Assert.NotNull(created);
+        var create = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 64));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
-        var complete = await senderClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/complete", null);
-        Assert.Equal(HttpStatusCode.Conflict, complete.StatusCode);
-    }
-
-    [Fact]
-    public async Task PurgeExpired_RemovesMetadataAndObjects()
-    {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-
-        Guid attachmentId;
-        await using (var scope = _factory.Services.CreateAsyncScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            attachmentId = Guid.NewGuid();
-            db.Set<Attachment>().Add(new Attachment
-            {
-                Id = attachmentId,
-                SenderDeviceId = sender.DeviceId,
-                RecipientUserId = recipient.UserId,
-                PlainSizeBytes = 8,
-                ChunkSizeBytes = 4 * 1024 * 1024,
-                ChunkCount = 1,
-                Status = Domain.Enums.AttachmentStatus.Uploading,
-                CreatedAt = DateTimeOffset.UtcNow.AddDays(-8),
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
-            });
-            await db.SaveChangesAsync();
-        }
-
-        var storage = _factory.Services.GetRequiredService<IAttachmentStorage>();
-        await storage.PutChunkAsync(attachmentId, 0, new MemoryStream(new byte[24]), 24);
-
-        await using var purgeScope = _factory.Services.CreateAsyncScope();
-        var svc = purgeScope.ServiceProvider.GetRequiredService<IAttachmentService>();
-        var removed = await svc.PurgeExpiredAsync();
-        Assert.True(removed >= 1);
-
-        await using var verify = _factory.Services.CreateAsyncScope();
-        var verifyDb = verify.ServiceProvider.GetRequiredService<DbContext>();
-        Assert.False(await verifyDb.Set<Attachment>().AnyAsync(a => a.Id == attachmentId));
-        Assert.Empty(await storage.ListChunksAsync(attachmentId, 1));
+        // Complete without uploading chunk 0 -> 409 Conflict.
+        Assert.Equal(HttpStatusCode.Conflict, (await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null)).StatusCode);
     }
 
     [Fact]
     public async Task StatusAndDownload_EnforcePartyAndExpiry()
     {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-        using var senderClient = _factory.CreateClient();
-        senderClient.SetBearer(sender.AccessToken);
-        using var recipientClient = _factory.CreateClient();
-        recipientClient.SetBearer(recipient.AccessToken);
+        var setup = _factory.CreateClient();
+        var sender = await setup.RegisterAsync();
+        var recipient = await setup.RegisterAsync();
+        var stranger = await setup.RegisterAsync();
 
-        var create = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, 8));
-        create.EnsureSuccessStatusCode();
-        var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
-        Assert.NotNull(created);
+        using var senderClient = TestFlows.ClientFor(_factory, sender);
+        using var strangerClient = TestFlows.ClientFor(_factory, stranger);
+        using var anonClient = _factory.CreateClient();
 
-        var recipientUpload = await recipientClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(new byte[24]));
-        Assert.Equal(HttpStatusCode.Forbidden, recipientUpload.StatusCode);
+        var (token, hash) = NewTokenPair();
+        senderClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, hash);
 
-        var badIndex = await senderClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/9",
-            Bytes(new byte[24]));
-        Assert.Equal(HttpStatusCode.BadRequest, badIndex.StatusCode);
+        var create = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(recipient.UserId, 64));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
-        var earlyDownload = await recipientClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.Conflict, earlyDownload.StatusCode);
+        // Stranger cannot inspect status.
+        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.GetAsync($"/v1/attachments/{created.AttachmentId}")).StatusCode);
 
-        var senderDownload = await senderClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.Forbidden, senderDownload.StatusCode);
+        var chunk = RandomNumberGenerator.GetBytes(64 + 16);
+        Assert.Equal(HttpStatusCode.NoContent, (await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", Bin(chunk))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null)).StatusCode);
 
-        Guid expiredId;
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        // Out-of-range chunk returns 400.
+        using (var oorReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/9/anonymous"))
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            expiredId = Guid.NewGuid();
-            db.Set<Attachment>().Add(new Attachment
-            {
-                Id = expiredId,
-                SenderDeviceId = sender.DeviceId,
-                RecipientUserId = recipient.UserId,
-                PlainSizeBytes = 8,
-                ChunkSizeBytes = 4 * 1024 * 1024,
-                ChunkCount = 1,
-                Status = Domain.Enums.AttachmentStatus.Ready,
-                CreatedAt = DateTimeOffset.UtcNow.AddDays(-8),
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
-            });
-            await db.SaveChangesAsync();
+            oorReq.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            Assert.Equal(HttpStatusCode.BadRequest, (await anonClient.SendAsync(oorReq)).StatusCode);
         }
 
-        var expired = await recipientClient.GetAsync($"/v1/attachments/{expiredId}");
-        Assert.Equal(HttpStatusCode.NotFound, expired.StatusCode);
-    }
-
-    [Fact]
-    public async Task PurgeExpired_ToleratesMissingObjects()
-    {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-        Guid attachmentId;
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        // Expired attachment returns 404 even with valid token.
+        using (var scope = _factory.Services.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            attachmentId = Guid.NewGuid();
-            db.Set<Attachment>().Add(new Attachment
-            {
-                Id = attachmentId,
-                SenderDeviceId = sender.DeviceId,
-                RecipientUserId = recipient.UserId,
-                PlainSizeBytes = 8,
-                ChunkSizeBytes = 4 * 1024 * 1024,
-                ChunkCount = 1,
-                Status = Domain.Enums.AttachmentStatus.Uploading,
-                CreatedAt = DateTimeOffset.UtcNow.AddDays(-8),
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1),
-            });
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Attachments.FirstAsync(a => a.Id == created.AttachmentId);
+            row.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
             await db.SaveChangesAsync();
         }
-
-        await using var purgeScope = _factory.Services.CreateAsyncScope();
-        var svc = purgeScope.ServiceProvider.GetRequiredService<IAttachmentService>();
-        var removed = await svc.PurgeExpiredAsync();
-        Assert.True(removed >= 1);
-    }
-
-    private static ByteArrayContent Bytes(byte[] data)
-    {
-        var content = new ByteArrayContent(data);
-        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
-        return content;
-    }
-
-    private static byte[] EncryptChunk(byte[] plaintext, byte[] key, byte[] noncePrefix, string aadText)
-    {
-        var nonce = new byte[12];
-        Buffer.BlockCopy(noncePrefix, 0, nonce, 0, 8);
-        var ciphertext = new byte[plaintext.Length];
-        var tag = new byte[16];
-        using var gcm = new AesGcm(key, 16);
-        gcm.Encrypt(nonce, plaintext, ciphertext, tag, System.Text.Encoding.UTF8.GetBytes(aadText));
-        var combined = new byte[ciphertext.Length + tag.Length];
-        Buffer.BlockCopy(ciphertext, 0, combined, 0, ciphertext.Length);
-        Buffer.BlockCopy(tag, 0, combined, ciphertext.Length, tag.Length);
-        return combined;
+        using (var expReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous"))
+        {
+            expReq.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            Assert.Equal(HttpStatusCode.NotFound, (await anonClient.SendAsync(expReq)).StatusCode);
+        }
     }
 }

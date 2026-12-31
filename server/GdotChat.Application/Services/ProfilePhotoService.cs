@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using GdotChat.Application.SealedSender;
 using GdotChat.Application.DTOs;
 using GdotChat.Application.Federation;
 using GdotChat.Application.Identity;
@@ -50,12 +52,15 @@ public sealed class ProfilePhotoService : IProfilePhotoService
         Guid deviceId,
         Guid blobId,
         string? previousBlobIdHeader,
+        string? downloadTokenHashHeader,
         Stream body,
         long? contentLength,
         CancellationToken ct = default)
     {
         if (blobId == Guid.Empty)
             throw new InvalidAttachmentRequestException("blobId must be a non-empty UUID");
+
+        var downloadTokenHash = ParseDownloadTokenHash(downloadTokenHashHeader);
 
         var maxBytes = _options.MaxBlobBytes > 0 ? _options.MaxBlobBytes : ProfilePhotoOptions.DefaultMaxBlobBytes;
         if (contentLength is long cl)
@@ -123,6 +128,7 @@ public sealed class ProfilePhotoService : IProfilePhotoService
                 UserId = userId,
                 UploadedByDeviceId = deviceId,
                 SizeBytes = bytes.Length,
+                DownloadTokenHash = downloadTokenHash,
                 CreatedAt = now,
                 UpdatedAt = now,
             };
@@ -179,14 +185,50 @@ public sealed class ProfilePhotoService : IProfilePhotoService
         await DeleteOldBlobOrEnqueueAsync(oldId, "profile_photo_delete", now, ct);
     }
 
-    public async Task<ProfilePhotoDownloadResult> GetInfoAsync(Guid blobId, CancellationToken ct = default)
+    public async Task<ProfilePhotoDownloadResult> GetAnonymousInfoAsync(
+        Guid blobId,
+        string? downloadTokenHeader,
+        CancellationToken ct = default)
     {
+        if (!TryHashDownloadToken(downloadTokenHeader, out var candidateHash))
+            throw new AttachmentNotFoundException();
+
         var row = await _db.Set<ProfilePhoto>()
             .AsNoTracking()
             .FirstOrDefaultAsync(p => p.Id == blobId, ct);
-        if (row is null)
+        if (row is null || !SenderCertCodec.FixedTimeHashEquals(row.DownloadTokenHash, candidateHash))
             throw new AttachmentNotFoundException();
+
         return new ProfilePhotoDownloadResult(row.Id, row.SizeBytes);
+    }
+
+    private static byte[] ParseDownloadTokenHash(string? header)
+    {
+        if (string.IsNullOrWhiteSpace(header))
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash header is required");
+        byte[] decoded;
+        try { decoded = Convert.FromBase64String(header.Trim()); }
+        catch (FormatException)
+        {
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash must be valid base64");
+        }
+        if (decoded.Length != 32)
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash must decode to exactly 32 bytes");
+        return decoded;
+    }
+
+    public static bool TryHashDownloadToken(string? header, out byte[] hash)
+    {
+        hash = Array.Empty<byte>();
+        if (string.IsNullOrWhiteSpace(header))
+            return false;
+        byte[] raw;
+        try { raw = Convert.FromBase64String(header.Trim()); }
+        catch (FormatException) { return false; }
+        if (raw.Length != 32)
+            return false;
+        hash = SHA256.HashData(raw);
+        return true;
     }
 
     public async Task StreamAsync(Guid blobId, Stream destination, CancellationToken ct = default)

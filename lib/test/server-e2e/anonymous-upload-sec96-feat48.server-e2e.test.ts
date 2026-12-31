@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { ApiClient } from "@/lib/api/api-client";
 import { AttachmentsApi } from "@/lib/api/attachments-api";
 import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
+import { generateProfileDownloadToken, hashProfileDownloadToken } from "@/lib/crypto/profile-photo-crypto";
 import { encryptChunk } from "@/lib/crypto/media-aead";
 import { AttachmentStore } from "@/lib/db/attachment-store";
 import { ConversationStore } from "@/lib/db/conversation-store";
@@ -139,11 +140,14 @@ describe("SEC-96 + FEAT-48 live server E2E anonymous attachment upload & resume"
             ? { groupId: tc.groupId, sizeBytes: plain.byteLength }
             : { recipientUserId: bob.stack.userId, sizeBytes: plain.byteLength },
         );
+        const dlToken = generateProfileDownloadToken();
+        const dlHash = hashProfileDownloadToken(dlToken);
         const created = await spy.api.createAnonymousAttachment(
           tokRes.uploadTokenBase64,
           tc.groupId
             ? { groupId: tc.groupId, sizeBytes: plain.byteLength }
             : { recipientUserId: bob.stack.userId, sizeBytes: plain.byteLength },
+          dlHash,
         );
 
         const msgId = `msg-${tc.label}`;
@@ -224,7 +228,7 @@ describe("SEC-96 + FEAT-48 live server E2E anonymous attachment upload & resume"
         expect((await msgStore.getById(msgId))?.status).not.toBe("download_failed");
 
         // Bob can download the anonymously uploaded attachment cleanly
-        const downloaded = await bob.stack.attachmentsApi.getChunk(created.attachmentId, 0);
+        const downloaded = await bob.stack.attachmentsApi.getAnonymousChunk(created.attachmentId, 0, dlToken);
         expect(downloaded.byteLength).toBe(cipher.byteLength);
       }
 

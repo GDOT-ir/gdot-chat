@@ -62,7 +62,7 @@ describe("MediaTransferService network path", () => {
         status: "uploading",
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
-      getChunk: async () => new Uint8Array(),
+      getAnonymousChunk: async () => new Uint8Array(),
       downloadComplete: async () => undefined,
       delete: async () => undefined,
     } as unknown as AttachmentsApi;
@@ -187,7 +187,7 @@ describe("MediaTransferService network path", () => {
         status: "ready",
         expiresAt: new Date(Date.now() + 1000).toISOString(),
       }),
-      getChunk: async (_id: string, index: number) => relay.get(index)!,
+      getAnonymousChunk: async (_id: string, index: number) => relay.get(index)!,
       downloadComplete: async () => undefined,
     } as unknown as AttachmentsApi;
 
@@ -218,7 +218,7 @@ describe("MediaTransferService network path", () => {
       chunkCount,
       mediaKey: key,
       noncePrefix,
-      transferState: "pending",
+      downloadToken: "test-download-token", transferState: "pending",
       uploadedChunks: [],
       downloadedChunks: [],
       createdAt: 1,

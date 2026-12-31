@@ -116,7 +116,8 @@ public sealed class SealedSenderController : ControllerBase
     {
         EnsureEnabled();
         var token = RequireUploadTokenHeader();
-        var created = await _attachments.CreateAnonymousAsync(token, request, ct);
+        var downloadTokenHash = Request.Headers[AttachmentsController.DownloadTokenHashHeader].FirstOrDefault();
+        var created = await _attachments.CreateAnonymousAsync(token, request, downloadTokenHash, ct);
         return Created(string.Empty, created);
     }
 

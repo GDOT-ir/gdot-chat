@@ -87,9 +87,6 @@ public sealed class WriteEndpointLimitsTests
             ["AttachmentsController.CompleteAsync"] = new(
                 "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
-            ["AttachmentsController.DownloadCompleteAsync"] = new(
-                "GLOBAL-CAP-COVERED",
-                "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
             ["AuthController.LogoutAsync"] = new(
                 "GLOBAL-CAP-COVERED",
                 "Has [EnableRateLimiting] (SEC-42) but lacks declarative [RequestSizeLimit]/[EnforceBodySizeLimit] (relies on Kestrel ~30 MB global limit)."),
@@ -230,7 +227,7 @@ public sealed class WriteEndpointLimitsTests
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
             ["S2S-FILTER-COVERED"] = 7,
-            ["GLOBAL-CAP-COVERED"] = 40,
+            ["GLOBAL-CAP-COVERED"] = 39,
             ["SEC-47"] = 3,
             ["TEST-ONLY"] = 5,
         };

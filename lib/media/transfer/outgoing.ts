@@ -21,10 +21,11 @@ import {
   AnonymousAttachmentUploadPendingError,
   clearAnonymousUploadToken,
   createAttachmentMaybeAnonymous,
+  downloadFieldsFromCreate,
   resolveAnonymousUploadToken,
   uploadRemainingChunks,
 } from "./chunks-and-crypto";
-import { federationFieldsFromCreate } from "./federation";
+
 import { runSingleFlight, uploadFlightKey } from "./single-flight";
 import type { MediaTransferCtx, SendMediaInput } from "./types";
 
@@ -300,7 +301,7 @@ async function sendOutgoingMediaHeld(
           : { recipientUserId: conversation.peerUserId, sizeBytes: size },
     );
     createdAttachmentId = created.attachmentId;
-    const federationFields = federationFieldsFromCreate(ctx.federation !== null, created);
+    const federationFields = downloadFieldsFromCreate(ctx.federation !== null, created);
 
     const row: LocalAttachment = {
       attachmentId: created.attachmentId,

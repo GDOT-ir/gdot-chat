@@ -113,6 +113,8 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
             ["SealedSenderController.PutAnonymousChunkAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment chunk upload gated by upload token header (rate-limited by sealed-attachments-ip)."),
             ["SealedSenderController.CompleteAnonymousAttachmentAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment completion gated by upload token header (rate-limited by sealed-attachments-ip)."),
             ["SealedSenderController.DeleteAnonymousAttachmentAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment deletion gated by upload token header (rate-limited by sealed-attachments-ip)."),
+            ["ProfilePhotosController.GetAnonymousAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous profile-photo ciphertext download gated by 32-byte capability token hash (rate-limited by profile-photo-download-anon + per-token + global)."),
+            ["AttachmentsController.GetAnonymousChunkAsync"] = new("PUBLIC-BY-DESIGN", "Anonymous attachment chunk download gated by 32-byte capability token hash (rate-limited by attachments-chunk-download-anon + per-token + global)."),
 
             // Server metadata, signed APK updates, and federation discovery.
             ["ServerInfoController.GetInfo"] = new("PUBLIC-BY-DESIGN", "Public server discovery metadata."),
@@ -150,7 +152,7 @@ public sealed class EndpointSecurityGuardsTests : IClassFixture<EndpointSecurity
     public static readonly IReadOnlyDictionary<string, int> PublicEndpointAllowlistCaps =
         new Dictionary<string, int>(StringComparer.Ordinal)
         {
-            ["PUBLIC-BY-DESIGN"] = 26, // SEC-96: GET /v1/sealed/attachments/{id} (token-gated)
+            ["PUBLIC-BY-DESIGN"] = 28, // SEC-96: GET /v1/sealed/attachments/{id} (token-gated)
             ["S2S-FILTER-COVERED"] = 15,
             ["TEST-ONLY"] = 5,
         };

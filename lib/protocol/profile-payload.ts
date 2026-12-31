@@ -45,7 +45,7 @@ export interface ProfilePhotoDescriptor {
   size: number;
   preview?: string | null;
   serverDomain?: string | null;
-  downloadToken?: string | null;
+  downloadToken: string;
 }
 
 /**
@@ -129,10 +129,14 @@ function parsePhotoDescriptor(raw: unknown): ProfilePhotoDescriptor | null {
   ) {
     return null;
   }
+  if (typeof raw.downloadToken !== "string" || raw.downloadToken.length === 0 || raw.downloadToken.length > 512) {
+    return null;
+  }
   const out: ProfilePhotoDescriptor = {
     blobId: raw.blobId,
     sha256: raw.sha256,
     size: raw.size,
+    downloadToken: raw.downloadToken,
   };
   if (raw.preview !== undefined && raw.preview !== null) {
     if (typeof raw.preview !== "string" || raw.preview.length === 0 || raw.preview.length > MAX_PREVIEW_B64_LEN) {
@@ -145,12 +149,6 @@ function parsePhotoDescriptor(raw: unknown): ProfilePhotoDescriptor | null {
     const norm = normalizeServerDomain(raw.serverDomain);
     if (!norm) return null;
     out.serverDomain = norm;
-  }
-  if (raw.downloadToken !== undefined && raw.downloadToken !== null) {
-    if (typeof raw.downloadToken !== "string" || raw.downloadToken.length === 0 || raw.downloadToken.length > 512) {
-      return null;
-    }
-    out.downloadToken = raw.downloadToken;
   }
   return out;
 }

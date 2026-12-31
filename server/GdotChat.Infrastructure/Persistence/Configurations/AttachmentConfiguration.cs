@@ -14,6 +14,7 @@ public class AttachmentConfiguration : IEntityTypeConfiguration<Attachment>
         builder.Property(a => a.ChunkSizeBytes).IsRequired();
         builder.Property(a => a.ChunkCount).IsRequired();
         builder.Property(a => a.Anonymous).HasDefaultValue(false).IsRequired();
+        builder.Property(a => a.DownloadTokenHash).HasMaxLength(32);
         builder.Property(a => a.Status).HasConversion<string>().HasMaxLength(32).IsRequired();
         builder.HasIndex(a => new { a.RecipientUserId, a.ExpiresAt });
         builder.HasIndex(a => a.ExpiresAt);

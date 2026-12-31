@@ -4,7 +4,9 @@ import {
   encryptProfileDisplayName,
   encryptProfilePhotoBlob,
   encryptProfilePreview,
+  generateProfileDownloadToken,
   generateProfileKey,
+  hashProfileDownloadToken,
   sanitizeProfileDisplayName,
 } from "@/lib/crypto/profile-photo-crypto";
 import { randomUUID } from "@/lib/crypto/random-id";
@@ -204,14 +206,16 @@ export class ProfilePhotoService {
     const versionId = randomUUID();
     const { blob, sha256 } = encryptProfilePhotoBlob({ profileKey, blobId, imageBytes });
     const cipherPath = await this.deps.files.writeCiphertext(blobId, blob);
+    const localToken = generateProfileDownloadToken();
+    const localTokenHash = hashProfileDownloadToken(localToken);
     let serverDomain: string | null = null;
-    let downloadToken: string | null = null;
+    let downloadToken: string | null = localToken;
     let pendingUpload = false;
     if (prev.visibility !== "nobody") {
       try {
-        const res = await this.deps.api.upload(blobId, blob, prev.blobId);
+        const res = await this.deps.api.upload(blobId, blob, prev.blobId, localTokenHash);
         serverDomain = res.federationDomain ?? null;
-        downloadToken = res.federationToken ?? null;
+        downloadToken = res.federationDomain && res.federationToken ? res.federationToken : localToken;
         this.pendingPreviousBlobId = undefined;
       } catch {
         pendingUpload = true;
@@ -309,10 +313,12 @@ export class ProfilePhotoService {
     if (prev.visibility === "nobody" && prev.cipherPath && prev.blobId) {
       const blob = await this.deps.files.readCiphertext(prev.cipherPath);
       if (blob) {
+        const localToken = prev.downloadToken ?? generateProfileDownloadToken();
+        const localTokenHash = hashProfileDownloadToken(localToken);
         try {
-          const res = await this.deps.api.upload(prev.blobId, blob, null);
+          const res = await this.deps.api.upload(prev.blobId, blob, null, localTokenHash);
           updatedBase.serverDomain = res.federationDomain ?? null;
-          updatedBase.downloadToken = res.federationToken ?? null;
+          updatedBase.downloadToken = res.federationDomain && res.federationToken ? res.federationToken : localToken;
           updatedBase.pendingUpload = false;
         } catch {
           updatedBase.pendingUpload = true;
@@ -458,17 +464,20 @@ export class ProfilePhotoService {
     } else if (own.pendingUpload && own.cipherPath && own.blobId && own.visibility !== "nobody") {
       const blob = await this.deps.files.readCiphertext(own.cipherPath);
       if (blob) {
+        const localToken = own.downloadToken ?? generateProfileDownloadToken();
+        const localTokenHash = hashProfileDownloadToken(localToken);
         try {
           let res;
           if (this.pendingPreviousBlobId !== undefined) {
-            res = await this.deps.api.upload(own.blobId, blob, this.pendingPreviousBlobId);
+            res = await this.deps.api.upload(own.blobId, blob, this.pendingPreviousBlobId, localTokenHash);
           } else {
             await this.deps.api.deleteOwn();
-            res = await this.deps.api.upload(own.blobId, blob, null);
+            res = await this.deps.api.upload(own.blobId, blob, null, localTokenHash);
           }
           this.pendingPreviousBlobId = undefined;
           const revoke = own.pendingRotation;
-          own = { ...own, serverDomain: res.federationDomain ?? null, downloadToken: res.federationToken ?? null, pendingUpload: false, pendingRotation: false, updatedAt: this.clock() };
+          const nextToken = res.federationDomain && res.federationToken ? res.federationToken : localToken;
+          own = { ...own, serverDomain: res.federationDomain ?? null, downloadToken: nextToken, pendingUpload: false, pendingRotation: false, updatedAt: this.clock() };
           await this.deps.store.saveOwn(own);
           await this.distributeOwnProfile(own, { sendRevocationsToExcluded: revoke });
           await this.syncToOwnDevices(own);
@@ -576,12 +585,15 @@ export class ProfilePhotoService {
       nextSha256 = sha256;
       nextSize = blob.length;
       nextCipherPath = await this.deps.files.writeCiphertext(nextBlobId, blob);
+      const localToken = generateProfileDownloadToken();
+      const localTokenHash = hashProfileDownloadToken(localToken);
+      downloadToken = localToken;
       if (base.visibility !== "nobody") {
         const prevBlob = deletedOld ? null : base.blobId;
         try {
-          const res = await this.deps.api.upload(nextBlobId, blob, prevBlob);
+          const res = await this.deps.api.upload(nextBlobId, blob, prevBlob, localTokenHash);
           serverDomain = res.federationDomain ?? null;
-          downloadToken = res.federationToken ?? null;
+          downloadToken = res.federationDomain && res.federationToken ? res.federationToken : localToken;
           this.pendingPreviousBlobId = undefined;
         } catch {
           pendingUpload = true;
@@ -626,7 +638,7 @@ export class ProfilePhotoService {
       return { type: PROFILE_CONTROL_TYPE, rev: Math.max(1, own.rev), dev, key: null };
     }
     let photo: ProfilePhotoDescriptor | null = null;
-    if (own.blobId && own.blobSha256 && own.blobSize) {
+    if (own.blobId && own.blobSha256 && own.blobSize && own.downloadToken) {
       let encryptedPreview: string | null = null;
       if (own.preview && own.preview.length > 0) {
         encryptedPreview = encryptProfilePreview({
@@ -743,21 +755,9 @@ export class ProfilePhotoService {
       if (prevShare && prevShare.rev >= payload.rev && prevShare.state === "sent") continue;
       try {
         await this.deps.transport.sendDirectControl(uid, json);
-        await this.deps.store.upsertShare({
-          targetKind: "user",
-          targetId: uid,
-          rev: payload.rev,
-          state: "sent",
-          updatedAt: now,
-        });
+        await this.deps.store.upsertShare({ targetKind: "user", targetId: uid, rev: payload.rev, state: "sent", updatedAt: now });
       } catch {
-        await this.deps.store.upsertShare({
-          targetKind: "user",
-          targetId: uid,
-          rev: payload.rev,
-          state: "pending",
-          updatedAt: now,
-        });
+        await this.deps.store.upsertShare({ targetKind: "user", targetId: uid, rev: payload.rev, state: "pending", updatedAt: now });
       }
     }
   }

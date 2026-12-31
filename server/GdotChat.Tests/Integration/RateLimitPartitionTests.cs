@@ -103,6 +103,9 @@ public sealed class RateLimitPartitionTests
         using var d2 = TestFlows.ClientFor(host, alice2);
         using var b = TestFlows.ClientFor(host, bob);
 
+        d1.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        d2.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        b.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         CreateAttachmentRequest To(AuthResultDto r) => new(r.UserId, 1024);
         Assert.True((await d1.PostAsJsonAsync("/v1/attachments", To(bob))).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.TooManyRequests, (await d1.PostAsJsonAsync("/v1/attachments", To(bob))).StatusCode);

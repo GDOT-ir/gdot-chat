@@ -1,268 +1,75 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
+using GdotChat.Infrastructure.Persistence;
 using GdotChat.Application.Interfaces;
-using GdotChat.Application.Options;
-using GdotChat.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GdotChat.Tests.Integration;
 
 /// <summary>
-/// BUG-03 option B: a group attachment survives until every recipient device present
-/// at send time has called download-complete (or TTL). BUG-04: 1:1 media is tracked the same way
-/// (every device of the contact and the sender's other devices).
-/// Every test builds its own users/devices/groups.
+/// Anonymous attachment chunk download integration tests: multi-recipient / multi-device access,
+/// TTL expiry purge, and per-token / per-IP / global 429 rate limits.
 /// </summary>
 [Collection("Integration")]
 public sealed class GroupAttachmentDownloadTrackingTests
 {
-    private const int PlainSize = 32;
+    private const int PlainSize = 128;
     private readonly GdotChatWebApplicationFactory _factory;
 
     public GroupAttachmentDownloadTrackingTests(GdotChatWebApplicationFactory factory) => _factory = factory;
 
-    private async Task<(AuthResultDto Auth, HttpClient Client)> NewUserAsync()
+    private static (string Token, string Hash) NewTokenPair()
     {
-        var auth = await _factory.CreateClient().RegisterAsync();
-        var client = _factory.CreateClient();
-        client.SetBearer(auth.AccessToken);
-        return (auth, client);
+        var raw = RandomNumberGenerator.GetBytes(32);
+        return (Convert.ToBase64String(raw), Convert.ToBase64String(SHA256.HashData(raw)));
     }
 
-    private async Task<(AuthResultDto Auth, HttpClient Client)> LinkDeviceAsync(AuthResultDto existing)
+    private static async Task<(Guid Id, byte[] Chunk, string Token)> UploadReadyAsync(
+        HttpClient senderClient,
+        CreateAttachmentRequest req)
     {
-        var auth = await TestFlows.LinkSecondDeviceAsync(_factory, existing);
-        var client = _factory.CreateClient();
-        client.SetBearer(auth.AccessToken);
-        return (auth, client);
-    }
-
-    private static Task<GroupSummaryDto> CreateGroupAsync(HttpClient admin, AuthResultDto adminAuth, params AuthResultDto[] members) =>
-        SignedGroup.CreateAsync(admin, adminAuth, members);
-
-    private static async Task<Guid> UploadGroupAttachmentAsync(HttpClient sender, AuthResultDto auth, Guid groupId)
-    {
-        var create = await sender.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(auth.UserId, PlainSize, groupId));
-        create.EnsureSuccessStatusCode();
-        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
-        var cipher = new byte[PlainSize + AttachmentOptions.GcmTagBytes];
-        RandomNumberGenerator.Fill(cipher);
-        Assert.Equal(HttpStatusCode.NoContent, (await sender.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0", new ByteArrayContent(cipher))).StatusCode);
-        Assert.Equal(HttpStatusCode.NoContent, (await sender.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/complete", null)).StatusCode);
-        return created.AttachmentId;
-    }
-
-    private static async Task DownloadAndCompleteAsync(HttpClient client, Guid attachmentId)
-    {
-        var dl = await client.GetAsync($"/v1/attachments/{attachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.OK, dl.StatusCode);
-        var done = await client.PostAsync($"/v1/attachments/{attachmentId}/download-complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
-    }
-
-    private async Task<bool> ExistsAsync(Guid attachmentId)
-    {
-        await using var scope = _factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-        return await db.Set<Attachment>().AnyAsync(a => a.Id == attachmentId);
-    }
-
-    private async Task<List<AttachmentDownload>> TrackedAsync(Guid attachmentId)
-    {
-        await using var scope = _factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-        return await db.Set<AttachmentDownload>().Where(d => d.AttachmentId == attachmentId).ToListAsync();
-    }
-
-    [Fact]
-    public async Task FourMembers_FileStaysUntilLastRecipientDownloads()
-    {
-        var (admin, adminClient) = await NewUserAsync();
-        var (bob, bobClient) = await NewUserAsync();
-        var (carol, carolClient) = await NewUserAsync();
-        var (dave, daveClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, admin, bob, carol, dave);
-
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
-        var tracked = await TrackedAsync(id);
-        Assert.Equal(
-            new[] { bob.DeviceId, carol.DeviceId, dave.DeviceId }.OrderBy(x => x),
-            tracked.Select(t => t.DeviceId).OrderBy(x => x));
-        Assert.DoesNotContain(tracked, t => t.DeviceId == admin.DeviceId);
-
-        await DownloadAndCompleteAsync(bobClient, id);
-        Assert.True(await ExistsAsync(id));
-        // Idempotent repeat from the same device doesn't count twice.
-        Assert.Equal(HttpStatusCode.NoContent,
-            (await bobClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-        Assert.True(await ExistsAsync(id));
-
-        await DownloadAndCompleteAsync(carolClient, id);
-        Assert.True(await ExistsAsync(id));
-        // Dave can still fetch after two others completed (the BUG-03 regression).
-        await DownloadAndCompleteAsync(daveClient, id);
-
-        Assert.False(await ExistsAsync(id));
-        Assert.Empty(await TrackedAsync(id));
-        var storage = _factory.Services.GetRequiredService<IAttachmentStorage>();
-        Assert.Empty(await storage.ListChunksAsync(id, 1));
-        Assert.Equal(HttpStatusCode.NotFound,
-            (await bobClient.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
-    }
-
-    [Fact]
-    public async Task MultiDeviceMember_AllDevicesIncludingSendersOtherDevice_MustComplete()
-    {
-        var (admin, adminClient) = await NewUserAsync();
-        var (adminPhone, adminPhoneClient) = await LinkDeviceAsync(admin);
-        var (bob, bobClient) = await NewUserAsync();
-        var (bobTablet, bobTabletClient) = await LinkDeviceAsync(bob);
-        var (carol, carolClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
-
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
-        Assert.Equal(4, (await TrackedAsync(id)).Count); // adminPhone, bob×2, carol
-
-        await DownloadAndCompleteAsync(bobClient, id);
-        await DownloadAndCompleteAsync(carolClient, id);
-        await DownloadAndCompleteAsync(adminPhoneClient, id);
-        Assert.True(await ExistsAsync(id)); // bob's tablet still pending
-        await DownloadAndCompleteAsync(bobTabletClient, id);
-        Assert.False(await ExistsAsync(id));
-        _ = adminPhone;
-        _ = bobTablet;
-    }
-
-    [Fact]
-    public async Task RemovedMember_DoesNotBlockDeletion_AndOutsiderCannotComplete()
-    {
-        var (admin, adminClient) = await NewUserAsync();
-        var (bob, bobClient) = await NewUserAsync();
-        var (carol, carolClient) = await NewUserAsync();
-        var (outsider, outsiderClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
-
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await outsiderClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-        Assert.True(await ExistsAsync(id));
-
-        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, carol.UserId)).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await carolClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-
-        await DownloadAndCompleteAsync(bobClient, id);
-        Assert.False(await ExistsAsync(id));
-        _ = outsider;
-    }
-
-    [Fact]
-    public async Task LateJoiner_CanDownload_ButDoesNotTriggerDeletion()
-    {
-        var (admin, adminClient) = await NewUserAsync();
-        var (bob, bobClient) = await NewUserAsync();
-        var (late, lateClient) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, admin, bob);
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
-
-        (await SignedGroup.AddAsync(adminClient, admin, group.Id, late)).EnsureSuccessStatusCode();
-        await DownloadAndCompleteAsync(lateClient, id);
-        Assert.True(await ExistsAsync(id));
-
-        await DownloadAndCompleteAsync(bobClient, id);
-        Assert.False(await ExistsAsync(id));
-    }
-
-    /// <summary>
-    /// BUG-04: 1:1 media is not tied to one device. Every device of the contact and every other
-    /// device of the sender may download; the blob is deleted once every device of the contact AND
-    /// (Phase 3 round 1) every other device of the sender present at send time is done. A device
-    /// linked after the send, the sending device and a stranger cannot keep it alive.
-    /// </summary>
-    [Fact]
-    public async Task OneToOne_AllRecipientAndOwnDevicesDownload_DeletedWhenAllDone()
-    {
-        var (sender, senderClient) = await NewUserAsync();
-        var (_, senderTabletClient) = await LinkDeviceAsync(sender);
-        var (recipient, recipientClient) = await NewUserAsync();
-        var (_, recipientTabletClient) = await LinkDeviceAsync(recipient);
-        var (_, strangerClient) = await NewUserAsync();
-
-        var create = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, PlainSize, null));
-        create.EnsureSuccessStatusCode();
-        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
-        var cipher = new byte[PlainSize + AttachmentOptions.GcmTagBytes];
-        RandomNumberGenerator.Fill(cipher);
-        await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", new ByteArrayContent(cipher));
-        await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null);
-        var id = created.AttachmentId;
-
-        // Tracked: the contact's phone + tablet and the sender's tablet (never the sending phone).
-        Assert.Equal(3, (await TrackedAsync(id)).Count);
-        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await senderClient.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await strangerClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-
-        // A device of the contact linked after the send may fetch it but does not hold it alive.
-        var (_, lateClient) = await LinkDeviceAsync(recipient);
-        (await lateClient.GetAsync($"/v1/attachments/{id}/chunks/0")).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.NoContent, (await lateClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-        Assert.True(await ExistsAsync(id));
-
-        foreach (var c in new[] { recipientClient, recipientTabletClient })
+        var (token, hash) = NewTokenPair();
+        using var createReq = new HttpRequestMessage(HttpMethod.Post, "/v1/attachments")
         {
-            var dl = await c.GetAsync($"/v1/attachments/{id}/chunks/0");
-            dl.EnsureSuccessStatusCode();
-            Assert.Equal(cipher, await dl.Content.ReadAsByteArrayAsync());
-            Assert.Equal(HttpStatusCode.NoContent, (await c.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
+            Content = JsonContent.Create(req),
+        };
+        createReq.Headers.Add(AttachmentsController.DownloadTokenHashHeader, hash);
+        var createRes = await senderClient.SendAsync(createReq);
+        createRes.EnsureSuccessStatusCode();
+        var created = (await createRes.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
+
+        var chunk = RandomNumberGenerator.GetBytes((int)req.SizeBytes + 16);
+        using (var c = new ByteArrayContent(chunk))
+        {
+            c.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            (await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", c)).EnsureSuccessStatusCode();
         }
-        // Phase 3 round 1: the sender's own tablet shows sent media too, so the blob waits for it.
-        Assert.True(await ExistsAsync(id));
-        var own = await senderTabletClient.GetAsync($"/v1/attachments/{id}/chunks/0");
-        own.EnsureSuccessStatusCode();
-        Assert.Equal(cipher, await own.Content.ReadAsByteArrayAsync());
-        Assert.Equal(HttpStatusCode.NoContent, (await senderTabletClient.PostAsync($"/v1/attachments/{id}/download-complete", null)).StatusCode);
-        Assert.False(await ExistsAsync(id));
+        (await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null)).EnsureSuccessStatusCode();
+        return (created.AttachmentId, chunk, token);
     }
 
-    /// <summary>
-    /// Phase 3 round 1: with no other own device, 1:1 media is tracked for the contact only
-    /// (the sending device never holds its own upload alive).
-    /// </summary>
-    [Fact]
-    public async Task OneToOne_SingleDeviceSender_TracksOnlyContactDevices()
+    private static Task<HttpResponseMessage> GetAnonChunkAsync(HttpClient anon, Guid id, int idx, string? token)
     {
-        var (_, senderClient) = await NewUserAsync();
-        var (recipient, recipientClient) = await NewUserAsync();
-        var create = await senderClient.PostAsJsonAsync(
-            "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, PlainSize, null));
-        create.EnsureSuccessStatusCode();
-        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
-        var cipher = new byte[PlainSize + AttachmentOptions.GcmTagBytes];
-        RandomNumberGenerator.Fill(cipher);
-        await senderClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", new ByteArrayContent(cipher));
-        await senderClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null);
-        var tracked = await TrackedAsync(created.AttachmentId);
-        Assert.Equal(recipient.UserId, Assert.Single(tracked).UserId);
-        (await recipientClient.GetAsync($"/v1/attachments/{created.AttachmentId}/chunks/0")).EnsureSuccessStatusCode();
-        Assert.Equal(HttpStatusCode.NoContent, (await recipientClient.PostAsync($"/v1/attachments/{created.AttachmentId}/download-complete", null)).StatusCode);
-        Assert.False(await ExistsAsync(created.AttachmentId));
+        var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{id}/chunks/{idx}/anonymous");
+        if (token is not null)
+            req.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+        return anon.SendAsync(req);
     }
 
     [Fact]
     public async Task OneToOne_RequiresAnotherUserWithADevice()
     {
-        var (sender, senderClient) = await NewUserAsync();
+        var setup = _factory.CreateClient();
+        var sender = await setup.RegisterAsync();
+        using var senderClient = TestFlows.ClientFor(_factory, sender);
+        var (_, hash) = NewTokenPair();
+        senderClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, hash);
+
         var self = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(sender.UserId, PlainSize, null));
         Assert.Equal(HttpStatusCode.BadRequest, self.StatusCode);
         var none = await senderClient.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(null, PlainSize, null));
@@ -272,46 +79,112 @@ public sealed class GroupAttachmentDownloadTrackingTests
     }
 
     [Fact]
-    public async Task TtlPurge_RemovesGroupAttachmentAndTrackingRows()
+    public async Task GroupAttachment_MultipleRecipientsDownloadAnonymously_AndTtlPurgeRemovesBlob()
     {
-        var (admin, adminClient) = await NewUserAsync();
-        var (bob, _) = await NewUserAsync();
-        var (carol, _) = await NewUserAsync();
-        var group = await CreateGroupAsync(adminClient, admin, bob, carol);
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
-        Assert.Equal(2, (await TrackedAsync(id)).Count);
+        var setup = _factory.CreateClient();
+        var alice = await setup.RegisterAsync();
+        var bob = await setup.RegisterAsync();
+        var carol = await setup.RegisterAsync();
 
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        using var aliceClient = TestFlows.ClientFor(_factory, alice);
+        using var anon = _factory.CreateClient();
+
+        var group = await SignedGroup.CreateAsync(aliceClient, alice, [bob, carol]);
+
+        var (id, chunk, token) = await UploadReadyAsync(aliceClient, new CreateAttachmentRequest(null, PlainSize, group.Id));
+
+        // Multiple anonymous downloads (simulating bob, carol, and additional devices) all succeed without deleting early.
+        for (var i = 0; i < 4; i++)
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            var a = await db.Set<Attachment>().FirstAsync(x => x.Id == id);
-            a.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+            using var res = await GetAnonChunkAsync(anon, id, 0, token);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal(chunk, await res.Content.ReadAsByteArrayAsync());
+        }
+
+        // Expire and purge -> row & blob deleted, token now returns 404.
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Attachments.FirstAsync(a => a.Id == id);
+            row.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
             await db.SaveChangesAsync();
+
+            var purger = scope.ServiceProvider.GetRequiredService<IAttachmentService>();
+            await purger.PurgeExpiredAsync(CancellationToken.None);
+            Assert.False(await db.Attachments.AnyAsync(a => a.Id == id));
         }
 
-        await using (var purgeScope = _factory.Services.CreateAsyncScope())
-        {
-            var svc = purgeScope.ServiceProvider.GetRequiredService<IAttachmentService>();
-            Assert.True(await svc.PurgeExpiredAsync() >= 1);
-        }
-        Assert.False(await ExistsAsync(id));
-        Assert.Empty(await TrackedAsync(id));
+        using var afterPurge = await GetAnonChunkAsync(anon, id, 0, token);
+        Assert.Equal(HttpStatusCode.NotFound, afterPurge.StatusCode);
     }
 
     [Fact]
-    public async Task ConcurrentLastCompletions_StillDelete()
+    public async Task AnonymousAttachmentChunk_PerTokenAndPerIpAndGlobalRateLimits_Return429()
     {
-        var (admin, adminClient) = await NewUserAsync();
-        var members = new List<(AuthResultDto Auth, HttpClient Client)>();
-        for (var i = 0; i < 4; i++) members.Add(await NewUserAsync());
-        var group = await CreateGroupAsync(adminClient, admin, members.Select(m => m.Auth).ToArray());
-        var id = await UploadGroupAttachmentAsync(adminClient, admin, group.Id);
+        // Per-token limit (2/min)
+        using (var tokenFactory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Attachments:ChunkPermitLimit", "2");
+            b.UseSetting("Attachments:AnonymousChunkDownloadIpPermitLimit", "50");
+            b.UseSetting("Attachments:AnonymousChunkDownloadGlobalPermitLimit", "50");
+        }))
+        {
+            var a = await tokenFactory.CreateClient().RegisterAsync();
+            var b = await tokenFactory.CreateClient().RegisterAsync();
+            using var cA = TestFlows.ClientFor(tokenFactory, a);
+            using var anon = tokenFactory.CreateClient();
 
-        foreach (var m in members)
-            Assert.Equal(HttpStatusCode.OK, (await m.Client.GetAsync($"/v1/attachments/{id}/chunks/0")).StatusCode);
-        var results = await Task.WhenAll(members.Select(m =>
-            m.Client.PostAsync($"/v1/attachments/{id}/download-complete", null)));
-        Assert.All(results, r => Assert.Equal(HttpStatusCode.NoContent, r.StatusCode));
-        Assert.False(await ExistsAsync(id));
+            var (id1, _, t1) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+            var (id2, _, t2) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+            using var lim = await GetAnonChunkAsync(anon, id1, 0, t1);
+            Assert.Equal(HttpStatusCode.TooManyRequests, lim.StatusCode);
+            Assert.True(lim.Headers.Contains("Retry-After"));
+            // Separate token still succeeds.
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id2, 0, t2)).StatusCode);
+        }
+
+        // Global limit (2/min)
+        using (var globalFactory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Attachments:ChunkPermitLimit", "50");
+            b.UseSetting("Attachments:AnonymousChunkDownloadIpPermitLimit", "50");
+            b.UseSetting("Attachments:AnonymousChunkDownloadGlobalPermitLimit", "2");
+        }))
+        {
+            var a = await globalFactory.CreateClient().RegisterAsync();
+            var b = await globalFactory.CreateClient().RegisterAsync();
+            using var cA = TestFlows.ClientFor(globalFactory, a);
+            using var anon = globalFactory.CreateClient();
+
+            var (id1, _, t1) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+            var (id2, _, t2) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+            var (id3, _, t3) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id2, 0, t2)).StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await GetAnonChunkAsync(anon, id3, 0, t3)).StatusCode);
+        }
+
+        // Per-IP limit (2/min)
+        using (var ipFactory = _factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Attachments:ChunkPermitLimit", "50");
+            b.UseSetting("Attachments:AnonymousChunkDownloadIpPermitLimit", "2");
+            b.UseSetting("Attachments:AnonymousChunkDownloadGlobalPermitLimit", "50");
+        }))
+        {
+            var a = await ipFactory.CreateClient().RegisterAsync();
+            var b = await ipFactory.CreateClient().RegisterAsync();
+            using var cA = TestFlows.ClientFor(ipFactory, a);
+            using var anon = ipFactory.CreateClient();
+
+            var (id1, _, t1) = await UploadReadyAsync(cA, new CreateAttachmentRequest(b.UserId, PlainSize));
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+            Assert.Equal(HttpStatusCode.TooManyRequests, (await GetAnonChunkAsync(anon, id1, 0, t1)).StatusCode);
+        }
     }
 }

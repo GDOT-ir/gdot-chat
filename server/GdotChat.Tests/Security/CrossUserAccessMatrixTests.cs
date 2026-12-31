@@ -126,8 +126,7 @@ public sealed class CrossUserAccessMatrixTests
             ["AttachmentsController.PutChunkAsync"] = new(AccessClass.OwnerOnly, "Only the uploader device/account may upload encrypted attachment chunks."),
             ["AttachmentsController.GetStatusAsync"] = new(AccessClass.RecipientOnly, "Only the uploader or designated recipient / group member may inspect attachment status."),
             ["AttachmentsController.CompleteAsync"] = new(AccessClass.OwnerOnly, "Only the uploader may finalize an attachment."),
-            ["AttachmentsController.GetChunkAsync"] = new(AccessClass.RecipientOnly, "Only the designated recipient or active group member may download attachment chunks."),
-            ["AttachmentsController.DownloadCompleteAsync"] = new(AccessClass.RecipientOnly, "Only the designated recipient or active group member may acknowledge download."),
+            ["AttachmentsController.GetAnonymousChunkAsync"] = new(AccessClass.PublicByDesign, "Encrypted attachment chunks readable anonymously with a valid 32-byte capability token (SHA-256 hash stored at create); missing/wrong tokens return 404."),
             ["AttachmentsController.DeleteAsync"] = new(AccessClass.OwnerOnly, "Only the uploader or recipient cleanup flow may delete an attachment."),
 
             // AuthController
@@ -204,7 +203,7 @@ public sealed class CrossUserAccessMatrixTests
             ["SealedSenderController.DeleteAnonymousAttachmentAsync"] = new(AccessClass.PublicByDesign, "Anonymous delete gated by short-lived upload capability token."),
 
             // ProfilePhotosController
-            ["ProfilePhotosController.GetAsync"] = new(AccessClass.PublicByDesign, "Encrypted profile-photo ciphertext readable by any authenticated active device that knows the random client-chosen blobId (a capability distributed E2EE to contacts); anonymous callers are rejected."),
+            ["ProfilePhotosController.GetAnonymousAsync"] = new(AccessClass.PublicByDesign, "Encrypted profile-photo ciphertext readable anonymously with a valid 32-byte capability token (SHA-256 hash stored at upload); missing/wrong tokens return 404."),
             ["ProfilePhotosController.PutAsync"] = new(AccessClass.OwnerOnly, "Upload is bound to the caller's UserId; another user's existing blobId is rejected with 409 and left intact."),
 
             // SessionResetsController
@@ -546,6 +545,7 @@ public sealed class CrossUserAccessMatrixTests
 
         // Attachment created by A for C (chunk 0 uploaded & Ready)
         var attBytes = Encoding.UTF8.GetBytes($"ATT_SECRET_{Guid.NewGuid():N}");
+        clientA1.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var attCreate = await clientA1.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(authC.UserId, attBytes.Length));
         attCreate.EnsureSuccessStatusCode();
         var attDto = (await attCreate.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
@@ -566,6 +566,7 @@ public sealed class CrossUserAccessMatrixTests
             Content = JsonContent.Create(new CreateAttachmentRequest(authC.UserId, 16)),
         };
         anonCreateReq.Headers.Add(SealedSenderController.UploadTokenHeader, tok.UploadTokenBase64);
+        anonCreateReq.Headers.Add(AttachmentsController.DownloadTokenHashHeader, Convert.ToBase64String(SHA256.HashData(RandomNumberGenerator.GetBytes(32))));
         var anonAttRes = await anon.SendAsync(anonCreateReq);
         anonAttRes.EnsureSuccessStatusCode();
         var anonAttDto = (await anonAttRes.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
@@ -696,24 +697,21 @@ public sealed class CrossUserAccessMatrixTests
             // AttachmentsController
             ("Attachments.GetStatus [B]", () => clientB.GetAsync($"/v1/attachments/{fx.AttachmentId}")),
             ("Attachments.GetStatus [anon]", () => anon.GetAsync($"/v1/attachments/{fx.AttachmentId}")),
-            ("Attachments.GetChunk [B]", () => clientB.GetAsync($"/v1/attachments/{fx.AttachmentId}/chunks/0")),
-            ("Attachments.GetChunk [pending]", () => clientPending.GetAsync($"/v1/attachments/{fx.AttachmentId}/chunks/0")),
-            ("Attachments.GetChunk [anon]", () => anon.GetAsync($"/v1/attachments/{fx.AttachmentId}/chunks/0")),
+            ("Attachments.GetAnonymousChunk [B no tok]", () => clientB.GetAsync($"/v1/attachments/{fx.AttachmentId}/chunks/0/anonymous")),
+            ("Attachments.GetAnonymousChunk [anon no tok]", () => anon.GetAsync($"/v1/attachments/{fx.AttachmentId}/chunks/0/anonymous")),
             ("Attachments.PutChunk [B]", () => SendRawAsync(clientB, HttpMethod.Put, $"/v1/attachments/{fx.AttachmentId}/chunks/0", new byte[] { 1, 2 })),
             ("Attachments.PutChunk [pending]", () => SendRawAsync(clientPending, HttpMethod.Put, $"/v1/attachments/{fx.AttachmentId}/chunks/0", new byte[] { 1, 2 })),
             ("Attachments.PutChunk [anon]", () => SendRawAsync(anon, HttpMethod.Put, $"/v1/attachments/{fx.AttachmentId}/chunks/0", new byte[] { 1, 2 })),
             ("Attachments.Complete [B]", () => clientB.PostAsync($"/v1/attachments/{fx.AttachmentId}/complete", null)),
             ("Attachments.Complete [pending]", () => clientPending.PostAsync($"/v1/attachments/{fx.AttachmentId}/complete", null)),
             ("Attachments.Complete [anon]", () => anon.PostAsync($"/v1/attachments/{fx.AttachmentId}/complete", null)),
-            ("Attachments.DownloadComplete [B]", () => clientB.PostAsync($"/v1/attachments/{fx.AttachmentId}/download-complete", null)),
-            ("Attachments.DownloadComplete [pending]", () => clientPending.PostAsync($"/v1/attachments/{fx.AttachmentId}/download-complete", null)),
-            ("Attachments.DownloadComplete [anon]", () => anon.PostAsync($"/v1/attachments/{fx.AttachmentId}/download-complete", null)),
+
             ("Attachments.Delete [B]", () => clientB.DeleteAsync($"/v1/attachments/{fx.AttachmentId}")),
             ("Attachments.Delete [pending]", () => clientPending.DeleteAsync($"/v1/attachments/{fx.AttachmentId}")),
             ("Attachments.Delete [anon]", () => anon.DeleteAsync($"/v1/attachments/{fx.AttachmentId}")),
             ("Attachments.Create [pending]", () => clientPending.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(fx.AuthC.UserId, 16))),
             ("Attachments.Create [anon]", () => anon.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(fx.AuthC.UserId, 16))),
-            ("Attachments.Create(groupA) [non-member B]", () => clientB.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(null, 16, fx.GroupId))),
+            ("Attachments.Create(groupA) [non-member B]", () => { clientB.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="); return clientB.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(null, 16, fx.GroupId)); }),
 
             // DevicesController
             ("Devices.UploadPreKeys [B->A1]", () => clientB.PutAsJsonAsync($"/v1/devices/{fx.AuthA1.DeviceId}/prekeys", new UploadPreKeysRequest(fx.DummySpk, []))),

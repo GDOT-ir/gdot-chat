@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -30,6 +31,9 @@ public sealed class Sec70ChunkBodySizeGuardTests : IClassFixture<GdotChatWebAppl
         var alice = await anon.RegisterAsync();
         var bob = await anon.RegisterAsync();
         using var aliceClient = TestFlows.ClientFor(_factory, alice);
+        aliceClient.DefaultRequestHeaders.Add(
+            GdotChat.Api.Controllers.AttachmentsController.DownloadTokenHashHeader,
+            Convert.ToBase64String(SHA256.HashData(RandomNumberGenerator.GetBytes(32))));
 
         var attOpts = _factory.Services.GetRequiredService<IOptions<AttachmentOptions>>().Value;
         var histOpts = _factory.Services.GetRequiredService<IOptions<HistoryBlobOptions>>().Value;

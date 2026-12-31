@@ -77,6 +77,7 @@ public static class DependencyInjection
         services.AddScoped<IMessageRelayService, MessageRelayService>();
         services.AddScoped<ISealedSenderService, SealedSenderService>();
         services.AddSingleton<ISealedRecipientRateLimiter, GdotChat.Infrastructure.Security.PartitionedSealedRecipientRateLimiter>();
+        services.AddSingleton<IAnonymousDownloadRateLimiter, GdotChat.Infrastructure.Security.AnonymousDownloadRateLimiter>();
         services.AddScoped<IGroupService, GroupService>();
         services.AddScoped<ISessionResetService, SessionResetService>();
         services.AddScoped<IAttachmentService, AttachmentService>();

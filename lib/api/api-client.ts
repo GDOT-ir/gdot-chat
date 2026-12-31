@@ -205,10 +205,12 @@ export class ApiClient {
 
   /** Message send and other user-critical POSTs. */
 
-  async postPriority<T>(path: string, body?: unknown): Promise<T> {
-
-    return this.request<T>("POST", path, body, false, "priority");
-
+  async postPriority<T>(
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> {
+    return this.request<T>("POST", path, body, false, "priority", extraHeaders);
   }
 
   async put<T>(path: string, body?: unknown): Promise<T> {
@@ -299,6 +301,32 @@ export class ApiClient {
     if (res.status < 200 || res.status >= 300) {
       throw new ApiError("Request failed (" + res.status + ")", res.status);
     }
+  }
+
+  /** Anonymous binary GET — NEVER attaches an Authorization header. */
+  async getAnonymousOctetStream(
+    path: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+    extraHeaders?: Record<string, string>,
+  ): Promise<Uint8Array> {
+    const url = this.baseUrl + path;
+    const headers: Record<string, string> = {
+      Accept: "application/octet-stream",
+      Connection: "close",
+      ...extraHeaders,
+    };
+    const res = await httpFetch(url, {
+      method: "GET",
+      headers,
+      signal,
+      timeoutMs,
+      responseType: "bytes",
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw new ApiError("Request failed (" + res.status + ")", res.status);
+    }
+    return res.bytes();
   }
 
   /** Round 6: anonymous binary PUT — NEVER attaches an Authorization header. */

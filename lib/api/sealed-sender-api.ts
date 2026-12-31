@@ -1,8 +1,9 @@
 import type { ApiClient } from "./api-client";
-import type {
-  AttachmentStatusDto,
-  CreateAttachmentRequest,
-  CreateAttachmentResponse,
+import {
+  ATTACHMENT_DOWNLOAD_TOKEN_HASH_HEADER,
+  type AttachmentStatusDto,
+  type CreateAttachmentRequest,
+  type CreateAttachmentResponse,
 } from "./attachments-api";
 import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
 
@@ -116,9 +117,11 @@ export class SealedSenderApi {
   createAnonymousAttachment(
     uploadTokenBase64: string,
     body: CreateAttachmentRequest,
+    downloadTokenHash: string,
   ): Promise<CreateAttachmentResponse> {
     return this.client.postAnonymous<CreateAttachmentResponse>("/sealed/attachments", body, {
       [UPLOAD_TOKEN_HEADER]: uploadTokenBase64,
+      [ATTACHMENT_DOWNLOAD_TOKEN_HASH_HEADER]: downloadTokenHash,
     });
   }
 

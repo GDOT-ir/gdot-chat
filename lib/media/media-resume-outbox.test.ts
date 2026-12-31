@@ -78,7 +78,7 @@ describe("B1 media resume keeps packed ciphertext", () => {
         status: "uploading",
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
-      getChunk: async () => new Uint8Array(),
+      getAnonymousChunk: async () => new Uint8Array(),
       downloadComplete: async () => undefined,
       delete: async () => undefined,
     } as unknown as AttachmentsApi;
@@ -276,7 +276,7 @@ describe("B5 media at-rest vault", () => {
         status: "ready",
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
-      getChunk: async (_id: string, index: number) => wire.get(index)!,
+      getAnonymousChunk: async (_id: string, index: number) => wire.get(index)!,
       downloadComplete: async () => undefined,
     } as unknown as AttachmentsApi;
 
@@ -304,7 +304,7 @@ describe("B5 media at-rest vault", () => {
       chunkCount,
       mediaKey: key,
       noncePrefix,
-      transferState: "pending",
+      downloadToken: "test-download-token", transferState: "pending",
       uploadedChunks: [],
       downloadedChunks: [],
       createdAt: 1,
@@ -378,7 +378,7 @@ describe("B2 group media goes through outbox", () => {
         status: "uploading",
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
-      getChunk: async () => new Uint8Array(),
+      getAnonymousChunk: async () => new Uint8Array(),
       downloadComplete: async () => undefined,
       delete: async () => undefined,
     } as unknown as AttachmentsApi;
@@ -467,7 +467,7 @@ describe("outbox media at-rest scrub", () => {
         status: "uploading",
         expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
       }),
-      getChunk: async () => new Uint8Array(),
+      getAnonymousChunk: async () => new Uint8Array(),
       downloadComplete: async () => undefined,
       delete: async () => undefined,
     } as unknown as AttachmentsApi;

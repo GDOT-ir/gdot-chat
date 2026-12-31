@@ -1,8 +1,11 @@
 import type { ApiClient } from "./api-client";
 import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
 
+export const ATTACHMENT_DOWNLOAD_TOKEN_HASH_HEADER = "X-Gdot-Download-Token-Hash";
+export const ATTACHMENT_DOWNLOAD_TOKEN_HEADER = "X-Gdot-Download-Token";
+
 /**
- * BUG-04: 1:1 media names the contact (`recipientUserId`); every device of the contact and our
+ * BUG-04: 1:1 media names the contact (recipientUserId); every device of the contact and our
  * other devices may download it. Group media names the group instead.
  */
 export type CreateAttachmentRequest =
@@ -33,8 +36,13 @@ export interface AttachmentStatusDto {
 export class AttachmentsApi {
   constructor(private readonly client: ApiClient) {}
 
-  create(body: CreateAttachmentRequest): Promise<CreateAttachmentResponse> {
-    return this.client.postPriority<CreateAttachmentResponse>("/attachments", body);
+  create(
+    body: CreateAttachmentRequest,
+    downloadTokenHash: string,
+  ): Promise<CreateAttachmentResponse> {
+    return this.client.postPriority<CreateAttachmentResponse>("/attachments", body, {
+      [ATTACHMENT_DOWNLOAD_TOKEN_HASH_HEADER]: downloadTokenHash,
+    });
   }
 
   putChunk(
@@ -44,7 +52,7 @@ export class AttachmentsApi {
     signal?: AbortSignal,
   ): Promise<void> {
     return this.client.putOctetStream(
-      `/attachments/${attachmentId}/chunks/${index}`,
+      "/attachments/" + attachmentId + "/chunks/" + index,
       ciphertext,
       MEDIA_CHUNK_TIMEOUT_MS,
       signal,
@@ -52,32 +60,28 @@ export class AttachmentsApi {
   }
 
   getStatus(attachmentId: string): Promise<AttachmentStatusDto> {
-    return this.client.getPriority<AttachmentStatusDto>(`/attachments/${attachmentId}`);
+    return this.client.getPriority<AttachmentStatusDto>("/attachments/" + attachmentId);
   }
 
   complete(attachmentId: string): Promise<void> {
-    return this.client.postPriority<void>(`/attachments/${attachmentId}/complete`);
+    return this.client.postPriority<void>("/attachments/" + attachmentId + "/complete");
   }
 
-  getChunk(
+  getAnonymousChunk(
     attachmentId: string,
     index: number,
+    downloadToken: string,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    return this.client.getOctetStream(
-      `/attachments/${attachmentId}/chunks/${index}`,
+    return this.client.getAnonymousOctetStream(
+      "/attachments/" + attachmentId + "/chunks/" + index + "/anonymous",
       MEDIA_CHUNK_TIMEOUT_MS,
       signal,
-    );
-  }
-
-  downloadComplete(attachmentId: string): Promise<void> {
-    return this.client.postPriority<void>(
-      `/attachments/${attachmentId}/download-complete`,
+      { [ATTACHMENT_DOWNLOAD_TOKEN_HEADER]: downloadToken },
     );
   }
 
   delete(attachmentId: string): Promise<void> {
-    return this.client.delete<void>(`/attachments/${attachmentId}`);
+    return this.client.delete<void>("/attachments/" + attachmentId);
   }
 }

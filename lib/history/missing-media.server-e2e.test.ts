@@ -180,7 +180,7 @@ describe("server-e2e: SEC-109 history export never fetches this phone's OUTGOING
       expect((await phone.stores.attachmentStore.get(inMsg.attachmentId!))?.transferState).not.toBe("available");
 
       const statusSpy = vi.spyOn(phone.attachmentsApi, "getStatus");
-      const chunkSpy = vi.spyOn(phone.attachmentsApi, "getChunk");
+      const chunkSpy = vi.spyOn(phone.attachmentsApi, "getAnonymousChunk");
       const tablet = await createClientStack(unique("u-tab"), { linkFrom: phone, media: true });
       await transfer(phone, tablet, "all");
       expect(tablet.historyTransfer.ui.getState().phase).toBe("done");

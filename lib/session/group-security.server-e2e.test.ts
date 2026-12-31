@@ -1,3 +1,4 @@
+import { generateProfileDownloadToken, hashProfileDownloadToken } from "@/lib/crypto/profile-photo-crypto";
 /**
  * Server E2E: several real client stacks (real libsignal 1:1, real Sender Keys v2,
  * real GroupSync/GroupSenderKey/Inbound/SyncService) against a real GdotChat API
@@ -377,10 +378,9 @@ describe("group security (server E2E)", () => {
       const groupId = await createSyncedGroup(alice, [bob, carol, dave]);
 
       const plainSize = 64;
-      const created = await alice.attachmentsApi.create({
-        sizeBytes: plainSize,
-        groupId,
-      });
+      const dlToken = generateProfileDownloadToken();
+      const dlHash = hashProfileDownloadToken(dlToken);
+      const created = await alice.attachmentsApi.create({ sizeBytes: plainSize, groupId }, dlHash);
       const cipher = crypto.getRandomValues(new Uint8Array(plainSize + 16));
       await alice.attachmentsApi.putChunk(created.attachmentId, 0, cipher);
       await alice.attachmentsApi.complete(created.attachmentId);
@@ -391,15 +391,14 @@ describe("group security (server E2E)", () => {
       for (const [i, r] of recipients.entries()) {
         const ref = r.groupTexts(groupId).find((t) => t.startsWith("att:"));
         expect(ref).toBe(`att:${created.attachmentId}`);
-        const bytes = await r.attachmentsApi.getChunk(created.attachmentId, 0);
+        const bytes = await r.attachmentsApi.getAnonymousChunk(created.attachmentId, 0, dlToken);
         expect(Buffer.from(bytes).equals(Buffer.from(cipher))).toBe(true);
-        await r.attachmentsApi.downloadComplete(created.attachmentId);
         if (i < recipients.length - 1) {
           // Still there for the others.
           expect((await recipients[i + 1]!.attachmentsApi.getStatus(created.attachmentId)).status).toBe("ready");
         }
       }
-      await expect(bob.attachmentsApi.getChunk(created.attachmentId, 0)).rejects.toMatchObject({ status: 404 });
+      await expect(bob.attachmentsApi.getAnonymousChunk(created.attachmentId, 0, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")).rejects.toMatchObject({ status: 404 });
     },
     T,
   );

@@ -105,6 +105,7 @@ public interface IAttachmentService
     Task<CreateAttachmentResponse> CreateAsync(
         Guid senderDeviceId,
         CreateAttachmentRequest request,
+        string? downloadTokenHashHeader = null,
         CancellationToken ct = default);
 
     Task PutChunkAsync(
@@ -122,16 +123,11 @@ public interface IAttachmentService
 
     Task CompleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default);
 
-    Task GetChunkAsync(
-        Guid recipientDeviceId,
+    Task GetAnonymousChunkAsync(
         Guid attachmentId,
         int chunkIndex,
+        string? downloadTokenHeader,
         Stream destination,
-        CancellationToken ct = default);
-
-    Task DownloadCompleteAsync(
-        Guid recipientDeviceId,
-        Guid attachmentId,
         CancellationToken ct = default);
 
     Task DeleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default);
@@ -147,6 +143,7 @@ public interface IAttachmentService
     Task<CreateAttachmentResponse> CreateAnonymousAsync(
         string uploadTokenBase64,
         CreateAttachmentRequest request,
+        string? downloadTokenHashHeader = null,
         CancellationToken ct = default);
 
     Task<AttachmentStatusDto> GetAnonymousStatusAsync(

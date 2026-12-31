@@ -53,6 +53,7 @@ public sealed class AttachmentFederationDescriptorFieldsTests
         object body = group
             ? new { groupId = Guid.NewGuid(), sizeBytes = 2048 }
             : new { recipientUserId = Guid.NewGuid(), sizeBytes = 2048, federated = true };
+        client.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var resp = await client.PostAsJsonAsync("/v1/attachments", body);
         var json = await resp.Content.ReadAsStringAsync();
         Assert.True(resp.StatusCode == HttpStatusCode.Created, $"unexpected {(int)resp.StatusCode}: {json}");

@@ -69,7 +69,7 @@ function makeRoutingFixture(opts?: { groupPeerIds?: string[] }) {
     api: {
       upload: async (blobId, bytes) => ({ blobId, sizeBytes: bytes.length, updatedAt: new Date().toISOString() }),
       deleteOwn: async () => undefined,
-      download: async () => new Uint8Array(0),
+      downloadAnonymous: async () => new Uint8Array(0),
       downloadFederated: async () => new Uint8Array(0),
     },
     files: profilePhotoFiles,

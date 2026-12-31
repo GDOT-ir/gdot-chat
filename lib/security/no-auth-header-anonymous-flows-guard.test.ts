@@ -13,9 +13,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiClient } from "@/lib/api/api-client";
-import type { AttachmentsApi } from "@/lib/api/attachments-api";
+import { ATTACHMENT_DOWNLOAD_TOKEN_HEADER, AttachmentsApi } from "@/lib/api/attachments-api";
 import * as httpFetchMod from "@/lib/api/http-fetch";
 import { SealedSenderApi, UPLOAD_TOKEN_HEADER } from "@/lib/api/sealed-sender-api";
+import { DOWNLOAD_TOKEN_HEADER, ProfilePhotoApi } from "@/lib/api/profile-photo-api";
 import type { AuthStore } from "@/lib/session/auth-store";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -201,6 +202,7 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
       "async postAnonymous<T>(",
       "async deleteAnonymous(",
       "async putAnonymousOctetStream(",
+      "async getAnonymousOctetStream(",
     ]) {
       const body = extractMethodBody(src, sig);
       expect(body).not.toContain("getAccessToken");
@@ -249,6 +251,22 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
       if (url.endsWith("/sealed/messages")) {
         return jsonRes(201, { envelopeId: "env-anon-1" });
       }
+      if (url.includes("/attachments/") && url.endsWith("/anonymous") && init.method === "GET") {
+        return {
+          status: 200,
+          statusText: "OK",
+          text: async () => "",
+          bytes: async () => new Uint8Array([5, 6, 7, 8]),
+        };
+      }
+      if (url.includes("/profile-photos/") && url.endsWith("/anonymous") && init.method === "GET") {
+        return {
+          status: 200,
+          statusText: "OK",
+          text: async () => "",
+          bytes: async () => new Uint8Array([1, 2, 3, 4]),
+        };
+      }
       return {
         status: 204,
         statusText: "No Content",
@@ -264,12 +282,19 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
 
     const apiClient = new ApiClient(authStore, "https://example.test/v1");
     const sealedApi = new SealedSenderApi(apiClient);
+    const profilePhotoApi = new ProfilePhotoApi(apiClient);
+    const attachmentsApi = new AttachmentsApi(apiClient);
     const token = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    const tokenHash = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=";
 
-    await sealedApi.createAnonymousAttachment(token, {
-      recipientUserId: "22222222-2222-4222-8222-222222222222",
-      sizeBytes: 128,
-    });
+    await sealedApi.createAnonymousAttachment(
+      token,
+      {
+        recipientUserId: "22222222-2222-4222-8222-222222222222",
+        sizeBytes: 128,
+      },
+      tokenHash,
+    );
     await sealedApi.getAnonymousAttachmentStatus(token, "11111111-1111-4111-8111-111111111111");
     await sealedApi.putAnonymousAttachmentChunk(
       token,
@@ -284,8 +309,10 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
       recipientDeviceId: "33333333-3333-4333-8333-333333333333",
       sealedBase64: "AAAA",
     });
+    await profilePhotoApi.downloadAnonymous("44444444-4444-4444-8444-444444444444", token);
+    await attachmentsApi.getAnonymousChunk("11111111-1111-4111-8111-111111111111", 0, token);
 
-    expect(captured).toHaveLength(6);
+    expect(captured).toHaveLength(8);
     for (const req of captured) {
       expect(
         req.headers.authorization,
@@ -293,6 +320,8 @@ describe("Guard #1: No Authorization header on anonymous flows (SEC-96)", () => 
       ).toBeUndefined();
     }
     expect(captured[1]!.headers[UPLOAD_TOKEN_HEADER.toLowerCase()]).toBe(token);
+    expect(captured[6]!.headers[DOWNLOAD_TOKEN_HEADER.toLowerCase()]).toBe(token);
+    expect(captured[7]!.headers[ATTACHMENT_DOWNLOAD_TOKEN_HEADER.toLowerCase()]).toBe(token);
     expect(authStore.getAccessToken).not.toHaveBeenCalled();
 
     const _unused: AttachmentsApi | null = null;

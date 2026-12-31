@@ -64,7 +64,6 @@ public sealed class RateLimitsSec42Sec48Tests
         { "RateLimits:MessagesPendingPermitLimit", "RateLimits:MessagesPendingWindowSeconds", "GET", "/v1/messages/pending", "messages-pending" },
         { "RateLimits:AttachmentLifecyclePermitLimit", "RateLimits:AttachmentLifecycleWindowSeconds", "GET", $"/v1/attachments/{Guid.NewGuid()}", "attachment-lifecycle (status)" },
         { "RateLimits:AttachmentLifecyclePermitLimit", "RateLimits:AttachmentLifecycleWindowSeconds", "POST", $"/v1/attachments/{Guid.NewGuid()}/complete", "attachment-lifecycle (complete)" },
-        { "RateLimits:AttachmentLifecyclePermitLimit", "RateLimits:AttachmentLifecycleWindowSeconds", "POST", $"/v1/attachments/{Guid.NewGuid()}/download-complete", "attachment-lifecycle (download-complete)" },
         { "RateLimits:AttachmentLifecyclePermitLimit", "RateLimits:AttachmentLifecycleWindowSeconds", "DELETE", $"/v1/attachments/{Guid.NewGuid()}", "attachment-lifecycle (delete)" },
         { "RateLimits:HistoryBlobLifecyclePermitLimit", "RateLimits:HistoryBlobLifecycleWindowSeconds", "POST", $"/v1/history-blobs/{Guid.NewGuid()}/complete", "history-blob-lifecycle (complete)" },
         { "RateLimits:HistoryBlobLifecyclePermitLimit", "RateLimits:HistoryBlobLifecycleWindowSeconds", "POST", $"/v1/history-blobs/{Guid.NewGuid()}/download-complete", "history-blob-lifecycle (download-complete)" },

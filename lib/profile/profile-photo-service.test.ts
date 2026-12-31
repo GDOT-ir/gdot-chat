@@ -58,7 +58,8 @@ function createHarness() {
       },
     },
     api: {
-      upload: async (blobId, bytes) => {
+      upload: async (blobId, bytes, _prev, tokenHash) => {
+        if (!tokenHash) throw new Error("400 missing hash");
         serverBlobs.clear();
         serverBlobs.set(blobId, new Uint8Array(bytes));
         return { blobId, sizeBytes: bytes.length, updatedAt: new Date().toISOString() };
@@ -67,7 +68,8 @@ function createHarness() {
         deleteCalls++;
         serverBlobs.clear();
       },
-      download: async (blobId) => {
+      downloadAnonymous: async (blobId, token) => {
+        if (!token) throw new Error("404");
         const b = serverBlobs.get(blobId);
         if (!b) throw new Error("404");
         return new Uint8Array(b);
@@ -242,10 +244,10 @@ describe("ProfilePhotoService", () => {
     // #5: setShareName(false) with photo passes previousBlobId === old blobId (not null)
     const uploadPrevArgs: (string | null | undefined)[] = [];
     const h = createHarness();
-    const origUpload = (h.svc as unknown as { deps: { api: { upload: (id: string, b: Uint8Array, prev?: string | null) => Promise<unknown> } } }).deps.api.upload;
-    (h.svc as unknown as { deps: { api: { upload: (id: string, b: Uint8Array, prev?: string | null) => Promise<unknown> } } }).deps.api.upload = async (id, b, prev) => {
+    const origUpload = (h.svc as unknown as { deps: { api: { upload: (id: string, b: Uint8Array, prev: string | null | undefined, hash: string) => Promise<unknown> } } }).deps.api.upload;
+    (h.svc as unknown as { deps: { api: { upload: (id: string, b: Uint8Array, prev: string | null | undefined, hash: string) => Promise<unknown> } } }).deps.api.upload = async (id, b, prev, hash) => {
       uploadPrevArgs.push(prev);
-      return origUpload(id, b, prev);
+      return origUpload(id, b, prev, hash);
     };
 
     const img = makeMinimalJpeg(128, 128, false);
@@ -320,7 +322,7 @@ describe("ProfilePhotoService", () => {
       blobSha256: null,
       blobSize: 64,
       serverDomain: null,
-      downloadToken: null,
+      downloadToken: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
       cipherPath: null,
       preview: null,
       displayName: null,
@@ -328,7 +330,7 @@ describe("ProfilePhotoService", () => {
       updatedAt: Date.now(),
     });
     // Simulate peer deletion mid-download
-    (r.svc as unknown as { deps: { api: { download: () => Promise<Uint8Array> } } }).deps.api.download = async () => {
+    (r.svc as unknown as { deps: { api: { downloadAnonymous: () => Promise<Uint8Array> } } }).deps.api.downloadAnonymous = async () => {
       await r.store.deletePeer(peerId);
       return new Uint8Array(64);
     };
@@ -444,7 +446,7 @@ describe("ProfilePhotoService", () => {
 
   it("R3-1: offline revoking rotation persists pendingRotation and flushPending sends key:null to excluded peers (also after restart)", async () => {
     type Deps = {
-      api: { upload: (b: string, x: Uint8Array, p?: string | null) => Promise<{ blobId: string; sizeBytes: number; updatedAt: string }>; deleteOwn: () => Promise<void> };
+      api: { upload: (b: string, x: Uint8Array, p: string | null | undefined, hash: string) => Promise<{ blobId: string; sizeBytes: number; updatedAt: string }>; deleteOwn: () => Promise<void> };
       store: import("@/lib/db/profile-photo-store").IProfilePhotoStore;
       files: unknown;
       audience: Record<string, unknown>;
@@ -480,9 +482,9 @@ describe("ProfilePhotoService", () => {
         const realUpload = deps.api.upload;
         const realDelete = deps.api.deleteOwn;
         let offline = true;
-        deps.api.upload = async (b, x, p) => {
+        deps.api.upload = async (b, x, p, hash) => {
           if (offline) throw new Error("offline");
-          return realUpload(b, x, p);
+          return realUpload(b, x, p, hash);
         };
         deps.api.deleteOwn = async () => {
           if (offline) throw new Error("offline");
@@ -522,5 +524,98 @@ describe("ProfilePhotoService", () => {
     expect((await h.store.getOwn()).pendingUpload).toBe(false);
     expect(h.sentDirect.map((s) => s.peerUserId)).toContain(h.acceptedContact);
     expect((await h.store.listShares("user")).find((s) => s.targetId === h.acceptedContact)?.state).toBe("sent");
+  });
+
+  it("generates random downloadToken, sends only SHA-256 hash on upload, rotates on narrow/block, and routes same-server anonymously", async () => {
+    const h = createHarness();
+    const seenUploads: { blobId: string; hash: string }[] = [];
+    const seenAnonDownloads: { blobId: string; token: string }[] = [];
+    const seenFedDownloads: { domain: string; blobId: string; token: string }[] = [];
+    const deps = (h.svc as unknown as {
+      deps: {
+        api: {
+          upload: (id: string, b: Uint8Array, prev: string | null | undefined, hash: string) => Promise<{ blobId: string; sizeBytes: number; updatedAt: string }>;
+          downloadAnonymous: (id: string, tok: string) => Promise<Uint8Array>;
+          downloadFederated: (d: string, id: string, tok: string) => Promise<Uint8Array>;
+        };
+      };
+    }).deps;
+    const origUp = deps.api.upload;
+    const origAnon = deps.api.downloadAnonymous;
+    const origFed = deps.api.downloadFederated;
+    deps.api.upload = async (id, b, prev, hash) => {
+      seenUploads.push({ blobId: id, hash });
+      return origUp(id, b, prev, hash);
+    };
+    deps.api.downloadAnonymous = async (id, tok) => {
+      seenAnonDownloads.push({ blobId: id, token: tok });
+      return origAnon(id, tok);
+    };
+    deps.api.downloadFederated = async (d, id, tok) => {
+      seenFedDownloads.push({ domain: d, blobId: id, token: tok });
+      return origFed(d, id, tok);
+    };
+
+    const img = makeMinimalJpeg(128, 128, false);
+    const prev = makeMinimalJpeg(32, 32, false);
+    const first = await h.svc.setPreparedPhoto(img, prev);
+    expect(first.downloadToken).toBeTruthy();
+    expect(seenUploads).toHaveLength(1);
+    // Upload header carries SHA-256 hash, NEVER the plaintext token.
+    expect(seenUploads[0]!.hash).not.toBe(first.downloadToken);
+
+    // Narrowing visibility rotates both blobId and downloadToken.
+    const rotated = await h.svc.setVisibility("chats");
+    expect(rotated.blobId).not.toBe(first.blobId);
+    expect(rotated.downloadToken).toBeTruthy();
+    expect(rotated.downloadToken).not.toBe(first.downloadToken);
+    expect(seenUploads).toHaveLength(2);
+    expect(seenUploads[1]!.hash).not.toBe(seenUploads[0]!.hash);
+
+    // Same-server peer uses downloadAnonymous with the shared token.
+    const peerLocal = crypto.randomUUID();
+    await h.store.upsertPeer({
+      userId: peerLocal,
+      rev: 1,
+      senderDeviceId: crypto.randomUUID(),
+      versionId: rotated.versionId!,
+      profileKey: rotated.profileKey!,
+      blobId: rotated.blobId!,
+      blobSha256: rotated.blobSha256!,
+      blobSize: rotated.blobSize!,
+      serverDomain: null,
+      downloadToken: rotated.downloadToken!,
+      cipherPath: null,
+      preview: null,
+      displayName: null,
+      state: "pending",
+      updatedAt: Date.now(),
+    });
+    const localBytes = await h.svc.fetchPeerPhoto(peerLocal);
+    expect(localBytes).not.toBeNull();
+    expect(seenAnonDownloads).toEqual([{ blobId: rotated.blobId!, token: rotated.downloadToken! }]);
+    expect(seenFedDownloads).toHaveLength(0);
+
+    // Federated peer (serverDomain set) still uses downloadFederated.
+    const peerFed = crypto.randomUUID();
+    await h.store.upsertPeer({
+      userId: peerFed,
+      rev: 1,
+      senderDeviceId: crypto.randomUUID(),
+      versionId: rotated.versionId!,
+      profileKey: rotated.profileKey!,
+      blobId: rotated.blobId!,
+      blobSha256: rotated.blobSha256!,
+      blobSize: rotated.blobSize!,
+      serverDomain: "peer.example",
+      downloadToken: "fed-signed-tok",
+      cipherPath: null,
+      preview: null,
+      displayName: null,
+      state: "pending",
+      updatedAt: Date.now(),
+    });
+    await h.svc.fetchPeerPhoto(peerFed);
+    expect(seenFedDownloads).toEqual([{ domain: "peer.example", blobId: rotated.blobId!, token: "fed-signed-tok" }]);
   });
 });

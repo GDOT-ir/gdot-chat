@@ -16,6 +16,11 @@ public class Attachment
     /// </summary>
     public byte[]? UploadTokenHash { get; set; }
     /// <summary>
+    /// SHA-256 hash (32 bytes) of the client-generated random 32-byte capability token.
+    /// Verified in constant time on anonymous GET /v1/attachments/{id}/chunks/{index}/anonymous.
+    /// </summary>
+    public byte[]? DownloadTokenHash { get; set; }
+    /// <summary>
     /// 1:1 attachment recipient user (BUG-04: every device of this user may download;
     /// for identified uploads, the sender's other devices may also download).
     /// Null for group attachments.

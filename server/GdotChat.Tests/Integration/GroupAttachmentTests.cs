@@ -1,8 +1,9 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
-using GdotChat.Application.Options;
 
 namespace GdotChat.Tests.Integration;
 
@@ -14,58 +15,62 @@ public sealed class GroupAttachmentTests
     public GroupAttachmentTests(GdotChatWebApplicationFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task GroupAttachment_MemberCanDownload_OutsiderForbidden_RemovedCannot()
+    public async Task GroupAttachment_NonMemberCannotCreate_ValidTokenDownloadsAnonymously_WrongToken404()
     {
-        var admin = await _factory.CreateClient().RegisterAsync();
-        var bob = await _factory.CreateClient().RegisterAsync();
-        var outsider = await _factory.CreateClient().RegisterAsync();
+        var setup = _factory.CreateClient();
+        var alice = await setup.RegisterAsync();
+        var bob = await setup.RegisterAsync();
+        var carol = await setup.RegisterAsync();
 
-        using var adminClient = _factory.CreateClient();
-        adminClient.SetBearer(admin.AccessToken);
-        using var bobClient = _factory.CreateClient();
-        bobClient.SetBearer(bob.AccessToken);
-        using var outsiderClient = _factory.CreateClient();
-        outsiderClient.SetBearer(outsider.AccessToken);
+        using var aliceClient = TestFlows.ClientFor(_factory, alice);
+        using var carolClient = TestFlows.ClientFor(_factory, carol);
+        using var anonClient = _factory.CreateClient();
 
-        var group = await SignedGroup.CreateAsync(adminClient, admin, [bob]);
+        var group = await SignedGroup.CreateAsync(aliceClient, alice, [bob]);
 
-        const int plainSize = 32;
-        var create = await adminClient.PostAsJsonAsync(
+        var tokenRaw = RandomNumberGenerator.GetBytes(32);
+        var token = Convert.ToBase64String(tokenRaw);
+        var tokenHash = Convert.ToBase64String(SHA256.HashData(tokenRaw));
+        aliceClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, tokenHash);
+        carolClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, tokenHash);
+
+        // Non-member Carol cannot create a group attachment (403).
+        var carolCreate = await carolClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(admin.UserId, plainSize, group.Id));
-        create.EnsureSuccessStatusCode();
-        var created = await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>();
-        Assert.NotNull(created);
-        Assert.Equal(1, created.ChunkCount);
+            new CreateAttachmentRequest(null, 64, group.Id));
+        Assert.Equal(HttpStatusCode.Forbidden, carolCreate.StatusCode);
 
-        var cipher = new byte[plainSize + AttachmentOptions.GcmTagBytes];
-        RandomNumberGenerator.Fill(cipher);
-
-        var upload = await adminClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            new ByteArrayContent(cipher));
-        Assert.Equal(HttpStatusCode.NoContent, upload.StatusCode);
-        var complete = await adminClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
-
-        var bobDl = await bobClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        bobDl.EnsureSuccessStatusCode();
-
-        var outDl = await outsiderClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.Forbidden, outDl.StatusCode);
-
-        (await SignedGroup.RemoveAsync(adminClient, admin, group.Id, bob.UserId)).EnsureSuccessStatusCode();
-
-        var bobAfter = await bobClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        Assert.Equal(HttpStatusCode.Forbidden, bobAfter.StatusCode);
-
-        var outsiderCreate = await outsiderClient.PostAsJsonAsync(
+        // Member Alice creates, uploads, and completes a group attachment.
+        var create = await aliceClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(outsider.UserId, 32, group.Id));
-        Assert.Equal(HttpStatusCode.Forbidden, outsiderCreate.StatusCode);
+            new CreateAttachmentRequest(null, 64, group.Id));
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var att = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
+
+        var chunk = RandomNumberGenerator.GetBytes(64 + 16);
+        using (var c = new ByteArrayContent(chunk))
+        {
+            c.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            Assert.Equal(HttpStatusCode.NoContent, (await aliceClient.PutAsync($"/v1/attachments/{att.AttachmentId}/chunks/0", c)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.NoContent, (await aliceClient.PostAsync($"/v1/attachments/{att.AttachmentId}/complete", null)).StatusCode);
+
+        // Valid capability token downloads anonymously with no Authorization header.
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{att.AttachmentId}/chunks/0/anonymous"))
+        {
+            req.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            using var res = await anonClient.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal(chunk, await res.Content.ReadAsByteArrayAsync());
+        }
+
+        // Missing or wrong token returns 404.
+        Assert.Equal(HttpStatusCode.NotFound, (await anonClient.GetAsync($"/v1/attachments/{att.AttachmentId}/chunks/0/anonymous")).StatusCode);
+        using (var badReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{att.AttachmentId}/chunks/0/anonymous"))
+        {
+            badReq.Headers.Add(AttachmentsController.DownloadTokenHeader, Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)));
+            using var badRes = await anonClient.SendAsync(badReq);
+            Assert.Equal(HttpStatusCode.NotFound, badRes.StatusCode);
+        }
     }
 }

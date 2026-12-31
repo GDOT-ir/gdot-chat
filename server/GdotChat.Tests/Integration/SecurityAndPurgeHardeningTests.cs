@@ -247,11 +247,6 @@ public sealed class SecurityAndPurgeHardeningTests
             ("Attachments.Complete", () => pendingClient.PostAsync(
                 $"/v1/attachments/{randomAttachmentId}/complete",
                 null)),
-            ("Attachments.GetChunk", () => pendingClient.GetAsync(
-                $"/v1/attachments/{randomAttachmentId}/chunks/0")),
-            ("Attachments.DownloadComplete", () => pendingClient.PostAsync(
-                $"/v1/attachments/{randomAttachmentId}/download-complete",
-                null)),
             ("Attachments.Delete", () => pendingClient.DeleteAsync(
                 $"/v1/attachments/{randomAttachmentId}")),
         };

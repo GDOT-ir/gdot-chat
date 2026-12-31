@@ -571,13 +571,13 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 
-    options.AddPolicy("attachments-chunk-download", httpContext =>
+    options.AddPolicy("attachments-chunk-download-anon", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            DevicePartition(httpContext),
+            IpPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = attachmentOptions.ChunkPermitLimit,
-                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = Math.Max(1, attachmentOptions.AnonymousChunkDownloadIpPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, attachmentOptions.AnonymousChunkDownloadWindowSeconds)),
                 QueueLimit = 0,
             }));
 
@@ -591,13 +591,13 @@ builder.Services.AddRateLimiter(options =>
                 QueueLimit = 0,
             }));
 
-    options.AddPolicy("profile-photo-download", httpContext =>
+    options.AddPolicy("profile-photo-download-anon", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
-            DevicePartition(httpContext),
+            IpPartition(httpContext),
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = profilePhotoOptions.DownloadPermitLimit,
-                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = Math.Max(1, profilePhotoOptions.AnonymousDownloadIpPermitLimit),
+                Window = TimeSpan.FromSeconds(Math.Max(1, profilePhotoOptions.AnonymousDownloadWindowSeconds)),
                 QueueLimit = 0,
             }));
 

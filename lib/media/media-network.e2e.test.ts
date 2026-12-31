@@ -57,7 +57,7 @@ describe("media network E2E Alice→relay→Bob", () => {
         status: "ready",
         expiresAt: new Date(Date.now() + 1000).toISOString(),
       }),
-      getChunk: async (_id: string, index: number) => relay.get(index)!,
+      getAnonymousChunk: async (_id: string, index: number) => relay.get(index)!,
       downloadComplete: async () => undefined,
       delete: async () => undefined,
     } as unknown as AttachmentsApi;

@@ -1,17 +1,16 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using GdotChat.Api.Controllers;
 using GdotChat.Application.DTOs;
+using GdotChat.Infrastructure.Persistence;
 using GdotChat.Application.Interfaces;
-using GdotChat.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GdotChat.Tests.Integration;
 
-/// <summary>
-/// E2E: two fresh users upload encrypted media, complete, download, download-complete; purge clears storage.
-/// </summary>
 [Collection("Integration")]
 public sealed class AttachmentRelayE2ETests
 {
@@ -20,89 +19,68 @@ public sealed class AttachmentRelayE2ETests
     public AttachmentRelayE2ETests(GdotChatWebApplicationFactory factory) => _factory = factory;
 
     [Fact]
-    public async Task FullUploadDownloadPurge_Flow_WithFreshUsers()
+    public async Task FullUploadAnonymousDownloadAndTtlPurge_Flow_WithFreshUsers()
     {
-        var sender = await _factory.CreateClient().RegisterAsync();
-        var recipient = await _factory.CreateClient().RegisterAsync();
-        using var senderClient = _factory.CreateClient();
-        senderClient.SetBearer(sender.AccessToken);
-        using var recipientClient = _factory.CreateClient();
-        recipientClient.SetBearer(recipient.AccessToken);
+        var setup = _factory.CreateClient();
+        var alice = await setup.RegisterAsync();
+        var bob = await setup.RegisterAsync();
 
-        var plaintext = RandomNumberGenerator.GetBytes(48);
+        using var aliceClient = TestFlows.ClientFor(_factory, alice);
+        using var anonClient = _factory.CreateClient();
+
+        var plaintext = RandomNumberGenerator.GetBytes(2048);
         var key = RandomNumberGenerator.GetBytes(32);
         var noncePrefix = RandomNumberGenerator.GetBytes(8);
         var ciphertext = EncryptChunk(plaintext, key, noncePrefix);
 
-        var create = await senderClient.PostAsJsonAsync(
+        var tokenRaw = RandomNumberGenerator.GetBytes(32);
+        var token = Convert.ToBase64String(tokenRaw);
+        var tokenHash = Convert.ToBase64String(SHA256.HashData(tokenRaw));
+        aliceClient.DefaultRequestHeaders.Add(AttachmentsController.DownloadTokenHashHeader, tokenHash);
+
+        var createRes = await aliceClient.PostAsJsonAsync(
             "/v1/attachments",
-            new CreateAttachmentRequest(recipient.UserId, plaintext.Length));
-        create.EnsureSuccessStatusCode();
-        var created = (await create.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
+            new CreateAttachmentRequest(bob.UserId, plaintext.Length));
+        Assert.Equal(HttpStatusCode.Created, createRes.StatusCode);
+        var created = (await createRes.Content.ReadFromJsonAsync<CreateAttachmentResponse>())!;
 
-        var upload = await senderClient.PutAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0",
-            Bytes(ciphertext));
-        Assert.Equal(HttpStatusCode.NoContent, upload.StatusCode);
-
-        var complete = await senderClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, complete.StatusCode);
-
-        var download = await recipientClient.GetAsync(
-            $"/v1/attachments/{created.AttachmentId}/chunks/0");
-        download.EnsureSuccessStatusCode();
-        Assert.Equal(ciphertext, await download.Content.ReadAsByteArrayAsync());
-
-        var done = await recipientClient.PostAsync(
-            $"/v1/attachments/{created.AttachmentId}/download-complete", null);
-        Assert.Equal(HttpStatusCode.NoContent, done.StatusCode);
-
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        using (var c = new ByteArrayContent(ciphertext))
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            Assert.False(await db.Set<Attachment>().AnyAsync(a => a.Id == created.AttachmentId));
+            c.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            Assert.Equal(HttpStatusCode.NoContent, (await aliceClient.PutAsync($"/v1/attachments/{created.AttachmentId}/chunks/0", c)).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.NoContent, (await aliceClient.PostAsync($"/v1/attachments/{created.AttachmentId}/complete", null)).StatusCode);
+
+        // Anonymous download with valid capability token succeeds and sets Cache-Control: private, no-store.
+        using (var req = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous"))
+        {
+            req.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            using var res = await anonClient.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, res.StatusCode);
+            Assert.Equal(ciphertext, await res.Content.ReadAsByteArrayAsync());
+            Assert.NotNull(res.Headers.CacheControl);
+            Assert.True(res.Headers.CacheControl!.Private);
+            Assert.True(res.Headers.CacheControl.NoStore);
         }
 
-        // Purge path: expired row + object, then purge removes both (no zero-size leftover).
-        var expiredId = Guid.NewGuid();
-        var storage = _factory.Services.GetRequiredService<IAttachmentStorage>();
-        await using (var scope = _factory.Services.CreateAsyncScope())
+        // Expire attachment and run purge -> row & blob removed, old token returns 404.
+        using (var scope = _factory.Services.CreateScope())
         {
-            var db = scope.ServiceProvider.GetRequiredService<DbContext>();
-            db.Set<Attachment>().Add(new Attachment
-            {
-                Id = expiredId,
-                SenderDeviceId = sender.DeviceId,
-                RecipientUserId = recipient.UserId,
-                PlainSizeBytes = 8,
-                ChunkSizeBytes = 4 * 1024 * 1024,
-                ChunkCount = 1,
-                Status = Domain.Enums.AttachmentStatus.Ready,
-                CreatedAt = DateTimeOffset.UtcNow.AddDays(-9),
-                ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5),
-            });
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var row = await db.Attachments.FirstAsync(a => a.Id == created.AttachmentId);
+            row.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-5);
             await db.SaveChangesAsync();
+
+            var purger = scope.ServiceProvider.GetRequiredService<IAttachmentService>();
+            await purger.PurgeExpiredAsync(CancellationToken.None);
         }
 
-        await storage.PutChunkAsync(expiredId, 0, new MemoryStream(new byte[24]), 24);
-        Assert.NotEmpty(await storage.ListChunksAsync(expiredId, 1));
-
-        await using var purgeScope = _factory.Services.CreateAsyncScope();
-        var svc = purgeScope.ServiceProvider.GetRequiredService<IAttachmentService>();
-        Assert.True(await svc.PurgeExpiredAsync() >= 1);
-        Assert.Empty(await storage.ListChunksAsync(expiredId, 1));
-        await using var verify = _factory.Services.CreateAsyncScope();
-        Assert.False(await verify.ServiceProvider.GetRequiredService<DbContext>()
-            .Set<Attachment>().AnyAsync(a => a.Id == expiredId));
-    }
-
-    private static ByteArrayContent Bytes(byte[] data)
-    {
-        var content = new ByteArrayContent(data);
-        content.Headers.ContentType =
-            new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
-        return content;
+        using (var afterPurgeReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/attachments/{created.AttachmentId}/chunks/0/anonymous"))
+        {
+            afterPurgeReq.Headers.Add(AttachmentsController.DownloadTokenHeader, token);
+            using var afterPurgeRes = await anonClient.SendAsync(afterPurgeReq);
+            Assert.Equal(HttpStatusCode.NotFound, afterPurgeRes.StatusCode);
+        }
     }
 
     private static byte[] EncryptChunk(byte[] plaintext, byte[] key, byte[] noncePrefix)

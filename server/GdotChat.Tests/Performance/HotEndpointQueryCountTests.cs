@@ -354,6 +354,8 @@ public sealed class HotEndpointQueryCountTests
         RecordAndCheck("POST /v1/auth/refresh", refSmall, refLarge);
 
         // 10. POST /v1/attachments
+        cASmall.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+        cALarge.DefaultRequestHeaders.TryAddWithoutValidation("X-Gdot-Download-Token-Hash", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
         var attSmall = await MeasureAsync(interceptor, () => cASmall.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(bSmall.UserId, 1024)));
         var attLarge = await MeasureAsync(interceptor, () => cALarge.PostAsJsonAsync("/v1/attachments", new CreateAttachmentRequest(bLarge.UserId, 1024)));
         RecordAndCheck("POST /v1/attachments", attSmall, attLarge);

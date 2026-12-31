@@ -25,6 +25,7 @@ import {
   clearAnonymousUploadToken,
   completeMaybeAnonymous,
   createAttachmentMaybeAnonymous,
+  downloadFieldsFromCreate,
   putChunkMaybeAnonymous,
   reencryptChunksWithFreshKey,
   sortChunkIndices,
@@ -33,7 +34,7 @@ import {
   verifyStatusMatchesDescriptor,
 } from "./chunks-and-crypto";
 import { downloadFlightKey, joinFlight, runSingleFlight, uploadFlightKey } from "./single-flight";
-import { federationFieldsFromCreate, isNotFoundTransferError, remoteFederationSource } from "./federation";
+import { isNotFoundTransferError, remoteFederationSource } from "./federation";
 import { finishOutgoingSignal, persistOutgoingAtRest } from "./outgoing";
 import type { MediaTransferCtx } from "./types";
 
@@ -132,7 +133,9 @@ export async function ingestIncomingMedia(
     updatedAt: Date.now(),
     ...(remote
       ? { serverDomain: remote.serverDomain, downloadToken: remote.downloadToken }
-      : {}),
+      : params.payload.downloadToken
+        ? { downloadToken: params.payload.downloadToken }
+        : {}),
   });
   if (params.ownCopy) {
     if (params.ownCopy.isGroup) return;
@@ -244,7 +247,12 @@ async function downloadAttachmentOnce(
               chunk: i,
             })
           ).bytes
-        : await ctx.attachmentsApi.getChunk(attachmentId, i);
+        : await (() => {
+            if (!row.downloadToken) {
+              throw new Error("Missing anonymous attachment download token");
+            }
+            return ctx.attachmentsApi.getAnonymousChunk(attachmentId, i, row.downloadToken);
+          })();
       // Authenticate chunk before writing durable ciphertext.
       decryptChunk({
         key: row.mediaKey,
@@ -278,8 +286,7 @@ async function downloadAttachmentOnce(
       });
     }
     await dest.file.close();
-    // Federated blobs are not tracked per recipient on the sender's server.
-    if (!remote) await ctx.attachmentsApi.downloadComplete(attachmentId);
+    // Anonymous downloads rely on server TTL expiry; no signed-in download-complete ack.
     const current = await ctx.attachmentStore.get(attachmentId);
     if (current) {
       await ctx.attachmentStore.upsert({
@@ -450,7 +457,7 @@ async function resumeOutgoingOnce(ctx: MediaTransferCtx, row: LocalAttachment): 
               ? { recipientUserId: conversation.peerUserId, sizeBytes: source.size, federated: true }
               : { recipientUserId: conversation.peerUserId, sizeBytes: source.size },
         );
-        const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+        const fedFields = downloadFieldsFromCreate(ctx.federation !== null, created);
         const nextRow: LocalAttachment = {
           ...working,
           attachmentId: created.attachmentId,
@@ -485,7 +492,7 @@ async function resumeOutgoingOnce(ctx: MediaTransferCtx, row: LocalAttachment): 
               ? { recipientUserId: conversation.peerUserId, sizeBytes: source.size, federated: true }
               : { recipientUserId: conversation.peerUserId, sizeBytes: source.size },
         );
-        const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+        const fedFields = downloadFieldsFromCreate(ctx.federation !== null, created);
         const nextRow: LocalAttachment = {
           ...working,
           attachmentId: created.attachmentId,
@@ -597,7 +604,7 @@ async function remintAnonymousUploadFromDurable(
     await completeMaybeAnonymous(ctx, created.attachmentId);
 
     // FEAT-53: Keep old local_attachments row intact until the new upload fully completes.
-    const fedFields = federationFieldsFromCreate(ctx.federation !== null, created);
+    const fedFields = downloadFieldsFromCreate(ctx.federation !== null, created);
     const newPacked = packCipherChunks(newChunks);
     const baseNewRow: LocalAttachment = {
       ...row,

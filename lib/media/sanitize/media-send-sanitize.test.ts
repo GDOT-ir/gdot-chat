@@ -39,7 +39,7 @@ async function rig(opts: { vault?: boolean } = {}) {
     putChunk: async (_id: string, i: number, c: Uint8Array) => void wire.set(i, new Uint8Array(c)),
     complete: async () => undefined,
     getStatus: async () => ({ attachmentId, sizeBytes: created?.size ?? 0, chunkSizeBytes: CHUNK, chunkCount: created?.chunkCount ?? 0, uploadedChunks: [...wire.keys()], status: "uploading", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }),
-    getChunk: async () => new Uint8Array(),
+    getAnonymousChunk: async () => new Uint8Array(),
     downloadComplete: async () => undefined,
     delete: async () => undefined,
   } as unknown as AttachmentsApi;
@@ -176,7 +176,7 @@ describe.each([
         updatedAt: 1,
       };
       await r.attachments.upsert(row);
-      await r.api.create({ ...(group ? { groupId: r.groupId } : { recipientUserId: r.peerUserId }), sizeBytes: size });
+      await r.api.create({ ...(group ? { groupId: r.groupId } : { recipientUserId: r.peerUserId }), sizeBytes: size }, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
       await r.media.resumeInterrupted();
       if (mismatch) {
         expect(r.wire.size).toBe(0);

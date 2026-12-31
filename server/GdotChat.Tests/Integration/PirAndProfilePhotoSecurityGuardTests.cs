@@ -219,31 +219,42 @@ public sealed partial class PirAndProfilePhotoSecurityGuardTests
         // --- Profile photo ---
         var blobA = Guid.NewGuid();
         var bytesA = RandomNumberGenerator.GetBytes(256);
-        using (var put = await clientA.PutAsync($"/v1/profile-photos/{blobA}", Bin(bytesA)))
+        var tokenARaw = RandomNumberGenerator.GetBytes(32);
+        var tokenA = Convert.ToBase64String(tokenARaw);
+        var tokenAHash = Convert.ToBase64String(SHA256.HashData(tokenARaw));
+        using (var putReq = new HttpRequestMessage(HttpMethod.Put, $"/v1/profile-photos/{blobA}") { Content = Bin(bytesA) })
+        {
+            putReq.Headers.Add(GdotChat.Api.Controllers.ProfilePhotosController.DownloadTokenHashHeader, tokenAHash);
+            using var put = await clientA.SendAsync(putReq);
             Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        }
 
         // B cannot overwrite A's blob id.
-        using (var putB = await clientB.PutAsync($"/v1/profile-photos/{blobA}", Bin(RandomNumberGenerator.GetBytes(128))))
+        var tokenBHash = Convert.ToBase64String(SHA256.HashData(RandomNumberGenerator.GetBytes(32)));
+        using (var putBReq = new HttpRequestMessage(HttpMethod.Put, $"/v1/profile-photos/{blobA}") { Content = Bin(RandomNumberGenerator.GetBytes(128)) })
+        {
+            putBReq.Headers.Add(GdotChat.Api.Controllers.ProfilePhotosController.DownloadTokenHashHeader, tokenBHash);
+            using var putB = await clientB.SendAsync(putBReq);
             Assert.Equal(HttpStatusCode.Conflict, putB.StatusCode);
+        }
         // B's delete only removes B's own photo, never A's.
         using (var delB = await clientB.DeleteAsync("/v1/profile-photos"))
             Assert.Equal(HttpStatusCode.NoContent, delB.StatusCode);
-        // Documented capability semantics: the blobId is a random client-chosen capability handed to
-        // contacts E2EE, and the bytes are ciphertext, so another signed-in user holding the id can read it.
-        using (var getB = await clientB.GetAsync($"/v1/profile-photos/{blobA}"))
+        // Anonymous download requires valid capability token; missing/wrong token returns 404.
+        using (var anonNoTok = await anon.GetAsync($"/v1/profile-photos/{blobA}/anonymous"))
+            Assert.Equal(HttpStatusCode.NotFound, anonNoTok.StatusCode);
+        using (var anonGetReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/profile-photos/{blobA}/anonymous"))
         {
-            Assert.Equal(HttpStatusCode.OK, getB.StatusCode);
-            Assert.Equal(bytesA, await getB.Content.ReadAsByteArrayAsync());
+            anonGetReq.Headers.Add(GdotChat.Api.Controllers.ProfilePhotosController.DownloadTokenHeader, tokenA);
+            using var anonGet = await anon.SendAsync(anonGetReq);
+            Assert.Equal(HttpStatusCode.OK, anonGet.StatusCode);
+            Assert.Equal(bytesA, await anonGet.Content.ReadAsByteArrayAsync());
         }
-        using (var anonGet = await anon.GetAsync($"/v1/profile-photos/{blobA}"))
-            Assert.Equal(HttpStatusCode.Unauthorized, anonGet.StatusCode);
+        // Old signed-in GET route is removed (405 Method Not Allowed on PUT-only route).
+        using (var oldGet = await clientB.GetAsync($"/v1/profile-photos/{blobA}"))
+            Assert.Contains(oldGet.StatusCode, new[] { HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed, HttpStatusCode.Forbidden });
         using (var anonDel = await anon.DeleteAsync("/v1/profile-photos"))
             Assert.Equal(HttpStatusCode.Unauthorized, anonDel.StatusCode);
-        using (var getA = await clientA.GetAsync($"/v1/profile-photos/{blobA}"))
-        {
-            Assert.Equal(HttpStatusCode.OK, getA.StatusCode);
-            Assert.Equal(bytesA, await getA.Content.ReadAsByteArrayAsync());
-        }
         using (var scope = host.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -311,8 +322,15 @@ public sealed partial class PirAndProfilePhotoSecurityGuardTests
         using (var key = await clientA.PutAsync("/v1/status/session-key", Bin(RandomNumberGenerator.GetBytes(64))))
             Assert.Equal(HttpStatusCode.NoContent, key.StatusCode);
         var blobA = Guid.NewGuid();
-        using (var put = await clientA.PutAsync($"/v1/profile-photos/{blobA}", Bin(RandomNumberGenerator.GetBytes(256))))
+        var tokenARaw2 = RandomNumberGenerator.GetBytes(32);
+        var tokenA2 = Convert.ToBase64String(tokenARaw2);
+        var tokenAHash2 = Convert.ToBase64String(SHA256.HashData(tokenARaw2));
+        using (var putReq = new HttpRequestMessage(HttpMethod.Put, $"/v1/profile-photos/{blobA}") { Content = Bin(RandomNumberGenerator.GetBytes(256)) })
+        {
+            putReq.Headers.Add(GdotChat.Api.Controllers.ProfilePhotosController.DownloadTokenHashHeader, tokenAHash2);
+            using var put = await clientA.SendAsync(putReq);
             Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        }
 
         var (_, phone) = HttpClientExtensions.KitFor(a.DeviceId);
         var ch = await ChallengeKit.ChallengeAsync(setup, a.DeviceId);
@@ -344,8 +362,12 @@ public sealed partial class PirAndProfilePhotoSecurityGuardTests
         // Profile photo blob removed from object storage.
         var storage = host.Services.GetRequiredService<IProfilePhotoStorage>();
         Assert.Null(await storage.GetSizeAsync(blobA));
-        using (var getB = await clientB.GetAsync($"/v1/profile-photos/{blobA}"))
-            Assert.Equal(HttpStatusCode.NotFound, getB.StatusCode);
+        using (var getAnonReq = new HttpRequestMessage(HttpMethod.Get, $"/v1/profile-photos/{blobA}/anonymous"))
+        {
+            getAnonReq.Headers.Add(GdotChat.Api.Controllers.ProfilePhotosController.DownloadTokenHeader, tokenA2);
+            using var getAnon = await host.CreateClient().SendAsync(getAnonReq);
+            Assert.Equal(HttpStatusCode.NotFound, getAnon.StatusCode);
+        }
 
         // Slot is free: it is no longer owned by anyone, and B keeps its own slot.
         var registry = host.Services.GetRequiredService<IPirSlotRegistry>();

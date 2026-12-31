@@ -28,7 +28,7 @@ export interface ProfilePhotoTransport {
 export interface ProfilePhotoServiceDeps {
   store: IProfilePhotoStore;
   profileStore: Pick<IProfileStore, "get" | "save">;
-  api: Pick<ProfilePhotoApi, "upload" | "deleteOwn" | "download" | "downloadFederated">;
+  api: Pick<ProfilePhotoApi, "upload" | "deleteOwn" | "downloadAnonymous" | "downloadFederated">;
   files: ProfilePhotoFileStore;
   blockedSenderStore: Pick<IBlockedSenderStore, "isBlocked" | "list" | "block" | "unblock">;
   audience: ProfilePhotoAudienceSources;

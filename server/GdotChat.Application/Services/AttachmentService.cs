@@ -48,8 +48,10 @@ public class AttachmentService : IAttachmentService
     public async Task<CreateAttachmentResponse> CreateAsync(
         Guid senderDeviceId,
         CreateAttachmentRequest request,
+        string? downloadTokenHashHeader = null,
         CancellationToken ct = default)
     {
+        var downloadTokenHash = ParseDownloadTokenHash(downloadTokenHashHeader);
         if (request.SizeBytes <= 0)
             throw new InvalidAttachmentRequestException("sizeBytes must be positive");
         if (request.SizeBytes > _options.MaxSizeBytes)
@@ -134,6 +136,7 @@ public class AttachmentService : IAttachmentService
         {
             Id = Guid.NewGuid(),
             SenderDeviceId = senderDeviceId,
+            DownloadTokenHash = downloadTokenHash,
             RecipientUserId = recipientUserId,
             GroupId = groupId,
             PlainSizeBytes = request.SizeBytes,
@@ -255,15 +258,25 @@ public class AttachmentService : IAttachmentService
         await _db.SaveChangesAsync(ct);
     }
 
-    public async Task GetChunkAsync(
-        Guid recipientDeviceId,
+    public async Task GetAnonymousChunkAsync(
         Guid attachmentId,
         int chunkIndex,
+        string? downloadTokenHeader,
         Stream destination,
         CancellationToken ct = default)
     {
+        var hasLocalHash = ProfilePhotoService.TryHashDownloadToken(downloadTokenHeader, out var candidateHash);
+        var hasFedToken =
+            !string.IsNullOrWhiteSpace(downloadTokenHeader) &&
+            _federationSigner is not null &&
+            FederationAttachmentToken.Verify(_federationSigner, attachmentId, downloadTokenHeader.Trim());
+        if (!hasLocalHash && !hasFedToken)
+            throw new AttachmentNotFoundException();
+
         var attachment = await LoadFreshAsync(attachmentId, ct);
-        await AssertCanDownloadAsync(attachment, recipientDeviceId, ct);
+        var validLocal = hasLocalHash && SenderCertCodec.FixedTimeHashEquals(attachment.DownloadTokenHash, candidateHash);
+        if (!validLocal && !hasFedToken)
+            throw new AttachmentNotFoundException();
         if (attachment.Status != AttachmentStatus.Ready)
             throw new AttachmentConflictException("Attachment is not ready");
         if (chunkIndex < 0 || chunkIndex >= attachment.ChunkCount)
@@ -279,62 +292,19 @@ public class AttachmentService : IAttachmentService
         }
     }
 
-    public async Task DownloadCompleteAsync(
-        Guid recipientDeviceId,
-        Guid attachmentId,
-        CancellationToken ct = default)
+    private static byte[] ParseDownloadTokenHash(string? header)
     {
-        var attachment = await _db.Set<Attachment>()
-            .AsNoTracking()
-            .FirstOrDefaultAsync(a => a.Id == attachmentId, ct);
-        if (attachment is null)
-            return;
-        await AssertCanDownloadAsync(attachment, recipientDeviceId, ct);
-        await TrackedDownloadCompleteAsync(attachment, recipientDeviceId, ct);
-    }
-
-    /// <summary>
-    /// BUG-03 option B (group) and BUG-04 (1:1): mark this device done; delete the blob only
-    /// when no tracked recipient device that is still eligible (device active/pending; for
-    /// groups the owner is still an active member) is outstanding. Serialised per attachment
-    /// with a row lock so two concurrent last-completions can't both miss each other.
-    /// </summary>
-    private async Task TrackedDownloadCompleteAsync(Attachment attachment, Guid deviceId, CancellationToken ct)
-    {
-        var gid = attachment.GroupId;
-        bool shouldDelete;
-        await using (var tx = await _db.Database.BeginTransactionAsync(ct))
+        if (string.IsNullOrWhiteSpace(header))
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash header is required");
+        byte[] decoded;
+        try { decoded = Convert.FromBase64String(header.Trim()); }
+        catch (FormatException)
         {
-            await _db.Database.ExecuteSqlAsync(
-                $"""SELECT 1 FROM attachments WHERE "Id" = {attachment.Id} FOR UPDATE""", ct);
-
-            var row = await _db.Set<AttachmentDownload>()
-                .FirstOrDefaultAsync(d => d.AttachmentId == attachment.Id && d.DeviceId == deviceId, ct);
-            if (row is null)
-            {
-                // Device linked / joined after send: allowed to download, but not tracked
-                // and must not trigger deletion for others.
-                await tx.CommitAsync(ct);
-                return;
-            }
-            if (row.CompletedAt is null)
-            {
-                row.CompletedAt = DateTimeOffset.UtcNow;
-                await _db.SaveChangesAsync(ct);
-            }
-
-            var outstanding = await _db.Set<AttachmentDownload>()
-                .Where(d => d.AttachmentId == attachment.Id && d.CompletedAt == null)
-                .Where(d => _db.Set<Device>().Any(dev => dev.Id == d.DeviceId && (dev.State == GdotChat.Domain.Enums.DeviceState.Active || dev.State == GdotChat.Domain.Enums.DeviceState.Pending)))
-                .Where(d => gid == null || _db.Set<GroupMember>().Any(m =>
-                    m.GroupId == gid && m.UserId == d.UserId && m.LeftAt == null))
-                .AnyAsync(ct);
-            shouldDelete = !outstanding;
-            await tx.CommitAsync(ct);
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash must be valid base64");
         }
-
-        if (shouldDelete)
-            await DeleteStorageAndRowAsync(attachment, ct);
+        if (decoded.Length != 32)
+            throw new InvalidAttachmentRequestException("X-Gdot-Download-Token-Hash must decode to exactly 32 bytes");
+        return decoded;
     }
 
     public async Task DeleteAsync(Guid senderDeviceId, Guid attachmentId, CancellationToken ct = default)
@@ -520,9 +490,11 @@ public class AttachmentService : IAttachmentService
     public async Task<CreateAttachmentResponse> CreateAnonymousAsync(
         string uploadTokenBase64,
         CreateAttachmentRequest request,
+        string? downloadTokenHashHeader = null,
         CancellationToken ct = default)
     {
         var tokenHash = ParseAndHashUploadToken(uploadTokenBase64);
+        var downloadTokenHash = ParseDownloadTokenHash(downloadTokenHashHeader);
         if (request.SizeBytes <= 0)
             throw new InvalidAttachmentRequestException("sizeBytes must be positive");
         if (request.SizeBytes > _options.MaxSizeBytes)
@@ -577,6 +549,7 @@ public class AttachmentService : IAttachmentService
             SenderDeviceId = null,
             Anonymous = true,
             UploadTokenHash = tokenHash,
+            DownloadTokenHash = downloadTokenHash,
             RecipientUserId = token.RecipientUserId,
             GroupId = token.GroupId,
             PlainSizeBytes = request.SizeBytes,

@@ -50,6 +50,20 @@ export class ProfileCryptoError extends Error {
   }
 }
 
+export const PROFILE_DOWNLOAD_TOKEN_BYTES = 32;
+
+export function generateProfileDownloadToken(): string {
+  return bytesToBase64(secureRandomBytes(PROFILE_DOWNLOAD_TOKEN_BYTES));
+}
+
+export function hashProfileDownloadToken(tokenBase64: string): string {
+  const raw = base64ToBytes(tokenBase64);
+  if (raw.length !== PROFILE_DOWNLOAD_TOKEN_BYTES) {
+    throw new ProfileCryptoError("downloadToken must be 32 bytes");
+  }
+  return bytesToBase64(fastSha256(raw));
+}
+
 export function generateProfileKey(): Uint8Array {
   return secureRandomBytes(PROFILE_KEY_BYTES);
 }

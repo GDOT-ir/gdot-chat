@@ -235,7 +235,7 @@ export class ProfilePhotoInboundHandler {
     let cipherPath = current.blobId === photo?.blobId ? current.cipherPath : null;
     if (photo && profileKey && !cipherPath && parsed.visibility !== "nobody") {
       try {
-        const blob = await this.ctx.deps.api.download(photo.blobId);
+        const blob = await this.ctx.deps.api.downloadAnonymous(photo.blobId, photo.downloadToken);
         const plain = decryptProfilePhotoBlob({
           profileKey,
           blobId: photo.blobId,
@@ -334,10 +334,10 @@ export class ProfilePhotoInboundHandler {
     if (cached) return cached;
 
     try {
-      const blob =
-        peer.serverDomain && peer.downloadToken
-          ? await this.ctx.deps.api.downloadFederated(peer.serverDomain, peer.blobId, peer.downloadToken)
-          : await this.ctx.deps.api.download(peer.blobId);
+      if (!peer.downloadToken) return null;
+      const blob = peer.serverDomain
+        ? await this.ctx.deps.api.downloadFederated(peer.serverDomain, peer.blobId, peer.downloadToken)
+        : await this.ctx.deps.api.downloadAnonymous(peer.blobId, peer.downloadToken);
 
       const plain = decryptProfilePhotoBlob({
         profileKey: peer.profileKey,

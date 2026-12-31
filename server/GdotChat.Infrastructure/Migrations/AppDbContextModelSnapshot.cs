@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230181124_AddPirSlotAssignments";
+    public override string LastMigrationId => "20261231020000_AddAttachmentDownloadTokenHash";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -87,6 +87,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<byte[]>("DownloadTokenHash")
+                    .HasMaxLength(32)
+                    .HasColumnType("bytea");
 
                 b.Property<DateTimeOffset?>("DownloadedAt")
                     .HasColumnType("timestamp with time zone");
@@ -990,6 +994,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
+
+                b.Property<byte[]>("DownloadTokenHash")
+                    .HasMaxLength(32)
+                    .HasColumnType("bytea");
 
                 b.Property<long>("SizeBytes")
                     .HasColumnType("bigint");

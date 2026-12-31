@@ -2,7 +2,9 @@ import type { ApiClient } from "./api-client";
 import { MEDIA_CHUNK_TIMEOUT_MS } from "@/lib/config";
 
 export const PREVIOUS_BLOB_ID_HEADER = "X-Gdot-Previous-Blob-Id";
-export const FEDERATION_ATTACHMENT_TOKEN_HEADER = "X-Gdot-Download-Token";
+export const DOWNLOAD_TOKEN_HASH_HEADER = "X-Gdot-Download-Token-Hash";
+export const DOWNLOAD_TOKEN_HEADER = "X-Gdot-Download-Token";
+export const FEDERATION_ATTACHMENT_TOKEN_HEADER = DOWNLOAD_TOKEN_HEADER;
 
 export interface UploadProfilePhotoResponse {
   blobId: string;
@@ -18,10 +20,13 @@ export class ProfilePhotoApi {
   upload(
     blobId: string,
     ciphertext: Uint8Array,
-    previousBlobId?: string | null,
+    previousBlobId: string | null | undefined,
+    downloadTokenHash: string,
     signal?: AbortSignal,
   ): Promise<UploadProfilePhotoResponse> {
-    const extraHeaders: Record<string, string> = {};
+    const extraHeaders: Record<string, string> = {
+      [DOWNLOAD_TOKEN_HASH_HEADER]: downloadTokenHash,
+    };
     if (previousBlobId !== undefined) {
       extraHeaders[PREVIOUS_BLOB_ID_HEADER] = previousBlobId === null ? "none" : previousBlobId;
     }
@@ -38,11 +43,16 @@ export class ProfilePhotoApi {
     return this.client.delete<void>("/profile-photos");
   }
 
-  download(blobId: string, signal?: AbortSignal): Promise<Uint8Array> {
-    return this.client.getOctetStream(
-      `/profile-photos/${blobId}`,
+  downloadAnonymous(
+    blobId: string,
+    downloadToken: string,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
+    return this.client.getAnonymousOctetStream(
+      `/profile-photos/${blobId}/anonymous`,
       MEDIA_CHUNK_TIMEOUT_MS,
       signal,
+      { [DOWNLOAD_TOKEN_HEADER]: downloadToken },
     );
   }
 

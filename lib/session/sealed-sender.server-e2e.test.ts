@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { randomBytes } from "@noble/hashes/utils.js";
 
 import { SealedSenderApi } from "@/lib/api/sealed-sender-api";
+import { generateProfileDownloadToken, hashProfileDownloadToken } from "@/lib/crypto/profile-photo-crypto";
 import { bytesToBase64 } from "@/lib/crypto/encoding";
 import { SealedSenderError } from "@/lib/crypto/sealed-sender";
 import { InMemorySealedSenderStore, SealedSenderService } from "@/lib/session/sealed-sender-service";
@@ -121,18 +122,16 @@ describe("Round 6a Sealed Sender & Anonymous Attachments (server E2E)", () => {
         recipientUserId: bobId.userId,
         sizeBytes: plainSize,
       });
-      const created = await sealedApi.createAnonymousAttachment(uploadTokenBase64, {
-        recipientUserId: bobId.userId,
-        sizeBytes: plainSize,
-      });
+      const dlToken = generateProfileDownloadToken();
+      const dlHash = hashProfileDownloadToken(dlToken);
+      const created = await sealedApi.createAnonymousAttachment(uploadTokenBase64, { recipientUserId: bobId.userId, sizeBytes: plainSize }, dlHash);
       const chunk = randomBytes(plainSize + 16);
       await sealedApi.putAnonymousAttachmentChunk(uploadTokenBase64, created.attachmentId, 0, chunk);
       await sealedApi.completeAnonymousAttachment(uploadTokenBase64, created.attachmentId);
 
       // Bob downloads chunk 0 normally.
-      const downloaded = await bob.stack.attachmentsApi.getChunk(created.attachmentId, 0);
+      const downloaded = await bob.stack.attachmentsApi.getAnonymousChunk(created.attachmentId, 0, dlToken);
       expect(downloaded).toEqual(chunk);
-      await bob.stack.attachmentsApi.downloadComplete(created.attachmentId);
     } finally {
       await alice.stack.syncService.stop();
       await bob.stack.syncService.stop();
