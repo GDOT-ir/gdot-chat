@@ -2,6 +2,9 @@
 /**
  * All-in-one isolated Detox Android E2E runner:
  *  1. Starts a throwaway Docker postgres:18-alpine container (label gdot-detox-e2e=1, never touches dev DB).
+ *     With --pg=local (or GDOT_E2E_POSTGRES=local) it instead creates a throwaway database
+ *     gdot_detox_e2e_<pid>_<random> on the local Postgres at 127.0.0.1:5432 and drops only that database.
+ *     --pg-local-selftest (local mode only) creates and drops that database, then exits.
  *  2. Builds & starts real GdotChat.Api in Testing env (random JWT/KT keys, in-memory attachments).
  *  3. Bundles & starts the local E2E peer-bridge HTTP server (real client-stack E2EE peers).
  *  4. Starts Metro dev-client bundler pointing EXPO_PUBLIC_API_URL at the throwaway API.
@@ -17,6 +20,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import {
+  createLocalDatabase,
+  dropAllCreatedLocalDatabases,
+  localConnectionString,
+  resolvePostgresMode,
+} from "./local-postgres.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "../..");
@@ -81,6 +90,7 @@ let pgContainer = null;
 let startedEmulator = false;
 let bundleFile = null;
 let cleaning = false;
+const localDbs = new Set();
 
 async function cleanup() {
   if (cleaning) return;
@@ -112,15 +122,29 @@ async function cleanup() {
     try { fs.rmSync(bundleFile, { force: true }); } catch {}
     bundleFile = null;
   }
+  dropAllCreatedLocalDatabases(localDbs);
 }
+
+process.on("exit", () => dropAllCreatedLocalDatabases(localDbs));
 
 process.on("SIGINT", () => void cleanup().finally(() => process.exit(130)));
 process.on("SIGTERM", () => void cleanup().finally(() => process.exit(143)));
 
 async function main() {
-  const extraArgs = process.argv.slice(2);
+  const pg = resolvePostgresMode(process.argv.slice(2), process.env);
+  const selftest = pg.args.includes("--pg-local-selftest");
+  const extraArgs = pg.args.filter((a) => a !== "--pg-local-selftest");
   const doBuild = extraArgs.includes("--build");
   const detoxArgs = extraArgs.filter((a) => a !== "--build");
+
+  if (selftest) {
+    if (pg.mode !== "local") throw new Error("[run-e2e] --pg-local-selftest requires --pg=local");
+    const name = createLocalDatabase(localDbs);
+    console.log("[run-e2e] selftest created " + name);
+    dropAllCreatedLocalDatabases(localDbs);
+    console.log("[run-e2e] selftest dropped " + name);
+    return;
+  }
 
   const apiPort = await freePort(Number(process.env.GDOT_E2E_API_PORT || 5066));
   const bridgePort = await freePort(5099);
@@ -128,6 +152,13 @@ async function main() {
   const pgPassword = randomBytes(12).toString("hex");
   const containerName = `gdot-detox-pg-${process.pid}`;
 
+  let pgPort;
+  let localDbName = null;
+  if (pg.mode === "local") {
+    localDbName = createLocalDatabase(localDbs);
+    pgPort = 5432;
+    console.log(`[run-e2e] Created throwaway local Postgres database ${localDbName} on 127.0.0.1:5432`);
+  } else {
   console.log(`[run-e2e] Starting throwaway Postgres (${containerName})...`);
   pgContainer = execFileSync(
     "docker",
@@ -145,18 +176,21 @@ async function main() {
   ).trim();
 
   const portLine = execFileSync("docker", ["port", pgContainer, "5432/tcp"], { encoding: "utf8" }).trim().split("\n")[0];
-  const pgPort = Number(portLine.split(":").pop());
+  pgPort = Number(portLine.split(":").pop());
   await waitFor("postgres", () => {
     execFileSync("docker", ["exec", pgContainer, "pg_isready", "-U", "gdot", "-d", "gdot_detox_e2e"], { stdio: "ignore" });
     return true;
   }, 60_000);
+  }
 
   console.log("[run-e2e] Building GdotChat.Api...");
   execFileSync("dotnet", ["build", API_PROJECT, "-nologo", "-v", "q"], { cwd: ROOT, stdio: "inherit" });
 
   const ktSeed = randomBytes(32);
   const ktPublicKey = ed25519PublicKeyBase64(ktSeed);
-  const connectionString = `Host=127.0.0.1;Port=${pgPort};Database=gdot_detox_e2e;Username=gdot;Password=${pgPassword}`;
+  const connectionString = localDbName
+    ? localConnectionString(localDbName)
+    : `Host=127.0.0.1;Port=${pgPort};Database=gdot_detox_e2e;Username=gdot;Password=${pgPassword}`;
   const apiUrl = `http://127.0.0.1:${apiPort}/v1`;
 
   console.log(`[run-e2e] Starting GdotChat.Api on ${apiUrl}...`);
@@ -220,6 +254,7 @@ async function main() {
     platform: "node",
     format: "cjs",
     target: "node20",
+    loader: { ".gz": "binary" },
     outfile: bundleFile,
     define: { __DEV__: "true" },
     alias: {
@@ -236,6 +271,12 @@ async function main() {
       "@react-native-async-storage/async-storage": path.join(ROOT, "lib/test/async-storage-stub.ts"),
     },
     plugins: [{
+      // Type-only re-exports; esbuild cannot see the erased "export type" declarations.
+      name: "expo-modules-core-type-only-global",
+      setup(build) {
+        build.onLoad({ filter: /expo-modules-core\/build\/ts-declarations\/global\.js$/ }, () => ({ contents: "", loader: "js" }));
+      },
+    }, {
       name: "rn-stub",
       setup(build) {
         build.onResolve({ filter: /^react-native($|\/)/ }, () => ({
