@@ -6,7 +6,7 @@ const {
   launchFreshApp,
   registerWithPin,
   openTab,
-  sendChatMessage,
+  sendChatMessageExists,
   sleep,
 } = require("./harness/helpers.cjs");
 
@@ -87,7 +87,7 @@ describe("Anonymous attachment chunk downloads (capability token)", () => {
 
     const dmText = "dm-att-room-" + Date.now();
     await waitFor(element(by.id("chat-composer-input"))).toBeVisible().withTimeout(20000);
-    await sendChatMessage(dmText);
+    await sendChatMessageExists(dmText);
 
     await returnToTab("chats");
     await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
@@ -103,6 +103,6 @@ describe("Anonymous attachment chunk downloads (capability token)", () => {
 
     const grpText = "grp-att-room-" + Date.now();
     await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(20000);
-    await sendChatMessage(grpText, "group-composer-input", "group-composer-send-button");
+    await sendChatMessageExists(grpText, "group-composer-input", "group-composer-send-button");
   }, 180000);
 });

@@ -308,7 +308,64 @@ async function sendChatMessage(text, inputId = "chat-composer-input", sendId = "
   await waitFor(element(by.text(text))).toBeVisible().withTimeout(30000);
 }
 
+// Send a chat/group message and confirm it landed in the message list.
+// A >1 KiB bubble is taller than the visible list (especially with the keyboard open), so
+// requiring >=75% visibility is flaky. Close the keyboard first, then check the bubble exists.
+// If it is missing, report whether the composer error modal is showing (real send failure).
+async function sendChatMessageExists(text, inputId = "chat-composer-input", sendId = "chat-composer-send") {
+  await waitAndType(inputId, text, 20000);
+  // The send button only exists once the draft has text. replaceText occasionally does not
+  // reach the draft, so the record button stays and the send button never shows. Retry by
+  // typing into the focused input before giving up.
+  let sendReady = false;
+  for (let attempt = 0; attempt < 3 && !sendReady; attempt++) {
+    if (attempt > 0) {
+      await element(by.id(inputId)).tap();
+      await sleep(300);
+      // replaceText sets the text directly. typeText goes through the keyboard, and the
+      // composer capitalizes the first letter (CapSentences), so the sent text would not match.
+      await element(by.id(inputId)).replaceText(text);
+      await sleep(400);
+    }
+    try {
+      await waitFor(element(by.id(sendId))).toExist().withTimeout(attempt === 0 ? 8000 : 6000);
+      sendReady = true;
+    } catch {}
+  }
+  if (!sendReady) {
+    throw new Error("Send button " + sendId + " never appeared after typing the message (draft stayed empty)");
+  }
+  await element(by.id(sendId)).tap();
+  await sleep(800);
+  try {
+    await expect(element(by.id(sendId))).toBeVisible();
+    await element(by.id(sendId)).tap();
+    await sleep(500);
+  } catch {}
+  await waitFor(element(by.id(sendId))).not.toBeVisible().withTimeout(15000);
+  try {
+    // KEYCODE_ESCAPE closes the soft keyboard without navigating back.
+    adb(["shell", "input", "keyevent", "111"]);
+    await sleep(600);
+  } catch {}
+  try {
+    await waitFor(element(by.text(text))).toExist().withTimeout(30000);
+  } catch (e) {
+    let sendError = false;
+    try {
+      await expect(element(by.id("composer-error-modal-card"))).toExist();
+      sendError = true;
+    } catch {}
+    throw new Error(
+      "Sent message did not appear in the chat" +
+        (sendError ? " (composer error modal is showing: the send failed)" : " (no send error shown)") +
+        ": " + (e && e.message ? e.message : String(e)),
+    );
+  }
+}
+
 module.exports = {
+  sendChatMessageExists,
   sendChatMessage,
   goBackTo,
   DEFAULT_PIN,

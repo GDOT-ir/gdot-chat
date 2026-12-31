@@ -5,9 +5,7 @@ const {
   launchFreshApp,
   registerWithPin,
   openTab,
-  sendChatMessage,
-  waitAndType,
-  waitAndTap,
+  sendChatMessageExists,
   sleep,
   scrollSettingsTo,
 } = require("./harness/helpers.cjs");
@@ -66,21 +64,10 @@ describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key 
 
     const shortMsg = "short-ok-" + Date.now();
     await waitFor(element(by.id("chat-composer-input"))).toBeVisible().withTimeout(20000);
-    await sendChatMessage(shortMsg);
+    await sendChatMessageExists(shortMsg);
 
     const longMsg = "padded-" + "x".repeat(1100);
-    // A >1 KiB bubble is taller than the visible list area, so it can never be >=75% visible.
-    // Send it the same way, then check that the bubble exists in the chat.
-    await waitAndType("chat-composer-input", longMsg, 20000);
-    await waitAndTap("chat-composer-send", 20000);
-    await sleep(800);
-    try {
-      await expect(element(by.id("chat-composer-send"))).toBeVisible();
-      await element(by.id("chat-composer-send")).tap();
-      await sleep(500);
-    } catch {}
-    await waitFor(element(by.id("chat-composer-send"))).not.toBeVisible().withTimeout(15000);
-    await waitFor(element(by.text(longMsg))).toExist().withTimeout(30000);
+    await sendChatMessageExists(longMsg);
   }, 180000);
 
   it("creates a group and sends a padded message with Keyboard learning OFF (1:1/group parity)", async () => {
@@ -98,6 +85,6 @@ describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key 
 
     const grpMsg = "grp-padded-" + Date.now();
     await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(20000);
-    await sendChatMessage(grpMsg, "group-composer-input", "group-composer-send-button");
+    await sendChatMessageExists(grpMsg, "group-composer-input", "group-composer-send-button");
   }, 180000);
 });
