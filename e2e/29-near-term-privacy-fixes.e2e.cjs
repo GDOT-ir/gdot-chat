@@ -2,12 +2,15 @@ const {
   uniqueUser,
   DEFAULT_PIN,
   peerApi,
-  launchFreshApp,
+  launchReadyApp,
+  waitForReady,
+  dismissBlockingDialogs,
   registerWithPin,
-  openTab,
+  openTabReady,
+  openPrivacyReady,
   sendChatMessageExists,
+  tapReady,
   sleep,
-  scrollSettingsTo,
 } = require("./harness/helpers.cjs");
 
 // Return to a tab root from a pushed screen (privacy, chat room) without pressing back
@@ -19,23 +22,24 @@ async function returnToTab(tab) {
     await device.pressBack();
     await sleep(1000);
   }
-  await openTab(tab);
+  await openTabReady(tab);
 }
 
 describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key shares)", () => {
   const username = uniqueUser("privfix");
 
   beforeAll(async () => {
-    await launchFreshApp({ deleteData: true });
+    await launchReadyApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
+    await waitForReady("chats-screen");
   }, 240000);
 
+  beforeEach(async () => {
+    await dismissBlockingDialogs();
+  }, 30000);
+
   it("defaults Keyboard learning to ON in Privacy and allows toggling OFF cleanly", async () => {
-    await openTab("settings");
-    await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
-    await scrollSettingsTo("settings-row-privacy");
-    await element(by.id("settings-row-privacy")).tap();
-    await waitFor(element(by.id("privacy-screen"))).toBeVisible().withTimeout(20000);
+    await openPrivacyReady();
 
     await waitFor(element(by.id("privacy-keyboard-learning-card")))
       .toBeVisible()
@@ -73,15 +77,15 @@ describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key 
   it("creates a group and sends a padded message with Keyboard learning OFF (1:1/group parity)", async () => {
     const peer = await peerApi.createPeer(uniqueUser("privgrp"));
     await returnToTab("chats");
-    await element(by.id("create-group-button")).tap();
+    await tapReady("create-group-button");
     await waitFor(element(by.id("create-group-name"))).toBeVisible().withTimeout(20000);
 
     const groupName = "PrivGroup-" + Date.now();
     await element(by.id("create-group-name")).replaceText(groupName);
     await element(by.id("create-group-search")).replaceText(peer.username);
     await waitFor(element(by.id("pick-user-" + peer.username))).toBeVisible().withTimeout(20000);
-    await element(by.id("pick-user-" + peer.username)).tap();
-    await element(by.id("create-group-submit")).tap();
+    await tapReady("pick-user-" + peer.username, { hideKeyboard: true });
+    await tapReady("create-group-submit", { hideKeyboard: true });
 
     const grpMsg = "grp-padded-" + Date.now();
     await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(20000);

@@ -3,10 +3,13 @@ const {
   uniqueUser,
   DEFAULT_PIN,
   peerApi,
-  launchFreshApp,
+  launchReadyApp,
+  waitForReady,
+  dismissBlockingDialogs,
   registerWithPin,
-  openTab,
-  scrollSettingsTo,
+  openTabReady,
+  openPrivacyReady,
+  scrollAndTap,
   sleep,
 } = require("./harness/helpers.cjs");
 
@@ -26,16 +29,21 @@ async function returnToTab(tab) {
     await device.pressBack();
     await sleep(1000);
   }
-  await openTab(tab);
+  await openTabReady(tab);
 }
 
 describe("Anonymous profile photo downloads (Option A capability token)", () => {
   const username = uniqueUser("anonpp");
 
   beforeAll(async () => {
-    await launchFreshApp({ deleteData: true });
+    await launchReadyApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
+    await waitForReady("chats-screen");
   }, 240000);
+
+  beforeEach(async () => {
+    await dismissBlockingDialogs();
+  }, 30000);
 
   it("returns 404 with private, no-store on anonymous photo route without valid token and removes old signed-in GET", async () => {
     const missingBlobId = crypto.randomUUID();
@@ -64,17 +72,13 @@ describe("Anonymous profile photo downloads (Option A capability token)", () => 
   }, 60000);
 
   it("preserves profile privacy controls, 1:1 chats, and clears peer photo on block", async () => {
-    await openTab("settings");
-    await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
-    await scrollSettingsTo("settings-row-privacy");
-    await element(by.id("settings-row-privacy")).tap();
-    await waitFor(element(by.id("privacy-screen"))).toBeVisible().withTimeout(20000);
+    await openPrivacyReady();
 
     await expect(element(by.id("profile-privacy-card"))).toBeVisible();
-    await element(by.id("privacy-profile-visibility-chats")).tap();
+    await scrollAndTap("privacy-profile-visibility-chats", "privacy-screen");
 
     await returnToTab("settings");
-    await openTab("profile");
+    await openTabReady("profile");
     await waitFor(element(by.id("profile-screen"))).toBeVisible().withTimeout(20000);
     await expect(element(by.id("own-profile-avatar"))).toBeVisible();
 
@@ -94,13 +98,12 @@ describe("Anonymous profile photo downloads (Option A capability token)", () => 
 
     await waitFor(element(by.text("Info"))).toBeVisible().withTimeout(20000);
     await element(by.text("Info")).tap();
-    await waitFor(element(by.id("contact-block-button"))).toBeVisible().withTimeout(20000);
-    await element(by.id("contact-block-button")).tap();
+    await scrollAndTap("contact-block-button", "safety-number-scroll");
     try {
       await waitFor(element(by.text("Block"))).toBeVisible().withTimeout(10000);
     } catch {
       // The first tap can land while the safety-number screen is still settling; retry once.
-      await element(by.id("contact-block-button")).tap();
+      await scrollAndTap("contact-block-button", "safety-number-scroll");
       await waitFor(element(by.text("Block"))).toBeVisible().withTimeout(10000);
     }
     await element(by.text("Block")).tap();

@@ -3,10 +3,13 @@ const {
   uniqueUser,
   DEFAULT_PIN,
   peerApi,
-  launchFreshApp,
+  launchReadyApp,
+  waitForReady,
+  dismissBlockingDialogs,
   registerWithPin,
-  openTab,
+  openTabReady,
   sendChatMessageExists,
+  tapReady,
   sleep,
 } = require("./harness/helpers.cjs");
 
@@ -26,16 +29,21 @@ async function returnToTab(tab) {
     await device.pressBack();
     await sleep(1000);
   }
-  await openTab(tab);
+  await openTabReady(tab);
 }
 
 describe("Anonymous attachment chunk downloads (capability token)", () => {
   const username = uniqueUser("anonatt");
 
   beforeAll(async () => {
-    await launchFreshApp({ deleteData: true });
+    await launchReadyApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
+    await waitForReady("chats-screen");
   }, 240000);
+
+  beforeEach(async () => {
+    await dismissBlockingDialogs();
+  }, 30000);
 
   it("returns 404 with private, no-store on anonymous chunk route without valid token and removes old signed-in routes", async () => {
     const missingId = crypto.randomUUID();
@@ -91,15 +99,15 @@ describe("Anonymous attachment chunk downloads (capability token)", () => {
 
     await returnToTab("chats");
     await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
-    await element(by.id("create-group-button")).tap();
+    await tapReady("create-group-button");
     await waitFor(element(by.id("create-group-name"))).toBeVisible().withTimeout(20000);
 
     const groupName = "AnonAttGroup-" + Date.now();
     await element(by.id("create-group-name")).replaceText(groupName);
     await element(by.id("create-group-search")).replaceText(peer.username);
     await waitFor(element(by.id("pick-user-" + peer.username))).toBeVisible().withTimeout(20000);
-    await element(by.id("pick-user-" + peer.username)).tap();
-    await element(by.id("create-group-submit")).tap();
+    await tapReady("pick-user-" + peer.username, { hideKeyboard: true });
+    await tapReady("create-group-submit", { hideKeyboard: true });
 
     const grpText = "grp-att-room-" + Date.now();
     await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(20000);

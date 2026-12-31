@@ -165,7 +165,7 @@ export default function SafetyNumberScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <Stack.Screen options={{ title: t("nav.safetyNumber") }} />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView testID="safety-number-scroll" contentContainerStyle={styles.content}>
         {status?.mikChanged ? (
           <ThemedText type="subtitle" style={styles.warn} testID="safety-mik-changed">
             {t("safetyNumber.identityChanged")}

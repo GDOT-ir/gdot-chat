@@ -116,6 +116,7 @@ async function dismissDevMenuIfPresent(timeoutMs = 35000) {
   const until = Date.now() + timeoutMs;
   let pressedBack = 0;
   while (Date.now() < until) {
+    await dismissSystemDialogs();
     for (const id of ["login-register-link", "register-username-input", "lock-pin-input", "secure-pin-keypad", "enable-biometrics-skip", "chats-screen"]) {
       try {
         await expect(element(by.id(id))).toBeVisible();
@@ -211,6 +212,7 @@ async function registerWithPin({ username, pin = DEFAULT_PIN, onPinSubmit }) {
     await waitAndTap("set-pin-submit-button", 15000);
     await skipBiometricsStepIfShown();
   }
+  await dismissSystemDialogs();
   await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(90000);
 }
 
@@ -364,7 +366,208 @@ async function sendChatMessageExists(text, inputId = "chat-composer-input", send
   }
 }
 
+// Read the focused Android window without UiAutomator, which conflicts with Detox.
+function focusedWindow() {
+  try {
+    const dump = execFileSync(ADB, ["-s", device.id, "shell", "dumpsys window | grep -E 'mCurrentFocus=|mFocusedApp='"], {
+      encoding: "utf8",
+      timeout: 10000,
+    });
+    return dump.trim().replace(/\s+/g, " ");
+  } catch {
+    return "";
+  }
+}
+
+// The emulator uses 16 KB pages, and libgdot_pir_* in the debug APK is built for 4 KB pages.
+// Android can therefore show a system compatibility dialog over the app.
+async function dismissSystemDialogs() {
+  let dismissed = false;
+  for (let i = 0; i < 3; i++) {
+    const focus = focusedWindow();
+    const current = (focus.match(/mCurrentFocus=(.*?)(?: mFocusedApp=|$)/) || [])[1] || "";
+    // Android names this system dialog's window "android" (the dialog title itself is the app label).
+    if ((/u0 android}/.test(current) && /mFocusedApp=.*com.gdotchat.app/.test(focus)) ||
+          /u0 GDOT Chat}/.test(current) || /PageSize|16.?KB/i.test(current)) {
+      console.log("[e2e] Dismissing Android compatibility dialog: " + current);
+      adb(["shell", "input", "keyevent", "4"]);
+      dismissed = true;
+      await sleep(800);
+      continue;
+    }
+    if (/Application Not Responding|Application Error/.test(current)) {
+      console.log("[e2e] System dialog: " + current);
+    }
+    break;
+  }
+  return dismissed;
+}
+
+async function dismissBlockingDialogs() {
+  let dismissed = await dismissSystemDialogs();
+  // Expo's development menu is drawn inside the app.
+  for (const label of ["Developer menu", "This is the developer menu"]) {
+    try {
+      await expect(element(by.text(label))).toBeVisible();
+    } catch {
+      continue;
+    }
+    try {
+      await element(by.text("Close")).tap();
+      dismissed = true;
+      await sleep(500);
+    } catch {}
+  }
+  return dismissed;
+}
+
+const START_SCREENS = ["login-register-link", "register-username-input", "lock-pin-input", "secure-pin-keypad", "enable-biometrics-skip", "chats-screen"];
+
+async function anyVisible(ids) {
+  for (const id of ids) {
+    try {
+      await expect(element(by.id(id))).toBeVisible();
+      return id;
+    } catch {}
+  }
+  return null;
+}
+
+// Launch and make sure the app shows a known screen. If it does not, relaunch once.
+async function launchReadyApp({ deleteData = true } = {}) {
+  await launchFreshApp({ deleteData });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) {
+      console.log("[e2e] App start screen not visible; relaunching. " + focusedWindow());
+      await relaunchAppKeepingData();
+    }
+    const until = Date.now() + 30000;
+    while (Date.now() < until) {
+      await dismissBlockingDialogs();
+      if (await anyVisible(START_SCREENS)) return;
+      await sleep(1000);
+    }
+  }
+  throw new Error("App did not show a start screen after launch. " + focusedWindow());
+}
+
+// Wait until a root element is visible, closing any blocking dialog found meanwhile.
+async function waitForReady(id = "chats-screen", timeoutMs = 30000) {
+  const until = Date.now() + timeoutMs;
+  let stable = 0;
+  while (Date.now() < until) {
+    const dismissed = await dismissBlockingDialogs();
+    if (!dismissed && (await anyVisible([id]))) {
+      stable++;
+      if (stable >= 2) return;
+    } else {
+      stable = 0;
+    }
+    await sleep(500);
+  }
+  throw new Error("App was not ready: " + id + " is not visible. " + focusedWindow());
+}
+
+async function hideKeyboardIfShown() {
+  try {
+    const out = adb(["shell", "dumpsys input_method | grep mInputShown"]);
+    if (/mInputShown=true/.test(out)) {
+      adb(["shell", "input", "keyevent", "111"]);
+      await sleep(500);
+    }
+  } catch {}
+}
+
+// Scroll a container until the target is fully visible, then tap it. Retry once if the
+// target moved (for example because the screen finished loading) between the check and the tap.
+async function scrollAndTap(targetId, containerId, timeoutMs = 20000) {
+  let lastError;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await waitFor(element(by.id(targetId))).toExist().withTimeout(timeoutMs);
+    await dismissBlockingDialogs();
+    try {
+      await expect(element(by.id(targetId))).toBeVisible(90);
+    } catch {
+      try {
+        await waitFor(element(by.id(targetId))).toBeVisible(90).whileElement(by.id(containerId)).scroll(300, "down");
+      } catch {
+        await waitFor(element(by.id(targetId))).toBeVisible(90).whileElement(by.id(containerId)).scroll(300, "up");
+      }
+    }
+    await sleep(400);
+    try {
+      await element(by.id(targetId)).tap();
+      return;
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw lastError;
+}
+
+// Tap a control that is not inside a scrollable list after making sure it is visible.
+async function tapReady(targetId, { hideKeyboard = false, timeoutMs = 20000 } = {}) {
+  await dismissBlockingDialogs();
+  if (hideKeyboard) await hideKeyboardIfShown();
+  await waitFor(element(by.id(targetId))).toBeVisible().withTimeout(timeoutMs);
+  try {
+    await element(by.id(targetId)).tap();
+  } catch {
+    await dismissBlockingDialogs();
+    if (hideKeyboard) await hideKeyboardIfShown();
+    await sleep(500);
+    await waitFor(element(by.id(targetId))).toBeVisible().withTimeout(timeoutMs);
+    await element(by.id(targetId)).tap();
+  }
+}
+
+async function openTabReady(tabName) {
+  await dismissBlockingDialogs();
+  const screen = tabName + "-screen";
+  const hasScreen = ["chats", "settings", "profile"].includes(tabName);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await tapReady("tab-" + tabName);
+    if (!hasScreen) return;
+    try {
+      await waitFor(element(by.id(screen))).toBeVisible().withTimeout(10000);
+      return;
+    } catch (e) {
+      const locked = await anyVisible(["lock-pin-input", "secure-pin-keypad"]);
+      if (locked) {
+        await unlockWithPin(DEFAULT_PIN);
+        if (tabName === "chats") return;
+      }
+      await dismissBlockingDialogs();
+      if (attempt === 1) throw new Error("Could not open tab " + tabName + ". " + focusedWindow() + " Original: " + (e && e.message ? e.message : e));
+    }
+  }
+}
+
+async function openPrivacyReady() {
+  await openTabReady("settings");
+  await scrollAndTap("settings-row-privacy", "settings-screen");
+  try {
+    await waitFor(element(by.id("privacy-screen"))).toBeVisible().withTimeout(10000);
+  } catch {
+    await dismissBlockingDialogs();
+    let alreadyOpen = false;
+    try {
+      await expect(element(by.id("privacy-screen"))).toExist();
+      alreadyOpen = true;
+    } catch {}
+    if (!alreadyOpen) await scrollAndTap("settings-row-privacy", "settings-screen");
+    await waitFor(element(by.id("privacy-screen"))).toBeVisible().withTimeout(20000);
+  }
+}
+
 module.exports = {
+  dismissBlockingDialogs,
+  launchReadyApp,
+  waitForReady,
+  scrollAndTap,
+  tapReady,
+  openTabReady,
+  openPrivacyReady,
   sendChatMessageExists,
   sendChatMessage,
   goBackTo,
