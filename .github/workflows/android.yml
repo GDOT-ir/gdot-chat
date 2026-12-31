@@ -52,6 +52,9 @@ jobs:
       - name: Verify Android ABI compatibility
         run: npm run check:android-abis
 
+      - name: Verify 16 KB native library alignment
+        run: node scripts/check-android-16kb.mjs --apk android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk
+
       - name: Upload debug APK
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

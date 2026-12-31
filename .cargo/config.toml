@@ -1,0 +1,7 @@
+# Android native libraries must be linked for 16 KB memory pages.
+# Cargo reads this file from the directory where the command runs and its parents,
+# so it applies both from the repo root and from pir/.
+# Only Android targets are affected. Do not set RUSTFLAGS, because that variable
+# replaces the flags written here.
+[target.'cfg(target_os = "android")']
+rustflags = ["-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"]

@@ -5,6 +5,8 @@ const {
   launchFreshApp,
   registerWithPin,
   openTab,
+  goBackTo,
+  scrollAndTap,
   scrollSettingsTo,
   sleep,
 } = require("./harness/helpers.cjs");
@@ -44,6 +46,8 @@ describe("Encrypted profile photo & privacy controls", () => {
     await element(by.id("privacy-online-status-contacts")).tap();
     await element(by.id("privacy-online-status-nobody")).tap();
 
+    // Privacy is a stack screen above the tabs, so return to Settings before switching tabs.
+    await goBackTo("settings-screen");
     // Navigate to Profile tab and verify encrypted avatar control is present
     await openTab("profile");
     await waitFor(element(by.id("profile-screen"))).toBeVisible().withTimeout(20000);
@@ -52,7 +56,7 @@ describe("Encrypted profile photo & privacy controls", () => {
 
   it("blocking a peer from contact info marks them blocked and clears their cached profile photo", async () => {
     const peer = await peerApi.createPeer(uniqueUser("ppblock"));
-    await peerApi.sendDirect(peer.peerId, username, "hello before block");
+    await peerApi.sendDirect(peer.id, username, "hello before block");
 
     await openTab("chats");
     await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
@@ -70,10 +74,8 @@ describe("Encrypted profile photo & privacy controls", () => {
     // Open contact info (safety-number screen) from the chat header
     await waitFor(element(by.text("Info"))).toBeVisible().withTimeout(20000);
     await element(by.text("Info")).tap();
-    await waitFor(element(by.id("contact-block-button"))).toBeVisible().withTimeout(20000);
-
     // Block peer and confirm alert
-    await element(by.id("contact-block-button")).tap();
+    await scrollAndTap("contact-block-button", "safety-number-scroll");
     await waitFor(element(by.text("Block"))).toBeVisible().withTimeout(10000);
     await element(by.text("Block")).tap();
     await sleep(500);

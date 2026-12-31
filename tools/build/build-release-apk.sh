@@ -214,6 +214,19 @@ else
   echo "WARNING: apksigner not found; skipped APK signature verification." >&2
 fi
 
+if [[ -f "$REPO_ROOT/scripts/check-android-16kb.mjs" ]]; then
+  if ! command -v node >/dev/null 2>&1; then
+    echo "ERROR: node is required to run scripts/check-android-16kb.mjs." >&2
+    exit 1
+  fi
+  echo "Verifying 16 KB native library alignment..."
+  align_args=()
+  for abi in "${EXPECTED_ABIS[@]}"; do
+    align_args+=(--apk "$APK_OUTPUT_DIR/app-intranet-${abi}-release.apk")
+  done
+  node "$REPO_ROOT/scripts/check-android-16kb.mjs" "${align_args[@]}"
+fi
+
 compute_sha256() {
   local file="$1"
   if command -v shasum >/dev/null 2>&1; then

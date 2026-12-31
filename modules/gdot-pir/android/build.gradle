@@ -11,6 +11,11 @@ android {
   defaultConfig {
     versionCode 1
     versionName '0.1.0'
+    externalNativeBuild {
+      cmake {
+        arguments "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+      }
+    }
   }
   externalNativeBuild {
     cmake {

@@ -76,6 +76,55 @@ afterEach(() => {
   }
 });
 
+
+/** Minimal stored ZIP with one 16 KB-aligned arm64 library, so staging tests pass the 16 KB check. */
+function alignedApkFixture(label: string): Buffer {
+  const name = Buffer.from("lib/arm64-v8a/libfixture.so");
+  const elf = Buffer.alloc(64 + 56);
+  elf[0] = 0x7f; elf[1] = 0x45; elf[2] = 0x4c; elf[3] = 0x46;
+  elf[4] = 2; elf[5] = 1; elf[6] = 1;
+  elf.writeBigUInt64LE(64n, 32);
+  elf.writeUInt16LE(64, 52);
+  elf.writeUInt16LE(56, 54);
+  elf.writeUInt16LE(1, 56);
+  elf.writeUInt32LE(1, 64);
+  elf.writeUInt32LE(5, 68);
+  elf.writeBigUInt64LE(0x4000n, 64 + 48);
+  const base = 30 + name.length;
+  const pad = (16384 - (base % 16384)) % 16384;
+  const extra = Buffer.alloc(pad < 4 && pad !== 0 ? pad + 16384 : pad);
+  if (extra.length >= 4) {
+    extra.writeUInt16LE(0xffff, 0);
+    extra.writeUInt16LE(extra.length - 4, 2);
+  }
+  const comment = Buffer.from(label);
+  const local = Buffer.alloc(30 + name.length + extra.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(elf.length, 18);
+  local.writeUInt32LE(elf.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  local.writeUInt16LE(extra.length, 28);
+  name.copy(local, 30);
+  extra.copy(local, 30 + name.length);
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt32LE(elf.length, 20);
+  central.writeUInt32LE(elf.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  central.writeUInt16LE(comment.length, 32);
+  name.copy(central, 46);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length + comment.length, 12);
+  eocd.writeUInt32LE(local.length + elf.length, 16);
+  return Buffer.concat([local, elf, central, comment, eocd]);
+}
+
 describe("tools/build/ release scripts", () => {
   it("passes bash -n syntax checks for build-release-apk.sh and sign-release.sh", () => {
     expect(() =>
@@ -251,7 +300,7 @@ describe("tools/build/ release scripts", () => {
     for (const abi of SUPPORTED_UPDATE_ABIS) {
       fs.writeFileSync(
         path.join(fakeGradleDir, `app-intranet-${abi}-release.apk`),
-        Buffer.from(`PK\x03\x04built-${abi}-v42`),
+        alignedApkFixture(`built-${abi}-v42`),
       );
     }
 
@@ -266,7 +315,7 @@ describe("tools/build/ release scripts", () => {
     for (const abi of SUPPORTED_UPDATE_ABIS) {
       const stagedPath = path.join(stagedDir, `gdot-chat-42-${abi}.apk`);
       expect(fs.existsSync(stagedPath)).toBe(true);
-      expect(fs.readFileSync(stagedPath).toString()).toBe(`PK\x03\x04built-${abi}-v42`);
+      expect(fs.readFileSync(stagedPath)).toEqual(alignedApkFixture(`built-${abi}-v42`));
     }
     // Legacy universal filename matches universal split byte-for-byte.
     const legacyPath = path.join(stagedDir, "gdot-chat-42.apk");

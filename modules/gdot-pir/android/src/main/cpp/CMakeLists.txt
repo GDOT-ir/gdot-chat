@@ -7,3 +7,8 @@ add_library(gdot_pir_jni SHARED gdot_pir_jni.c)
 target_include_directories(gdot_pir_jni PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../../include")
 target_link_directories(gdot_pir_jni PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/${ANDROID_ABI}")
 target_link_libraries(gdot_pir_jni gdot_pir_ffi)
+
+# Link for 16 KB memory pages on every ABI. NDK 27 defaults to 4 KB.
+target_link_options(gdot_pir_jni PRIVATE
+  "-Wl,-z,max-page-size=16384"
+  "-Wl,-z,common-page-size=16384")

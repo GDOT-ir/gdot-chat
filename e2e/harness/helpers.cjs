@@ -137,6 +137,8 @@ async function dismissDevMenuIfPresent(timeoutMs = 35000) {
     // send at most ONE Back (KEYCODE_BACK = 4) after 7s so we dismiss the overlay without ever exiting MainActivity.
     if (Date.now() > until - timeoutMs + 7000 && pressedBack < 1) {
       try {
+        // Back would also close the 16 KB compatibility dialog, which must fail the test instead.
+        assertNoPageSizeDialog();
         adb(["shell", "input", "keyevent", "4"]);
         pressedBack++;
         await sleep(1200);
@@ -379,28 +381,30 @@ function focusedWindow() {
   }
 }
 
-// The emulator uses 16 KB pages, and libgdot_pir_* in the debug APK is built for 4 KB pages.
-// Android can therefore show a system compatibility dialog over the app.
-async function dismissSystemDialogs() {
-  let dismissed = false;
-  for (let i = 0; i < 3; i++) {
-    const focus = focusedWindow();
-    const current = (focus.match(/mCurrentFocus=(.*?)(?: mFocusedApp=|$)/) || [])[1] || "";
-    // Android names this system dialog's window "android" (the dialog title itself is the app label).
-    if ((/u0 android}/.test(current) && /mFocusedApp=.*com.gdotchat.app/.test(focus)) ||
-          /u0 GDOT Chat}/.test(current) || /PageSize|16.?KB/i.test(current)) {
-      console.log("[e2e] Dismissing Android compatibility dialog: " + current);
-      adb(["shell", "input", "keyevent", "4"]);
-      dismissed = true;
-      await sleep(800);
-      continue;
-    }
-    if (/Application Not Responding|Application Error/.test(current)) {
-      console.log("[e2e] System dialog: " + current);
-    }
-    break;
+// The emulator uses 16 KB pages. If a native library is still built for 4 KB pages,
+// Android shows PageSizeMismatchDialog over the app. Do not dismiss it: fail the test.
+function pageSizeDialogShowing() {
+  const focus = focusedWindow();
+  const current = (focus.match(/mCurrentFocus=(.*?)(?: mFocusedApp=|$)/) || [])[1] || "";
+  // Android names this system dialog's window "android" (the dialog title itself is the app label).
+  return (/u0 android\}/.test(current) && /mFocusedApp=.*com\.gdotchat\.app/.test(focus)) ||
+    /PageSize|16.?KB/i.test(current);
+}
+
+function assertNoPageSizeDialog() {
+  if (pageSizeDialogShowing()) {
+    throw new Error("Android PageSizeMismatchDialog is showing: " + focusedWindow());
   }
-  return dismissed;
+}
+
+async function dismissSystemDialogs() {
+  assertNoPageSizeDialog();
+  const focus = focusedWindow();
+  const current = (focus.match(/mCurrentFocus=(.*?)(?: mFocusedApp=|$)/) || [])[1] || "";
+  if (/Application Not Responding|Application Error/.test(current)) {
+    console.log("[e2e] System dialog: " + current);
+  }
+  return false;
 }
 
 async function dismissBlockingDialogs() {
