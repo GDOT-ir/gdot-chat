@@ -82,6 +82,18 @@ export const DETOX_ANDROID_TEST_BLOCK = [
   "",
 ].join("\n");
 
+
+// The Expo dev-menu floating "Tools" button overlaps top-right header buttons
+// (create-group-button on Chats, chat-room-info-button in a chat), so Detox taps opened the
+// dev menu instead. Hide it in debug builds only; release builds have no dev menu.
+export function hideDevMenuFab(manifest) {
+  if (manifest.includes("EXDevMenuShowFloatingActionButton")) return manifest;
+  return manifest.replace(
+    /<application([^>]*?)\s*\/>/,
+    '<application$1>\n        <meta-data android:name="EXDevMenuShowFloatingActionButton" android:value="false" />\n    </application>',
+  );
+}
+
 export function patchProjectBuildGradle(src) {
   if (src.includes(DETOX_MAVEN_MARKER)) return src;
   const target = "allprojects {\n  repositories {";
@@ -124,6 +136,17 @@ function withGdotDetox(config) {
       );
       fs.mkdirSync(testDir, { recursive: true });
       fs.writeFileSync(path.join(testDir, "DetoxTest.java"), DETOX_TEST_JAVA, "utf8");
+      return cfg;
+    },
+  ]);
+
+  config = withDangerousMod(config, [
+    "android",
+    async (cfg) => {
+      const manifestPath = path.join(cfg.modRequest.platformProjectRoot, "app/src/debug/AndroidManifest.xml");
+      if (fs.existsSync(manifestPath)) {
+        fs.writeFileSync(manifestPath, hideDevMenuFab(fs.readFileSync(manifestPath, "utf8")), "utf8");
+      }
       return cfg;
     },
   ]);

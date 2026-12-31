@@ -5,8 +5,24 @@ const {
   launchFreshApp,
   registerWithPin,
   openTab,
+  sendChatMessage,
+  waitAndType,
+  waitAndTap,
+  sleep,
   scrollSettingsTo,
 } = require("./harness/helpers.cjs");
+
+// Return to a tab root from a pushed screen (privacy, chat room) without pressing back
+// on a tab root, which would close the app.
+async function returnToTab(tab) {
+  try {
+    await waitFor(element(by.id("tab-" + tab))).toBeVisible().withTimeout(3000);
+  } catch {
+    await device.pressBack();
+    await sleep(1000);
+  }
+  await openTab(tab);
+}
 
 describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key shares)", () => {
   const username = uniqueUser("privfix");
@@ -36,10 +52,9 @@ describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key 
 
   it("sends short and >1 KiB padded messages in 1:1 chat with Keyboard learning OFF", async () => {
     const peer = await peerApi.createPeer(uniqueUser("privpeer"));
-    await peerApi.sendDirect(peer.peerId, username, "hello from peer");
+    await peerApi.sendDirect(peer.id, username, "hello from peer");
 
-    await openTab("chats");
-    await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
+    await returnToTab("chats");
     await waitFor(element(by.text(peer.username))).toBeVisible().withTimeout(60000);
     await element(by.text(peer.username)).tap();
     try {
@@ -51,34 +66,38 @@ describe("Near-term privacy fixes (keyboard learning, 1 KiB padding, sealed key 
 
     const shortMsg = "short-ok-" + Date.now();
     await waitFor(element(by.id("chat-composer-input"))).toBeVisible().withTimeout(20000);
-    await element(by.id("chat-composer-input")).replaceText(shortMsg);
-    await element(by.id("chat-send-button")).tap();
-    await waitFor(element(by.text(shortMsg))).toBeVisible().withTimeout(20000);
+    await sendChatMessage(shortMsg);
 
     const longMsg = "padded-" + "x".repeat(1100);
-    await element(by.id("chat-composer-input")).replaceText(longMsg);
-    await element(by.id("chat-send-button")).tap();
-    await waitFor(element(by.text(longMsg))).toBeVisible().withTimeout(20000);
+    // A >1 KiB bubble is taller than the visible list area, so it can never be >=75% visible.
+    // Send it the same way, then check that the bubble exists in the chat.
+    await waitAndType("chat-composer-input", longMsg, 20000);
+    await waitAndTap("chat-composer-send", 20000);
+    await sleep(800);
+    try {
+      await expect(element(by.id("chat-composer-send"))).toBeVisible();
+      await element(by.id("chat-composer-send")).tap();
+      await sleep(500);
+    } catch {}
+    await waitFor(element(by.id("chat-composer-send"))).not.toBeVisible().withTimeout(15000);
+    await waitFor(element(by.text(longMsg))).toExist().withTimeout(30000);
   }, 180000);
 
   it("creates a group and sends a padded message with Keyboard learning OFF (1:1/group parity)", async () => {
     const peer = await peerApi.createPeer(uniqueUser("privgrp"));
-    await openTab("chats");
-    await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
-    await element(by.id("chats-create-group")).tap();
+    await returnToTab("chats");
+    await element(by.id("create-group-button")).tap();
     await waitFor(element(by.id("create-group-name"))).toBeVisible().withTimeout(20000);
 
     const groupName = "PrivGroup-" + Date.now();
     await element(by.id("create-group-name")).replaceText(groupName);
     await element(by.id("create-group-search")).replaceText(peer.username);
-    await waitFor(element(by.text(peer.username))).toBeVisible().withTimeout(20000);
-    await element(by.text(peer.username)).tap();
+    await waitFor(element(by.id("pick-user-" + peer.username))).toBeVisible().withTimeout(20000);
+    await element(by.id("pick-user-" + peer.username)).tap();
     await element(by.id("create-group-submit")).tap();
 
     const grpMsg = "grp-padded-" + Date.now();
     await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(20000);
-    await element(by.id("group-composer-input")).replaceText(grpMsg);
-    await element(by.id("group-send-button")).tap();
-    await waitFor(element(by.text(grpMsg))).toBeVisible().withTimeout(20000);
+    await sendChatMessage(grpMsg, "group-composer-input", "group-composer-send-button");
   }, 180000);
 });
