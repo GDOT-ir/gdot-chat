@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+
+import {
+  canConnectLocalPostgres,
+  requireLocalPostgresOrSkipLocally,
+} from "@/lib/test/ci-env-guard";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import {
@@ -76,8 +81,12 @@ describe("drop guard", () => {
   });
 });
 
+// Evaluated once at load: locally without Postgres the two tests below are skipped;
+// on CI a missing Postgres fails the file with a clear message.
+const hasLocalPostgres = requireLocalPostgresOrSkipLocally(canConnectLocalPostgres());
+
 describe("runner local Postgres create/drop (no emulator)", () => {
-  it("creates a database through the runner self-test and leaves none of its own behind", () => {
+  it.skipIf(!hasLocalPostgres)("creates a database through the runner self-test and leaves none of its own behind", () => {
     const before = listLocalE2eDatabases();
     const runner = path.resolve(__dirname, "../../e2e/harness/run-e2e.mjs");
     const res = spawnSync(process.execPath, [runner, "--pg=local", "--pg-local-selftest"], {
@@ -92,7 +101,7 @@ describe("runner local Postgres create/drop (no emulator)", () => {
     expect(listLocalE2eDatabases()).toEqual(before);
   });
 
-  it("drops only databases this run created", () => {
+  it.skipIf(!hasLocalPostgres)("drops only databases this run created", () => {
     const before = listLocalE2eDatabases();
     const created = new Set<string>();
     const name = createLocalDatabase(created);

@@ -5,7 +5,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,6 +23,7 @@ import { sqlcipherPostKeyPragmas } from "@/lib/db/sqlcipher-open-pragmas";
 import { splitStatements } from "@/lib/db/sql-utils";
 import type { LocalMessage } from "@/lib/db/types";
 import { SqliteCliDatabase } from "@/lib/test/sqlite-cli-database";
+import { requireGeneratedPathOrSkipLocally } from "@/lib/test/ci-env-guard";
 
 const ROOT = path.resolve(__dirname, "../..");
 const hasSqlite = (() => {
@@ -83,11 +84,11 @@ describe("PERF-07 config & helpers", () => {
     expect(sqlitePlugin![1].useSQLCipher).toBe(true);
 
     const gradlePropsPath = path.join(ROOT, "android/gradle.properties");
-    if (existsSync(gradlePropsPath)) {
+    if (requireGeneratedPathOrSkipLocally(gradlePropsPath, "generated android/gradle.properties")) {
       expect(readFileSync(gradlePropsPath, "utf8")).toMatch(/^expo\.sqlite\.enableFTS=true$/m);
     }
     const podfilePropsPath = path.join(ROOT, "ios/Podfile.properties.json");
-    if (existsSync(podfilePropsPath)) {
+    if (requireGeneratedPathOrSkipLocally(podfilePropsPath, "generated ios/Podfile.properties.json")) {
       const podProps = JSON.parse(readFileSync(podfilePropsPath, "utf8"));
       expect(podProps["expo.sqlite.enableFTS"]).toBe("true");
     }

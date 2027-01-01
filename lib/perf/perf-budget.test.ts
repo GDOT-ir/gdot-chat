@@ -8,6 +8,7 @@ import {
   main as runPerfBudget,
   measureExportOutput,
 } from "@/scripts/perf-budget.mjs";
+import { requireGeneratedPathOrSkipLocally } from "@/lib/test/ci-env-guard";
 
 const tempDirs: string[] = [];
 afterEach(() => {
@@ -92,7 +93,10 @@ describe("perf-budget guard (PERF-24)", () => {
     );
     expect(gradlePlugin).toContain('convention(listOf("-O", "-output-source-map"))');
 
-    const appGradle = readFileSync(path.resolve(__dirname, "..", "..", "android", "app", "build.gradle"), "utf8");
+    const appGradlePath = path.resolve(__dirname, "..", "..", "android", "app", "build.gradle");
+    // Missing generated android/ fails on CI instead of a bare ENOENT; skips locally.
+    if (!requireGeneratedPathOrSkipLocally(appGradlePath, "generated android/app/build.gradle")) return;
+    const appGradle = readFileSync(appGradlePath, "utf8");
     const override = appGradle.match(/^\s*hermesFlags\s*=\s*(\[[^\]]*\])/m);
     if (override) expect(override[1]).toContain("-output-source-map");
 

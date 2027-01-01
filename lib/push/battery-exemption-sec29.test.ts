@@ -10,6 +10,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
+import { requireGeneratedPathOrSkipLocally } from "@/lib/test/ci-env-guard";
+
 import type { GdotBackgroundSyncNative } from "../../modules/gdot-background-sync/src/types";
 import { PushFallbackController, type PushApiClient } from "@/lib/push/push-transport";
 
@@ -51,7 +53,7 @@ describe("SEC-29 native battery settings fallback", () => {
   });
 
   const ANDROID_APP = path.join(ROOT, "android/app");
-  it.skipIf(!fs.existsSync(ANDROID_APP))("generated manifests: intranet declares the permission, main (play) does not", () => {
+  it.skipIf(!requireGeneratedPathOrSkipLocally(ANDROID_APP, "generated android/ project"))("generated manifests: intranet declares the permission, main (play) does not", () => {
     expect(read("android/app/src/main/AndroidManifest.xml")).not.toContain(BATTERY);
     expect(read("android/app/src/intranet/AndroidManifest.xml")).toContain(BATTERY);
   });

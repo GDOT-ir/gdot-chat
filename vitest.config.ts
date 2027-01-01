@@ -1,6 +1,12 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 
+import { vitestSuiteFilters } from "./lib/test/vitest-suites";
+
+const BASE_INCLUDE = ["lib/**/*.test.ts", "components/**/*.test.ts", "hooks/**/*.test.ts"];
+// Needs docker + dotnet; run via `npm run test:server-e2e`.
+const BASE_EXCLUDE = ["**/node_modules/**", "**/*.server-e2e.test.ts"];
+
 export default defineConfig({
   plugins: [
     {
@@ -22,9 +28,9 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["lib/**/*.test.ts", "components/**/*.test.ts", "hooks/**/*.test.ts"],
-    // Needs docker + dotnet; run via `npm run test:server-e2e`.
-    exclude: ["**/node_modules/**", "**/*.server-e2e.test.ts"],
+    // GDOT_VITEST_SUITE=client|native splits env-dependent tests into their own CI job
+    // (see lib/test/vitest-suites.ts). Unset runs everything.
+    ...vitestSuiteFilters(process.env.GDOT_VITEST_SUITE, BASE_INCLUDE, BASE_EXCLUDE),
     setupFiles: ["lib/test/setup.ts"],
   },
   resolve: {

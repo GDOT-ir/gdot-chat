@@ -59,14 +59,14 @@ describe("ci.yml jobs", () => {
   const { wf } = load("ci.yml");
 
   it("defines client-checks, server-tests and server-e2e", () => {
-    expect(Object.keys(wf.jobs).sort()).toEqual(["client-checks", "server-e2e", "server-tests"]);
+    expect(Object.keys(wf.jobs).sort()).toEqual(["client-checks", "native-integration", "server-e2e", "server-tests"]);
   });
 
   it("client-checks runs type-check, lint, vitest and jest on Node 20", () => {
     const job = wf.jobs["client-checks"]!;
     expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 22, cache: "npm" });
     const runs = runsOf(job);
-    for (const cmd of ["npm ci", "npx tsc --noEmit", "npm run lint", "npm test", "npm run test:ui"]) {
+    for (const cmd of ["npm ci", "npx tsc --noEmit", "npm run lint", "npm run test:client", "npm run test:ui"]) {
       expect(runs).toContain(cmd);
     }
     expect(job.env?.EXPO_PUBLIC_API_URL).toBe("http://127.0.0.1:5066/v1");
@@ -90,6 +90,27 @@ describe("ci.yml jobs", () => {
     expect(JSON.stringify(job)).not.toContain("GDOT_SERVER_E2E_API_URL:");
     const upload = job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
     expect(upload?.if).toBe("failure()");
+  });
+
+  it("native-integration prebuilds android/ and ios/, fills the libsignal Gradle cache and runs the env-dependent tests", () => {
+    const job = wf.jobs["native-integration"]! as Job & {
+      services?: Record<string, { image?: string; ports?: string[]; options?: string }>;
+    };
+    expect(usesOf(job, "actions/setup-node")?.with).toMatchObject({ "node-version": 22, cache: "npm" });
+    expect(usesOf(job, "actions/setup-java")?.with).toMatchObject({ distribution: "temurin", "java-version": 17 });
+    expect(usesOf(job, "gradle/actions/setup-gradle")).toBeDefined();
+    const runs = runsOf(job);
+    expect(runs).toContain("npm ci");
+    expect(runs).toContain("npx expo prebuild --platform android --no-install");
+    expect(runs).toContain("npx expo prebuild --platform ios --no-install");
+    expect(runs).toContain("./gradlew :gdot-libsignal:verifyLibSignalChecksums --no-daemon");
+    expect(runs).toContain("tools/build/verify-libsignal-hashes.sh");
+    expect(runs).toContain("npm run test:native");
+    const pg = job.services?.postgres;
+    expect(pg?.image).toBe("postgres:16");
+    expect(pg?.ports).toContain("5432:5432");
+    expect(pg?.options).toContain("--health-cmd");
+    expect(job.env?.PGUSER).toBe("gdot");
   });
 });
 

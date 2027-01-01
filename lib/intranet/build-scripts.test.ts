@@ -5,6 +5,11 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  requireGeneratedPathOrSkipLocally,
+  requireInputOrSkipLocally,
+} from "@/lib/test/ci-env-guard";
+
+import {
   SUPPORTED_UPDATE_ABIS,
   selectApkForAbis,
   verifySignedUpdateManifest,
@@ -125,7 +130,32 @@ function alignedApkFixture(label: string): Buffer {
   return Buffer.concat([local, elf, central, comment, eocd]);
 }
 
-describe("tools/build/ release scripts", () => {
+// These scripts need the generated android/ project (android/gradlew) and the pinned libsignal
+// artifacts (modules/gdot-libsignal/android/vendor-m2 or the Gradle cache). Locally a missing
+// input skips this suite; on CI it fails with a clear message.
+function libsignalArtifactsPresent(): boolean {
+  try {
+    execFileSync("bash", [path.join(REPO_ROOT, "tools/build/verify-libsignal-hashes.sh")], { stdio: "pipe" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const hasGeneratedAndroid = requireGeneratedPathOrSkipLocally(
+  path.join(REPO_ROOT, "android/gradlew"),
+  "generated android/ project (android/gradlew)",
+);
+const hasLibsignalArtifacts = requireInputOrSkipLocally(
+  libsignalArtifactsPresent(),
+  "pinned libsignal 0.109.3 artifacts",
+  {
+    detail:
+      "tools/build/verify-libsignal-hashes.sh could not find them in modules/gdot-libsignal/android/vendor-m2 or the Gradle cache.",
+  },
+);
+const releaseScriptsReady = hasGeneratedAndroid && hasLibsignalArtifacts;
+
+describe.skipIf(!releaseScriptsReady)("tools/build/ release scripts", () => {
   it("passes bash -n syntax checks for build-release-apk.sh and sign-release.sh", () => {
     expect(() =>
       execFileSync("bash", ["-n", BUILD_SCRIPT, SIGN_RELEASE_SCRIPT], { stdio: "pipe" }),

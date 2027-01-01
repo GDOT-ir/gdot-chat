@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { requireGeneratedPathOrSkipLocally } from "@/lib/test/ci-env-guard";
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
 
@@ -167,7 +168,7 @@ describe("Round 5 static outbound dependency & release hygiene audit", () => {
 
   it("local AndroidManifest.xml (when prebuilt) disables Auto Backup, strips expo.modules.updates, and keeps the scoped FileProvider in the intranet flavor only", () => {
     const manifestPath = path.join(REPO_ROOT, "android/app/src/main/AndroidManifest.xml");
-    if (!fs.existsSync(manifestPath)) return;
+    if (!requireGeneratedPathOrSkipLocally(manifestPath, "generated android/ project (AndroidManifest.xml)")) return;
     const xml = fs.readFileSync(manifestPath, "utf8");
     expect(xml).toContain('android:allowBackup="false"');
     expect(xml).not.toContain('android:allowBackup="true"');
@@ -181,7 +182,7 @@ describe("Round 5 static outbound dependency & release hygiene audit", () => {
 
   it("local android/app/build.gradle (when prebuilt) does not sign release builds with debug.keystore", () => {
     const gradlePath = path.join(REPO_ROOT, "android/app/build.gradle");
-    if (!fs.existsSync(gradlePath)) return;
+    if (!requireGeneratedPathOrSkipLocally(gradlePath, "generated android/ project (app/build.gradle)")) return;
     const gradle = fs.readFileSync(gradlePath, "utf8");
     expect(gradle).toContain("// GDOT_RELEASE_SIGNING_CONFIGURED");
     expect(gradle).toContain("signingConfig signingConfigs.release");

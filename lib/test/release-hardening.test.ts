@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 
+import { requireGeneratedPathOrSkipLocally } from "@/lib/test/ci-env-guard";
+
 const REPO_ROOT = path.resolve(__dirname, "../..");
 const PLUGIN_PATH = path.join(REPO_ROOT, "plugins/with-gdot-release-hardening.js");
 
@@ -245,8 +247,14 @@ describe("plugins/with-gdot-release-hardening.js transforms", () => {
 });
 
 // Checks against generated native projects run only when "expo prebuild" output exists locally.
-const hasAndroid = fs.existsSync(path.join(REPO_ROOT, "android/app/build.gradle"));
-const hasIos = fs.existsSync(path.join(REPO_ROOT, "ios/GDOTChat.xcodeproj/project.pbxproj"));
+const hasAndroid = requireGeneratedPathOrSkipLocally(
+  path.join(REPO_ROOT, "android/app/build.gradle"),
+  "generated android/ project",
+);
+const hasIos = requireGeneratedPathOrSkipLocally(
+  path.join(REPO_ROOT, "ios/GDOTChat.xcodeproj/project.pbxproj"),
+  "generated ios/ project",
+);
 
 describe.skipIf(!hasAndroid)("generated android/ project matches the release-hardening plugin", () => {
   it("gradle.properties enables R8 minification, resource shrinking and 768m Metaspace", () => {

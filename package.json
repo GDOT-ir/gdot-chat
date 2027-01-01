@@ -13,6 +13,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "test": "vitest run",
+    "test:client": "GDOT_VITEST_SUITE=client vitest run",
+    "test:native": "GDOT_VITEST_SUITE=native vitest run",
     "test:server-e2e": "vitest run --config vitest.server-e2e.config.ts",
     "postinstall": "patch-package",
     "test:ui": "jest --config jest.config.cjs",
