@@ -39,7 +39,7 @@
     "@react-navigation/elements": "^2.6.3",
     "@react-navigation/material-top-tabs": "^7.4.28",
     "@react-navigation/native": "^7.1.8",
-    "@scure/bip39": "1.6.0",
+    "@scure/bip39": "2.5.0",
     "@shopify/flash-list": "~2.3.2",
     "buffer": "^6.0.3",
     "decode-uri-component": "file:vendor/decode-uri-component",
