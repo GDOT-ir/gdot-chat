@@ -16,7 +16,7 @@ license = "Apache-2.0"
 aes-gcm = "0.10"
 axum = "0.7"
 base64 = "0.22"
-hkdf = "0.12"
+hkdf = "0.13"
 hyper = "1"
 hyper-util = "0.1"
 inspire = { version = "0.2.0", default-features = false }
