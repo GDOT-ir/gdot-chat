@@ -59,7 +59,7 @@ jobs:
         run: node scripts/check-android-16kb.mjs --apk android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk
 
       - name: Upload debug APK
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-debug-apk
           path: android/app/build/outputs/apk/intranet/debug/app-intranet-debug.apk
@@ -128,7 +128,7 @@ jobs:
 
       # Job-to-job hand-off to the emulator job only. CI-only, throwaway signature, not for distribution.
       - name: Upload CI-only release APK for the emulator smoke test
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-only-throwaway-signature-release-apk-not-for-distribution
           path: android/app/build/outputs/apk/intranet/release/app-intranet-universal-release.apk
@@ -142,7 +142,7 @@ jobs:
 
       - name: Upload Gradle logs
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-build-logs
           path: |
@@ -184,7 +184,7 @@ jobs:
 
       - name: Upload smoke-test diagnostics
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-emulator-smoke-diagnostics
           path: |
