@@ -13,7 +13,7 @@ edition = "2021"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-aes-gcm = "0.10"
+aes-gcm = "0.11"
 axum = "0.7"
 base64 = "0.22"
 hkdf = "0.12"
