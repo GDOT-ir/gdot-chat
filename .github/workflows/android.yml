@@ -1,4 +1,7 @@
-# gdot-chat Android CI: builds the debug APK from a fresh Expo prebuild and smoke-tests it on an emulator.
+# gdot-chat Android CI: builds the debug APK from a fresh Expo prebuild, builds a release APK
+# signed with a throwaway key generated inside the job, and smoke-tests the RELEASE APK on an
+# emulator. The release build has no Expo dev launcher, so the smoke test can prove the app's own
+# first screen appears.
 # Note: /android is generated (gitignored), so CI regenerates it with `expo prebuild`.
 name: Android
 
@@ -63,6 +66,80 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Throwaway signing key for the CI smoke-test release build only. It is created in
+      # RUNNER_TEMP, never uploaded, and deleted at the end of the job. No repository secret is used.
+      - name: Generate throwaway release keystore (CI only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ks_dir="$RUNNER_TEMP/gdot-ci-throwaway-signing"
+          mkdir -p "$ks_dir"
+          chmod 700 "$ks_dir"
+          store_pw="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+          echo "::add-mask::$store_pw"
+          keytool -genkeypair -noprompt \
+            -keystore "$ks_dir/ci-throwaway.jks" \
+            -storetype PKCS12 \
+            -alias gdot-ci-throwaway \
+            -keyalg RSA -keysize 2048 -validity 2 \
+            -dname "CN=GDOT CI throwaway (not for distribution)" \
+            -storepass "$store_pw" -keypass "$store_pw"
+          {
+            echo "GDOT_RELEASE_STORE_FILE=$ks_dir/ci-throwaway.jks"
+            echo "GDOT_RELEASE_STORE_PASSWORD=$store_pw"
+            echo "GDOT_RELEASE_KEY_ALIAS=gdot-ci-throwaway"
+            echo "GDOT_RELEASE_KEY_PASSWORD=$store_pw"
+          } >> "$GITHUB_ENV"
+
+      - name: Generate a throwaway key-transparency public key (CI only)
+        id: ci_kt_key
+        shell: bash
+        run: |
+          set -euo pipefail
+          pub="$(node -e 'const c = require("crypto"); const k = c.generateKeyPairSync("ed25519").publicKey.export({ format: "jwk" }); console.log(Buffer.from(k.x, "base64url").toString("base64"));')"
+          echo "public_key=$pub" >> "$GITHUB_OUTPUT"
+
+      # Release builds are HTTPS-only, so the release bundle gets a fake HTTPS API host.
+      # The first screen renders without reaching the server.
+      - name: Assemble release APK (intranet flavor, throwaway signature)
+        working-directory: android
+        env:
+          EXPO_PUBLIC_API_URL: https://ci-smoke.invalid/v1
+          # Release builds refuse to run without a pinned key-transparency public key.
+          # This is a throwaway Ed25519 PUBLIC key generated in the job (not a secret).
+          EXPO_PUBLIC_KT_PUBLIC_KEY: ${{ steps.ci_kt_key.outputs.public_key }}
+          # Never fall back to a signing properties file; only the throwaway env vars above.
+          GDOT_RELEASE_SIGNING_PROPERTIES: ${{ runner.temp }}/gdot-ci-throwaway-signing/none.properties
+        run: ./gradlew assembleIntranetRelease --no-daemon
+
+      - name: Verify the release APK is signed and is not debuggable
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/intranet/release/app-intranet-universal-release.apk"
+          test -f "$apk"
+          bt="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$bt/apksigner" verify --print-certs "$apk" | grep -F "CN=GDOT CI throwaway"
+          badging="$("$bt/aapt" dump badging "$apk")"
+          if grep -q "application-debuggable" <<< "$badging"; then
+            echo "::error::The release APK is debuggable."
+            exit 1
+          fi
+
+      # Job-to-job hand-off to the emulator job only. CI-only, throwaway signature, not for distribution.
+      - name: Upload CI-only release APK for the emulator smoke test
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ci-only-throwaway-signature-release-apk-not-for-distribution
+          path: android/app/build/outputs/apk/intranet/release/app-intranet-universal-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Delete throwaway release keystore
+        if: always()
+        shell: bash
+        run: rm -rf "$RUNNER_TEMP/gdot-ci-throwaway-signing"
+
       - name: Upload Gradle logs
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -79,6 +156,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -86,13 +165,13 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
 
-      - name: Download debug APK
+      - name: Download CI-only release APK
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: app-debug-apk
+          name: ci-only-throwaway-signature-release-apk-not-for-distribution
           path: apk
 
-      - name: Run on emulator
+      - name: Run release smoke test on emulator
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 34
@@ -101,30 +180,15 @@ jobs:
           force-avd-creation: false
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: |
-            set -euo pipefail
-            ls -la apk
-            # The uploaded artifact keeps its Gradle file name (intranet flavor debug build).
-            adb install -r apk/app-intranet-debug.apk
-            adb logcat -c
-            adb shell am start -W -n com.gdotchat.app/.MainActivity
-            sleep 30
-            adb logcat -d > "$RUNNER_TEMP/logcat.txt" || true
-            if ! adb shell pidof com.gdotchat.app | grep -q '[0-9]'; then
-              echo "::error::com.gdotchat.app is not running after launch"
-              exit 1
-            fi
-            if grep -E "FATAL EXCEPTION" "$RUNNER_TEMP/logcat.txt" | grep -q "GDOTchat" || \
-               grep -A 3 -E "FATAL EXCEPTION" "$RUNNER_TEMP/logcat.txt" | grep -q "Process: com.gdotchat.app"; then
-              echo "::error::FATAL EXCEPTION for com.gdotchat.app found in logcat"
-              exit 1
-            fi
-            echo "App launched and is running without a fatal crash."
+          script: bash scripts/android-release-smoke.sh apk/app-intranet-universal-release.apk
 
-      - name: Upload logcat
+      - name: Upload smoke-test diagnostics
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: android-emulator-logcat
-          path: ${{ runner.temp }}/logcat.txt
+          name: android-emulator-smoke-diagnostics
+          path: |
+            ${{ runner.temp }}/logcat.txt
+            ${{ runner.temp }}/ui-dump.xml
+            ${{ runner.temp }}/screen.png
           if-no-files-found: ignore

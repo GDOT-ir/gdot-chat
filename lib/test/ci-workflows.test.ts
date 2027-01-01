@@ -136,27 +136,93 @@ describe("android.yml jobs", () => {
     expect(raw).toContain("EXPO_PUBLIC_API_URL: http://10.0.2.2:5066/v1");
   });
 
-  it("android-emulator enables KVM, boots API 34 x86_64 and checks the app starts without a crash", () => {
+  it("android-build creates a throwaway keystore, masks its password and builds the intranet release APK", () => {
+    const job = wf.jobs["android-build"]!;
+    const names = job.steps.map((st) => st.name ?? "");
+    const gen = job.steps.find((st) => st.name === "Generate throwaway release keystore (CI only)");
+    expect(gen).toBeDefined();
+    const genRun = gen?.run ?? "";
+    expect(genRun).toContain("$RUNNER_TEMP/gdot-ci-throwaway-signing");
+    expect(genRun).toContain("/dev/urandom");
+    expect(genRun).toContain("keytool -genkeypair");
+    expect(genRun).toContain("::add-mask::$store_pw");
+    for (const v of [
+      "GDOT_RELEASE_STORE_FILE=",
+      "GDOT_RELEASE_STORE_PASSWORD=",
+      "GDOT_RELEASE_KEY_ALIAS=",
+      "GDOT_RELEASE_KEY_PASSWORD=",
+    ]) {
+      expect(genRun).toContain(v);
+    }
+    // No repository secret is used for the throwaway key.
+    expect(raw).not.toContain("secrets.");
+
+    const release = job.steps.find((st) => st.name === "Assemble release APK (intranet flavor, throwaway signature)");
+    expect(release?.run).toContain("./gradlew assembleIntranetRelease --no-daemon");
+    expect(release?.env?.EXPO_PUBLIC_API_URL).toMatch(/^https:\/\//);
+    // Release builds block on a missing key-transparency key, so CI supplies a throwaway public key.
+    expect(release?.env?.EXPO_PUBLIC_KT_PUBLIC_KEY).toBe("${{ steps.ci_kt_key.outputs.public_key }}");
+    expect(job.steps.find((st) => st.name === "Generate a throwaway key-transparency public key (CI only)")?.run).toContain(
+      "ed25519",
+    );
+    // The keystore step runs before the release build.
+    expect(names.indexOf("Generate throwaway release keystore (CI only)")).toBeLessThan(
+      names.indexOf("Assemble release APK (intranet flavor, throwaway signature)"),
+    );
+
+    const cleanup = job.steps.find((st) => st.name === "Delete throwaway release keystore");
+    expect(cleanup?.if).toBe("always()");
+    expect(cleanup?.run).toContain('rm -rf "$RUNNER_TEMP/gdot-ci-throwaway-signing"');
+
+    // The release APK is only handed to the emulator job, briefly, and labelled CI-only.
+    const releaseUpload = job.steps.find(
+      (st) => st.uses?.startsWith("actions/upload-artifact@") && String(st.with?.name ?? "").includes("release"),
+    );
+    expect(releaseUpload?.with?.name).toBe("ci-only-throwaway-signature-release-apk-not-for-distribution");
+    expect(releaseUpload?.with?.["retention-days"]).toBe(1);
+    expect(String(releaseUpload?.with?.path)).toBe(
+      "android/app/build/outputs/apk/intranet/release/app-intranet-universal-release.apk",
+    );
+    // The keystore itself is never uploaded.
+    for (const st of job.steps.filter((x) => x.uses?.startsWith("actions/upload-artifact@"))) {
+      expect(String(st.with?.path ?? "")).not.toContain("throwaway-signing");
+      expect(String(st.with?.path ?? "")).not.toContain(".jks");
+    }
+  });
+
+  it("android-emulator smoke-tests the release APK and checks the app's own first screen", () => {
     const job = wf.jobs["android-emulator"]!;
     expect(job.needs).toBe("android-build");
     expect(runsOf(job)).toContain("/dev/kvm");
     const emu = usesOf(job, "reactivecircus/android-emulator-runner");
     expect(emu?.with).toMatchObject({ "api-level": 34, arch: "x86_64", target: "default" });
     const script = String(emu?.with?.script ?? "");
-    expect(script).toContain("adb install");
-    // The smoke test must install the file name that the build job actually uploads.
     const build = wf.jobs["android-build"]!;
-    const apkUpload = build.steps.find((st) => st.uses?.startsWith("actions/upload-artifact@"));
-    const uploadedName = String(apkUpload?.with?.path ?? "").split("/").pop();
+    const releaseUpload = build.steps.find(
+      (st) => st.uses?.startsWith("actions/upload-artifact@") && String(st.with?.name ?? "").includes("release"),
+    );
     const download = usesOf(job, "actions/download-artifact");
-    expect(uploadedName).toBe("app-intranet-debug.apk");
-    expect(script).toContain(`adb install -r ${String(download?.with?.path)}/${uploadedName}`);
-    expect(script).not.toContain("apk/app-debug.apk");
-    expect(script).toContain("com.gdotchat.app/.MainActivity");
-    expect(script).toContain("pidof com.gdotchat.app");
-    expect(script).toContain("FATAL EXCEPTION");
-    const upload = job.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+    expect(download?.with?.name).toBe(releaseUpload?.with?.name);
+    const uploadedName = String(releaseUpload?.with?.path ?? "").split("/").pop();
+    expect(uploadedName).toBe("app-intranet-universal-release.apk");
+    expect(script).toContain(`bash scripts/android-release-smoke.sh ${String(download?.with?.path)}/${uploadedName}`);
+    expect(script).not.toContain("app-intranet-debug.apk");
+
+    const smoke = readFileSync(path.join(repoRoot, "scripts", "android-release-smoke.sh"), "utf8");
+    expect(smoke).toContain("adb install -r");
+    expect(smoke).toContain("com.gdotchat.app");
+    expect(smoke).toContain("pidof");
+    expect(smoke).toContain("FATAL EXCEPTION");
+    expect(smoke).toContain("AndroidRuntime");
+    expect(smoke).toContain("topResumedActivity");
+    expect(smoke).toContain("DevLauncher");
+    expect(smoke).toContain("uiautomator dump");
+    expect(smoke).toContain('FIRST_SCREEN_ID="login-register-link"');
+
+    const upload = job.steps.find((st) => st.uses?.startsWith("actions/upload-artifact@"));
     expect(upload?.if).toBe("failure()");
+    expect(String(upload?.with?.path)).toContain("logcat.txt");
+    expect(String(upload?.with?.path)).toContain("ui-dump.xml");
   });
 });
 
