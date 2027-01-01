@@ -81,11 +81,14 @@ async function setupGroup(): Promise<Setup> {
 
 function spyCreates(s: ClientStack): Record<string, unknown>[] {
   const bodies: Record<string, unknown>[] = [];
-  const api = s.attachmentsApi as unknown as { create: (b: Record<string, unknown>) => Promise<unknown> };
-  const orig = api.create.bind(api);
-  api.create = async (b) => {
+  // create(body, downloadTokenHash): the hash travels as the X-Gdot-Download-Token-Hash header,
+  // so the spy must pass it on unchanged (the server rejects a create without a valid hash).
+  type CreateFn = (b: Record<string, unknown>, downloadTokenHash: string) => Promise<unknown>;
+  const api = s.attachmentsApi as unknown as { create: CreateFn };
+  const orig: CreateFn = api.create.bind(api);
+  api.create = async (b, downloadTokenHash) => {
     bodies.push({ ...b });
-    return orig(b);
+    return orig(b, downloadTokenHash);
   };
   return bodies;
 }

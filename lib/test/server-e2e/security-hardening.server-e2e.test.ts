@@ -4,7 +4,7 @@
  * with the shared global-setup API instance.
  */
 import * as signalR from "@microsoft/signalr";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, inject } from "vitest";
 
 import { withClientVersionQuery } from "@/lib/api/signalr-client";
@@ -14,6 +14,10 @@ import { startApi, type ApiInstance } from "./api-process";
 import { loginPhone, newMikAccount, newMikPhone } from "./mik-phone";
 
 const CLIENT_HEADERS = { [CLIENT_VERSION_HEADER]: CLIENT_VERSION };
+
+function newDownloadTokenHash(): string {
+  return createHash("sha256").update(randomBytes(32)).digest("base64");
+}
 
 function buildHub(origin: string, accessToken: string): signalR.HubConnection {
   return new signalR.HubConnectionBuilder()
@@ -73,10 +77,15 @@ describe("SEC-08, SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
       ...CLIENT_HEADERS,
     };
 
+    const recipient = newMikAccount(srv.apiUrl);
+    const recipientPhone = await newMikPhone();
+    await recipient.create(recipientPhone);
+    const recipientAuth = await loginPhone(recipientPhone, srv.apiUrl);
+
     // SEC-13: pending device gets 403 DEVICE_PENDING on group remove/leave & attachment routes
     const grpId = randomUUID();
     const attId = randomUUID();
-    const checks: Array<[string, Promise<Response>]> = [
+    const checks: [string, Promise<Response>][] = [
       [
         "groups.remove",
         fetch(srv.apiUrl + "/groups/" + grpId + "/members/remove", {
@@ -109,16 +118,17 @@ describe("SEC-08, SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
         }),
       ],
       [
-        "attachments.getChunk",
-        fetch(srv.apiUrl + "/attachments/" + attId + "/chunks/0", {
-          method: "GET",
-          headers: pendingHeaders,
+        "attachments.create",
+        fetch(srv.apiUrl + "/attachments", {
+          method: "POST",
+          headers: { ...pendingHeaders, "X-Gdot-Download-Token-Hash": newDownloadTokenHash() },
+          body: JSON.stringify({ recipientUserId: recipientAuth.userId, sizeBytes: 128 }),
         }),
       ],
       [
-        "attachments.downloadComplete",
-        fetch(srv.apiUrl + "/attachments/" + attId + "/download-complete", {
-          method: "POST",
+        "attachments.getStatus",
+        fetch(srv.apiUrl + "/attachments/" + attId, {
+          method: "GET",
           headers: pendingHeaders,
         }),
       ],
@@ -137,6 +147,53 @@ describe("SEC-08, SEC-11, SEC-12, SEC-13 hardening (live server E2E)", () => {
       expect(res.status, label + " status").toBe(403);
       expect(body, label + " body").toContain("DEVICE_PENDING");
     }
+
+    // The old signed-in download routes were removed when downloads moved to capability tokens.
+    // They must stay unavailable for both pending and active devices, even for a real attachment.
+    const activeHeaders = { ...pendingHeaders, Authorization: "Bearer " + activeAuth.accessToken };
+    const content = randomBytes(128 + 16);
+    const createdRes = await fetch(srv.apiUrl + "/attachments", {
+      method: "POST",
+      headers: { ...activeHeaders, "X-Gdot-Download-Token-Hash": newDownloadTokenHash() },
+      body: JSON.stringify({ recipientUserId: recipientAuth.userId, sizeBytes: 128 }),
+    });
+    expect(createdRes.status, "active device creates an attachment").toBe(201);
+    const created = (await createdRes.json()) as { attachmentId: string };
+    const chunkUrl = srv.apiUrl + "/attachments/" + created.attachmentId + "/chunks/0";
+    const upload = await fetch(chunkUrl, {
+      method: "PUT",
+      headers: { Authorization: "Bearer " + activeAuth.accessToken, "Content-Type": "application/octet-stream", ...CLIENT_HEADERS },
+      body: content,
+    });
+    expect(upload.status, "active device uploads a chunk").toBe(204);
+    const complete = await fetch(srv.apiUrl + "/attachments/" + created.attachmentId + "/complete", {
+      method: "POST",
+      headers: activeHeaders,
+    });
+    expect(complete.status, "active device completes the attachment").toBe(204);
+
+    for (const [who, headers] of [
+      ["pending", pendingHeaders],
+      ["active", activeHeaders],
+    ] as const) {
+      // The chunk path only accepts PUT: the routing fallback for another method is denied
+      // by the fail-closed authorization policy.
+      const oldGet = await fetch(chunkUrl, { method: "GET", headers });
+      expect(oldGet.status, who + " removed attachments.getChunk status").toBe(403);
+      expect(await oldGet.text(), who + " removed attachments.getChunk body").toBe("");
+
+      // No route matches download-complete.
+      const oldAck = await fetch(srv.apiUrl + "/attachments/" + created.attachmentId + "/download-complete", {
+        method: "POST",
+        headers,
+      });
+      expect(oldAck.status, who + " removed attachments.downloadComplete status").toBe(404);
+      expect(await oldAck.text(), who + " removed attachments.downloadComplete body").toBe("");
+    }
+
+    // The rejected requests left the attachment in place.
+    const after = await fetch(srv.apiUrl + "/attachments/" + created.attachmentId, { headers: activeHeaders });
+    expect(after.status, "attachment still exists").toBe(200);
 
     // SEC-11a: pending device SignalR connection is rejected/closed by the server
     const pendingHub = buildHub(srv.origin, pendingAuth.accessToken);

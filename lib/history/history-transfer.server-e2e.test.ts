@@ -10,6 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { ApiError } from "@/lib/api/api-client";
 import { ensureConversation } from "@/lib/auth/start-conversation";
 import type { LocalMessage } from "@/lib/db/types";
 import type { MediaMode } from "@/lib/history/history-protocol";
@@ -21,6 +22,23 @@ const T = 300_000;
 const unique = (who: string) => who + "-" + crypto.randomUUID().slice(0, 8);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * The drive loop polls the relay as fast as it can, and on a fast machine one device can exceed
+ * the server's global per-device safety-net limit (2,000 requests / 60 s), which answers 429.
+ * The limit is left as in production; instead, when the server says 429, wait exactly as long as
+ * its Retry-After header asks (plus a small margin) and try again. Anything else is rethrown.
+ */
+async function withRateLimitBackoff<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 429 || attempt >= maxRetries) throw e;
+      await sleep((e.retryAfterMs ?? 1000 * 2 ** attempt) + 250);
+    }
+  }
+}
+
 const chatWith = (from: ClientStack, to: ClientStack) =>
   ensureConversation({ conversationStore: from.conversationStore, peerUserId: to.userId, peerUsername: to.username, peerDeviceId: to.deviceId });
 
@@ -31,7 +49,7 @@ async function group(creator: ClientStack, members: ClientStack[]) {
   const g = await creator.groupsApi.create({ memberUserIds: members.map((m) => m.userId) });
   await creator.groupSyncService.syncGroup(g.id, g);
   for (const m of members) await m.syncService.syncGroups();
-  await pumpAll([creator, ...members]);
+  await withRateLimitBackoff(() => pumpAll([creator, ...members]));
   return g.id;
 }
 
@@ -62,7 +80,7 @@ async function downloadAll(s: ClientStack, conversationId: string) {
 async function drive(oldPhone: ClientStack, newPhone: ClientStack, others: ClientStack[] = [], until?: () => boolean) {
   const terminal = ["done", "failed", "cancelled"];
   for (let i = 0; i < 300; i++) {
-    await pumpAll([oldPhone, newPhone, ...others]);
+    await withRateLimitBackoff(() => pumpAll([oldPhone, newPhone, ...others]));
     await newPhone.historyTransfer.whenIdle();
     const a = oldPhone.historyTransfer.ui.getState().phase;
     const b = newPhone.historyTransfer.ui.getState().phase;
@@ -91,7 +109,7 @@ async function history() {
   const all = [phone, bob, carol];
 
   await phone.disappearing.setConversationTimer(dmPhone.id, 3600);
-  await pumpAll(all);
+  await withRateLimitBackoff(() => pumpAll(all));
   for (let i = 0; i < 6; i++) {
     await phone.syncService.sendOutgoing(dmPhone.id, "to bob " + i + " " + crypto.randomUUID());
     await bob.syncService.sendOutgoing(dmBob.id, "from bob " + i + " " + crypto.randomUUID());
@@ -100,7 +118,7 @@ async function history() {
   }
   const dmVoice = await voice(bob, dmBob.id);
   const groupVoice = await voice(bob, gid, gid);
-  await pumpAll(all);
+  await withRateLimitBackoff(() => pumpAll(all));
   await downloadAll(phone, dmPhone.id);
   await downloadAll(phone, gid);
 
@@ -108,7 +126,7 @@ async function history() {
   await phone.syncService.sendReaction({ conversationId: dmPhone.id, targetServerEnvelopeId: firstFromBob.serverEnvelopeId!, targetClientMessageId: firstFromBob.clientId, emoji: "🔥", op: "add" });
   await phone.stores.reactionStore.apply(firstFromBob.id, "🔥", phone.userId, "add"); // what the chat screen does on tap
   await phone.syncService.markMessagesRead(dmPhone.id, content(phone, dmPhone.id).filter((m) => m.direction === "incoming"));
-  await pumpAll(all);
+  await withRateLimitBackoff(() => pumpAll(all));
   expect(await phone.stores.reactionStore.listForMessage(firstFromBob.id)).toEqual([{ emoji: "🔥", users: [phone.userId], count: 1 }]);
   return { phone, bob, carol, dmPhone, gid, dmVoice, groupVoice, firstFromBob };
 }
@@ -135,7 +153,7 @@ describe("server-e2e: chat history to a newly linked device (round 1b)", () => {
     async () => {
       const h = await history();
       const tablet = await createClientStack(unique("h-tab"), { linkFrom: h.phone, media: true });
-      await pumpAll([h.phone, tablet, h.bob, h.carol]);
+      await withRateLimitBackoff(() => pumpAll([h.phone, tablet, h.bob, h.carol]));
       const dmTabletBefore = await tablet.conversationStore.getByPeer(h.bob.userId);
       expect(dmTabletBefore ? content(tablet, dmTabletBefore.id) : []).toHaveLength(0);
 
@@ -209,7 +227,7 @@ describe("server-e2e: chat history to a newly linked device (round 1b)", () => {
       const bob = await createClientStack(unique("h-pin-bob"));
       const dm = await chatWith(phone, bob);
       await phone.syncService.sendOutgoing(dm.id, "hello " + crypto.randomUUID());
-      await pumpAll([phone, bob]);
+      await withRateLimitBackoff(() => pumpAll([phone, bob]));
       const tablet = await createClientStack(unique("h-pin-tab"), { linkFrom: phone });
       const qr = await tablet.historyTransfer.startReceive();
       await phone.historyTransfer.inspectQr(qr);
@@ -269,7 +287,7 @@ describe("server-e2e: chat history to a newly linked device (round 1b)", () => {
       const bob = await createClientStack(unique("h-can-bob"));
       const dm = await chatWith(phone, bob);
       await phone.syncService.sendOutgoing(dm.id, "first " + crypto.randomUUID());
-      await pumpAll([phone, bob]);
+      await withRateLimitBackoff(() => pumpAll([phone, bob]));
       // A long local history (stored directly: only the old phone's database matters here).
       for (let i = 0; i < 300; i++) {
         await phone.messageStore.insert({ id: crypto.randomUUID(), clientId: crypto.randomUUID(), conversationId: dm.id, direction: i % 2 ? "incoming" : "outgoing", kind: "text", plaintext: "m" + i + " " + "x".repeat(400), status: "delivered", senderDeviceId: i % 2 ? bob.deviceId : phone.deviceId, senderUserId: i % 2 ? bob.userId : phone.userId, createdAt: 1_000_000 + i });

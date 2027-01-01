@@ -42,6 +42,14 @@ import { freePort, startApi, type ApiInstance } from "./api-process";
 import { ed25519PublicKeyBase64 } from "./global-setup";
 import { loginPhone, newMikAccount, newMikPhone, type MikPhone } from "./mik-phone";
 
+/**
+ * Creating an attachment requires X-Gdot-Download-Token-Hash: base64 of the SHA-256 of a fresh
+ * 32-byte download token (same as the app sends). Each call makes its own random token.
+ */
+function downloadTokenHashHeader(): Record<string, string> {
+  return { "X-Gdot-Download-Token-Hash": createHash("sha256").update(randomBytes(32)).digest("base64") };
+}
+
 function withDatabase(connStr: string, dbName: string): string {
   return connStr.replace(/Database=[^;]+/i, "Database=" + dbName);
 }
@@ -299,7 +307,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
   it("3. proxies encrypted .genc media from Server A to Bob@server-b.local with capability token and rejects bad tokens", async () => {
     const plainBytes = randomBytes(2048);
     // Create federated attachment on Server A
-    const created = await alice.api.post<{
+    const created = await alice.api.postPriority<{
       attachmentId: string;
       chunkSizeBytes: number;
       chunkCount: number;
@@ -308,7 +316,7 @@ describe("Round 9 Live Two-Server Federation E2E (Server A <-> Server B)", () =>
       recipientUserId: bob.authRes.userId,
       sizeBytes: plainBytes.length,
       federated: true,
-    });
+    }, downloadTokenHashHeader());
     expect(created.attachmentId).toBeTruthy();
     expect(created.federationDownloadToken).toBeTruthy();
 
@@ -1054,14 +1062,14 @@ describe("PERF-02 Streaming federated attachment proxy & MaxAttachmentProxyBytes
 
   const uploadFederatedAttachment = async (plainSize: number) => {
     const plainBytes = randomBytes(plainSize);
-    const created = await sender.api.post<{
+    const created = await sender.api.postPriority<{
       attachmentId: string;
       federationDownloadToken?: string;
     }>("/attachments", {
       recipientUserId: normalReader.authRes.userId,
       sizeBytes: plainBytes.length,
       federated: true,
-    });
+    }, downloadTokenHashHeader());
     expect(created.attachmentId).toBeTruthy();
     expect(created.federationDownloadToken).toBeTruthy();
 

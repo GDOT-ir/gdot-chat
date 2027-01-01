@@ -101,6 +101,12 @@ export type ApiInstance = {
   apiUrl: string;
   port: number;
   log: () => string;
+  /**
+   * The complete output since the process started. log() keeps only the last 40,000 characters,
+   * so early lines (such as the startup "JWT signing key source" line) can fall off once the
+   * server has logged enough requests.
+   */
+  fullLog: () => string;
   exitCode: () => number | null;
   /** Resolves with the exit code when the process ends. */
   exited: Promise<number | null>;
@@ -143,8 +149,15 @@ export async function spawnApi(opts: StartApiOptions): Promise<ApiInstance & { p
   const child = spawn("dotnet", [API_DLL], { cwd: API_DIR, env, stdio: ["ignore", "pipe", "pipe"] });
   track(child);
   let log = "";
-  child.stdout?.on("data", (d) => (log = (log + d).slice(-40_000)));
-  child.stderr?.on("data", (d) => (log = (log + d).slice(-40_000)));
+  const fullChunks: string[] = [];
+  child.stdout?.on("data", (d) => {
+    fullChunks.push(String(d));
+    log = (log + d).slice(-40_000);
+  });
+  child.stderr?.on("data", (d) => {
+    fullChunks.push(String(d));
+    log = (log + d).slice(-40_000);
+  });
   const exited = new Promise<number | null>((resolve) => child.once("exit", (code, sig) => resolve(code ?? (sig ? -1 : null))));
 
   const origin = `http://127.0.0.1:${port}`;
@@ -154,6 +167,7 @@ export async function spawnApi(opts: StartApiOptions): Promise<ApiInstance & { p
     apiUrl: `${origin}/v1`,
     port,
     log: () => log,
+    fullLog: () => fullChunks.join(""),
     // A .NET unhandled exception aborts (SIGABRT): exitCode stays null, signalCode is set.
     exitCode: () => child.exitCode ?? (child.signalCode != null ? -1 : null),
     exited,

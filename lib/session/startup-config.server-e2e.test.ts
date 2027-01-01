@@ -93,14 +93,14 @@ describe("SEC-02 startup rules and per-environment surface (server e2e)", () => 
 
   it("Development on 0.0.0.0 with an explicit key starts (the current LAN dev flow)", async () => {
     const api = await start(opts("Development", { Jwt__SigningKey: realKey() }, "0.0.0.0"));
-    expect(api.log()).toContain("JWT signing key source: Configured");
+    expect(api.fullLog()).toContain("JWT signing key source: Configured");
   });
 
   it("Development on localhost without a key generates a 0600 per-machine key and reuses it after restart", async () => {
     const keyFile = tmpKeyFile();
     const env = { Jwt__SigningKey: "", Jwt__DevelopmentKeyFile: keyFile };
     const first = await start(opts("Development", env));
-    expect(first.log()).toContain("JWT signing key source: DevelopmentGenerated");
+    expect(first.fullLog()).toContain("JWT signing key source: DevelopmentGenerated");
     expect(fs.existsSync(keyFile)).toBe(true);
     expect(fs.statSync(keyFile).mode & 0o777).toBe(0o600);
     const key = fs.readFileSync(keyFile, "utf8").trim();
@@ -114,7 +114,7 @@ describe("SEC-02 startup rules and per-environment surface (server e2e)", () => 
     await first.stop();
 
     const second = await start(opts("Development", env));
-    expect(second.log()).toContain("JWT signing key source: DevelopmentKeyFile");
+    expect(second.fullLog()).toContain("JWT signing key source: DevelopmentKeyFile");
     expect(fs.readFileSync(keyFile, "utf8").trim()).toBe(key);
     // The token minted by the first run is still valid: same per-machine key.
     const store = new MemoryAuthStore();
@@ -133,7 +133,7 @@ describe("SEC-02 startup rules and per-environment surface (server e2e)", () => 
     const api = await start(
       opts("Staging", { Jwt__SigningKey: realKey(), Cors__AllowedOrigins__0: "https://app.gdot.example" }),
     );
-    expect(api.log()).toContain("JWT signing key source: Configured");
+    expect(api.fullLog()).toContain("JWT signing key source: Configured");
     expect((await fetch(`${api.origin}/swagger/v1/swagger.json`)).status).toBe(404);
     expect((await fetch(`${api.origin}/swagger/index.html`)).status).toBe(404);
     expect((await preflight(api, "https://app.gdot.example")).headers.get("access-control-allow-origin")).toBe(
