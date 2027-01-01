@@ -195,8 +195,20 @@ describe("security.yml jobs", () => {
   it("runs gitleaks with full history and custom .gitleaks.toml", () => {
     const job = wf.jobs["secret-scan"]!;
     expect(usesOf(job, "actions/checkout")?.with).toMatchObject({ "fetch-depth": 0 });
-    const gl = usesOf(job, "gitleaks/gitleaks-action");
-    expect(gl?.env?.GITLEAKS_CONFIG).toBe(".gitleaks.toml");
+    expect(job.permissions).toEqual({ contents: "read" });
+    expect(usesOf(job, "gitleaks/gitleaks-action")).toBeUndefined();
+    const install = job.steps.find((step) => step.name === "Install gitleaks CLI");
+    expect(install?.env?.GITLEAKS_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(install?.env?.GITLEAKS_SHA256).toMatch(/^[0-9a-f]{64}$/);
+    expect(install?.run).toContain("https://github.com/gitleaks/gitleaks/releases/download/");
+    expect(install?.run).toContain("sha256sum --check --strict");
+    const scan = job.steps.find((step) => step.name === "Run gitleaks");
+    expect(scan?.run).toContain("gitleaks git .");
+    expect(scan?.run).toContain("--config .gitleaks.toml");
+    expect(scan?.run).toContain("--gitleaks-ignore-path .");
+    expect(scan?.run).toContain('--log-opts="--full-history HEAD"');
+    expect(scan?.run).toContain("--redact");
+    expect(scan?.run).toContain("--exit-code 1");
   });
 
   it("runs Semgrep custom rules + SARIF upload and Trivy on deploy/ + Dockerfile + image", () => {

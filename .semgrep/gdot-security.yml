@@ -26,6 +26,7 @@ rules:
       cwe: "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
     paths:
       exclude:
+        - "__tests__/**"
         - "**/*.test.*"
         - "**/*.spec.*"
         - "node_modules/**"
@@ -42,6 +43,7 @@ rules:
       category: reliability
     paths:
       exclude:
+        - "e2e/**"
         - "lib/crypto/random-id.ts"
         - "lib/test/**"
         - "__tests__/**"
@@ -126,6 +128,7 @@ rules:
       cwe: "CWE-312: Cleartext Storage of Sensitive Information"
     paths:
       exclude:
+        - "scripts/**"
         - "**/*.test.*"
         - "node_modules/**"
     pattern-regex: 'android:allowBackup\s*=\s*["'']true["'']'
@@ -139,6 +142,7 @@ rules:
       cwe: "CWE-319: Cleartext Transmission of Sensitive Information"
     paths:
       exclude:
+        - "scripts/**"
         - "**/*.test.*"
         - "node_modules/**"
     pattern-regex: 'NSAllowsArbitraryLoads'

@@ -1,0 +1,89 @@
+# Exact reviewed gitleaks findings. Each fingerprint identifies one historical occurrence.
+
+# dummy PostgreSQL password for a disposable CI database
+291c035d3f1a43233512c2426a335009eaffb226:.github/workflows/ci.yml:gdot-postgres-password:136
+
+# test vector (sequential bytes used as a UI test key)
+0246b7243f98a82def2f1f818daf348a733d9881:__tests__/ui/app-gate.test.tsx:generic-api-key:12
+
+# compose ${VAR:?} reference, not a value
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/docker-compose.prod.yml:gdot-minio-root-password:64
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/docker-compose.prod.yml:gdot-postgres-password:100
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/docker-compose.prod.yml:gdot-minio-root-password:123
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/docker-compose.prod.yml:gdot-postgres-password:225
+
+# password rotation script interpolates a variable, not a literal value
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/scripts/rotate-passwords.sh:gdot-minio-root-password:78
+6083a85ae97cabdf54393973f7d080956fe7426d:deploy/scripts/rotate-passwords.sh:gdot-minio-root-password:85
+
+# docs placeholder
+d2d23ed703c4f2ba829c9fa5946760f2ce35eca5:docs/DEPLOYMENT.md:gdot-postgres-password:429
+
+# e2e harness interpolates a password variable
+df1d2361735081bbdefda351dcfe8ac9c0767273:e2e/harness/run-e2e.mjs:gdot-postgres-password:139
+
+# test-only password (e2e MinIO fixture)
+df1d2361735081bbdefda351dcfe8ac9c0767273:e2e/harness/run-e2e.mjs:gdot-minio-root-password:175
+
+# test vector (crypto fixture)
+4b95d7d96e0b53e33d930d1810277c9f3a2bd228:lib/crypto/fixtures/media-nonce-v2-vectors.json:generic-api-key:10
+4b95d7d96e0b53e33d930d1810277c9f3a2bd228:lib/crypto/fixtures/media-nonce-v2-vectors.json:generic-api-key:21
+4b95d7d96e0b53e33d930d1810277c9f3a2bd228:lib/crypto/fixtures/media-nonce-v2-vectors.json:generic-api-key:32
+4b95d7d96e0b53e33d930d1810277c9f3a2bd228:lib/crypto/fixtures/media-nonce-v2-vectors.json:generic-api-key:43
+
+# test code references an object property, not a literal key
+df1d2361735081bbdefda351dcfe8ac9c0767273:lib/crypto/sql-signal-crypto-stores.list.test.ts:generic-api-key:142
+df1d2361735081bbdefda351dcfe8ac9c0767273:lib/crypto/sql-signal-crypto-stores.list.test.ts:generic-api-key:143
+
+# test expects an environment variable name, not a value
+635ef7417553ec7a56cb3e6a89bf5ed270aa7aa3:lib/deploy/compose-secrets.test.ts:gdot-postgres-password:16
+635ef7417553ec7a56cb3e6a89bf5ed270aa7aa3:lib/deploy/compose-secrets.test.ts:gdot-minio-root-password:18
+
+# test-only password
+ed57d539b1d9abb6cee3e55367e067a3d8d8f3e4:lib/intranet/build-scripts.test.ts:generic-api-key:158
+ed57d539b1d9abb6cee3e55367e067a3d8d8f3e4:lib/intranet/build-scripts.test.ts:generic-api-key:159
+ed57d539b1d9abb6cee3e55367e067a3d8d8f3e4:lib/intranet/build-scripts.test.ts:generic-api-key:173
+ed57d539b1d9abb6cee3e55367e067a3d8d8f3e4:lib/intranet/build-scripts.test.ts:generic-api-key:174
+
+# fake JWT in test
+6083a85ae97cabdf54393973f7d080956fe7426d:lib/telemetry/crash-scrubber.test.ts:jwt:8
+6083a85ae97cabdf54393973f7d080956fe7426d:lib/telemetry/crash-scrubber.test.ts:jwt:9
+
+# e2e setup interpolates a password variable
+fa3636c4f7c7cfaec45875513493e015d5bb4220:lib/test/server-e2e/global-setup.ts:gdot-postgres-password:61
+
+# fake notification token in test
+507d3ea416a5254f910ab3e9daab7022f3c1fb82:modules/gdot-background-sync/android/src/test/java/expo/modules/gdotbackgroundsync/NotificationIntentPolicyTest.kt:generic-api-key:12
+
+# plugin generates code that reads a Gradle release property
+f0b94fd4a8845dc5fd0ef5963ed47da1798f6f32:plugins/with-gdot-intranet.js:gdot-android-keystore-password:133
+f0b94fd4a8845dc5fd0ef5963ed47da1798f6f32:plugins/with-gdot-intranet.js:gdot-android-keystore-password:135
+
+# ordinary prose in the security review prompt
+e707b93e6b2eaf4f4dc1f851dc5e72a561e57a70:scripts/ai-pr-security-review.mjs:generic-api-key:29
+
+# fake idempotency key in test
+87170c1eafffe07fb6a2efd4af74642b59d8943e:server/GdotChat.Tests/Federation/RelayEnvelopeCryptoTests.cs:generic-api-key:33
+
+# test-only password
+d7a791fdd52ca6ab2d35999d2bb0bf9c2c5096aa:server/GdotChat.Tests/Integration/SecretRotationSec20Tests.cs:gdot-minio-root-password:381
+
+# fake signing key in test
+3dc077ce890d745c3c96521cb22c416ef2b7bf3a:server/GdotChat.Tests/Performance/Perf35WorkerAndJwtGuardTests.cs:generic-api-key:152
+
+# fake signing key in test
+caef312443bc6b6825b5d982d899e6bc35b0bfaa:server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs:generic-api-key:52
+
+# fake signing key in test
+ae4b1b36bf149a1b215bead7fa7d1b298159deed:server/GdotChat.Tests/Security/EndpointSecurityGuardsTests.cs:generic-api-key:62
+
+# fake signing key in test
+a7a77441dddfccfc516b3aa76c1566e29f0ec5f5:server/GdotChat.Tests/Security/Sec64RefreshKeyAndJtiTests.cs:generic-api-key:18
+
+# docs placeholder
+c3fc73c015a31267f980ece8f3b432a9f19241a9:server/README.md:gdot-jwt-secret-assignment:17
+e7f175f82c7b7b6bc8c0a32c54bca3c9d5f2ae94:server/README.md:gdot-minio-root-password:22
+
+# compose ${VAR:?} reference, not a value
+b6b7b54f59b8bb6488f7f87c25bab9232e528969:server/docker-compose.yml:gdot-postgres-password:7
+b6b7b54f59b8bb6488f7f87c25bab9232e528969:server/docker-compose.yml:gdot-minio-root-password:20

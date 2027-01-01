@@ -23,9 +23,13 @@ RUN dotnet publish GdotChat.Api/GdotChat.Api.csproj \
 FROM mcr.microsoft.com/dotnet/aspnet:11.0@sha256:7307feb1b08419ff3d001b9f0280fbc090f5ec31f8de3caddac5b460e9e284a9 AS runtime
 WORKDIR /app
 
-# Install curl for container HEALTHCHECK, then drop root privileges
+# Upgrade glibc and install curl for container HEALTHCHECK, then drop root privileges
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libc6 libc-bin libc-gconv-modules-extra \
     && apt-get install -y --no-install-recommends curl \
+    && for pkg in libc6 libc-bin libc-gconv-modules-extra; do \
+         dpkg --compare-versions "$(dpkg-query -W "$pkg" | awk '{print $2}')" ge 2.43-2ubuntu2.9 || exit 1; \
+       done \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=build /app/publish ./

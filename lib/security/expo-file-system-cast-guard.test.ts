@@ -149,5 +149,5 @@ describe("Expo file-system cast guard", () => {
     const result = findExpoFileSystemCasts(REPO_ROOT);
     expect(result.scannedFiles).toBeGreaterThan(100);
     expect(formatExpoFsCastViolations(result.violations)).toEqual([]);
-  });
+  }, process.env.GITHUB_ACTIONS === "true" ? 30000 : 5000);
 });
