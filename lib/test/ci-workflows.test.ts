@@ -104,7 +104,7 @@ describe("ci.yml jobs", () => {
     expect(runs).toContain("npx expo prebuild --platform android --no-install");
     expect(runs).toContain("npx expo prebuild --platform ios --no-install");
     expect(runs).toContain("./gradlew :gdot-libsignal:verifyLibSignalChecksums --no-daemon");
-    expect(runs).toContain("tools/build/verify-libsignal-hashes.sh");
+    expect(runs).toContain("tools/build/verify-libsignal-hashes.sh --fetch");
     expect(runs).toContain("npm run test:native");
     const pg = job.services?.postgres;
     expect(pg?.image).toBe("postgres:16");
@@ -144,6 +144,14 @@ describe("android.yml jobs", () => {
     expect(emu?.with).toMatchObject({ "api-level": 34, arch: "x86_64", target: "default" });
     const script = String(emu?.with?.script ?? "");
     expect(script).toContain("adb install");
+    // The smoke test must install the file name that the build job actually uploads.
+    const build = wf.jobs["android-build"]!;
+    const apkUpload = build.steps.find((st) => st.uses?.startsWith("actions/upload-artifact@"));
+    const uploadedName = String(apkUpload?.with?.path ?? "").split("/").pop();
+    const download = usesOf(job, "actions/download-artifact");
+    expect(uploadedName).toBe("app-intranet-debug.apk");
+    expect(script).toContain(`adb install -r ${String(download?.with?.path)}/${uploadedName}`);
+    expect(script).not.toContain("apk/app-debug.apk");
     expect(script).toContain("com.gdotchat.app/.MainActivity");
     expect(script).toContain("pidof com.gdotchat.app");
     expect(script).toContain("FATAL EXCEPTION");

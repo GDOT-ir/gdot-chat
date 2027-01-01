@@ -6,10 +6,22 @@ set -euo pipefail
 # Usage:
 #   tools/build/verify-libsignal-hashes.sh
 #   tools/build/verify-libsignal-hashes.sh --export-m2 /path/to/vendor-m2
+#   tools/build/verify-libsignal-hashes.sh --fetch
+#
+# --fetch first downloads every manifest artifact that is not already present into
+# modules/gdot-libsignal/android/vendor-m2 (gitignored), straight from Signal's Maven repo.
+# Gradle only guarantees the .aar/.jar in its cache: the .pom/.module metadata files are
+# dropped by Gradle cache cleanup, so relying on the cache made verification flaky on CI.
+# Downloaded files are still checked against the pinned SHA-256 below.
 
 EXPORT_DIR=""
+FETCH=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --fetch)
+      FETCH=1
+      shift
+      ;;
     --export-m2)
       EXPORT_DIR="${2:-}"
       if [[ -z "$EXPORT_DIR" ]]; then
@@ -19,7 +31,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: $0 [--export-m2 <dir>]"
+      echo "Usage: $0 [--fetch] [--export-m2 <dir>]"
       exit 0
       ;;
     *)
@@ -49,13 +61,17 @@ sha256_file() {
   fi
 }
 
-LOCAL_M2_CANDIDATES=()
-if [[ -n "${GDOT_LIBSIGNAL_M2:-}" && -d "${GDOT_LIBSIGNAL_M2}" ]]; then
-  LOCAL_M2_CANDIDATES+=("${GDOT_LIBSIGNAL_M2}")
-fi
-if [[ -d "$REPO_ROOT/modules/gdot-libsignal/android/vendor-m2" ]]; then
-  LOCAL_M2_CANDIDATES+=("$REPO_ROOT/modules/gdot-libsignal/android/vendor-m2")
-fi
+collect_local_m2_candidates() {
+  LOCAL_M2_CANDIDATES=()
+  if [[ -n "${GDOT_LIBSIGNAL_M2:-}" && -d "${GDOT_LIBSIGNAL_M2}" ]]; then
+    LOCAL_M2_CANDIDATES+=("${GDOT_LIBSIGNAL_M2}")
+  fi
+  if [[ -d "$REPO_ROOT/modules/gdot-libsignal/android/vendor-m2" ]]; then
+    LOCAL_M2_CANDIDATES+=("$REPO_ROOT/modules/gdot-libsignal/android/vendor-m2")
+  fi
+}
+collect_local_m2_candidates
+
 GRADLE_CACHE="${GRADLE_USER_HOME:-$HOME/.gradle}/caches/modules-2/files-2.1"
 
 find_artifact() {
@@ -82,6 +98,36 @@ find_artifact() {
   fi
   return 1
 }
+
+SIGNAL_MAVEN="https://build-artifacts.signal.org/libraries/maven"
+FETCH_M2="$REPO_ROOT/modules/gdot-libsignal/android/vendor-m2"
+
+if [[ $FETCH -eq 1 ]]; then
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "ERROR: --fetch needs curl" >&2
+    exit 1
+  fi
+  while IFS= read -r line; do
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    rel="$(echo "$line" | awk '{print $2}')"
+    if find_artifact "$rel" >/dev/null; then
+      continue
+    fi
+    dest="$FETCH_M2/$rel"
+    mkdir -p "$(dirname "$dest")"
+    echo "Fetching $SIGNAL_MAVEN/$rel"
+    if ! curl --fail --silent --show-error --location --retry 3 \
+      --proto '=https' --proto-redir '=https' --tlsv1.2 \
+      --output "$dest.part" "$SIGNAL_MAVEN/$rel" </dev/null; then
+      rm -f "$dest.part"
+      echo "ERROR: could not download $rel" >&2
+      exit 1
+    fi
+    mv -f "$dest.part" "$dest"
+  done < "$MANIFEST"
+  # vendor-m2 may have been created by the fetch above; look there during verification.
+  collect_local_m2_candidates
+fi
 
 VERIFIED=0
 FAILED=0

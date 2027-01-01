@@ -260,6 +260,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # security:check runs lib/test/release-hardening.test.ts and lib/intranet/outbound-audit.test.ts,
+      # which read the generated (gitignored) android/ and ios/ projects. On CI a missing generated
+      # project is a failure, so regenerate both here, as the native-integration job does.
+      - name: Generate the Android project (expo prebuild)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Generate the iOS project (expo prebuild)
+        run: npx expo prebuild --platform ios --no-install
+
       - name: Restore .NET solution
         run: dotnet restore server/GdotChat.slnx
 

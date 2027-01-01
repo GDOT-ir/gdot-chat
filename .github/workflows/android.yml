@@ -103,7 +103,9 @@ jobs:
           disable-animations: true
           script: |
             set -euo pipefail
-            adb install -r apk/app-debug.apk
+            ls -la apk
+            # The uploaded artifact keeps its Gradle file name (intranet flavor debug build).
+            adb install -r apk/app-intranet-debug.apk
             adb logcat -c
             adb shell am start -W -n com.gdotchat.app/.MainActivity
             sleep 30

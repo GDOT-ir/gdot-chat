@@ -175,14 +175,16 @@ jobs:
       - name: Generate the iOS project (expo prebuild)
         run: npx expo prebuild --platform ios --no-install
 
-      # Resolves org.signal:libsignal-*:0.109.3, which downloads the pinned artifacts into the Gradle cache,
-      # where tools/build/verify-libsignal-hashes.sh looks for them.
-      - name: Download libsignal artifacts into the Gradle cache
+      # Resolves org.signal:libsignal-*:0.109.3 and checks the pinned SHA-256 of the .aar and .jar.
+      - name: Resolve libsignal artifacts with Gradle
         working-directory: android
         run: ./gradlew :gdot-libsignal:verifyLibSignalChecksums --no-daemon
 
-      - name: Verify libsignal artifacts
-        run: tools/build/verify-libsignal-hashes.sh
+      # Gradle does not keep the .pom/.module metadata files reliably (cache cleanup drops them),
+      # so --fetch downloads any of the 6 pinned files that are missing straight from Signal's Maven
+      # repo into the gitignored vendor-m2, then verifies all 6 against the pinned SHA-256 list.
+      - name: Fetch missing libsignal artifacts and verify all pinned SHA-256 hashes
+        run: tools/build/verify-libsignal-hashes.sh --fetch
 
       - name: Env-dependent unit tests (vitest)
         run: npm run test:native
