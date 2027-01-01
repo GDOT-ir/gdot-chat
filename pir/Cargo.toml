@@ -14,7 +14,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 aes-gcm = "0.10"
-axum = "0.7"
+axum = "0.8"
 base64 = "0.22"
 hkdf = "0.12"
 hyper = "1"
