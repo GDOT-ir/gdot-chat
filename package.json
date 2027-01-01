@@ -27,7 +27,7 @@
     "perf:budget": "node scripts/perf-budget.mjs"
   },
   "dependencies": {
-    "@borewit/text-codec": "^0.2.2",
+    "@borewit/text-codec": "^1.0.0",
     "@expo/vector-icons": "^15.0.2",
     "@hookform/resolvers": "^5.4.0",
     "@microsoft/signalr": "^11.0.0",
