@@ -47,6 +47,10 @@ export type ChatMessageRowProps = {
   footer?: React.ReactNode;
   /** Optional label above bubble (e.g. group sender name). */
   header?: React.ReactNode;
+  /** Tap on a text bubble (group receipt toggle). */
+  onBubblePress?: (messageId: string) => void;
+  /** Extra screen-reader text for a text bubble. */
+  bubbleAccessibilitySuffix?: string;
   /** Whether to display outgoing "read" receipts as seen (default true; false when mutual read receipts are off). */
   showReadReceipts?: boolean;
 };
@@ -64,6 +68,8 @@ function ChatMessageRowImpl({
   onMediaError,
   footer,
   header,
+  onBubblePress,
+  bubbleAccessibilitySuffix,
   showReadReceipts = true,
 }: ChatMessageRowProps) {
   const colors = useColors();
@@ -132,6 +138,8 @@ function ChatMessageRowImpl({
           myId={currentUserId}
           highlightEmoji={highlightEmoji}
           onLongPress={onLongPress}
+          onPress={onBubblePress}
+          accessibilitySuffix={bubbleAccessibilitySuffix}
           onReactionPress={onReactionPress}
         />
         {footer}

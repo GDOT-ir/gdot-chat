@@ -151,6 +151,46 @@ describe("EncryptedVideoBubble (received/sent encrypted video)", () => {
     expect(getByLabelText("Play video message")).toBeTruthy();
   });
 
+  it("a native pause/seek rejected after the native view is gone does not become an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      const { getByLabelText, rerender, id, unmount } = await mountBubble();
+      await fireEvent.press(getByLabelText("Play video message"));
+      const gone = () =>
+        Promise.reject(
+          new Error(
+            "Call to function 'EncryptedVideoView.pause' has been rejected. Unable to find the expo.modules.gdotencryptedmedia.EncryptedVideoView view with tag 966",
+          ),
+        );
+      latestHandle().pause.mockImplementation(gone);
+      latestHandle().seekTo.mockImplementation(gone);
+      // Tapping again pauses.
+      await fireEvent.press(getByLabelText("Pause video message"));
+      // Another bubble becomes active, so this one resets its player.
+      await rerender(
+        <VideoMessageBubble
+          encrypted
+          attachmentId={id}
+          isMine={false}
+          isActive={false}
+          onActivate={() => undefined}
+          onDeactivate={() => undefined}
+        />,
+      );
+      await unmount();
+      await act(async () => {
+        jest.runOnlyPendingTimers();
+        await Promise.resolve();
+      });
+      expect(latestHandle().pause).toHaveBeenCalled();
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
   it("the native video view is never a touch target (root cause: taps never reached the Pressable)", async () => {
     const { getByTestId, id } = await mountBubble();
     expect(hasNonePointerEventsAncestor(getByTestId(`encrypted-video-${id}`))).toBe(true);

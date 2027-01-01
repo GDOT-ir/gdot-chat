@@ -10,9 +10,16 @@ const {
   goBackTo,
   openTab,
   sleep,
+  adb,
 } = require("./harness/helpers.cjs");
 
 const TOLERANCE = 3;
+
+function densityScale() {
+  if (device.getPlatform() !== "android") return 1;
+  const values = [...adb(["shell", "wm", "density"]).matchAll(/(\d+)/g)].map((m) => Number(m[1]));
+  return (values.at(-1) || 160) / 160;
+}
 
 function child(id, text) {
   return element(by.text(text).withAncestor(by.id(id)));
@@ -139,7 +146,8 @@ describe("18 — Button and row content alignment", () => {
       const button = await frameOf(id, id);
       const label = await frameOf(child(id, text), id + " label");
       assertInside(label, button, id, 8);
-      near(label.x - button.x, 13, id + " left inset", { button, label });
+      // Detox reports Android frames in pixels; 13 dp of padding + border becomes 13 * density pixels.
+      near(label.x - button.x, 13 * densityScale(), id + " left inset", { button, label });
     }
   }, 240000);
 

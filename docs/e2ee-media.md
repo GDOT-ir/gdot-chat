@@ -4,14 +4,14 @@ E2EE means the relay cannot decrypt the media. It does not hide metadata such as
 
 Metadata *inside* the file (location, device model, capture dates, XMP, appended data) is removed on the sender before encryption, fail closed — see `lib/media/sanitize` and THREAT_MODEL.md "Media metadata (Phase 2 round 7)".
 
-The server may temporarily store encrypted ciphertext, but this is not permanent media storage. Successful retrieval deletes the attachment and TTL removes abandoned transfers.
+The server may temporarily store encrypted ciphertext, but this is not permanent media storage. Downloads use a download token and do not acknowledge completion, so the server removes attachments when their TTL ends (or when the sender deletes them).
 
 ## 1. Threat model
 
 **In scope**
 
 - 1:1 voice messages, video messages, and other recorded media files up to the configured size limit (default 1 GiB).
-- Confidentiality and authenticity of media plaintext against the ASP.NET relay, MinIO, and network observers.
+- Confidentiality and authenticity of media plaintext against the ASP.NET relay, the object store (RustFS), and network observers.
 - Delivery of the media key only inside an existing Signal-encrypted control message.
 
 **Out of scope**
@@ -29,7 +29,7 @@ The server may see sender/recipient device IDs, attachment IDs, plaintext size, 
 
 ```
 Signal = key/control plane
-MinIO = temporary ciphertext data plane
+RustFS (object store) = temporary ciphertext data plane
 ASP.NET = authenticated opaque relay
 Device = only place where media is encrypted/decrypted
 ```
@@ -39,7 +39,7 @@ Alice device
   | plaintext exists only locally
   | AES-256-GCM chunk encryption
   v
-encrypted chunks --HTTPS--> ASP.NET --private network--> MinIO
+encrypted chunks --HTTPS--> ASP.NET --private network--> RustFS
   |
   +-- Signal-encrypted JSON descriptor (contains key) --> Bob
                                                           |
@@ -94,11 +94,10 @@ Clients call:
 | PUT | `/v1/attachments/{id}/chunks/{index}` | sender |
 | GET | `/v1/attachments/{id}` | sender or recipient |
 | POST | `/v1/attachments/{id}/complete` | sender |
-| GET | `/v1/attachments/{id}/chunks/{index}` | recipient |
-| POST | `/v1/attachments/{id}/download-complete` | recipient |
+| GET | `/v1/attachments/{id}/chunks/{index}/anonymous` | anyone holding the download token (`X-Gdot-Download-Token`) |
 | DELETE | `/v1/attachments/{id}` | sender |
 
-Authorization uses JWT `device_id` (`ClaimsPrincipal.GetDeviceId()`). Attachment IDs are not capabilities.
+Signed-in routes authorize with JWT `device_id` (`ClaimsPrincipal.GetDeviceId()`). When Sealed Sender is enabled, uploads instead go through the anonymous sealed routes: the sender first gets a one-time token from `POST /v1/sealed/attachments/upload-token` (signed in), then creates, uploads, completes, or deletes through `/v1/sealed/attachments...` with `X-Gdot-Upload-Token`, so the stored sender device stays empty. If an anonymous upload fails, the client does not fall back to an identified upload. Downloads use the anonymous chunk route with the download token from the encrypted descriptor.
 
 The Signal descriptor is sent only after `POST .../complete` succeeds.
 
@@ -108,7 +107,7 @@ Each attachment gets a fresh 32-byte AES key and an 8-byte nonce prefix from a C
 
 ## 6. Chunk encryption
 
-Package: `@noble/ciphers` AES-GCM (`gcm` from `@noble/ciphers/aes.js`).
+Implementation: AES-256-GCM through `lib/crypto/fast-crypto.ts` (`lib/crypto/media-aead.ts`).
 
 - Algorithm: AES-256-GCM (`A256GCM-CHUNKED-V1`)
 - Key: 32 bytes
@@ -119,10 +118,10 @@ Package: `@noble/ciphers` AES-GCM (`gcm` from `@noble/ciphers/aes.js`).
 ## 7. Nonce construction
 
 ```
-chunkNonce = noncePrefix (8 bytes) || uint32_be(chunkIndex)
+chunkNonce = SHA-256("gdot-media-nonce-v2" || 0x1F || noncePrefix (8 bytes) || 0x1F || attachmentId || 0x1F || uint32_be(chunkIndex))[0..12]
 ```
 
-12-byte GCM nonce, unique per chunk under a given file key.
+12-byte GCM nonce (nonce v2), unique per chunk, and bound to the attachment ID. The same derivation is used by the JavaScript and native code.
 
 ## 8. AAD
 
@@ -139,7 +138,7 @@ Moving a ciphertext chunk to another attachment or index fails authentication.
 
 1. Validate local file and size.
 2. Generate key + nonce prefix.
-3. `POST /v1/attachments` with recipient user/device and plaintext size.
+3. Create the attachment (`POST /v1/attachments`, or the sealed anonymous route) with the recipient user or group and plaintext size, and register the hash of a fresh download token.
 4. Read ~4 MiB from disk, encrypt, `PUT` raw `application/octet-stream`.
 5. Repeat; resume from `GET /v1/attachments/{id}` uploaded chunk indexes.
 6. `POST .../complete` — server verifies every object exists with the expected ciphertext size.
@@ -152,7 +151,7 @@ Moving a ciphertext chunk to another attachment or index fails authentication.
 3. ACK the Signal envelope **before** the full media download finishes.
 4. Auto-download according to `stores/media-store.ts` (`never` = manual).
 5. `GET` missing chunks, decrypt, write plaintext at the chunk offset.
-6. After AEAD success and local size match, `POST .../download-complete`.
+6. After AEAD success and local size match, keep the decrypted file locally. No `download-complete` acknowledgement is sent; the server removes the ciphertext at the TTL.
 
 ## 11. Authorization
 
@@ -160,21 +159,21 @@ Moving a ciphertext chunk to another attachment or index fails authentication.
 |----------|--------|
 | create / PUT chunk / complete / DELETE | sender device |
 | GET status | sender or recipient |
-| GET chunk / download-complete | recipient device |
+| GET anonymous chunk | anyone holding the download token |
 
 Missing or expired attachments return 404. Wrong party returns 403. Invalid transfer state returns 409. Oversize create returns 413.
 
-## 12. MinIO role
+## 12. Object storage role (RustFS)
 
-MinIO stores opaque objects named `attachments/{attachmentId}/{chunkIndex:D6}`.
+RustFS (the Compose service is still named `minio`) stores opaque objects named `attachments/{attachmentId}/{chunkIndex:D6}`.
 
-Mobile clients never receive MinIO credentials or a public MinIO URL. The API process talks to `127.0.0.1:9000` on the host.
+Mobile clients never receive object-storage credentials or a public object-storage URL. The API process talks to `127.0.0.1:9000` on the host.
 
 PostgreSQL stores only attachment lifecycle metadata (ids, sizes, chunk layout, status, TTL). No key, nonce, filename, or MIME type.
 
-## 13. MinIO server-side encryption
+## 13. Object storage server-side encryption
 
-E2EE does **not** depend on MinIO SSE.
+E2EE does **not** depend on object-storage server-side encryption.
 
 Local docker-compose leaves SSE off by default so development does not require a KMS. Production (SEC-15) runs RustFS with its **local KMS backend** and SSE-S3:
 
@@ -188,7 +187,7 @@ Do not put KMS secrets in source control.
 
 ## 14. TTL / deletion
 
-Default attachment TTL is 7 days (configurable, independent of Signal envelope TTL). An hourly worker deletes expired MinIO objects and metadata, including incomplete uploads and abandoned ready attachments. `download-complete` deletes ciphertext immediately. Deletion is idempotent; missing objects are tolerated.
+Default attachment TTL is 7 days (configurable, independent of Signal envelope TTL). An hourly worker deletes expired stored objects and metadata, including incomplete uploads and abandoned ready attachments. Anonymous downloads do not delete ciphertext early. Deletion is idempotent; missing objects are tolerated.
 
 ## 15. Metadata leakage
 
@@ -204,11 +203,11 @@ One ciphertext upload serves every device. `POST /attachments` names the contact
 
 - **1:1:** every deliverable device of the contact and every other deliverable device of the sender may download. The sending device and other users get 403.
 - **Group:** every deliverable device of an active member, except the sending device.
-- **Deletion:** the server snapshots the devices that must download at create time (1:1: the contact's devices; group: the members' devices). The blob is deleted once all of them called `download-complete`, or at the TTL. Devices linked later, and the sender's own other devices (they do not show sent messages yet), may download but do not keep the blob alive.
+- **Deletion:** Because downloads are anonymous and send no completion acknowledgement, the blob is kept until the TTL ends (or the sender deletes it), not until every device has downloaded it.
 
 ## 18. Offline recipient
 
-The sender can finish upload and send the Signal descriptor while the recipient is offline. Ciphertext remains in MinIO until download or TTL.
+The sender can finish upload and send the Signal descriptor while the recipient is offline. Ciphertext remains in object storage until the TTL ends.
 
 ## 19. Malicious relay
 

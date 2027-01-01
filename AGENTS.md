@@ -7,7 +7,7 @@ Universal instructions for AI coding agents (Cursor, Codex, OpenCode, Claude Cod
 - **App:** GDOT Chat `v0.4.0` (`com.gdotchat.app`)
 - **Client:** Expo / React Native + TypeScript (`app/`, `components/`, `lib/`, `stores/`), encrypted local SQLCipher database, native Signal `libsignal` bindings.
 - **Native modules & plugins:** Expo Modules in `modules/` (Kotlin/Java + Swift/Obj-C) and Expo config plugins in `plugins/`.
-- **Backend:** `.NET 11` Clean Architecture server in `server/` (ASP.NET Core, EF Core + PostgreSQL, SignalR, MinIO, optional Redis backplane, S2S federation + mesh relay).
+- **Backend:** `.NET 11` Clean Architecture server in `server/` (ASP.NET Core, EF Core + PostgreSQL, SignalR, RustFS object storage (the Compose service and the `Minio:*` settings keep the old MinIO names), optional Redis backplane, S2S federation + mesh relay).
 - **Deployment:** Production Docker Compose, Caddy auto-TLS, backups, and observability in `deploy/`.
 
 ## Subsystem guides (read before editing that area)
@@ -89,4 +89,13 @@ dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj    # full .NET server te
 npx tsc --noEmit                                           # TypeScript type check
 npx eslint . --quiet                                       # ESLint
 npm run check:android-abis                                 # verify 4-ABI Android native support (native/build changes)
+npm run perf:check                                         # performance guards and size budgets
+node scripts/check-android-16kb.mjs --apk <path-to.apk>    # 16 KB native library alignment (Android release builds)
+node scripts/build-locale-packs.mjs --check                # language packs match locales/sources
 ```
+
+## Translations, environment variables & patches
+
+- **Translations:** user-visible text goes through `t()` from `lib/i18n`. English and Persian live in `locales/`; the other 66 languages live in `locales/sources/<code>/` and are compiled into `assets/locales/*.json.gz` (see [locales/sources/README.md](locales/sources/README.md)). After changing sources, rebuild the packs with `node scripts/build-locale-packs.mjs`.
+- **Environment variables:** read Expo public variables as literal `process.env.EXPO_PUBLIC_*` expressions. Dynamic reads such as `process.env[name]` are not inlined into release builds; a static guard enforces this.
+- **Patches:** dependency fixes live in `patches/` and are applied by `patch-package` on `npm install`. Name each patch after the installed package version.

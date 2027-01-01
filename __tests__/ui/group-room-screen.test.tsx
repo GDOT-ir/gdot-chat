@@ -241,9 +241,31 @@ describe("GroupRoomScreen", () => {
     await renderWithServices(<GroupRoomScreen />, services);
 
     await waitFor(() => {
+      expect(getGroupReceiptAggregate).toHaveBeenCalled();
+    });
+    // Hidden by default: no receipt line and no reserved space.
+    expect(screen.queryByTestId(`group-receipt-${msgId}`)).toBeNull();
+    // Still available to screen readers through the bubble label.
+    await waitFor(() => {
+      expect(screen.getByLabelText(/^hi\. .*Delivered to all/)).toBeTruthy();
+    });
+
+    await user.press(screen.getByText("hi"));
+    await waitFor(() => {
       expect(screen.getByTestId(`group-receipt-${msgId}`)).toBeTruthy();
     });
     expect(screen.getByText(/Delivered to all/)).toBeTruthy();
+
+    // Second tap hides it again.
+    await user.press(screen.getByText("hi"));
+    await waitFor(() => {
+      expect(screen.queryByTestId(`group-receipt-${msgId}`)).toBeNull();
+    });
+
+    await user.press(screen.getByText("hi"));
+    await waitFor(() => {
+      expect(screen.getByTestId(`group-receipt-${msgId}`)).toBeTruthy();
+    });
 
     await user.press(screen.getByTestId(`group-receipt-${msgId}`));
     await waitFor(() => {

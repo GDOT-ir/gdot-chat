@@ -1,6 +1,6 @@
 # iOS vs Android Parity Matrix (D-01)
 
-This document tracks platform parity across all 7 native Expo modules, config plugins, app-layer guards, and CI workflows in `gdot-chat`.
+This document tracks platform parity across all 8 native Expo modules, config plugins, app-layer guards, and CI workflows in `gdot-chat`.
 
 > **Hardware verification note:** Android is verified on JVM unit tests and physical Android hardware. iOS Swift code and smoke tests run on macOS (`swiftc` + Apple Silicon Secure Enclave + OpenSSL X.509 tests), while full `xcodebuild` / `LibSignalClient.xcframework` linking and on-device iPhone verification require a full Xcode host / physical iPhone.
 
@@ -21,6 +21,7 @@ This document tracks platform parity across all 7 native Expo modules, config pl
 | `gdot-encrypted-media` | Streaming AES-GCM ExoPlayer | Streaming AES-GCM AVAssetResourceLoader | Parity |
 | `gdot-mesh` | LAN/mDNS + BLE GATT + Wi-Fi Direct / Classic BT | LAN/Bonjour + BLE GATT + MultipeerConnectivity | Interoperable on LAN & BLE |
 | `gdot-apk-updater` | Signed APK sideload self-updater | Returns `isSupported() = false` (App Store / TestFlight only) | Inherent OS difference |
+| `gdot-pir` | Native PIR client for private online status (Rust library) | Native PIR client for private online status (Rust XCFramework) | Both platforms have native code; not re-verified for this table |
 | Camera / EXIF / ICC | EXIF/GPS strip + sRGB normalization | EXIF/GPS/HEIC strip + sRGB normalization | Parity |
 | CI native smoke tests | JVM / Gradle tests in `android.yml` | `ios-smoke/run.sh` for both `gdot-hardware-keys` and `gdot-tls-pinning` + `swiftc -parse` in `ios.yml` | Parity |
 

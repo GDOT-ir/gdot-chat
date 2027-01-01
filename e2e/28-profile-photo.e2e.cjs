@@ -2,25 +2,27 @@ const {
   uniqueUser,
   DEFAULT_PIN,
   peerApi,
-  launchFreshApp,
+  launchReadyApp,
   registerWithPin,
-  openTab,
+  openTabReady,
   goBackTo,
   scrollAndTap,
   scrollSettingsTo,
   sleep,
 } = require("./harness/helpers.cjs");
 
+
+
 describe("Encrypted profile photo & privacy controls", () => {
   const username = uniqueUser("profphoto");
 
   beforeAll(async () => {
-    await launchFreshApp({ deleteData: true });
+    await launchReadyApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
   }, 240000);
 
   it("shows Who can see my profile and Share my name in Privacy and remembers changes", async () => {
-    await openTab("settings");
+    await openTabReady("settings");
     await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
     await scrollSettingsTo("settings-row-privacy");
     await element(by.id("settings-row-privacy")).tap();
@@ -49,7 +51,7 @@ describe("Encrypted profile photo & privacy controls", () => {
     // Privacy is a stack screen above the tabs, so return to Settings before switching tabs.
     await goBackTo("settings-screen");
     // Navigate to Profile tab and verify encrypted avatar control is present
-    await openTab("profile");
+    await openTabReady("profile");
     await waitFor(element(by.id("profile-screen"))).toBeVisible().withTimeout(20000);
     await expect(element(by.id("own-profile-avatar"))).toBeVisible();
   }, 180000);
@@ -58,7 +60,7 @@ describe("Encrypted profile photo & privacy controls", () => {
     const peer = await peerApi.createPeer(uniqueUser("ppblock"));
     await peerApi.sendDirect(peer.id, username, "hello before block");
 
-    await openTab("chats");
+    await openTabReady("chats");
     await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
 
     // Accept the message request so a 1:1 chat opens

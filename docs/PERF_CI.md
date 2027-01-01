@@ -73,18 +73,18 @@ node scripts/perf-budget.mjs --apk-only --require-apk
 - Allow-list: `PERF-25` (cap `5`: `CreateGroup.tsx`, `GroupInfo.tsx`, `add-contact.tsx`, `blocked-users.tsx`, `message-requests.tsx`).
 
 ### 6. Bundle & APK Size Budgets (`perf-budgets.json`, `scripts/perf-budget.mjs`)
-- Tolerance: **+5%** over the baseline recorded in `perf-budgets.json` (commit `48555f9`).
+- Tolerance: **+5%** over the baseline recorded in `perf-budgets.json` (recorded in `perf-budgets.json`, measured 2026-12-25 at `58408f0+uncommitted-perf24`).
 - **6a (CI + local):** exports Android and iOS Hermes bundles into temp directories outside the repo (no Xcode required for iOS JS export) and checks both `.hbc` bundle bytes and total asset bytes.
 - **6b (local / post-release-build):** measures `android/app/build/outputs/apk/*/release/*arm64-v8a*.apk`. Skips with a clear message if no release APK exists; pass `--require-apk` to enforce.
 
 | Artifact | Baseline (bytes) | +5% Limit (bytes) |
 |---|---:|---:|
-| Android Hermes bundle (`.hbc`) | 11,203,949 | 11,764,146 |
-| Android exported assets | 5,084,552 | 5,338,779 |
-| iOS Hermes bundle (`.hbc`) | 11,124,186 | 11,680,395 |
-| iOS exported assets | 4,107,982 | 4,313,381 |
-| `app-intranet-arm64-v8a-release.apk` | 94,078,356 | 98,782,273 |
-| `app-play-arm64-v8a-release.apk` | 94,077,844 | 98,781,736 |
+| Android Hermes bundle (`.hbc`) | 9,773,028 | 10,261,679 |
+| Android exported assets | 6,883,528 | 7,227,704 |
+| iOS Hermes bundle (`.hbc`) | 9,692,504 | 10,177,129 |
+| iOS exported assets | 5,906,958 | 6,202,305 |
+| `app-intranet-arm64-v8a-release.apk` | 79,441,728 | 83,413,814 |
+| `app-play-arm64-v8a-release.apk` | 79,441,216 | 83,413,276 |
 
 ## CI Wiring & Why APK Builds Are Local-Only
 - `.github/workflows/perf.yml` runs `npm run perf:check` (Guards 1–5 + Guard 6a) on every push to `main`, every pull request, weekly Monday 04:47 UTC, and manual dispatch.

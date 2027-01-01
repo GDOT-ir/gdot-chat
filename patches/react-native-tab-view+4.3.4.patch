@@ -1,0 +1,12 @@
+diff --git a/node_modules/react-native-tab-view/lib/module/PagerViewAdapter.js b/node_modules/react-native-tab-view/lib/module/PagerViewAdapter.js
+index 398a63d..e482783 100644
+--- a/node_modules/react-native-tab-view/lib/module/PagerViewAdapter.js
++++ b/node_modules/react-native-tab-view/lib/module/PagerViewAdapter.js
+@@ -118,6 +118,7 @@ export function PagerViewAdapter({
+       },
+       onPageScrollStateChanged: onPageScrollStateChanged,
+       scrollEnabled: swipeEnabled,
++      offscreenPageLimit: 4,
+       children: children
+     })
+   });

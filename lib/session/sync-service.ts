@@ -540,6 +540,7 @@ export class SyncService {
     this.stopped = true;
     this.transport.cancelDeferredStartup();
     this.ackBackoff.stop();
+    this.fetchAndAck.stop();
     this.disappearing?.stop();
     this.readSync.stop();
     if (this.peerSealedRetryTimer) {
@@ -572,6 +573,7 @@ export class SyncService {
   async pauseForBackground(): Promise<void> {
     this.appInForeground = false;
     this.transport.clearPullDebounce();
+    this.fetchAndAck.clearRetryTimer();
     await this.transport.applyTransportPolicy();
   }
 

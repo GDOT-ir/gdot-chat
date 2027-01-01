@@ -24,7 +24,9 @@ function sleep(ms) {
 function adb(args) {
   const serial = device.id;
   const fullArgs = serial ? ["-s", serial, ...args] : args;
-  return execFileSync(ADB, fullArgs, { encoding: "utf8" });
+  // `dumpsys input_method` alone is over 1 MB on this emulator, above execFileSync's default
+  // 1 MB maxBuffer, which made adb fail with ENOBUFS.
+  return execFileSync(ADB, fullArgs, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 function reversePorts() {
@@ -564,6 +566,220 @@ async function openPrivacyReady() {
   }
 }
 
+function decodeXmlText(value) {
+  return value
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#10;/g, " ")
+    .replace(/&amp;/g, "&");
+}
+
+/** Visible accessibility nodes from the current Android screen (works while another app, such as the photo picker, is in front). */
+function androidScreenNodes() {
+  let xml = "";
+  try {
+    xml = adb(["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  } catch {
+    return [];
+  }
+  return [...xml.matchAll(/<node\s+([^>]*?)\/?\s*>/g)]
+    .map((match) => {
+      const attrs = {};
+      for (const a of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) attrs[a[1]] = decodeXmlText(a[2]);
+      const bounds = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(attrs.bounds || "");
+      return {
+        text: attrs.text || "",
+        desc: attrs["content-desc"] || "",
+        id: attrs["resource-id"] || "",
+        pkg: attrs.package || "",
+        clickable: attrs.clickable === "true",
+        bounds: bounds ? bounds.slice(1).map(Number) : null,
+      };
+    })
+    .filter((n) => n.bounds && n.bounds[2] > n.bounds[0] && n.bounds[3] > n.bounds[1]);
+}
+
+function tapAndroidNode(node) {
+  const [x1, y1, x2, y2] = node.bounds;
+  adb(["shell", "input", "tap", String(Math.round((x1 + x2) / 2)), String(Math.round((y1 + y2) / 2))]);
+}
+
+/**
+ * Selects the test's own generated video in the real Android gallery / photo picker.
+ * The caller has already tapped the composer's attach and gallery buttons.
+ *
+ * Each fixture lives in its own unique folder (fixture.album, e.g. "gdot<token>").
+ * On the Android photo picker that folder is not listed under Collections; it is listed
+ * by name under Collections -> "From this device". The helper opens that folder, which
+ * holds only this fixture, and picks the video inside it, so the choice is matched by the
+ * fixture's unique folder name rather than by position. Older document-style pickers and
+ * pickers that show file names directly are still handled by name.
+ *
+ * isDone() resolves true once the app has taken the selection (for example the composer is
+ * back, or the expected result is shown). Throws if the fixture cannot be selected in time.
+ */
+async function pickGalleryFixture(fixture, { isDone, timeout = 60000 } = {}) {
+  let openedCollections = false;
+  let openedDeviceFolders = false;
+  let openedAlbum = false;
+  let selectedVideo = false;
+  let scrolls = 0;
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    await sleep(700);
+    if (selectedVideo && isDone && (await isDone())) return;
+    const nodes = androidScreenNodes();
+    const inPicker = (n) => !n.pkg.startsWith("com.gdotchat.app");
+
+    // The tap on Gallery can be lost while the attachment menu is still animating in; tap it again.
+    const galleryStillOpen = nodes.find(
+      (n) => n.pkg.startsWith("com.gdotchat.app") && (n.id.endsWith("-attach-gallery") || n.desc === "Gallery") && n.clickable,
+    );
+    if (galleryStillOpen && !selectedVideo) {
+      tapAndroidNode(galleryStillOpen);
+      continue;
+    }
+
+    if (selectedVideo) {
+      const confirm = nodes.find(
+        (n) => inPicker(n) && (/^(Add|Done|Select|OK)( \(\d+\))?$/i.test(n.text) || /^(Add|Done)$/i.test(n.desc)),
+      );
+      if (confirm) tapAndroidNode(confirm);
+      continue;
+    }
+
+    const permission = nodes.find(
+      (n) =>
+        n.id.endsWith(":id/permission_allow_all_button") ||
+        n.id.endsWith(":id/permission_allow_button") ||
+        n.id.endsWith(":id/permission_allow_foreground_only_button"),
+    );
+    if (permission) {
+      tapAndroidNode(permission);
+      continue;
+    }
+
+    const exact = nodes.find((n) => inPicker(n) && (n.text === fixture.name || n.desc === fixture.name));
+    if (exact) {
+      tapAndroidNode(exact);
+      selectedVideo = true;
+      continue;
+    }
+
+    if (openedAlbum) {
+      // Inside the fixture's own folder: it contains only this fixture.
+      const titled = nodes.some((n) => n.text === fixture.album || n.desc === fixture.album);
+      const videos = nodes.filter(
+        (n) =>
+          inPicker(n) &&
+          (/^(Video|Photo)/i.test(n.desc) ||
+            (n.clickable && (n.id.endsWith("/icon_thumbnail") || n.id.endsWith("/icon_thumb")))),
+      );
+      if (videos.length > 0 && (titled || videos.length === 1)) {
+        tapAndroidNode(videos[0]);
+        selectedVideo = true;
+      }
+      continue;
+    }
+
+    const album = nodes.find(
+      (n) => inPicker(n) && (n.text === fixture.album || n.desc === fixture.album || n.desc.startsWith(fixture.album + ",")),
+    );
+    if (album) {
+      tapAndroidNode(album);
+      openedAlbum = true;
+      continue;
+    }
+
+    const deviceFolders = nodes.find((n) => inPicker(n) && (n.text === "From this device" || n.desc === "From this device"));
+    if (deviceFolders && !openedDeviceFolders) {
+      tapAndroidNode(deviceFolders);
+      openedDeviceFolders = true;
+      continue;
+    }
+
+    if (!openedCollections && !deviceFolders) {
+      const collections = nodes.find(
+        (n) => inPicker(n) && (/^(Albums|Collections)$/i.test(n.text) || /^(Albums|Collections)$/i.test(n.desc)),
+      );
+      if (collections) {
+        tapAndroidNode(collections);
+        openedCollections = true;
+        continue;
+      }
+    }
+
+    // Legacy Android picker: browse to the file through the searchable document UI.
+    const search = nodes.find(
+      (n) => n.id.endsWith("option_menu_search") || /^(Search|Search media|Search files)$/i.test(n.desc),
+    );
+    if (search && nodes.some((n) => n.pkg.includes("documentsui"))) {
+      tapAndroidNode(search);
+      await sleep(800);
+      adb(["shell", "input", "text", fixture.name]);
+      continue;
+    }
+
+    // The folder list can be longer than the screen once several fixtures exist.
+    if (openedDeviceFolders && scrolls < 6) {
+      const size = adb(["shell", "wm", "size"]);
+      const m = /(\d+)x(\d+)/.exec(size.split("\n").pop() || "");
+      if (m) {
+        const w = Number(m[1]);
+        const h = Number(m[2]);
+        adb(["shell", "input", "swipe", String(Math.round(w / 2)), String(Math.round(h * 0.8)), String(Math.round(w / 2)), String(Math.round(h * 0.45)), "400"]);
+        scrolls++;
+      }
+    }
+  }
+  await closeGalleryPickerIfOpen();
+  throw new Error("Could not select the generated video in the Android gallery: " + fixture.name);
+}
+
+/**
+ * Removes leftover fixture folders (gdot + 16 hex chars) under /sdcard/Movies that earlier
+ * cut-off runs left behind, plus their MediaStore rows, then rescans. Only those folders are touched.
+ */
+function cleanupStaleGalleryFixtures() {
+  let listing = "";
+  try {
+    listing = adb(["shell", "ls", "-1", "/sdcard/Movies"]);
+  } catch {
+    return [];
+  }
+  const stale = listing
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => /^gdot[0-9a-f]{16}$/.test(s));
+  for (const dir of stale) {
+    try {
+      adb(["shell", "rm", "-rf", "/sdcard/Movies/" + dir]);
+    } catch {}
+  }
+  for (const uri of ["content://media/external/video/media", "content://media/external/file"]) {
+    try {
+      adb(["shell", "content", "delete", "--uri", uri, "--where", "relative_path LIKE 'Movies/gdot%'"]);
+    } catch {}
+  }
+  try {
+    adb(["shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Movies"]);
+  } catch {}
+  return stale;
+}
+
+/** Presses Back while the gallery / photo picker is still in front, so a failed pick does not block the next test. */
+async function closeGalleryPickerIfOpen() {
+  for (let i = 0; i < 5; i++) {
+    const nodes = androidScreenNodes();
+    const pickerInFront = nodes.some((n) => /photopicker|documentsui|gallery/i.test(n.pkg) && !n.pkg.startsWith("com.gdotchat.app"));
+    if (!pickerInFront) return;
+    adb(["shell", "input", "keyevent", "4"]);
+    await sleep(900);
+  }
+}
+
 module.exports = {
   dismissBlockingDialogs,
   launchReadyApp,
@@ -594,4 +810,6 @@ module.exports = {
   enterLockSecret,
   openTab,
   scrollSettingsTo,
+  pickGalleryFixture,
+  cleanupStaleGalleryFixtures,
 };

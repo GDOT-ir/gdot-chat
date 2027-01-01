@@ -44,6 +44,7 @@ async function waitForRows(expected, timeout = 60000) {
 
 async function createGroup(peer) {
   await openTab("chats");
+  await waitFor(element(by.id("chats-screen"))).toBeVisible().withTimeout(20000);
   const name = "Group-" + uniqueUser("sync");
   await waitAndTap("create-group-button", 20000);
   await waitAndType("create-group-name", name, 20000);
@@ -141,7 +142,14 @@ describe("21 — Direct and group chats stay available after reconnecting", () =
 
     const index = (await waitForRows([inviteTitle])).indexOf(inviteTitle);
     await waitAndTap("chat-row-" + index, 20000);
-    await waitAndTap("group-invite-accept", 30000);
+    // Groups created by an accepted contact open directly; strangers' groups show an Accept button first.
+    try {
+      await waitFor(element(by.id("group-invite-accept"))).toBeVisible().withTimeout(5000);
+      await element(by.id("group-invite-accept")).tap();
+    } catch {
+      /* already accepted */
+    }
+    await waitFor(element(by.id("group-composer-input"))).toBeVisible().withTimeout(30000);
     await goBackTo("chats-screen");
     await switchTabsAndReturn();
   }, 300000);

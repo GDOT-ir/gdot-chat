@@ -6,7 +6,7 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers backend-specific arch
 
 - `GdotChat.Domain/` — Entities, value objects, domain primitives (zero infrastructure dependencies).
 - `GdotChat.Application/` — Interfaces, DTOs, options, use-case services.
-- `GdotChat.Infrastructure/` — EF Core `AppDbContext`, migrations (`Persistence/Migrations/`), MinIO/Redis/S2S clients, background workers, and SignalR hubs (`Hubs/MessageRelayHub.cs`, `Hubs/NotifyHub.cs`).
+- `GdotChat.Infrastructure/` — EF Core `AppDbContext`, migrations (`Persistence/Migrations/`), object storage (RustFS, accessed through the S3 client; config keys keep the `Minio:*` names)/Redis/S2S clients, the PIR sidecar client for private online status, background workers, and SignalR hubs (`Hubs/MessageRelayHub.cs`, `Hubs/NotifyHub.cs`).
 - `GdotChat.Api/` — Controllers, middleware, `Authorization/RequireActiveDeviceAttribute.cs`, `Security/S2SAuthFilter.cs`, rate limiters, DI wiring.
 - `GdotChat.Tests/` — xUnit unit and integration tests.
 
@@ -33,6 +33,9 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers backend-specific arch
    - `RelayOuterEnvelope` must never expose `OriginDomain`, `TargetPath`, recipient IDs, or unpadded plaintext sizes; keep inner envelopes encrypted to the destination's X25519 key and padded to fixed buckets (`2 / 8 / 32 / 128 / 512 KiB`).
    - `Federation:Relay:Enabled` and `AllowRelayTransit` default to `false` (opt-in only).
    - Preserve `relay_seen_entries` replay deduplication, `VisitedDomains` loop rejection, `MaxHops <= 5`, and signed `RelayReceipt` black-hole circuit breaking.
+5. **Anonymous downloads and private online status:**
+   - `GET /v1/attachments/{id}/chunks/{index}/anonymous` and `GET /v1/profile-photos/{blobId}/anonymous` are `[AllowAnonymous]` and authorize with the `X-Gdot-Download-Token` capability token. Do not add account authentication to them or log the token.
+   - Status endpoints under `/v1/status/*` require a full session token (notify-only tokens get 403) and talk to the Rust PIR sidecar (`PirStatus:Enabled` defaults to `true`; Unix socket, or `http://127.0.0.1:9105` for local development). See [../pir/docs/SECURITY_AND_AUDIT_NOTES.md](../pir/docs/SECURITY_AND_AUDIT_NOTES.md).
 
 ## Build & test commands
 

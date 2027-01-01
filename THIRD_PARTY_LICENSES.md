@@ -16,3 +16,17 @@
 - **Package:** `@privacyresearch/libsignal-protocol-typescript` (`devDependencies` only; excluded from production bundles)
 - **License:** **GPL-3.0-only**
 - **Notice:** Retained temporarily in `devDependencies` during Round 7 solely for legacy compatibility test vectors; scheduled for full removal prior to Round 8 pentest freeze.
+
+## Private Online Status (PIR)
+
+- **Component:** the Rust PIR sidecar and native client in `pir/` (`pir/Cargo.toml`, license Apache-2.0).
+- **Dependency:** `inspire` 0.2.0 (MIT OR Apache-2.0).
+
+## Generated License List
+
+The in-app open-source license list is generated from production dependencies and native declarations:
+
+```bash
+node scripts/generate-licenses.mjs          # write lib/legal/licenses.json
+node scripts/generate-licenses.mjs --check  # fail if the list is stale
+```

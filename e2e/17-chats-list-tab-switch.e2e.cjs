@@ -9,6 +9,7 @@ const {
   waitAndTap,
   waitAndType,
   sleep,
+  adb,
 } = require("./harness/helpers.cjs");
 
 async function textOf(testId) {
@@ -63,8 +64,17 @@ async function expectRowsKept(expectedNames) {
   return names;
 }
 
+// Detox refuses to swipe a view that is less than 90% visible, and the chats screen is partly
+// covered by the tab bar. Swipe across the middle of the screen with adb instead.
 async function swipeTabs(direction) {
-  await element(by.id("chats-screen")).swipe(direction, "fast", 0.8);
+  const size = adb(["shell", "wm", "size"]);
+  const m = [...size.matchAll(/(\d+)x(\d+)/g)].at(-1);
+  const width = Number(m[1]);
+  const height = Number(m[2]);
+  const y = Math.round(height * 0.45);
+  const from = direction === "left" ? 0.85 : 0.15;
+  const to = direction === "left" ? 0.15 : 0.85;
+  adb(["shell", "input", "swipe", String(Math.round(width * from)), String(y), String(Math.round(width * to)), String(y), "150"]);
   await sleep(1200);
 }
 

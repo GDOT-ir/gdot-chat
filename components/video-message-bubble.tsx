@@ -46,6 +46,18 @@ type VideoMessageBubbleProps = {
   onDeactivate: () => void;
 };
 
+/**
+ * Runs a native player command and ignores its rejection. When the native view has already been
+ * removed (bubble unmounted, list recycled, player re-created after an error), Android rejects the
+ * command with "Unable to find the ... EncryptedVideoView view with tag N"; that is harmless, but an
+ * unhandled rejection opens the dev error overlay, which covers the composer and blocks taps.
+ */
+function ignoreNativeCommandError(result: Promise<unknown> | undefined) {
+  if (result && typeof result.catch === "function") {
+    result.catch(() => undefined);
+  }
+}
+
 export function VideoMessageBubble({
   uri,
   attachmentId,
@@ -134,22 +146,22 @@ function EncryptedVideoBubble({
     translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
     setPlaying(false);
     setProgress(0);
-    void videoRef.current?.pause?.();
-    void videoRef.current?.seekTo?.(0);
+    ignoreNativeCommandError(videoRef.current?.pause?.());
+    ignoreNativeCommandError(videoRef.current?.seekTo?.(0));
   }, [scale, translateX]);
 
   useEffect(() => {
     if (!isActive) {
       scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
       translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
-      void videoRef.current?.pause?.();
-      void videoRef.current?.seekTo?.(0);
+      ignoreNativeCommandError(videoRef.current?.pause?.());
+      ignoreNativeCommandError(videoRef.current?.seekTo?.(0));
     }
   }, [isActive, scale, translateX]);
 
   const startPlayback = useCallback(() => {
     onActivate();
-    void videoRef.current?.play?.();
+    ignoreNativeCommandError(videoRef.current?.play?.());
     scale.set(withTiming(PLAY_SCALE, { duration: PLAY_MS, easing: EASE }));
     translateX.set(
       withTiming(playShift, {
@@ -169,7 +181,7 @@ function EncryptedVideoBubble({
       return;
     }
     if (playing) {
-      void videoRef.current?.pause?.();
+      ignoreNativeCommandError(videoRef.current?.pause?.());
       scale.set(withTiming(1, { duration: PLAY_MS, easing: EASE }));
       translateX.set(withTiming(0, { duration: PLAY_MS, easing: EASE }));
       setPlaying(false);

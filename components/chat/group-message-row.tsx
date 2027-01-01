@@ -17,7 +17,10 @@ export type GroupMessageRowProps = {
   highlightEmoji: string | null;
   receipt?: GroupReceiptLabel;
   isReceiptExpanded: boolean;
+  /** Receipt line is hidden until the user taps the message bubble. */
+  isReceiptVisible: boolean;
   onToggleReceipt: (messageId: string) => void;
+  onToggleReceiptVisibility: (messageId: string) => void;
   onLongPress: (messageId: string, layout: { x: number; y: number }) => void;
   onReactionPress: (messageId: string, emoji: string) => void;
   onActivatePlayback: (messageId: string) => void;
@@ -37,7 +40,9 @@ export const GroupMessageRow = memo(function GroupMessageRow({
   highlightEmoji,
   receipt,
   isReceiptExpanded,
+  isReceiptVisible,
   onToggleReceipt,
+  onToggleReceiptVisibility,
   onLongPress,
   onReactionPress,
   onActivatePlayback,
@@ -70,8 +75,14 @@ export const GroupMessageRow = memo(function GroupMessageRow({
     );
   }, [item.id, item.isMine, item.sender, item.senderUserId, senderProfile.displayName]);
 
+  const handleToggleVisibility = useCallback(() => {
+    onToggleReceiptVisibility(item.id);
+  }, [item.id, onToggleReceiptVisibility]);
+  // Receipts only exist for outgoing text, whose bubble has no tap action of its own.
+  const canToggleVisibility = Boolean(receipt) && item.kind === "text";
+
   const footer = useMemo(() => {
-    if (!receipt) return null;
+    if (!receipt || !isReceiptVisible) return null;
     const alignSelf = item.isMine ? "flex-end" : "flex-start";
     return (
       <View>
@@ -93,7 +104,14 @@ export const GroupMessageRow = memo(function GroupMessageRow({
         ) : null}
       </View>
     );
-  }, [handleToggleReceipt, isReceiptExpanded, item.id, item.isMine, receipt]);
+  }, [
+    handleToggleReceipt,
+    isReceiptExpanded,
+    isReceiptVisible,
+    item.id,
+    item.isMine,
+    receipt,
+  ]);
 
   if (item.sender === "System") {
     return (
@@ -117,6 +135,10 @@ export const GroupMessageRow = memo(function GroupMessageRow({
       onMediaError={onMediaError}
       header={header}
       footer={footer}
+      onBubblePress={canToggleVisibility ? handleToggleVisibility : undefined}
+      bubbleAccessibilitySuffix={
+        receipt ? [receipt.label, isReceiptExpanded ? receipt.info : ""].filter(Boolean).join(". ") : undefined
+      }
     />
   );
 });

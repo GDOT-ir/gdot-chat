@@ -11,6 +11,9 @@ GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end enc
 - **Server-to-server federation** — users on different GDOT servers can talk (`username@server-domain`), plus an opt-in **destination-encrypted mesh relay** (Option A+) that routes around dead or blocked servers. See [docs/FEDERATION.md](docs/FEDERATION.md).
 - **Two Android flavors** — `intranet` (direct APK with a signed self-updater, per-ABI APKs) and `play` (Google Play bundle, no self-update). See [docs/INTRANET_BUILD.md](docs/INTRANET_BUILD.md).
 - **iOS parity** — Swift ports of the native modules (libsignal, key vault, TLS pinning). See [docs/IOS_ANDROID_PARITY.md](docs/IOS_ANDROID_PARITY.md).
+- **Profile photos and private online status** — profile photos are end-to-end encrypted and shared only with the people you choose. Online status is set to "Nobody" by default; when shared with contacts, they look it up with private information retrieval (PIR), so the server does not learn which contact is being checked. The server still sees IP addresses.
+- **68 languages** — English, Persian, and 66 more languages, with per-language calendar and digit preferences.
+- **Anonymous downloads** — encrypted attachment chunks and profile photos can be downloaded with a download token instead of the account login. This does not hide the downloader's IP address.
 
 ## Repository layout
 
@@ -20,8 +23,11 @@ GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end enc
 | `components/` | Reusable React Native UI components |
 | `lib/` | Client logic: crypto, database, media, mesh, federation, updates |
 | `stores/` | Zustand state stores ([stores/README.md](stores/README.md)) |
-| `modules/` | Native Expo modules (`gdot-libsignal`, `gdot-hardware-keys`, `gdot-tls-pinning`, `gdot-mesh`, `gdot-encrypted-media`, `gdot-apk-updater`, `gdot-background-sync`) |
-| `server/` | ASP.NET Core 8 API, background workers, EF Core migrations, tests ([server/README.md](server/README.md)) |
+| `modules/` | Native Expo modules (`gdot-libsignal`, `gdot-hardware-keys`, `gdot-tls-pinning`, `gdot-mesh`, `gdot-encrypted-media`, `gdot-apk-updater`, `gdot-background-sync`, `gdot-pir`) |
+| `server/` | .NET 11 (ASP.NET Core) API, background workers, EF Core migrations, tests ([server/README.md](server/README.md)) |
+| `pir/` | Rust private-information-retrieval (PIR) sidecar for private online status, run next to the server ([pir/docs/SECURITY_AND_AUDIT_NOTES.md](pir/docs/SECURITY_AND_AUDIT_NOTES.md)) |
+| `locales/`, `assets/locales/` | Translation sources for 66 languages and the compressed language packs built from them ([locales/sources/README.md](locales/sources/README.md)) |
+| `patches/` | `patch-package` patches applied automatically by `npm install` |
 | `deploy/` | Production Docker Compose, Caddyfile, backup scripts, Prometheus/Grafana config |
 | `docs/` | Architecture, protocol, security and operations documentation |
 | `e2e/` | Detox end-to-end tests ([e2e/README.md](e2e/README.md)) |
@@ -32,7 +38,7 @@ GDOT Chat (`v0.4.0`, app id `com.gdotchat.app`) is a self-hosted, end-to-end enc
 
 Prerequisites: Node.js LTS, .NET 11 SDK, Docker, and Android Studio and/or Xcode. Expo Go is **not** supported because the app uses native modules.
 
-1. **Server** — follow [server/README.md](server/README.md): start PostgreSQL and MinIO with Docker, set the secrets it lists (via environment variables or `dotnet user-secrets`, never committed), and run the API.
+1. **Server** — follow [server/README.md](server/README.md): start PostgreSQL and the RustFS object store (the Compose service is still named `minio`) with Docker, set the secrets it lists (via environment variables or `dotnet user-secrets`, never committed), and run the API.
 2. **Client**
    ```bash
    npm install
@@ -52,6 +58,10 @@ dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj    # server tests
 npx tsc --noEmit                                           # type check
 npx eslint . --quiet                                       # lint
 npm run check:android-abis                                 # verify all 4 Android ABIs are supported
+npm run perf:check                                         # performance guards and size budgets (see docs/PERF_CI.md)
+node scripts/check-android-16kb.mjs --apk <path-to.apk>    # verify 16 KB native library alignment
+node scripts/build-locale-packs.mjs --check                # verify compressed language packs are up to date
+npm run test:e2e:run                                       # Detox Android E2E suites (see e2e/README.md)
 ```
 
 ## Documentation index
@@ -75,6 +85,10 @@ npm run check:android-abis                                 # verify all 4 Androi
 | [e2e/README.md](e2e/README.md) | End-to-end tests |
 | [tools/ca/README.md](tools/ca/README.md) | Private certificate authority |
 | [stores/README.md](stores/README.md) | Client state stores |
+| [CHANGELOG.md](CHANGELOG.md) | Changes in this release |
+| [docs/PERF_CI.md](docs/PERF_CI.md) | Performance guards and size budgets |
+| [locales/sources/README.md](locales/sources/README.md) | Translation sources and language packs |
+| [pir/docs/SECURITY_AND_AUDIT_NOTES.md](pir/docs/SECURITY_AND_AUDIT_NOTES.md) | Private online status (PIR) security notes |
 
 ## Contributing & AI Agent Guides
 

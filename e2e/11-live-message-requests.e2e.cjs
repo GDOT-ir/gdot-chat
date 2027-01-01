@@ -3,7 +3,7 @@ const {
   uniqueUser,
   DEFAULT_PIN,
   peerApi,
-  launchFreshApp,
+  launchReadyApp,
   registerWithPin,
   sleep,
 } = require("./harness/helpers.cjs");
@@ -62,7 +62,7 @@ describe("11 — Incoming requests and group invites appear live", () => {
   let groupTitle;
 
   beforeAll(async () => {
-    await launchFreshApp({ deleteData: true });
+    await launchReadyApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
     groupPeer = await peerApi.createPeer("livegrp");
     stranger = await peerApi.createPeer("livenew");

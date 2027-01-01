@@ -47,7 +47,7 @@ export default function VideoQualityScreen() {
                 <ThemedText style={styles.sub}>{label.subtitle}</ThemedText>
               </View>
               <View style={[styles.radio, selected && styles.radioSelected]}>
-                {selected ? <View style={styles.radioDot} /> : null}
+                {selected ? <View testID={"video-quality-" + q + "-selected"} style={styles.radioDot} /> : null}
               </View>
             </ScalePressable>
           );

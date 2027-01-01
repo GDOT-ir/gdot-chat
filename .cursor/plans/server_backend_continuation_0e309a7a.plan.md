@@ -20,6 +20,9 @@ todos:
 isProject: false
 ---
 
+> **Historical:** this early backend plan is kept for reference only; it does not describe the current server.
+
+
 # Gdot Chat Server — Continuation Plan
 
 ## Current state vs original plan

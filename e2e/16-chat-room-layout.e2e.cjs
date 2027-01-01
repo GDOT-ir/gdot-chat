@@ -46,7 +46,9 @@ function near(actual, expected, description, tolerance = TOLERANCE) {
 }
 
 function isKeyboardOpen() {
-  return /mInputShown=true|mIsInputViewShown=true|isInputViewShown=true/.test(
+  // mIsInputViewShown stays true with a hardware keyboard even when the soft keyboard is not on
+  // screen (mInputShown=false), so only mInputShown tells whether the keyboard is actually shown.
+  return /\bmInputShown=true/.test(
     adb(["shell", "dumpsys", "input_method"]),
   );
 }
@@ -152,12 +154,6 @@ async function openRow(title) {
   await element(by.id(await findRow(title))).tap();
 }
 
-function densityScale() {
-  const text = adb(["shell", "wm", "density"]);
-  const values = [...text.matchAll(/(\d+)/g)].map((m) => Number(m[1]));
-  return (values.at(-1) || 160) / 160;
-}
-
 async function tapInputAt(room, position) {
   const inputId = room + "-composer-input";
   const input = await frameOf(inputId);
@@ -188,14 +184,11 @@ async function tapInputAt(room, position) {
   assert.ok(x > input.x && x < input.x + input.width, "Tap point is outside the input");
   const y = input.y + input.height / 2;
   if (device.getPlatform() === "android") {
-    const density = densityScale();
-    adb([
-      "shell",
-      "input",
-      "tap",
-      String(Math.round(x * density)),
-      String(Math.round(y * density)),
-    ]);
+    // Detox frames on Android are already in physical pixels, so the old code, which scaled
+    // them by the density again, tapped below the screen. tapAtPoint is no alternative: its
+    // injected touches low on the screen were taken by the gesture-navigation handler
+    // (y around 2946 of 2992) and never focused the input. An unscaled adb tap lands on the spot.
+    adb(["shell", "input", "tap", String(Math.round(x)), String(Math.round(y))]);
   } else {
     await element(by.id(inputId)).tapAtPoint({ x: x - input.x, y: y - input.y });
   }
@@ -208,7 +201,8 @@ function keyboardTop() {
     if (!line.includes("type=ime ") || !/visible=true/.test(line)) continue;
     const m = line.match(/frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/);
     if (m && Number(m[4]) > Number(m[2])) {
-      return Number(m[2]) / densityScale();
+      // dumpsys reports pixels and Detox frames on Android are pixels too, so no density scaling.
+      return Number(m[2]);
     }
   }
   return null;
@@ -248,10 +242,27 @@ async function withSoftwareKeyboardDisabled(fn) {
 describe("16 — Chat room bottom bars and first-message layout", () => {
   const username = uniqueUser("layout");
 
+  let previousShowIme = null;
+
   beforeAll(async () => {
+    if (device.getPlatform() === "android") {
+      // The emulator has a hardware keyboard (hw.keyboard=yes) and hides the soft keyboard
+      // unless this setting is on, so make the soft keyboard show deterministically.
+      previousShowIme = adb(["shell", "settings", "get", "secure", "show_ime_with_hard_keyboard"]).trim();
+      adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1"]);
+    }
     await launchFreshApp({ deleteData: true });
     await registerWithPin({ username, pin: DEFAULT_PIN });
   }, 240000);
+
+  afterAll(async () => {
+    if (device.getPlatform() !== "android" || previousShowIme === null) return;
+    if (previousShowIme === "null" || previousShowIme === "") {
+      adb(["shell", "settings", "delete", "secure", "show_ime_with_hard_keyboard"]);
+    } else {
+      adb(["shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", previousShowIme]);
+    }
+  });
 
   beforeEach(async () => {
     await hideKeyboard();

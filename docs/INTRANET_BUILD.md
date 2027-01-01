@@ -55,7 +55,7 @@ tools/build/build-release-apk.sh --check-only
 tools/build/build-release-apk.sh
 ```
 
-This runs `./gradlew assembleIntranetRelease` (the `intranet` product flavor: direct APK with the self-updater; the `play` flavor — `./gradlew bundlePlayRelease` — omits `REQUEST_INSTALL_PACKAGES` and the update FileProvider), verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), and prints each APK path and SHA-256 checksum.
+This runs `./gradlew assembleIntranetRelease` (the `intranet` product flavor: direct APK with the self-updater; the `play` flavor — `./gradlew bundlePlayRelease` — omits `REQUEST_INSTALL_PACKAGES` and the update FileProvider), verifies the APK signature via `apksigner verify --print-certs` (automatically checking `PATH` and `$ANDROID_HOME/build-tools`), checks 16 KB native library alignment with `scripts/check-android-16kb.mjs`, and prints each APK path and SHA-256 checksum. Other options: `--check-only` (verify signing config, libsignal hashes, and ABI support without building) and `--from-apk-dir <dir>` (skip Gradle and collect, verify, and stage APKs that were already built in `<dir>`).
 
 **Per-ABI APKs (PERF-08):** the release build is split into four ABI-specific APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) plus a universal APK, written to `android/app/build/outputs/apk/intranet/release/`. The script stages them as `gdot-chat-<versionCode>-<abi>.apk` and `gdot-chat-<versionCode>.apk` (the names `UpdatesController` serves); use `--out-dir <dir>` and `--version-code <N>` to control staging. Before building it runs `npm run check:android-abis` (`scripts/check-android-abis.mjs`), which fails if any native library is missing an ABI; skip with `--skip-abi-check` only for debugging. Override target ABIs with `-PgdotSplitAbis=...`. Play (`bundle*`) builds do not use ABI splits because Google Play splits the AAB itself.
 
@@ -79,7 +79,7 @@ Once your npm and Gradle caches have been warmed on a connected machine:
 ## 6. Android Auto Backup & Local-Only Backup Policy
 
 - `plugins/with-gdot-intranet.js` sets `android:allowBackup="false"` and `android:fullBackupContent="false"` and strips leftover `expo.modules.updates.*` manifest metadata so Android never uploads app data to Google Drive.
-- Encrypted backups are handled solely by GDOT-chat's own backup flow. In **Settings → Intranet & local-only**, users can enable **Local-only backups (Intranet mode)** to restrict backups strictly to local device storage and block the Android share sheet / cloud apps.
+- Encrypted backups are handled solely by GDOT-chat's own backup flow. In **Settings → Intranet & local-only**, users can enable **Keep backups on this phone only** to restrict backups strictly to local device storage and block the Android share sheet / cloud apps.
 
 ## 7. Offline Update Signing & Self-Hosted Distribution
 
@@ -108,7 +108,7 @@ Run these checks on your S23+ after building a locally signed release APK (`tool
 3. **Simulated Google-blocked fallback:** in `Auto` mode (with FCM unconfigured or blocked), confirm status reads `Active: Direct / Intranet WebSocket` and messages arrive without loss; toggle `Direct / Intranet` and `Off` to verify service start/stop.
 4. **Sideloaded signed update & tamper rejection:** host a signed manifest (`versionCode` higher than installed) in `Updates:Directory`, tap **Check for updates -> Download -> Install** in Settings (and verify the `426 Update required` screen's **Check & Download Update** button). Then flip 1 byte in the hosted APK without re-signing and confirm the app rejects it with a SHA-256 error and deletes the cached file.
 
-### 5.1 Pinned `libsignal` Offline Mirror
+### 8.1 Pinned `libsignal` Offline Mirror
 
 Before running an air-gapped Android build, verify (and optionally export) the pinned `org.signal:libsignal-{android,client}:0.109.3` Maven artifacts:
 

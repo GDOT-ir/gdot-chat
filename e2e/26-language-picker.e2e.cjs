@@ -3,35 +3,40 @@
  */
 const {
   DEFAULT_PIN,
-  registerFreshAccount,
-  tapById,
-  typeTextById,
-  waitVisible,
+  launchFreshApp,
+  registerWithPin,
+  waitAndTap,
+  openTabReady,
+  scrollAndTap,
+  waitAndType,
 } = require("./harness/helpers.cjs");
 
 describe("26 — Language picker (68 languages)", () => {
   beforeAll(async () => {
     const username = "e2e_lang_" + Date.now().toString(36);
-    await registerFreshAccount(username, DEFAULT_PIN);
+    await launchFreshApp({ deleteData: true });
+    await registerWithPin({ username, pin: DEFAULT_PIN });
   });
 
   it("opens Settings -> Language, searches and picks RTL Persian, sees restart notice, searches Arabic, and switches back to English", async () => {
-    await tapById("tab-settings");
-    await tapById("settings-row-language");
-    await waitVisible("language-screen");
-    await waitVisible("language-search-input");
-    await waitVisible("language-option-system");
-    await waitVisible("language-option-en");
-    await waitVisible("language-option-fa");
+    await openTabReady("settings");
+    await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
+    // The row can be below the fold, so scroll Settings until it is visible.
+    await scrollAndTap("settings-row-language", "settings-screen");
+    await waitFor(element(by.id("language-screen"))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.id("language-search-input"))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.id("language-option-system"))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.id("language-option-en"))).toBeVisible().withTimeout(20000);
+    await waitFor(element(by.id("language-option-fa"))).toBeVisible().withTimeout(20000);
 
-    await tapById("language-option-fa");
-    await waitVisible("language-restart-notice");
+    await waitAndTap("language-option-fa");
+    await waitFor(element(by.id("language-restart-notice"))).toBeVisible().withTimeout(20000);
 
-    await typeTextById("language-search-input", "Arabic");
-    await waitVisible("language-option-ar");
+    await waitAndType("language-search-input", "Arabic");
+    await waitFor(element(by.id("language-option-ar"))).toBeVisible().withTimeout(20000);
 
     await element(by.id("language-search-input")).clearText();
-    await tapById("language-option-en");
-    await waitVisible("language-option-en");
+    await waitAndTap("language-option-en");
+    await waitFor(element(by.id("language-option-en"))).toBeVisible().withTimeout(20000);
   });
 });

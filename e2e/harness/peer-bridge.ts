@@ -191,7 +191,9 @@ const server = http.createServer(async (req, res) => {
         const groupId = String(body.groupId || "");
         const text = String(body.text || "");
         await stack.syncService.syncGroups();
-        const q = await stack.syncService.enqueueOutgoing(groupId, text);
+        // Group messages must go through the group sender-key path; the 1:1 path looks the group
+        // id up as a direct conversation and fails with "Conversation not found".
+        const q = await stack.syncService.enqueueGroupOutgoing(groupId, text);
         await q.delivered;
         return sendJson(res, 200, { ok: true, groupId });
       }

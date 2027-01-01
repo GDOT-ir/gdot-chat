@@ -43,3 +43,6 @@ Before merging a change that introduces any of the following, confirm the matchi
 - [ ] `npx tsc --noEmit` & `npm run lint`
 - [ ] `npx vitest run` & `npm run test:ui` (if client changed)
 - [ ] `dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj --no-restore` (if server changed)
+- [ ] Translations changed? `node scripts/validate-locale.mjs <localeCode>` and `node scripts/build-locale-packs.mjs --check`
+- [ ] Native/Android build changed? `node scripts/check-android-16kb.mjs --apk <path-to.apk>`
+- [ ] Docs and `CHANGELOG.md` updated for user-visible or operator-visible changes

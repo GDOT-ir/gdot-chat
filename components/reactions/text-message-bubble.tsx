@@ -27,6 +27,10 @@ export type TextMessageBubbleProps = {
   myId: string;
   highlightEmoji?: string | null;
   onLongPress: (messageId: string, layout: { x: number; y: number }) => void;
+  /** Tap on the text bubble (group receipt toggle). Long-press is unaffected. */
+  onPress?: (messageId: string) => void;
+  /** Extra text appended to the bubble's screen-reader label (e.g. hidden receipt). */
+  accessibilitySuffix?: string;
   onReactionPress: (messageId: string, emoji: string) => void;
 };
 
@@ -46,6 +50,8 @@ export function TextMessageBubble({
   myId,
   highlightEmoji,
   onLongPress,
+  onPress,
+  accessibilitySuffix,
   onReactionPress,
 }: TextMessageBubbleProps) {
   const wrapRef = useRef<ComponentRef<typeof View>>(null);
@@ -58,6 +64,10 @@ export function TextMessageBubble({
       <Pressable
         ref={wrapRef}
         delayLongPress={300}
+        onPress={onPress ? () => onPress(messageId) : undefined}
+        accessibilityLabel={
+          accessibilitySuffix ? `${text}. ${accessibilitySuffix}` : undefined
+        }
         onLongPress={() => {
           void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
           wrapRef.current?.measureInWindow((x, y, _w, h) => {

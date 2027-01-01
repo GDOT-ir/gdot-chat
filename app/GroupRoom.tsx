@@ -136,6 +136,8 @@ export default function GroupRoomScreen() {
   const [expandedReceiptId, setExpandedReceiptId] = useState<string | null>(
     null,
   );
+  // The receipt line under an outgoing message stays hidden until that bubble is tapped.
+  const [visibleReceiptId, setVisibleReceiptId] = useState<string | null>(null);
   const [activePlaybackId, setActivePlayback] = useState<string | null>(null);
 
   const composerRef = useRef<RoomComposerHandle>(null);
@@ -522,6 +524,10 @@ export default function GroupRoomScreen() {
   const onToggleReceipt = useCallback((messageId: string) => {
     setExpandedReceiptId((cur) => (cur === messageId ? null : messageId));
   }, []);
+  const onToggleReceiptVisibility = useCallback((messageId: string) => {
+    setVisibleReceiptId((cur) => (cur === messageId ? null : messageId));
+    setExpandedReceiptId(null);
+  }, []);
   const onActivatePlayback = useCallback(
     (mid: string) => setActivePlayback(mid),
     [],
@@ -561,7 +567,9 @@ export default function GroupRoomScreen() {
         }
         receipt={receiptLabels[item.id]}
         isReceiptExpanded={expandedReceiptId === item.id}
+        isReceiptVisible={visibleReceiptId === item.id}
         onToggleReceipt={onToggleReceipt}
+        onToggleReceiptVisibility={onToggleReceiptVisibility}
         onLongPress={handleMessageLongPress}
         onReactionPress={handleReactionPress}
         onActivatePlayback={onActivatePlayback}
@@ -574,6 +582,7 @@ export default function GroupRoomScreen() {
       activePlaybackId,
       currentUserId,
       expandedReceiptId,
+      visibleReceiptId,
       handleMessageLongPress,
       handleReactionPress,
       highlightState,
@@ -582,6 +591,7 @@ export default function GroupRoomScreen() {
       onDownloadMedia,
       onMediaError,
       onToggleReceipt,
+      onToggleReceiptVisibility,
       receiptLabels,
     ],
   );

@@ -285,3 +285,7 @@ Details, checks, and workflows: [SECURITY_CI.md](SECURITY_CI.md).
 ## 9. Minimum App Version Floor (P2-15)
 
 `Client:MinVersion` defaults to and cannot go below `0.4.0`; the server refuses to start with a lower or malformed value. Older clients get `426 UPGRADE_REQUIRED`. Raise it only for a deliberate breaking cutover. See [server/README.md](../server/README.md).
+
+## Private Online Status Sidecar (PIR)
+
+The production Compose file does not start the PIR sidecar. It has its own file, `pir/deploy/docker-compose.pir.yml`, which uses `network_mode: none` and talks to the API only through a shared Unix socket. `PirStatus:Enabled` defaults to `true`; set `PirStatus:SocketPath` to that socket (local development can use `PirStatus:BaseUrl`, default `http://127.0.0.1:9105`). See [pir/docs/SECURITY_AND_AUDIT_NOTES.md](../pir/docs/SECURITY_AND_AUDIT_NOTES.md).

@@ -5,6 +5,7 @@ const {
   registerWithPin,
   openTab,
   scrollSettingsTo,
+  goBackTo,
 } = require("./harness/helpers.cjs");
 
 describe("Storage, auto-download, and settings wording", () => {
@@ -30,7 +31,10 @@ describe("Storage, auto-download, and settings wording", () => {
     await openTab("settings");
     await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
     await scrollSettingsTo("settings-row-auto-download");
-    await expect(element(by.id("settings-row-auto-download"))).toHaveText("Auto-download mediaPhotos, videos, voice notes, and files from accepted contacts and groupsWi-Fi only");
+    // The row is a Pressable (a ViewGroup), and toHaveText only matches TextViews, so check its child texts.
+    for (const part of ["Auto-download media", "Photos, videos, voice notes, and files from accepted contacts and groups", "Wi-Fi only"]) {
+      await expect(element(by.text(part).withAncestor(by.id("settings-row-auto-download")))).toExist();
+    }
     await element(by.id("settings-row-auto-download")).tap();
     await waitFor(element(by.id("auto-download-screen"))).toBeVisible().withTimeout(15000);
     await element(by.id("auto-download-always")).tap();
@@ -39,6 +43,8 @@ describe("Storage, auto-download, and settings wording", () => {
   }, 180000);
 
   it("shows the chosen theme name instead of a fixed System label", async () => {
+    // The previous test ends on the auto-download screen, which covers the tab bar.
+    await goBackTo("settings-screen");
     await openTab("settings");
     await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
     await scrollSettingsTo("settings-row-appearance");

@@ -9,7 +9,7 @@ AI coding agents should also read [AGENTS.md](AGENTS.md) and the scoped subsyste
 - **Node.js** (LTS) and **npm**
 - **Expo / React Native** toolchain (Android Studio / SDK for Android; Xcode + CocoaPods on macOS for iOS)
 - **.NET 11 SDK** (for `server/`)
-- **Docker** (for local PostgreSQL + MinIO via `server/docker-compose.yml`)
+- **Docker** (for local PostgreSQL and the RustFS object store via `server/docker-compose.yml`; the object-store service is still named `minio`)
 
 ## Local development setup
 
@@ -17,6 +17,7 @@ AI coding agents should also read [AGENTS.md](AGENTS.md) and the scoped subsyste
    ```bash
    npm install
    ```
+   `npm install` also applies the dependency patches in `patches/` through `patch-package`. Keep each patch named after the installed package version.
 2. **Start backend dependencies & API:**
    ```bash
    docker compose -f server/docker-compose.yml up -d
@@ -63,13 +64,24 @@ npm run test:ui
 dotnet test server/GdotChat.Tests/GdotChat.Tests.csproj
 npx tsc --noEmit
 npx eslint . --quiet
+npm run perf:check
+```
+
+If you changed translations, also run:
+
+```bash
+node scripts/validate-locale.mjs <localeCode>
+node scripts/build-locale-packs.mjs --check
 ```
 
 If you touched native modules, plugins, or Android build configs, also run:
 
 ```bash
 npm run check:android-abis
+node scripts/check-android-16kb.mjs --apk <path-to.apk>
 ```
+
+`npm run clean-start` resets the local development environment and, unless you pass `--no-wipe-server`, deletes the local server's Docker volumes (database and object storage). Do not run it against data you need.
 
 ## Security vulnerability reporting
 

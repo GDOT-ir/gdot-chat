@@ -118,12 +118,11 @@ server `UsernameRules.cs`).
 - `POST /messages` → `{ envelopeId }`
 - `GET /messages/pending?limit=50`
 - `POST /messages/{envelopeId}/ack`
-- `POST /attachments` `{ recipientUserId, sizeBytes }` (1:1) or `{ groupId, sizeBytes }` (group) → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`. Not tied to one device: all of the contact's devices / members' devices (and the sender's other devices for 1:1) may download; see [e2ee-media.md §17](./e2ee-media.md). Since Phase 3 round 1 a 1:1 blob is kept until every deliverable device of the contact **and every other deliverable device of the sender** present at creation has called `download-complete` (or the TTL ends) — our own devices show and always download media we sent.
+- `POST /attachments` `{ recipientUserId, sizeBytes }` (1:1) or `{ groupId, sizeBytes }` (group) → `{ attachmentId, chunkSizeBytes, chunkCount, expiresAt }`. Not tied to one device: all of the contact's devices / members' devices (and the sender's other devices for 1:1) may download; see [e2ee-media.md §17](./e2ee-media.md). Anonymous downloads do not send a `download-complete` acknowledgement, so attachment ciphertext is removed by the TTL (or when the sender deletes it).
 - `PUT /attachments/{id}/chunks/{index}` (raw `application/octet-stream`)
 - `GET /attachments/{id}`
 - `POST /attachments/{id}/complete`
-- `GET /attachments/{id}/chunks/{index}` (raw ciphertext)
-- `POST /attachments/{id}/download-complete`
+- `GET /attachments/{id}/chunks/{index}/anonymous` (raw ciphertext; `[AllowAnonymous]`, authorized by the `X-Gdot-Download-Token` header). The download token is carried inside the E2EE descriptor (`downloadToken`). The old signed-in chunk download and attachment `download-complete` routes were removed.
 - `DELETE /attachments/{id}`
 
 Decrypted Signal payloads are versioned JSON (`v=1`, `t=text|media|reaction|receipt|group_control|timer`). Legacy plaintext strings remain valid text. Media bytes never go through `/messages`. See [e2ee-media.md](./e2ee-media.md).
@@ -345,9 +344,8 @@ transfer never run at the same time (BUSY).
 
 - `gdot.db` via `expo-sqlite` + `useSQLCipher: true`, `PRAGMA key` from KEK
 - Composer drafts and profile fields: SQLCipher (`composer_drafts`, `local_profile`) — not AsyncStorage
-- **MVP client crypto:** `@privacyresearch/libsignal-protocol-typescript` on Hermes via `lib/crypto/signal-engine.ts`
+- **Client crypto:** official native Signal `libsignal` through `modules/gdot-libsignal` (see [LIBSIGNAL.md](./LIBSIGNAL.md)). The TypeScript port `@privacyresearch/libsignal-protocol-typescript` is kept only as a dev/test dependency.
 - **Hermes polyfill:** `index.ts` → `lib/polyfills.ts` (`@borewit/text-codec`) — required on iOS/Android for `utf-16le` TextDecoder support
-- **Native libsignal** (`LibSignalClient` / Rust core): **deferred**; not required for T2 MVP
 - Pre-key upload: `PUT /v1/devices/{deviceId}/prekeys` on sync start and when replenishing. The first sync start after a fresh registration skips this upload if the registered device still has enough local prekeys and the server has not sent `PreKeysLow`.
 - Backup files (Round 3): temporary copies in `cache/gdot-backup-tmp` (wiped on start and when the screen closes); "kept in this app" copies in `document/gdot-backups`. Restore journal in `backup_state` / `backup_restore_items` (migration 024).
 
@@ -405,8 +403,8 @@ Details: [server/README.md](../server/README.md).
 - **Sender certificates (`gdot/sender-cert/v1`):** Issued at `GET /v1/sealed/sender-certificate` (authenticated), signed by a dedicated server Ed25519 key (`SealedSender:CertSigningKey`, advertised on `GET /v1/server/info` as `senderCertPublicKey` and pinned per server profile). Certificates bind `(senderUserId, senderDeviceId, senderIdentityKey, expiresAt)` with a 24-hour lifetime.
 - **Sealed envelope (`gdot/sealed-sender/v1`):** Outer ephemeral X25519 + HKDF-SHA-256 + AES-256-GCM layer addressed to the recipient device's public identity key, wrapping `(senderCertificate, innerSignalMessageType, innerSignalCiphertext)` padded to fixed size buckets. Existing Signal sessions remain unchanged.
 - **Unidentified delivery routes:** `POST /v1/sealed/messages` (1:1, receipts, sender-key distribution, own-device sync) and `POST /v1/sealed/groups/{groupId}/messages` (group fan-out, including the sender's own device so omission does not leak the sender) accept envelopes without a sender JWT and persist `SenderDeviceId = null` with `Sealed = true`.
-- **Delivery access keys:** Each device generates a 16-byte random delivery access key, registers only its SHA-256 hash on the server (`PUT /v1/devices/me/delivery-access-key`), and shares the raw key inside E2EE payloads (`dk` / `gdk`). Policy defaults to `contacts` (access key required) with an opt-in `anyone` mode for message requests; strangers otherwise fall back to identified sends during the dual-accept rollout window.
-- **Anonymous attachment uploads:** Clients request a short-lived one-time upload token (`POST /v1/sealed/attachments/token`) and upload chunks anonymously (`POST /v1/sealed/attachments`) so `attachments.SenderDeviceId` stays `null`.
+- **Delivery access keys:** Each device generates a 16-byte random delivery access key, registers only its SHA-256 hash on the server (`PUT /v1/devices/me/delivery-access`), and shares the raw key inside E2EE payloads (`dk` / `gdk`). Policy defaults to `contacts` (access key required) with an opt-in `anyone` mode for message requests; strangers otherwise fall back to identified sends during the dual-accept rollout window.
+- **Anonymous attachment uploads:** Clients request a short-lived one-time upload token (`POST /v1/sealed/attachments/upload-token`) and upload chunks anonymously (`POST /v1/sealed/attachments`) so `attachments.SenderDeviceId` stays `null`.
 
 ### Key Transparency Witnesses (`gdot/kt-witness/v1`)
 
@@ -433,12 +431,12 @@ GDOT-chat `0.4.0` replaces the legacy JavaScript Signal implementation with Sign
   - `@privacyresearch/libsignal-protocol-typescript` is removed from all production code paths and `package.json` `dependencies` (enforced by `lib/crypto/no-legacy-signal-in-prod.test.ts`).
 - **1:1 PQXDH + Double Ratchet (Protocol Version 4):**
   - Every device generates and uploads **Kyber-1024** post-quantum prekeys (one signed last-resort Kyber prekey + batch of one-time Kyber prekeys) alongside Curve25519 signed/one-time prekeys.
-  - Server stores them in `kyber_pre_keys` (EF Core migration `AddKyberPreKeys`) and returns `kyberPreKeyId`, `kyberPreKeyPublic`, and `kyberPreKeySignature` in `GET /v1/keys/{userId}` prekey bundles.
+  - Server stores them in `kyber_pre_keys` (EF Core migration `AddKyberPreKeys`) and returns `kyberPreKeyId`, `kyberPreKeyPublic`, and `kyberPreKeySignature` in `GET /v1/users/{userId}/devices/{deviceId}/prekey-bundle`.
   - Identity keys (33-byte `0x05`-prefixed Curve25519), safety numbers, and XEdDSA signatures are byte-for-byte compatible with prior releases — contacts do **not** need to re-verify safety numbers.
 - **Clean `0.4.0` Cutover:**
   - Official `libsignal` emits Signal protocol version 4 messages, which are incompatible with legacy v3 clients.
   - App version and server minimum supported version are bumped to `0.4.0` (older clients receive `426 Upgrade Required` and can self-update via Round 5 `/v1/updates/*`).
-  - On first launch of `0.4.0`, `lib/crypto/libsignal-cutover.ts` drops legacy v3 sessions once, uploads fresh Kyber-1024 prekeys, rebuilds sessions with PQXDH, and displays a one-time notice confirming that safety numbers did not change.
+  - On first launch of `0.4.0`, `lib/session/libsignal-cutover.ts` drops legacy v3 sessions once, uploads fresh Kyber-1024 prekeys, rebuilds sessions with PQXDH, and displays a one-time notice confirming that safety numbers did not change.
 - **Group Sender Keys on `libsignal`:**
   - Group message encryption/decryption uses `libsignal`'s audited Rust `SenderKeyDistributionMessage` and `groupEncrypt` / `groupDecrypt`, rotating sender keys on member removal.
 - **Sealed Sender on `libsignal`:**

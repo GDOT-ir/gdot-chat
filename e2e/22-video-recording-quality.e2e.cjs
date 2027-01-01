@@ -29,12 +29,15 @@ async function openQualityScreen() {
   await waitFor(element(by.id("video-quality-screen"))).toBeVisible().withTimeout(15000);
 }
 
+// Detox on Android does not report accessibilityState, so the app marks the selected option
+// with a "video-quality-<q>-selected" dot.
 async function isSelected(q) {
-  const attrs = await element(by.id("video-quality-" + q)).getAttributes();
-  const node = attrs.elements ? attrs.elements[0] : attrs;
-  const state = node.accessibilityState || {};
-  if (typeof state.selected === "boolean") return state.selected;
-  return node.selected === true;
+  try {
+    await expect(element(by.id("video-quality-" + q + "-selected"))).toExist();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function expectSelected(q) {
@@ -47,7 +50,7 @@ async function expectSelected(q) {
 async function expectRowLabel(q) {
   await goBackTo("settings-screen");
   await scrollSettingsTo("settings-row-voice-video");
-  await expect(element(by.text(LABELS[q])).withAncestor(by.id("settings-row-voice-video"))).toExist();
+  await expect(element(by.text(LABELS[q]).withAncestor(by.id("settings-row-voice-video")))).toExist();
 }
 
 describe("22 video message recording quality", () => {

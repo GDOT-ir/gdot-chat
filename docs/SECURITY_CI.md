@@ -7,14 +7,14 @@ This document describes the automated security checks configured for the **publi
 | File | Purpose | Runs When |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | TypeScript, ESLint, Vitest, Jest UI tests, `.NET` tests, and Server E2E | Push to `main`, PRs, manual |
-| `.github/workflows/android.yml` | Fresh Expo prebuild, `assembleIntranetDebug`, ABI check, API 34 emulator smoke test | Push to `main`, PRs, manual |
+| `.github/workflows/android.yml` | Fresh Expo prebuild, `assembleIntranetDebug`, ABI check, 16 KB native library alignment check (`node scripts/check-android-16kb.mjs --apk ...`), API 34 emulator smoke test | Push to `main`, PRs, manual |
 | `.github/workflows/ios.yml` | Swift smoke tests (`gdot-hardware-keys`, `gdot-tls-pinning`), `LibSignalClient` XCFramework, Simulator build | Push/PR touching iOS/native/lib paths |
 | `.github/workflows/security.yml` | `gitleaks`, Semgrep SAST + custom GDOT rules, npm/NuGet CVE audits, Trivy IaC/Docker scan, `npm run security:check` | Push to `main`, PRs, weekly Mon 04:23 UTC, manual |
 | `.github/workflows/codeql.yml` | GitHub CodeQL (`javascript-typescript` + `csharp` manual build of `GdotChat.Api.csproj`), `security-extended` queries | Push to `main`, PRs, weekly Mon 03:17 UTC, manual |
 | `.github/workflows/ai-security-review.yml` | Optional advisory AI security diff review on PRs touching sensitive paths (uses `pull_request`, never `pull_request_target`) | PRs touching security-sensitive paths |
 | `.gitleaks.toml` | Extends default gitleaks rules with GDOT secret rules (private keys, JWT/MinIO/Postgres/keystore/APNs/KT/SealedSender keys) | Used by `secret-scan` job & local `gitleaks` |
 | `.semgrep/gdot-security.yml` | Custom high-signal Semgrep invariants (no `dangerouslySetInnerHTML`, `eval`, global `crypto.randomUUID()`, hardcoded `http://`, raw SQL concat, disabled TLS cert validation, `allowBackup="true"`, `NSAllowsArbitraryLoads`, missing `kSecAttrSynchronizable`) | Used by `semgrep` job |
-| `.github/dependabot.yml` | Weekly grouped updates for `npm` (`/`), `nuget` (`/server`), `github-actions` (`/`), and `docker` (`/server/GdotChat.Api`) | Managed by GitHub Dependabot |
+| `.github/dependabot.yml` | Weekly grouped updates for `npm` (`/`), `nuget` (`/server`), `github-actions` (`/`), and Docker (`docker` for `/server/GdotChat.Api` and `/pir/deploy`, `docker-compose` for `/server`, `/deploy`, and `/pir/deploy`, plus `cargo` for `/pir`) | Managed by GitHub Dependabot |
 | `.github/pull_request_template.md` | Security, E2EE, API auth, parity, and verification checklist | Every new PR |
 
 ## Local Security Regression Gate (`npm run security:check`)
@@ -194,7 +194,7 @@ Every write endpoint and every sensitive GET endpoint carries an explicit `[Enab
 |---|---|---|---|
 | `message-ack` | 600 / 60s | device | `POST /v1/messages/{id}/ack` (client acks envelopes individually) |
 | `messages-pending` | 120 / 60s | device | `GET /v1/messages/pending` (30s steady poll + reconnect bursts) |
-| `attachment-lifecycle` | 240 / 60s | device | `GET /v1/attachments/{id}`, `POST .../complete`, `POST .../download-complete`, `DELETE /v1/attachments/{id}` |
+| `attachment-lifecycle` | 240 / 60s | device | `GET /v1/attachments/{id}`, `POST .../complete`, `DELETE /v1/attachments/{id}` (the attachment `download-complete` route was removed; anonymous chunk downloads use `attachments-chunk-download-anon`) |
 | `history-blob-lifecycle` | 600 / 60s | device | `POST /v1/history-blobs/{id}/complete`, `POST .../download-complete`, `DELETE /v1/history-blobs/{id}` |
 | `link-session-approve` | 15 / 3600s | user | `POST /v1/link-sessions/{id}/approve`, `.../cosign-draft`, `.../cosign` |
 | `link-session-read` | 60 / 60s | device | `GET /v1/link-sessions/{id}`, `GET /v1/link-sessions/cosign-requests` |
@@ -219,3 +219,15 @@ These guards intentionally do **not** allow-list Audit v6 findings so they fail 
 | CI workflow strictness | `security:check` | `lib/security/ci-strictness-guards.{ts,test.ts}` | Un-gated `continue-on-error: true`, `npm audit` critical-only threshold or `|| true`, SHA-pin guard presence (`SEC-62`) |
 | Decrypted image caching | `perf:check` | `lib/perf/decrypted-image-cache-guard.{ts,test.ts}` | `react-native` `Image` or missing/disk `cachePolicy` on `expo-image` in media/image components (`PERF-33`) |
 | Allow-list rationale verification | `security:check` | `server/GdotChat.Tests/Security/AllowlistReasonVerificationTests.cs`, `server/GdotChat.Tests/Integration/AccountDeletionSec22VerificationTests.cs`, `lib/security/async-storage-shape.test.ts` | Verifies `PUBLIC-BY-DESIGN`, `S2S-FILTER-COVERED`, `TEST-ONLY` (404 in Production), `GLOBAL-CAP-COVERED` (<= 2 MiB), `SEC-47` (413 over `ChunkSizeBytes`), `SEC-22` (triggers/RESTRICT FKs), and `AsyncStorage` `non-sensitive` value shapes |
+
+## Later Guards
+
+These guards were added after the Audit v6 table above:
+
+| Guard | File | Catches |
+| --- | --- | --- |
+| No console logging in release | `lib/security/no-console-guard.test.ts` | App `console.*` calls that would ship in release builds |
+| Keyboard privacy | `lib/security/keyboard-privacy-guard.test.ts` | Sensitive text inputs that ignore the keyboard-learning setting |
+| iOS file protection | `lib/security/ios-file-protection-guard.test.ts` | iOS files written without complete file protection |
+| Anonymous flows send no auth header | `lib/security/no-auth-header-anonymous-flows-guard.test.ts` | Anonymous upload or download requests that still attach the account login |
+| Media nonce uniqueness | `lib/security/media-nonce-uniqueness-guard.test.ts`, `lib/security/media-nonce-v2-native-vectors.test.ts` | Media chunk nonce derivation drifting between JavaScript and native code |

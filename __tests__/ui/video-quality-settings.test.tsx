@@ -49,6 +49,10 @@ describe("video recording quality settings", () => {
     }
     expect(screen.getByTestId("video-quality-hd").props.accessibilityState).toMatchObject({ selected: true });
     expect(screen.getByTestId("video-quality-original").props.accessibilityState).toMatchObject({ selected: false });
+    // The selected marker is what the Detox E2E reads, because Detox on Android does not expose accessibilityState.
+    expect(screen.getByTestId("video-quality-hd-selected")).toBeTruthy();
+    expect(screen.queryByTestId("video-quality-original-selected")).toBeNull();
+    expect(screen.queryByTestId("video-quality-standard-selected")).toBeNull();
   });
 
   it("selecting Original stores it", async () => {
@@ -56,6 +60,8 @@ describe("video recording quality settings", () => {
     await fireEvent.press(screen.getByTestId("video-quality-original"));
     expect(useMediaStore.getState().videoRecordingQuality).toBe("original");
     expect(screen.getByTestId("video-quality-original").props.accessibilityState).toMatchObject({ selected: true });
+    expect(screen.getByTestId("video-quality-original-selected")).toBeTruthy();
+    expect(screen.queryByTestId("video-quality-hd-selected")).toBeNull();
   });
 
   it("the Settings row opens the screen and shows the current choice", async () => {

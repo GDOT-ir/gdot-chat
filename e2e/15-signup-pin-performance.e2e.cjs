@@ -11,11 +11,12 @@ const {
   enterLockSecret,
   waitAndTap,
   waitAndType,
-  openTab,
+  openTabReady,
   scrollSettingsTo,
 } = require("./harness/helpers.cjs");
 
 const { execFileSync } = require("node:child_process");
+const assert = require("node:assert/strict");
 
 // Enable when the app was built with EXPO_PUBLIC_SIGNUP_TIMING=1.
 function readSignupTimingLogs() {
@@ -73,13 +74,13 @@ describe("15 — Signup PIN performance, lock, unlock and change PIN", () => {
     let submittedAt = 0;
     await registerWithPin({ username, pin, onPinSubmit: () => { submittedAt = Date.now(); } });
     const ms = logTiming("signup-pin-setup", submittedAt);
-    expect(ms).toBeLessThan(MAX_SETUP_MS);
+    assert.ok(ms < MAX_SETUP_MS, "signup PIN setup took " + ms + "ms");
     if (device.getPlatform() === "android" && process.env.EXPO_PUBLIC_SIGNUP_TIMING === "1") {
       const timings = readSignupTimingLogs();
       for (const step of ["create-kek", "open-db", "prepare-device", "create-account", "persist-account", "login", "navigate", "total"]) {
         const matches = timings.filter((t) => t.step === step);
-        expect(matches.length).toBeGreaterThan(0);
-        expect(matches[matches.length - 1].outcome).toBe("ok");
+        assert.ok(matches.length > 0, "missing signup timing for " + step);
+        assert.strictEqual(matches[matches.length - 1].outcome, "ok");
         console.log("[e2e-timing] " + step + ": " + matches[matches.length - 1].ms + "ms");
       }
     }
@@ -98,7 +99,8 @@ describe("15 — Signup PIN performance, lock, unlock and change PIN", () => {
   }, 180000);
 
   it("changes the PIN", async () => {
-    await openTab("settings");
+    await openTabReady("settings");
+    await waitFor(element(by.id("settings-screen"))).toBeVisible().withTimeout(20000);
     await scrollSettingsTo("settings-change-pin-row");
     await waitAndTap("settings-change-pin-row");
     await waitAndType("change-pin-current", pin);

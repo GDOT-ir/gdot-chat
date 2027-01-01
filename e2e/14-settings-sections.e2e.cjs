@@ -196,6 +196,8 @@ describe("14 — Settings categories and horizontal layout", () => {
     try {
       await expect(element(by.id("settings-screen"))).toBeVisible();
     } catch {
+      // A previous test may have left a stack screen open above the tabs.
+      await goBackTo("tab-settings");
       await openSettings();
     }
   });
@@ -276,8 +278,8 @@ describe("14 — Settings categories and horizontal layout", () => {
 
   it("opens the wired profile, devices, and appearance screens", async () => {
     const destinations = [
-      ["settings-row-edit-profile", /Username .* is set at registration/],
-      ["settings-row-appearance", /Choose a color palette for the app/],
+      ["settings-row-edit-profile", /Username .* is set at registration.*/],
+      ["settings-row-appearance", /Choose a color palette for the app.*/],
       ["settings-row-devices", null],
     ];
     for (const [id, destination] of destinations) {
@@ -285,6 +287,7 @@ describe("14 — Settings categories and horizontal layout", () => {
       await element(by.id(id)).tap();
       await waitFor(element(by.id("settings-screen"))).not.toBeVisible().withTimeout(15000);
       if (destination) {
+        // Android matches the whole text against a regex, so each pattern ends with .* to allow the rest of the sentence.
         await waitFor(element(by.text(destination))).toBeVisible().withTimeout(15000);
       }
       await goBackTo("settings-screen");

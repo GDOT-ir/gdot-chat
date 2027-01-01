@@ -1,6 +1,6 @@
 # Gdot Chat Server
 
-ASP.NET Core 8 ciphertext relay API compatible with the Expo client (`lib/api/`).
+.NET 11 (ASP.NET Core) ciphertext relay API compatible with the Expo client (`lib/api/`).
 
 ## Prerequisites
 
@@ -9,7 +9,7 @@ ASP.NET Core 8 ciphertext relay API compatible with the Expo client (`lib/api/`)
 
 ## Secrets (do not commit)
 
-The API **does not** store database passwords, MinIO keys, or `Jwt:SigningKey` in committed `appsettings*.json`.
+The API **does not** store database passwords, object-storage (RustFS) keys, or `Jwt:SigningKey` in committed `appsettings*.json`.
 
 Provide them via environment variables or .NET user-secrets:
 
@@ -17,7 +17,7 @@ Provide them via environment variables or .NET user-secrets:
 # PostgreSQL (full connection string including Password=)
 $env:ConnectionStrings__Default = "Host=localhost;Port=5433;Database=gdotchat;Username=gdot;Password=YOUR_DB_PASSWORD"
 
-# MinIO
+# Object storage (RustFS; the variable names keep the old MinIO names)
 $env:Minio__AccessKey = "YOUR_MINIO_ACCESS_KEY"
 $env:Minio__SecretKey = "YOUR_MINIO_SECRET_KEY"
 
@@ -31,7 +31,7 @@ dotnet user-secrets set "Minio:SecretKey" "YOUR_MINIO_SECRET_KEY" --project Gdot
 dotnet user-secrets set "Jwt:SigningKey" "paste-a-long-random-secret-at-least-32-chars" --project GdotChat.Api
 ```
 
-Docker / compose: set the same variables on the API service. Compose may still define local-only defaults for the Postgres/MinIO *containers* — change those for any shared or exposed environment.
+Docker / compose: set the same variables on the API service. Compose may still define local-only defaults for the Postgres/object-storage *containers* — change those for any shared or exposed environment.
 
 Startup **fails fast** if:
 
@@ -93,7 +93,7 @@ The default (Development) profile binds to `0.0.0.0` so it is reachable on your 
 
 PostgreSQL is exposed on **port 5433** (avoids conflict with a local Postgres on 5432).
 
-MinIO is bound to **127.0.0.1:9000** (S3 API) and **127.0.0.1:9001** (console). Mobile clients never talk to MinIO. The API reads:
+The object store is **RustFS** (`rustfs/rustfs:1.1.0`), an S3-compatible replacement for MinIO. The Compose service is still named `minio`, and the environment variables (`MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`) and configuration keys (`Minio:*`) keep their old names. It is bound to **127.0.0.1:9000** (S3 API) and **127.0.0.1:9001** (console). Mobile clients never talk to it directly. The API reads:
 
 | Key | Purpose |
 |-----|---------|
@@ -106,7 +106,7 @@ MinIO is bound to **127.0.0.1:9000** (S3 API) and **127.0.0.1:9001** (console). 
 | `Attachments:ChunkSizeBytes` | default 4 MiB |
 | `Attachments:TtlDays` | default 7 |
 
-Do not expose MinIO ports on `0.0.0.0`.
+Do not expose the object-storage ports on `0.0.0.0`.
 
 ## Phase 1 identity settings
 
@@ -139,14 +139,14 @@ SignalR URL is derived automatically in `lib/config.ts` from the API base URL.
 
 ```powershell
 cd server
-dotnet test
+dotnet test GdotChat.Tests/GdotChat.Tests.csproj
 ```
 
 Tests use Testcontainers with the local `postgres:18-alpine` image when available. To use an external database instead:
 
 ```powershell
 $env:GDOT_INTEGRATION_PG = "Host=localhost;Port=5432;Database=gdotchat_test;Username=...;Password=..."
-dotnet test
+dotnet test GdotChat.Tests/GdotChat.Tests.csproj
 ```
 
 ## Solution layout
@@ -197,3 +197,9 @@ Devices register their platform via `PUT /v1/devices/me/push-token` (`{ "token":
 ## S2S Federation Mesh Relay (D-04)
 
 Opt-in relay routing between federated servers. Endpoints (behind `S2SAuthFilter`): `POST /v1/s2s/routes`, `POST /v1/s2s/relay`, `POST /v1/s2s/relay/receipt`. Config section `Federation:Relay` (`Federation__Relay__Enabled`, off by default) in `GdotChat.Application/Options/FederationOptions.cs`. Migration `20261223054133_AddFederationMeshRelay`. Full documentation: [docs/FEDERATION.md](../docs/FEDERATION.md).
+
+## Profile Photos & Private Online Status
+
+- **Profile photos:** encrypted profile photo blobs are stored in object storage; the server keeps only ciphertext, the owner, size, and the SHA-256 hash of a client download token. Migrations: `AddProfilePhotos`, `AddProfilePhotoDownloadTokenHash`. Downloads use `GET /v1/profile-photos/{blobId}/anonymous` with `X-Gdot-Download-Token`.
+- **Private online status (PIR):** endpoints under `/v1/status/*` require a full session token. The API forwards PIR work to a separate Rust sidecar in `pir/`. Settings (`PirStatus` section): `PirStatus:Enabled` (default `true`), `PirStatus:SocketPath` (Unix socket shared with the sidecar), and `PirStatus:BaseUrl` (default `http://127.0.0.1:9105`, used for local development when no socket is set). Migration: `AddPirSlotAssignments`. The sidecar's own Compose file is `pir/deploy/docker-compose.pir.yml` (`network_mode: none`, Unix socket only). Security notes: [pir/docs/SECURITY_AND_AUDIT_NOTES.md](../pir/docs/SECURITY_AND_AUDIT_NOTES.md).
+- PIR hides which contact's status is being checked. It does not hide the requesting device's IP address from the server.

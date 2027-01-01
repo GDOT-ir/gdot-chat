@@ -15,6 +15,8 @@ const {
   waitAndType,
   sleep,
   adb,
+  pickGalleryFixture,
+  cleanupStaleGalleryFixtures,
 } = require("./harness/helpers.cjs");
 
 const BACKDROP = "composer-error-modal-backdrop";
@@ -87,37 +89,6 @@ function sum(color) {
   return color[0] + color[1] + color[2];
 }
 
-function screenNodes() {
-  let xml = "";
-  try {
-    xml = adb(["exec-out", "uiautomator", "dump", "/dev/tty"]);
-  } catch {
-    return [];
-  }
-  return [...xml.matchAll(/<node\s+([^>]*?)\/?\s*>/g)].map((match) => {
-    const attrs = {};
-    for (const a of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) attrs[a[1]] = a[2];
-    const bounds = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(attrs.bounds || "");
-    return {
-      text: attrs.text || "",
-      desc: attrs["content-desc"] || "",
-      id: attrs["resource-id"] || "",
-      pkg: attrs.package || "",
-      clickable: attrs.clickable === "true",
-      bounds: bounds ? bounds.slice(1).map(Number) : null,
-    };
-  }).filter((n) => n.bounds);
-}
-
-function tapNode(node) {
-  const [x1, y1, x2, y2] = node.bounds;
-  adb([
-    "shell", "input", "tap",
-    String(Math.round((x1 + x2) / 2)),
-    String(Math.round((y1 + y2) / 2)),
-  ]);
-}
-
 function describeRoom(room) {
   const prefix = room === "group" ? "group" : "chat";
   describe("13 — Composer error modal shadow: " + room, () => {
@@ -168,7 +139,9 @@ function describeRoom(room) {
       if (temp) fs.rmSync(temp, { recursive: true, force: true });
     });
 
-    function makeRejectedVideo() {
+    function makeRejectedVideo(
+      ) {
+      cleanupStaleGalleryFixtures();
       const token = randomUUID().replace(/-/g, "").slice(0, 16);
       const album = "gdot" + token;
       const name = "clip" + token + ".webm";
@@ -210,81 +183,10 @@ function describeRoom(room) {
       await waitAndTap(prefix + "-composer-attach", 20000);
       await waitAndTap(prefix + "-attach-gallery", 20000);
 
-      let selectedAlbum = false;
-      let selectedVideo = false;
-      let openedAlbums = false;
-      const deadline = Date.now() + 45000;
-      while (Date.now() < deadline) {
-        if (selectedVideo && await modalVisible()) {
-          return { baseline, modal: capture() };
-        }
-        const nodes = screenNodes();
-
-        if (selectedVideo) {
-          if (await modalVisible()) return { baseline, modal: capture() };
-          const confirm = nodes.find((n) =>
-            (/^(Add|Done|Select|OK)( \(\d+\))?$/i.test(n.text) || /^(Add|Done)$/i.test(n.desc)) &&
-            !n.pkg.startsWith("com.gdotchat.app"));
-          if (confirm) tapNode(confirm);
-          await sleep(150);
-          continue;
-        }
-
-        const permission = nodes.find((n) =>
-          n.id.endsWith(":id/permission_allow_all_button") ||
-          n.id.endsWith(":id/permission_allow_button") ||
-          n.id.endsWith(":id/permission_allow_foreground_only_button"));
-        if (permission) {
-          tapNode(permission);
-          continue;
-        }
-
-        const exact = nodes.find((n) => n.text === fixture.name || n.desc === fixture.name);
-        if (exact) {
-          selectedVideo = true;
-          tapNode(exact);
-          continue;
-        }
-
-        if (!selectedAlbum) {
-          const album = nodes.find((n) => n.text === fixture.album || n.desc.startsWith(fixture.album));
-          if (album) {
-            tapNode(album);
-            selectedAlbum = true;
-            continue;
-          }
-          if (!openedAlbums) {
-            const albums = nodes.find((n) =>
-              /^(Albums|Collections)$/i.test(n.text) || /^(Albums|Collections)$/i.test(n.desc));
-            if (albums) {
-              tapNode(albums);
-              openedAlbums = true;
-              continue;
-            }
-          }
-          const search = nodes.find((n) =>
-            n.id.endsWith("option_menu_search") || /^(Search|Search media|Search files)$/i.test(n.desc));
-          if (search && nodes.some((n) => n.pkg.includes("documentsui"))) {
-            tapNode(search);
-            await sleep(300);
-            adb(["shell", "input", "text", fixture.name]);
-            continue;
-          }
-        } else {
-          const video = nodes.find((n) =>
-            /^Video/i.test(n.desc) ||
-            n.id.endsWith("/icon_thumbnail") ||
-            n.id.endsWith("/icon_thumb")) ||
-            nodes.find((n) =>
-              !n.pkg.startsWith("com.gdotchat.app") &&
-              n.clickable &&
-              /\d{1,2}:\d{2}|video/i.test(n.desc));
-          if (video) {
-            selectedVideo = true;
-            tapNode(video);
-            continue;
-          }
-        }
+      await pickGalleryFixture(fixture, { isDone: modalVisible });
+      const end = Date.now() + 30000;
+      while (Date.now() < end) {
+        if (await modalVisible()) return { baseline, modal: capture() };
         await sleep(300);
       }
       throw new Error("Rejected video did not show the composer error modal: " + fixture.name);

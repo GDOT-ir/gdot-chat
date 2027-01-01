@@ -26,16 +26,50 @@ export interface FetchAndAckHost {
   isStopped: () => boolean;
   pullPending: () => Promise<void>;
   flushDueAcks?: () => Promise<void>;
+  setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
 }
 
 /**
  * Coordinates pending envelope fetch/dispatch, transient backoff, deferred pulls,
  * and group membership/sender-key catch-up.
  */
+const BASE_RETRY_DELAY_MS = 5_000;
+const MAX_RETRY_DELAY_MS = 30_000;
+
 export class SyncFetchAndAck {
   private transientBackoffUntil = 0;
+  private consecutiveFailures = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly host: FetchAndAckHost) {}
+
+  clearRetryTimer(): void {
+    if (this.retryTimer !== null) {
+      const clear = this.host.clearTimer ?? ((handle: ReturnType<typeof setTimeout>) => clearTimeout(handle));
+      clear(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  stop(): void {
+    this.clearRetryTimer();
+    this.transientBackoffUntil = 0;
+    this.consecutiveFailures = 0;
+  }
+
+  private scheduleRetry(delayMs: number): void {
+    if (this.host.isStopped() || !appLockStore.isUnlocked) return;
+    this.clearRetryTimer();
+    const set = this.host.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
+    const handle = set(() => {
+      this.retryTimer = null;
+      if (this.host.isStopped() || !appLockStore.isUnlocked) return;
+      void this.host.pullPending().catch(() => undefined);
+    }, Math.max(0, delayMs));
+    (handle as { unref?: () => void } | null)?.unref?.();
+    this.retryTimer = handle;
+  }
 
   async pullPendingInner(): Promise<void> {
     if (this.host.isOutboundInFlight()) {
@@ -53,6 +87,9 @@ export class SyncFetchAndAck {
       await this.host.flushDueAcks?.();
       await this.host.inbound.expireStaleMessageRequests();
       const envelopes = await this.host.messagesApi.getPending();
+      this.consecutiveFailures = 0;
+      this.transientBackoffUntil = 0;
+      this.clearRetryTimer();
       const localDeviceId = await this.host.authStore.getDeviceId();
       if (!localDeviceId) return;
 
@@ -74,11 +111,13 @@ export class SyncFetchAndAck {
         if (!this.host.isOutboundInFlight()) this.runDeferredPull();
         return;
       }
+      this.consecutiveFailures += 1;
       const retryDelayMs =
         e instanceof ApiError && e.status === 429 && typeof e.retryAfterMs === "number"
           ? e.retryAfterMs
-          : 5_000;
+          : Math.min(BASE_RETRY_DELAY_MS * 2 ** (this.consecutiveFailures - 1), MAX_RETRY_DELAY_MS);
       this.transientBackoffUntil = this.host.clock() + retryDelayMs;
+      this.scheduleRetry(retryDelayMs);
       if (__DEV__) {
         devWarn("[SyncService] pullPending failed", msg);
       }

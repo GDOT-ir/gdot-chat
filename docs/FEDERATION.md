@@ -102,7 +102,7 @@ Even though lookups traverse the user's home server (`/v1/federation/lookup?hand
 
 ## 6. Cross-Server Encrypted Media Proxy
 
-Encrypted `.genc` media chunks remain on the sender's home server (MinIO/storage is never exposed externally):
+Encrypted `.genc` media chunks remain on the sender's home server (object storage is never exposed externally):
 1. Sender creates a federated attachment (`POST /v1/attachments` with `federated: true`). The server returns a deterministic, unforgeable 32-byte capability token (`federationDownloadToken = SHA256(Ed25519_Sign("gdot/fed-att-tok/v1|" + attachmentId))`).
 2. Sender uploads encrypted `.genc` chunks and places `(attachmentId, senderServerDomain, federationDownloadToken, mediaKey, noncePrefix)` inside the E2EE Signal message.
 3. Recipient's phone requests `GET /v1/federation/attachments/{serverDomain}/{attachmentId}` on its own home server with `X-Gdot-Download-Token`.
@@ -204,3 +204,10 @@ Environment-variable form: `Federation__Relay__Enabled=true`, `Federation__Relay
 EF Core migration `20261223054133_AddFederationMeshRelay` adds the `relay_seen_entries` table and relay columns on `federated_peers` and `federated_outbox`. Apply it with the normal migration step (see [OPERATIONS.md](OPERATIONS.md)). For threat analysis see [THREAT_MODEL.md](THREAT_MODEL.md).
 
 > Not to be confused with the **phone-to-phone mesh** in [MESH.md](MESH.md), which works between nearby phones without any server.
+
+## 10. Federated Profile Photos and Online Status
+
+Besides attachments, federation also proxies profile photos and private online status:
+
+- Profile photos: the recipient's phone asks its own home server with `GET /v1/federation/profile-photos/{serverDomain}/{blobId}` and the `X-Gdot-Download-Token` header. The home server fetches the encrypted blob from the other server with `GET /v1/s2s/profile-photos/{blobId}`.
+- Online status: `GET /v1/federation/status/meta/{serverDomain}` and `POST /v1/federation/status/query/{serverDomain}` on the home server, forwarded as `GET /v1/s2s/status/meta` and `POST /v1/s2s/status/query`. PIR hides which contact's status is queried. It does not hide IP addresses.

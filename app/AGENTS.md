@@ -21,6 +21,11 @@ Read [../AGENTS.md](../AGENTS.md) first. This guide covers Expo Router screens i
    - Respect idle-lock and recorder-lock-exemption behavior covered by `__tests__/ui/lock-screen.test.tsx` and `__tests__/ui/auto-lock-provider.test.tsx`.
 4. **No secret or plaintext leakage in UI logs/telemetry:**
    - Never log message bodies, keys, PINs, or attachment plaintexts in `console.*` or crash telemetry.
+5. **Translated UI text:**
+   - User-visible strings go through `t()` from `lib/i18n`, not hardcoded English. See [../locales/sources/README.md](../locales/sources/README.md).
+6. **Chat UI behavior to preserve:**
+   - In group chats, the delivery/read receipt line under your own text message stays hidden until you tap that bubble. Screen readers still get the receipt from the bubble's accessibility label.
+   - The Chats list stays at the top when a new row (for example a new group invite) is inserted above the first row while the user is already at the top (`hooks/use-chats-list-top-pin.ts`).
 
 ## Verification commands
 

@@ -7,7 +7,7 @@ This document walks you through everything from zero: installing tools, running 
 | Piece | Technology | What it does |
 |-------|------------|--------------|
 | **Mobile app** | Expo (React Native) | Chat UI on iPhone/Android |
-| **Server** | ASP.NET Core 8 (.NET) | Stores accounts, relays encrypted messages |
+| **Server** | .NET 11 (ASP.NET Core) | Stores accounts, relays encrypted messages |
 | **Database** | PostgreSQL | Stores users, devices, message envelopes |
 
 The mobile app talks to the server over **HTTPS** (REST API) and **WebSockets** (SignalR for real-time notifications).
@@ -92,12 +92,12 @@ node --version
 npm --version
 ```
 
-You need **Node 18 or newer**.
+You need **Node.js 22** (the version pinned in `.mise.toml`).
 
 ### 2.3 .NET 11 SDK
 
 1. Download: https://dotnet.microsoft.com/download/dotnet/11.0
-2. Install **.NET SDK 8.x** (not just the runtime).
+2. Install **.NET SDK 11** (not just the runtime).
 3. Verify:
 
 ```powershell
@@ -141,7 +141,7 @@ On Windows you can still build iOS apps using **EAS Build** in the cloud (no Mac
 Open **PowerShell** and run:
 
 ```powershell
-cd C:\Users\mobas\Documents\projects
+cd <projects-folder>
 git clone <YOUR_REPO_URL> gdot-chat
 cd gdot-chat
 ```
@@ -149,7 +149,7 @@ cd gdot-chat
 If you already have the folder, just:
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat
+cd <projects-folder>\gdot-chat
 ```
 
 Install mobile app dependencies:
@@ -167,7 +167,7 @@ The server lives in the `server/` folder. It needs PostgreSQL running first.
 ### Step 4.1 — Start PostgreSQL with Docker
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat\server
+cd <projects-folder>\gdot-chat\server
 copy .env.example .env   # first time only, then fill in strong values (SEC-09)
 docker compose up -d
 ```
@@ -176,7 +176,7 @@ docker compose up -d
 
 What this does:
 
-- Starts PostgreSQL 16 in a container
+- Starts PostgreSQL 18 (`postgres:18-alpine`) in a container
 - Database name: `gdotchat`
 - Username: `gdot`
 - Password: the `POSTGRES_PASSWORD` from `server/.env`
@@ -241,7 +241,7 @@ Stop the server: press `Ctrl+C` in the terminal where it is running.
 Stop PostgreSQL:
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat\server
+cd <projects-folder>\gdot-chat\server
 docker compose down
 ```
 
@@ -267,6 +267,8 @@ EXPO_PUBLIC_API_URL=http://YOUR_PC_IP:5066/v1
 
 Replace `YOUR_PC_IP` with your computer's local network IP.
 
+> **Plain HTTP only works for `localhost`, `127.0.0.1`, and `10.0.2.2`.** Debug Android builds allow unencrypted HTTP only for those three hosts (the emulator reaches the PC as `10.0.2.2`). A physical phone cannot use `http://<PC LAN IP>:5066`. For a physical Android phone on USB, run `adb reverse tcp:5066 tcp:5066` and set `EXPO_PUBLIC_API_URL=http://127.0.0.1:5066/v1`. Otherwise use HTTPS. Release builds allow HTTPS only.
+
 **Find your IP on Windows:**
 
 ```powershell
@@ -278,8 +280,10 @@ Look for **IPv4 Address** under your Wi‑Fi adapter, e.g. `192.168.0.177`.
 **Example `.env`:**
 
 ```env
-EXPO_PUBLIC_API_URL=http://192.168.0.177:5066/v1
+EXPO_PUBLIC_API_URL=http://10.0.2.2:5066/v1
 ```
+
+(`http://10.0.2.2:5066/v1` is for the Android emulator. For a phone, see the plain-HTTP note above.)
 
 Why port **5066** and **http**?
 
@@ -294,12 +298,13 @@ The app builds the SignalR URL automatically from this setting (see `lib/config.
 |-----------------------|------------------------|
 | Same PC, iOS Simulator (Mac) | `https://localhost:5067/v1` |
 | Android Emulator | `http://10.0.2.2:5066/v1` |
-| Physical phone (same Wi‑Fi as PC) | `http://192.168.x.x:5066/v1` |
+| Physical phone (same Wi‑Fi as PC) | Use HTTPS, or USB with `adb reverse tcp:5066 tcp:5066` and `http://127.0.0.1:5066/v1` (see the plain-HTTP note in Step 5.1) |
 | Physical phone (server on internet) | `https://api.yourdomain.com/v1` |
 
 **Physical phone requirements:**
 
-- Phone and PC must be on the **same Wi‑Fi**
+- Plain HTTP to the PC's LAN IP is blocked on Android debug builds. Connect the phone by USB and run `adb reverse tcp:5066 tcp:5066`, then use `http://127.0.0.1:5066/v1`, or use HTTPS (see Step 5.1).
+- For HTTPS, phone and PC must be on the **same Wi‑Fi**
 - Windows Firewall must allow inbound connections on port **5066**
 - Server must be running (`dotnet run --project GdotChat.Api`)
 
@@ -316,7 +321,7 @@ Because this app cannot use Expo Go, run a **development build**:
 **Option A — Build on your machine (Android):**
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat
+cd <projects-folder>\gdot-chat
 npx expo prebuild
 npx expo run:android
 ```
@@ -340,7 +345,7 @@ See [Section 7](#7-build-and-deploy-the-mobile-app) for full EAS details.
 After you have a development build installed:
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat
+cd <projects-folder>\gdot-chat
 npx expo start --dev-client
 ```
 
@@ -509,7 +514,7 @@ wget https://packages.microsoft.com/config/ubuntu/22.04/packages-microsoft-prod.
 dpkg -i packages-microsoft-prod.deb
 rm packages-microsoft-prod.deb
 apt update
-apt install -y aspnetcore-runtime-8.0
+apt install -y aspnetcore-runtime-11.0
 ```
 
 For running migrations you also need the SDK on the server **once**, or run migrations from your PC against the remote database.
@@ -519,7 +524,7 @@ For running migrations you also need the SDK on the server **once**, or run migr
 On your **Windows** machine:
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat\server
+cd <projects-folder>\gdot-chat\server
 dotnet publish GdotChat.Api -c Release -o ./publish
 ```
 
@@ -599,7 +604,7 @@ Or via environment variables: `SignalR__RedisConnectionString` and `SignalR__Red
 
 ```bash
 # Install SDK once for migrations
-apt install -y dotnet-sdk-8.0
+apt install -y dotnet-sdk-11.0
 dotnet tool install --global dotnet-ef
 
 cd /opt/gdotchat
@@ -759,12 +764,12 @@ Defined in `eas.json`:
 
 - Package name: `com.gdotchat.app`
 
-**iOS** — add a bundle identifier before App Store build. Edit `app.json`:
+**iOS** (already set in `app.json`):
 
 ```json
 "ios": {
   "supportsTablet": true,
-  "bundleIdentifier": "com.yourcompany.gdotchat"
+  "bundleIdentifier": "com.gdotchat.app"
 }
 ```
 
@@ -882,9 +887,10 @@ Store review can take days. Follow each store's privacy, encryption, and permiss
 
 The app reads the server address in this order (`lib/config.ts`):
 
-1. `app.json` → `expo.extra.apiBaseUrl` (if set)
-2. Environment variable `EXPO_PUBLIC_API_URL`
-3. Fallback hardcoded default (change this for your team)
+1. Environment variable `EXPO_PUBLIC_API_URL`
+2. `app.json` → `expo.extra.apiBaseUrl` (only if the environment variable is not set)
+
+If neither is set, the app throws an error. There is no hardcoded default. If the address has no `/v1` at the end, the app adds it. Users can also add other servers in the app; the active server profile then decides the address.
 
 **SignalR URL is derived automatically:**
 
@@ -893,11 +899,13 @@ API:  https://api.yourdomain.com/v1
 Hub:  https://api.yourdomain.com/hubs/messages
 ```
 
-### Development (PC on Wi‑Fi)
+### Development (Android emulator)
 
 ```env
-EXPO_PUBLIC_API_URL=http://192.168.0.177:5066/v1
+EXPO_PUBLIC_API_URL=http://10.0.2.2:5066/v1
 ```
+
+A physical phone cannot use a plain `http://` LAN address; use `adb reverse` with `http://127.0.0.1:5066/v1` over USB, or HTTPS (see Step 5.1).
 
 ### Production (server on internet)
 
@@ -992,7 +1000,7 @@ This project **requires a development build**, not Expo Go.
 
 Error like `Remote host terminated the handshake` when downloading from `repo.maven.apache.org` is a **network/TLS** issue (antivirus HTTPS scanning, firewall, or regional blocking).
 
-The project adds **Maven mirrors** (`repo1.maven.org`) in `android/build.gradle` and patches `react-native-pager-view` to avoid an obsolete AGP 4.2.1 download.
+The project adds **Maven mirrors** (`repo1.maven.org`) in `android/build.gradle` and patches dependencies in `patches/` (applied by `patch-package` during `npm install`), including `react-native-pager-view` (to avoid an obsolete AGP 4.2.1 download) and `react-native-tab-view` (keeps every bottom-tab page composed).
 
 If it still fails:
 
@@ -1077,7 +1085,7 @@ The server limits registration (5/hour per IP) and login attempts. Wait or test 
 **Terminal 1 — Database + API:**
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat\server
+cd <projects-folder>\gdot-chat\server
 docker compose up -d
 dotnet ef database update -p GdotChat.Infrastructure -s GdotChat.Api
 dotnet run --project GdotChat.Api
@@ -1086,7 +1094,7 @@ dotnet run --project GdotChat.Api
 **Terminal 2 — Mobile app:**
 
 ```powershell
-cd C:\Users\mobas\Documents\projects\gdot-chat
+cd <projects-folder>\gdot-chat
 npx expo start --dev-client
 ```
 

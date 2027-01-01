@@ -278,10 +278,10 @@ security toggle stays on. A backup of another account is refused.
 
 ## Out of scope (MVP)
 
-- Live calls, sealed sender
+- Live calls
 - Web client / SQLCipher on web
 - Server-side message or media decryption
-- Certificate pinning (documented in deployment guide for production)
+- Hiding IP addresses and who talks to whom. The server still sees client IP addresses; there is no built-in Tor, and Privacy Pass is not implemented (future work only). This is a long-term goal.
 - Hiding media metadata (size, timing, IP) — see [e2ee-media.md](./e2ee-media.md)
 
 ## Server trust
@@ -322,9 +322,9 @@ The server is an **honest relay**:
 
 ## Known limitations
 
-- **MVP crypto implementation:** Signal Protocol runs in **TypeScript** (`@privacyresearch/libsignal-protocol-typescript`, community port), not Signal’s official Rust `libsignal-client`. Production hardening should migrate to native libsignal (see follow-up plan).
+- **Crypto implementation:** Signal Protocol runs in Signal's official native `libsignal` (Rust core) through `modules/gdot-libsignal` on Android and iOS. The TypeScript port `@privacyresearch/libsignal-protocol-typescript` remains only as a dev/test dependency.
 - **Hermes TextDecoder:** iOS/Android load `lib/polyfills.ts` (`@borewit/text-codec`) at startup. The polyfill supplies missing encodings (`utf-16le`, `latin1`); it does not replace ratchet/curve math.
-- **GPL-3.0:** The TS libsignal package is GPL-3.0-only — review licensing before commercial distribution.
+- **Licensing:** official `libsignal` is AGPL-3.0-only; the dev-only TS port is GPL-3.0-only. See [../THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).
 - **SignalR JWT (WebSockets):** browsers/RN cannot set Authorization on the WS handshake, so the client still sends `access_token` as a query param. The server accepts it **only** on `/hubs/*` and strips it from the query string before request logging. Non-WS transports should use the Authorization header via `accessTokenFactory`.
 - **Group membership (Phase 3 round 2):** the server can still copy a ciphertext to any device, and that copy is unreadable without the sender key. Honest clients give a sender key only to users in the signed membership chain, and each phone verifies that chain itself (signatures against its own verified device lists, hash chain, admin rules; domain labels `gdot/gm/v1` and `gdot/gm-sig/v1`). A user the server inserts with no member signature is quarantined on every sync: their messages show as one "Unauthorized member" warning and are not treated as normal group messages. The server cannot roll a phone back to an older member list or show it a different history (fork): the phone keeps the last chain it verified and shows a warning. A device removed from its account's list cannot sign membership changes any more, even by citing an older list version. Limits: a phone that has never seen a group trusts the first validly signed chain it receives (history is checked against the device-list versions it cites); a server can withhold new statements (freeze a phone on an older, valid state) or refuse service, but cannot forge one. A stolen non-admin cannot sign an add. A stolen admin can sign an add; every upgraded member sees a system line and that person's verification state. That add is not silent. With the default setting, other members still encrypt to the new person. The opt-in setting blocks only the phone that turned it on, until that user reviews each unverified newcomer. Groups from before this change are confirmed once by an admin; unverified people on that screen start unchecked. There is no promote/demote operation.
 - **Identity key change:** when a contact’s identity key changes, the client stores the new key as untrusted (`key_changed`), blocks sending until the user accepts (ChatRoom banner → safety number / accept), and still decrypts inbound so the user can see new-key messages while deciding. In a group the same change adds one system line and withholds that member until the user accepts. Round 2b makes this explicit against the signed member list: each signed member row pins the member's master identity key; on every sync and every group message from that member the phone compares the pin with the member's current key, and on a mismatch writes one deduped line, stops sharing its sender key with that member and rotates it. Accepting the new key (or verifying the safety number) is recorded per group without changing the signed pin, and a later different key is flagged again.

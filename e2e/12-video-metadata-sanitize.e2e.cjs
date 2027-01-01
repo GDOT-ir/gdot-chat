@@ -15,49 +15,14 @@ const {
   waitAndType,
   sleep,
   adb,
+  pickGalleryFixture,
+  cleanupStaleGalleryFixtures,
 } = require("./harness/helpers.cjs");
 
 const REFUSAL = "Could not remove location and device info — not sent.";
 
 function ffmpeg(args) {
   execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { stdio: "pipe" });
-}
-
-function decodeXml(value) {
-  return value
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&#10;/g, " ")
-    .replace(/&amp;/g, "&");
-}
-
-function screenNodes() {
-  let xml = "";
-  try {
-    xml = adb(["exec-out", "uiautomator", "dump", "/dev/tty"]);
-  } catch {
-    return [];
-  }
-  return [...xml.matchAll(/<node\s+([^>]*?)\/?\s*>/g)].map((match) => {
-    const attrs = {};
-    for (const a of match[1].matchAll(/([\w-]+)="([^"]*)"/g)) attrs[a[1]] = decodeXml(a[2]);
-    const bounds = /\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(attrs.bounds || "");
-    return {
-      text: attrs.text || "",
-      desc: attrs["content-desc"] || "",
-      id: attrs["resource-id"] || "",
-      pkg: attrs.package || "",
-      clickable: attrs.clickable === "true",
-      bounds: bounds ? bounds.slice(1).map(Number) : null,
-    };
-  });
-}
-
-function tapNode(node) {
-  const [x1, y1, x2, y2] = node.bounds;
-  adb(["shell", "input", "tap", String(Math.round((x1 + x2) / 2)), String(Math.round((y1 + y2) / 2))]);
 }
 
 function timestamps(buffer) {
@@ -96,7 +61,9 @@ function describeRoom(room) {
     const deviceFiles = [];
     const receivedIds = new Set();
 
-    function makeFixture(kind = "mp4", faststart = false) {
+    function makeFixture(
+      kind = "mp4", faststart = false) {
+      cleanupStaleGalleryFixtures();
       const token = randomUUID().replace(/-/g, "").slice(0, 16);
       const album = "gdot" + token;
       const name = "clip" + token + (kind === "webm" ? ".webm" : ".mp4");
@@ -148,91 +115,19 @@ function describeRoom(room) {
       return { local, name, album, markers, remote };
     }
 
-    async function pickFromGallery(fixture) {
+    async function pickFromGallery(fixture, isDone) {
       await waitAndTap(prefix + "-composer-attach", 20000);
       await waitAndTap(prefix + "-attach-gallery", 20000);
-      let selectedAlbum = false;
-      let selectedVideo = false;
-      let openedAlbums = false;
-      const deadline = Date.now() + 45000;
-      while (Date.now() < deadline) {
-        await sleep(800);
-        const nodes = screenNodes().filter((n) => n.bounds);
-        if (selectedVideo) {
-          const confirm = nodes.find((n) => /^(Add|Done|Select|OK)( \(\d+\))?$/i.test(n.text) || /^(Add|Done)$/i.test(n.desc));
-          if (confirm && !confirm.pkg.startsWith("com.gdotchat.app")) {
-            tapNode(confirm);
-            continue;
-          }
+      await pickGalleryFixture(fixture, {
+        isDone: isDone ?? (async () => {
           try {
             await expect(element(by.id(prefix + "-composer-input"))).toBeVisible();
-            return;
+            return true;
           } catch {
-            continue;
+            return false;
           }
-        }
-
-        const permission = nodes.find((n) =>
-          n.id.endsWith(":id/permission_allow_all_button") ||
-          n.id.endsWith(":id/permission_allow_button") ||
-          n.id.endsWith(":id/permission_allow_foreground_only_button"));
-        if (permission) {
-          tapNode(permission);
-          continue;
-        }
-
-        const exact = nodes.find((n) => n.text === fixture.name || n.desc === fixture.name);
-        if (exact) {
-          tapNode(exact);
-          selectedVideo = true;
-          continue;
-        }
-
-        if (!selectedAlbum) {
-          const album = nodes.find((n) => n.text === fixture.album || n.desc === fixture.album || n.desc.startsWith(fixture.album));
-          if (album) {
-            tapNode(album);
-            selectedAlbum = true;
-            continue;
-          }
-          if (!openedAlbums) {
-            const albums = nodes.find((n) => /^(Albums|Collections)$/i.test(n.text) || /^(Albums|Collections)$/i.test(n.desc));
-            if (albums) {
-              tapNode(albums);
-              openedAlbums = true;
-              continue;
-            }
-          }
-          // Legacy Android picker: browse to the unique folder through the searchable document UI.
-          const search = nodes.find((n) => n.id.endsWith("option_menu_search") || /^(Search|Search media|Search files)$/i.test(n.desc));
-          if (search && nodes.some((n) => n.pkg.includes("documentsui"))) {
-            tapNode(search);
-            await sleep(800);
-            adb(["shell", "input", "text", fixture.name]);
-            continue;
-          }
-          continue;
-        }
-
-        const videos = nodes.filter((n) =>
-          /^Video/i.test(n.desc) ||
-          n.id.endsWith("/icon_thumbnail") ||
-          n.id.endsWith("/icon_thumb"));
-        if (videos.length > 0) {
-          tapNode(videos[0]);
-          selectedVideo = true;
-          continue;
-        }
-        const thumbnail = nodes.find((n) =>
-          !n.pkg.startsWith("com.gdotchat.app") &&
-          n.clickable &&
-          /\d{1,2}:\d{2}|video/i.test(n.desc));
-        if (thumbnail) {
-          tapNode(thumbnail);
-          selectedVideo = true;
-        }
-      }
-      throw new Error("Could not select the generated video in Android gallery: " + fixture.name);
+        }),
+      });
     }
 
     async function waitForReceived(count, timeout = 90000) {
@@ -254,7 +149,7 @@ function describeRoom(room) {
       for (let i = 0; i < 3; i++) {
         await sleep(1200);
         const { media } = await peerApi.receivedMedia(peer.id);
-        assert.deepStrictEqual(media.map((m) => m.attachmentId).sort(), [...receivedIds].sort());
+        assert.deepStrictEqual(Array.from(media.map((m) => m.attachmentId)).sort(), [...receivedIds].sort());
       }
     }
 
@@ -268,7 +163,7 @@ function describeRoom(room) {
       assert.strictEqual(received.kind, "video");
       assert.strictEqual(received.mimeType, "video/mp4");
       if (room === "group") assert.strictEqual(received.conversationId, conversationId);
-      assert.deepStrictEqual(received.audit, []);
+      assert.strictEqual(received.audit.length, 0, "Received video failed the metadata audit: " + JSON.stringify(received.audit));
 
       const bytes = Buffer.from(received.base64, "base64");
       assert.ok(bytes.length > 0);
@@ -291,9 +186,19 @@ function describeRoom(room) {
 
     async function refuse(kind) {
       const fixture = makeFixture(kind);
-      await pickFromGallery(fixture);
+      // The refusal modal covers the composer and closes itself after about 4.5 s, so treat it as
+      // the end of the picker step and check it straight away.
+      await pickFromGallery(fixture, async () => {
+        try {
+          await expect(element(by.text(REFUSAL))).toBeVisible();
+          return true;
+        } catch {
+          return false;
+        }
+      });
       await waitFor(element(by.text(REFUSAL))).toBeVisible().withTimeout(30000);
       await assertNoAdditionalMedia();
+      await waitFor(element(by.id(prefix + "-composer-attach"))).toBeVisible().withTimeout(15000);
     }
 
     beforeAll(async () => {
@@ -331,7 +236,9 @@ function describeRoom(room) {
         await waitFor(element(by.id("chat-composer-input"))).toBeVisible().withTimeout(30000);
       }
       const initial = await peerApi.receivedMedia(peer.id);
-      assert.deepStrictEqual(initial.media, []);
+      // Compare lengths: deepStrictEqual treats arrays from another JS realm (fetch results) as different.
+      assert.ok(Array.isArray(initial.media), "received-media did not return a list");
+      assert.strictEqual(initial.media.length, 0, "Peer already had received media before the test");
     }, 240000);
 
     afterAll(async () => {

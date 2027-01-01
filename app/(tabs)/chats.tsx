@@ -24,6 +24,7 @@ import { formatConversationTime } from "@/lib/chat/format-conversation-time";
 import { formatMessageRequestPreview } from "@/lib/chat/message-requests";
 import { useColors, useThemeStore } from "@/stores/theme-store";
 import { getChatRowItemType } from "@/lib/ui/list-item-types";
+import { useChatsListTopPin } from "@/hooks/use-chats-list-top-pin";
 
 import { t } from "@/lib/i18n";
 const ROW_HEIGHT = 56;
@@ -150,6 +151,13 @@ export default function ChatsScreen() {
       }));
     return [...groupRows, ...chatRows, ...requestRows, ...groupRequestRows].sort((a, b) => b.at - a.at);
   }, [filteredChats, groups, groupTitles, groupedRequests, pendingGroupIds, pendingGroups, searchQuery]);
+  const {
+    attachList,
+    onScroll: onListScroll,
+    onScrollBeginDrag: onListScrollBeginDrag,
+    onScrollEndDrag: onListScrollEndDrag,
+    onMomentumScrollEnd: onListMomentumScrollEnd,
+  } = useChatsListTopPin(mergedRows[0]?.id);
 
   return (
     <View style={styles.root}>
@@ -233,6 +241,12 @@ export default function ChatsScreen() {
           </View>
         ) : (
           <FlashList
+            ref={attachList as never}
+            onScroll={onListScroll}
+            onScrollBeginDrag={onListScrollBeginDrag}
+            onScrollEndDrag={onListScrollEndDrag}
+            onMomentumScrollEnd={onListMomentumScrollEnd}
+            scrollEventThrottle={16}
             style={styles.list}
             data={mergedRows}
             keyExtractor={(item) => item.id}
